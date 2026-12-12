@@ -618,6 +618,95 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
                          {"save_layers": inp.save_layers}, stretch_default=True)
 
 
+# ---- panorama ----------------------------------------------------------------------------
+
+@tool("prepare_panorama", "Start an AI decision on how to stitch a panorama. Estimates the "
+      "cameras (which frames connect, field of view) and returns instructions, the answer "
+      "schema, a numbered contact sheet and a quick stitch in each candidate projection "
+      "with the automatic crop outlined. Decide, then call stitch_panorama with the request "
+      "and plan.", PrepareFramesInput, category="multi",
+      decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
+                        "compensation and crop.", "panorama_plan",
+                        "plane up to 75 degrees, cylindrical for a wide row, else "
+                        "spherical; automatic crop"))
+def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frames import downscale, load_frames, requests_root
+    from lumora.ai.panorama import PANORAMA_TASK, build_panorama_request
+
+    frames = [downscale(f.data, 1600) for f in load_frames(inp.files, half_size=True)]
+    try:
+        req, model = build_panorama_request(frames, inp.prompt)
+    except RuntimeError as e:
+        return {"rejected": True, "reason": str(e)}
+    d = external.prepare(PANORAMA_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files], "model": model.to_json()})
+    return external.describe(d)
+
+
+class StitchPanoramaInput(BaseModel):
+    files: list[str] | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    scale: float = 1.0
+    save_mask: bool = False
+    linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
+
+
+@tool("stitch_panorama", "Stitch a panorama in linear float: rotation-only camera model "
+      "(SIFT, bundle adjustment, wave correction), chosen projection, linear gain "
+      "compensation, graph-cut seams, multi-band or feather blend, crop. Plan from a "
+      "prepare_panorama request (its camera estimate is reused), given directly, a "
+      "built-in provider, or the rule fallback. scale < 1 renders smaller; save_mask also "
+      "writes <out>_mask.png (coverage).", StitchPanoramaInput, category="multi",
+      decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
+                        "compensation and crop.", "panorama_plan", "rule plan"))
+def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
+    from lumora.ai.frames import load_frames, save_mask
+    from lumora.ai.panorama import PANORAMA_TASK, build_panorama_request, execute_panorama
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+    from lumora.multi.panorama import PanoModel
+
+    if not 0.05 <= inp.scale <= 1.0:
+        return {"rejected": True, "reason": "scale must be within 0.05..1"}
+    model = None
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            files = inp.files or ctx["files"]
+            if ctx.get("model") and not inp.files:
+                model = PanoModel.from_json(ctx["model"])
+            frames = [f.data for f in load_frames(files)]
+        else:
+            if not inp.files:
+                raise ValueError("give files or a prepared request")
+            files = inp.files
+            frames = [f.data for f in load_frames(files)]
+            req, model = build_panorama_request(frames)
+            plan, by = _decide(PANORAMA_TASK, req, inp.plan, inp.provider, inp.decided_by)
+        res = execute_panorama(frames, plan, model, scale=inp.scale)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    except RuntimeError as e:  # frames do not connect
+        return {"rejected": True, "reason": str(e)}
+    out = Path(inp.output_path)
+    result: dict[str, Any] = {
+        "output_path": str(write_output(res["panorama"], out, linear=inp.linear)),
+        "decided_by": by, "plan": plan.model_dump(), "kept": res["kept"],
+        "crop": res["crop"], "gains": res["gains"],
+        "size": list(res["panorama"].shape[:2])}
+    if inp.save_mask:
+        result["mask_path"] = str(save_mask(res["mask"], out.with_name(f"{out.stem}_mask.png")))
+    return _with_preview(result, "stitch_panorama", res["panorama"], out, inp.preview,
+                         {"files": [str(f) for f in files]}, {"scale": inp.scale})
+
+
 # ---- Milky Way ---------------------------------------------------------------------------
 
 class PrepareMilkyWayInput(BaseModel):

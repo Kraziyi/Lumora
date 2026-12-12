@@ -207,3 +207,16 @@ def test_golden_star_trails():
     out = star_trails(frames, None, mask, gap_steps=2, fade=0.3)["composite"]
     # registration is iterative; allow small cross-platform differences
     assert_golden("star_trails", out, Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_panorama():
+    from lumora.multi.panorama import render_panorama
+    from tests.synthetic import pano_frames, pano_world
+    from tests.test_panorama import true_model
+
+    frames, f = pano_frames(pano_world(), [0.0, 30.0, 60.0], gains=[1.0, 1.2, 0.9])
+    # known cameras: no feature detection, so the result only depends on warping, gain
+    # compensation, seams and blending
+    out = render_panorama(frames, true_model(frames, f, [0.0, 30.0, 60.0]),
+                          projection="cylindrical")["panorama"]
+    assert_golden("panorama", out, Tolerance(max_abs=5e-2, mean_abs=2e-3, min_psnr_db=38))

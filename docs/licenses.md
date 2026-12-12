@@ -5,6 +5,7 @@
 | 组件 | 用途 | 许可证 | 商用闭源产品 |
 | --- | --- | --- | --- |
 | numpy, OpenCV, tifffile, pydantic, typer | 基础 | BSD / Apache / MIT | 可以 |
+| OpenCV SIFT（主包内，全景特征点） | 全景 | Apache-2.0（专利 2020 年已过期） | 可以 |
 | rawpy / LibRaw | RAW 解码 | MIT / LGPL-2.1 或 CDDL | 可以（动态链接） |
 | astropy, photutils, ccdproc | 天文 | BSD-3 | 可以 |
 | astroalign | 星点配准 | MIT | 可以 |

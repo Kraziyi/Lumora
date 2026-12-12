@@ -334,3 +334,56 @@ def milky_way_scene(h: int = 120, w: int = 160, seed: int = 0, gradient: float =
         * np.array([1.2, 1.0, 0.7], np.float32)
     return (stars + band_l + grad).astype(np.float32), band_l.astype(np.float32), \
         grad.astype(np.float32)
+
+
+def pano_world(h: int = 720, w: int = 1440, seed: int = 0) -> np.ndarray:
+    """Equirectangular scene (360 x 180 degrees) with features at several scales: random
+    shapes over a smooth sky-to-ground shade, for panorama tests."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    yy = np.linspace(0, 1, h, dtype=np.float32)[:, None, None]
+    img = np.broadcast_to(0.08 + 0.25 * yy * np.array([0.9, 1.0, 1.1], np.float32),
+                          (h, w, 3)).copy()
+    for _ in range(4000):
+        c = rng.uniform(0.02, 0.9, 3).tolist()
+        x, y = int(rng.uniform(0, w)), int(rng.uniform(0.1 * h, 0.9 * h))
+        r = int(rng.uniform(2, 9))
+        if rng.uniform() < 0.5:
+            cv2.circle(img, (x, y), r, c, -1, cv2.LINE_AA)
+        else:
+            cv2.rectangle(img, (x - r, y - r // 2), (x + r, y + r // 2), c, -1, cv2.LINE_AA)
+    tex = cv2.resize(rng.uniform(0.6, 1.4, (h // 3, w // 3, 1)).astype(np.float32), (w, h),
+                     interpolation=cv2.INTER_CUBIC)
+    return np.clip(img * tex[..., None] if tex.ndim == 2 else img * tex, 0, 1).astype(
+        np.float32)
+
+
+def pano_frames(world: np.ndarray, yaws_deg: list[float], pitch_deg: float = 0.0,
+                hfov_deg: float = 50.0, size: tuple[int, int] = (180, 240),
+                gains: list[float] | None = None) -> tuple[list[np.ndarray], float]:
+    """Pinhole views of an equirectangular `world` from a camera rotating about its centre.
+    Returns (frames, focal length in px)."""
+    import cv2
+
+    hh, ww = size
+    f = (ww / 2) / np.tan(np.deg2rad(hfov_deg) / 2)
+    v, u = np.mgrid[0:hh, 0:ww].astype(np.float64)
+    rays = np.stack([(u - ww / 2 + 0.5) / f, (v - hh / 2 + 0.5) / f, np.ones_like(u)], -1)
+    p = np.deg2rad(pitch_deg)
+    rx = np.array([[1, 0, 0], [0, np.cos(p), -np.sin(p)], [0, np.sin(p), np.cos(p)]])
+    out = []
+    H, W = world.shape[:2]
+    for i, yaw in enumerate(yaws_deg):
+        a = np.deg2rad(yaw)
+        ry = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+        d = rays @ (ry @ rx).T
+        lon = np.arctan2(d[..., 0], d[..., 2])
+        lat = np.arctan2(d[..., 1], np.hypot(d[..., 0], d[..., 2]))
+        mx = ((lon / (2 * np.pi) + 0.5) * W - 0.5).astype(np.float32)
+        my = ((lat / np.pi + 0.5) * H - 0.5).astype(np.float32)
+        img = cv2.remap(world, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+        if gains is not None:
+            img = img * gains[i]
+        out.append(img.astype(np.float32))
+    return out, float(f)

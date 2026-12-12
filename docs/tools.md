@@ -48,6 +48,8 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | multi | `merge_hdr` | 按计划合成包围曝光（辐射合成或曝光融合，去鬼影），写线性 TIFF 或预览 | 计划来自请求、调用方、内置 provider，或规则：有 EXIF 用辐射合成、中间曝光作参考（过曝严重就换暗一档）、有运动就去鬼影 |
 | multi | `prepare_focus` | 准备焦点堆栈决定：每帧缩略图 + 焦点图（每个像素来自哪一帧）、覆盖比例、清晰度、放大率（呼吸效应）、对齐质量 | 参考帧、剔除哪些帧、是否对齐 / `focus_stack` |
 | multi | `stack_focus` | 仿射对齐（处理对焦呼吸）+ 清晰度图 + 金字塔融合，避免硬切换的接缝和光晕 | 计划来源同上；规则：去掉“全图都糊、几乎没贡献”或对齐失败的帧，放大率最大的帧作参考（不留黑边） |
+| multi | `prepare_panorama` | 准备全景决定：估计相机（哪些帧连得上、整体视场角、两两匹配置信度），返回编号联系表 + 每种候选投影的快速拼接预览（绿框是自动裁切） | 投影方式、剔除哪些帧、波形校正、融合方式、曝光补偿、裁切 / `panorama_plan` |
+| multi | `stitch_panorama` | 线性浮点拼接：仅旋转的相机模型（SIFT、光束法平差、波形校正）、所选投影、线性增益补偿、graph-cut 接缝、多频段或羽化融合、裁切；可降比例输出、另存覆盖蒙版 | 计划来源同上；规则：≤75°×75° 用平面（直线不弯），单排很宽用圆柱，否则球面；自动裁到没有空角的最大矩形；多频段；曝光补偿 |
 | astro | `prepare_astro_stack` | 准备星空叠加决定：拉伸后的联系表（每帧编号）、参考帧 + 自动天空蒙版、每帧星数/FWHM/拉长度/背景/噪声 | 剔除哪些帧、参考帧、叠加方法、是否天地分离、地平线折线（蒙版不对时） / `astro_stack` |
 | astro | `stack_astro` | 天空按星点配准（相位相关 + ECC，只看天空）+ sigma 裁剪叠加，地景不配准单独叠加，羽化合成；可另存天空/地景两层 | 计划来源同上；规则：星数、FWHM、拖线、背景离群的帧剔除，最清晰的帧作参考，≥5 帧用 sigma 裁剪，自动蒙版 |
 | astro | `prepare_milky_way` | 准备银河处理决定：拉伸后的照片 + 将被减去的天空背景（同一拉伸）、梯度强度（背景起伏占天空亮度的 %）、星数/密度/FWHM | 去不去梯度、多项式阶数和强度、星点缩小多少、地平线折线、下一步调色的 prompt / `milky_way_plan` |
@@ -65,11 +67,10 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 
 ## 中间预览和状态记录
 
-执行类工具（`merge_hdr`、`stack_focus`、`stack_astro`、`stack_star_trails`、`composite_meteors`、`process_milky_way`、`render_timelapse`）都接受 `preview: {max_side, stretch}`（默认 1600 像素；夜景工具默认拉伸显示，只用于查看），在输出旁写 `<输出名>_preview.jpg`（sRGB，无元数据；延时是关键帧联系表 `preview.jpg`），结果里返回 `preview_path`、`images`（MCP 客户端直接显示）和 `state`：`{tool, inputs, params, decided_by, plan, outputs}`。人看完中间结果再给新的提示词时，AI 拿这条记录重新决定，会话树把它存成一个节点（见 docs/ai-contract.md）。`preview: null` 不写预览。
+执行类工具（`merge_hdr`、`stack_focus`、`stitch_panorama`、`stack_astro`、`stack_star_trails`、`composite_meteors`、`process_milky_way`、`render_timelapse`）都接受 `preview: {max_side, stretch}`（默认 1600 像素；夜景工具默认拉伸显示，只用于查看），在输出旁写 `<输出名>_preview.jpg`（sRGB，无元数据；延时是关键帧联系表 `preview.jpg`），结果里返回 `preview_path`、`images`（MCP 客户端直接显示）和 `state`：`{tool, inputs, params, decided_by, plan, outputs}`。人看完中间结果再给新的提示词时，AI 拿这条记录重新决定，会话树把它存成一个节点（见 docs/ai-contract.md）。`preview: null` 不写预览。
 
 ## 计划中的工具
 
 | 分类 | 工具 | AI 决策点 |
 | --- | --- | --- |
-| multi | 全景拼接（#12，`multi/panorama.py` 已有雏形） | 投影方式、裁切 |
 | multi | HDR 与 enfuse 对比（#9） | — |
