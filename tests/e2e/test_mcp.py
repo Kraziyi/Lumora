@@ -13,14 +13,25 @@ pytestmark = pytest.mark.e2e
 mcp = pytest.importorskip("mcp")
 
 
-async def _session_calls(env, cwd, fn):
+async def _session_calls(env, cwd, fn, timeout: float = 120):
+    """Run fn(session) against `lumora mcp`; fail (with the server's stderr) instead of
+    hanging if the server stops answering."""
+    from datetime import timedelta
+
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
     params = StdioServerParameters(command=lumora_exe(), args=["mcp"], env=env, cwd=str(cwd))
-    async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
-        await s.initialize()
-        return await fn(s)
+    log = cwd / "mcp_server_stderr.txt"
+    try:
+        with open(log, "w", encoding="utf-8") as errlog, anyio.fail_after(timeout):
+            async with stdio_client(params, errlog=errlog) as (r, w), ClientSession(
+                    r, w, read_timeout_seconds=timedelta(seconds=timeout)) as s:
+                await s.initialize()
+                return await fn(s)
+    except BaseException:
+        print("---- lumora mcp stderr ----\n" + log.read_text(encoding="utf-8")[-4000:])
+        raise
 
 
 def _text(res) -> dict:
