@@ -18,7 +18,7 @@ Mode = Literal["auto", "prompt", "refine"]
 RequestKind = Literal["edit", "variants"]
 PREVIEW_MAX_SIDE = 1024
 EXIF_KEYS = ("make", "camera", "lens", "focal_length", "f_number", "exposure_time", "iso",
-             "captured_at")
+             "captured_at", "raw", "as_shot_temperature_k", "as_shot_tint")
 
 
 @dataclass
@@ -95,8 +95,21 @@ def image_stats(display: np.ndarray) -> dict[str, Any]:
 
 
 def exif_summary(meta: dict[str, Any] | None) -> dict[str, Any]:
+    """Capture settings a model may see (never GPS or serial numbers).
+
+    The as-shot white (`as_shot_temperature_k`, `as_shot_tint`, from RAW metadata) is the
+    starting point for absolute `white_balance` values; for JPEG/TIFF the renderer assumes
+    5500 K, which is reported the same way so the model always has a reference.
+    """
     meta = meta or {}
-    return {k: str(meta[k]) if k == "captured_at" else meta[k] for k in EXIF_KEYS if k in meta}
+    out = {k: str(meta[k]) if k == "captured_at" else meta[k] for k in EXIF_KEYS if k in meta}
+    for k in ("as_shot_temperature_k", "as_shot_tint"):
+        if isinstance(out.get(k), float):
+            out[k] = round(out[k], 1 if k.endswith("tint") else 0)
+    if "as_shot_temperature_k" not in out:
+        out["as_shot_temperature_k"], out["as_shot_tint"] = 5500.0, 0.0
+        out["as_shot_white_assumed"] = True
+    return out
 
 
 def build_request(img: np.ndarray, current: EditParams, mode: Mode = "auto",

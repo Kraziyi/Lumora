@@ -88,6 +88,21 @@ Use local adjustments when sky and foreground need different treatment.
 4. Use the statistics as well as your eyes: percentiles are sRGB luma in [0, 1], mean_lab is \
 CIELAB (a*>0 magenta/red, b*>0 yellow).
 
+Things to know about the rendering:
+- The starting point is a neutral, scene-referred rendering with no look: it usually looks \
+flat and a little grey. Setting contrast and the black/white points deliberately is part of \
+your job; Lumora adds no contrast of its own.
+- White balance: "Capture" gives the as-shot white (as_shot_temperature_k, as_shot_tint). \
+white_balance.temperature_k is absolute (null = as shot), so start from the as-shot value \
+(e.g. 4300 K as shot -> 4800 K is warmer). For a creative tint on top, or inside a local \
+adjustment, use color.temperature_shift / tint_shift instead.
+- Targets "sky"/"foreground"/"ground" without a named mask are only a soft gradient at \
+scene.horizon_y: fine for a gentle sky darkening, wrong across mountains, trees or a bright \
+horizon. For a tighter sky selection give a MaskSpec that intersects the gradient with a \
+luminance range, e.g. {{"components": [{{"shape": {{"type": "linear", "x0": 0.5, "y0": 0.0, \
+"x1": 0.5, "y1": 0.55}}}}, {{"shape": {{"type": "luminance", "lo": 0.45, "hi": 1.0, \
+"feather": 0.1}}, "op": "intersect"}}]}}.
+
 Answer with one JSON object and nothing else, following this shape:
 {{
   "version": "{PLAN_VERSION}",
