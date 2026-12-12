@@ -357,17 +357,6 @@ def test_openai_adapter_requires_its_key(monkeypatch):
         OpenAICompatibleProvider(model="gpt-5").propose(_req())
 
 
-def test_grade_image_tool_falls_back_offline(tmp_path, monkeypatch):
-    from lumora.agent.tools import REGISTRY
-    from lumora.core.io import write_preview
-
-    monkeypatch.delenv("LUMORA_GRADER", raising=False)
-    src = write_preview(IMG, tmp_path / "in.png")
-    out = REGISTRY["grade_image"]({"input_path": str(src), "prompt": "warmer"})
-    assert out["provider"] == "rule" and out["mode"] == "prompt"
-    assert out["params"]["color"]["temperature_shift"] > 0
-
-
 # ---- generic tasks ------------------------------------------------------------------------
 
 def _cand(i, **kw):

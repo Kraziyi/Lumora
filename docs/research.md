@@ -6,7 +6,7 @@ https://claude.ai/artifact/P3n5HC3bEbaBeEVJAp7Cma （2026-12-11）
 ## 结论
 - 不从零写引擎。每个环节都有活跃、可商用的开源基座；自己写判断层（分组、选片、调色参数、自检）和 Agent 层（一句话微调、项目记忆）。
 - 平台：跨平台统一（macOS、Windows、Linux），以后再按平台做专属加速（2026-12-12 决定）。
-- 语言：Python 引擎；界面先本地 Web UI，再用 Tauri 或 PySide6 打包。推理用 PyTorch / ONNX Runtime，平台专属后端（MLX、Core ML、TensorRT）后加。暂不用 Rust/C++。
+- 语言：Python 引擎；本 repo 只做工具，界面 app 以后单独建 repo（2026-12-12 决定）。推理用 PyTorch / ONNX Runtime，平台专属后端（MLX、Core ML、TensorRT）后加。暂不用 Rust/C++。
 - 市场空白：没有产品把星空叠加、风光多图合成、对话式微调和本地运行做到一起。Lightroom、Luminar 有 AI 调色和对话助手；Aftershoot/Imagen 证明“学你的风格”能卖钱但集中在婚礼人像；LRTimelapse 依赖手调关键帧。
 - 最大风险是许可证，见 [licenses.md](licenses.md)。
 

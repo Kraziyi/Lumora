@@ -2,58 +2,44 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-An AI-backed photography post-processing tool for a new era: landscape, Milky Way, meteor showers, star stacking and timelapse, on macOS, Windows and Linux. **Wherever a judgement is needed, a model makes it:** it understands the scene and decides how to grade it, tells meteors from planes and satellites, picks frames to stack, grades timelapse keyframes, and follows your plain-language prompts for stylised edits. Lumora validates every decision and executes it with deterministic, reproducible tools; rule-based defaults take over when no model is available.
+**A photo post-processing toolkit designed for AI to use directly.** An AI (Claude in a chat, Claude Code, a local model, or a future app calling a cloud model) reads what is in a photo, decides how to edit it, and drives Lumora's tools to do it. Lumora supplies what the AI needs to see, a precise vocabulary for its decisions, validation, an edit history, and deterministic, reproducible tools for landscape, Milky Way, meteor-shower, star-stacking and timelapse work on macOS, Windows and Linux.
 
-**AI-native, two ways.** Lumora orchestrates with its own built-in AI (your API key or a local model), and every capability is also open to external AI agents (Claude Code, Claude Desktop, your own agent) over MCP and the CLI. Both share the same tools, the same AI task contracts, the same validation and the same edit history. See [docs/orchestration.md](docs/orchestration.md).
+> Status: early development. The AI task interface, the edit-plan workflow, the parametric editor and basic masks work; grouping, culling, multi-image merges and timelapse have baseline implementations. Design: [docs/ai-core.md](docs/ai-core.md), [docs/orchestration.md](docs/orchestration.md) (Chinese).
 
-> Status: early development. The model-driven grading core (`lumora/ai`), the parametric editor and basic masks work; grouping, culling, multi-image merges and timelapse have baseline implementations. Design of the core: [docs/ai-core.md](docs/ai-core.md) (Chinese).
-
-## How it works
+## How an AI edits a photo with Lumora
 
 ```
-photo ──► preview + statistics + current edit + your prompt
-              │
-              ▼
-        grading model (any: Claude, GPT, Gemini, local Qwen-VL via Ollama, your own model)
-              │   "Milky Way over a lake, warm light pollution at the horizon,
-              │    foreground 3 stops under -> cooler WB, lift ground, keep stars white"
-              ▼
-        edit plan (JSON): scene analysis + parameter changes + local masks + rationale
-              │
-              ▼
-        validation: whitelist, clamp to safe ranges, resolve masks, repair or fall back
-              │
-              ▼
-        deterministic renderer (EditParams): reproducible, undoable, interpolatable
+1. prepare   lumora ai prepare photo.ARW --prompt "cooler, Nordic winter"
+             -> request folder: preview image, statistics, current parameters,
+                task instructions, JSON schema of the answer
+2. decide    the AI looks at the preview: "snowy ridge at blue hour, slight green cast,
+             sky clipped" -> writes an edit plan (JSON): scene, parameter changes,
+             local masks, rationale
+3. submit    lumora ai submit <request> plan.json --out photo.jpg
+             -> validated (whitelist, safe ranges, masks), recorded in the photo's
+                edit history with who decided and why, rendered deterministically
+4. iterate   new prompt -> prepare again on top of the current edit; `lumora ai undo`
 ```
 
-- **Two modes.** `auto`: the model analyses the scene and proposes a base grade. `prompt`: "cooler, like a Nordic winter", "darken the sky, keep the snow white", "make it look like slide film", applied on top of the current edit, turn after turn. An optional self-check round lets the model look at its own result and correct it.
-- **Any model.** Providers are pluggable (`lumora/ai/providers`). Built in: Claude (Anthropic SDK) and any OpenAI-compatible endpoint (OpenAI, Gemini's compatible endpoint, Ollama, LM Studio, vLLM). Your own trained model implements the same interface. Third-party providers register through an entry point.
-- **Always works.** With no model configured, or when every model fails (no key, offline, invalid answer), Lumora falls back to its rule-based default grade.
-- **AI changes parameters, not pixels.** Every decision lands in `EditParams`, so it can be inspected, tweaked by hand, undone, exported as a LUT, and interpolated across timelapse keyframes.
-- **Private by default.** Only a downscaled preview (≤1024 px, no metadata) and numbers are sent, and only to models you configure. Local models keep everything on your machine.
+- **The AI is the brain, Lumora is the hands.** Every judgement is an *AI task* with instructions, an answer schema and a rule-based fallback: grading today, meteor-vs-plane review today, and frame selection, Milky Way processing plans, culling, merges and timelapse keyframes next.
+- **Any AI can be the brain.** The same request folder and schema work for Claude in a conversation, Claude Code or any agent over MCP (`lumora mcp`) or the CLI, and for headless batch runs through built-in providers (`lumora ai auto`: Claude API, OpenAI-compatible endpoints such as GPT, Gemini, Ollama, LM Studio). With no AI at all, rule-based defaults take over.
+- **AI changes parameters, not pixels.** Decisions land in `EditParams`, so they can be inspected, adjusted by hand, undone, exported as a LUT and interpolated across timelapse keyframes.
+- **Private by default.** The AI only sees a downscaled preview (≤1024 px, no metadata), numbers and parameters, never the original file or GPS.
+- **Tools only.** A graphical app (drag photos in, it asks a cloud model) will live in a separate repository and use this toolkit as its engine.
 
 ```bash
-export ANTHROPIC_API_KEY=...            # or: ant auth login
-lumora grade photo.ARW --provider claude --out photo.jpg
-lumora grade photo.ARW --provider claude --prompt "cooler, Nordic winter" --prompt "a bit more contrast"
-lumora grade photo.ARW --provider "openai-compat:qwen2.5vl@http://localhost:11434/v1" --local-only
-LUMORA_GRADER="claude,openai:gpt-5" lumora grade photo.ARW   # fallback chain, then rules
+lumora ai tasks                      # decisions Lumora can ask an AI to make
+lumora ai spec grading               # instructions + answer schema
+lumora ai prepare photo.ARW          # base grade request (or --prompt "..." to change the edit)
+lumora ai submit <request> plan.json --by claude --out photo.jpg
+lumora ai history photo.ARW          # who decided each step, and why
+lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
+lumora mcp                           # the same tools for Claude Desktop / Claude Code
 ```
 
-```python
-from lumora.ai import Grader, GradingSession
-session = GradingSession(frame.data, Grader("claude"), meta=frame.exif)
-session.auto()                      # scene analysis + base grade
-session.ask("darker, moodier sky")  # stylise on top
-session.params                      # EditParams for the renderer
-```
+### AI tasks
 
-### One AI interface for every module
-
-Grading is one of many AI tasks. Every module asks for decisions through the same interface (`lumora.ai.task`: `AITask` + `run_task`), with the same providers, validation, privacy rules and rule-based fallback:
-
-| Task | The model decides | Status |
+| Task | The AI decides | Status |
 | --- | --- | --- |
 | `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
 | `meteor_review` | meteor vs plane vs satellite vs noise, shower membership | done |
@@ -65,12 +51,12 @@ Grading is one of many AI tasks. Every module asks for decisions through the sam
 
 | Module | Scope | Code |
 | --- | --- | --- |
-| **AI core** | Generic AI tasks with rule fallbacks; grading (scene analysis, edit plans, prompt-driven stylisation, self-check); meteor review; provider registry | `lumora/ai` |
-| Agent | Every capability is a tool, served over MCP to the built-in assistant and external agents | `lumora/agent` |
-| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs), rule-based defaults | `lumora/single` |
+| **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
+| Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
-| Culling | Technical scores, star quality, AI aesthetic judgement (planned), XMP ratings | `lumora/cull` |
+| Culling | Technical scores, star quality, AI judgement (planned), XMP ratings | `lumora/cull` |
 | Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
@@ -140,7 +126,7 @@ src/lumora/
   ingest/     shoot grouping
   cull/       scoring and XMP
   multi/      alignment, HDR, focus stacking, astro stacking, panorama, star trails
-  ai/         model-driven grading: edit plans, providers (Claude, OpenAI-compatible, rule), sessions
+  ai/         AI tasks, prepare/submit for external AIs, edit plans, history, optional providers
   single/     renderer, rule-based auto grade, gradient removal, denoise, film
   masks/      mask interfaces and models
   timelapse/  deflicker, holy grail, keyframes, ffmpeg export

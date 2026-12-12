@@ -109,29 +109,82 @@ def list_film_stocks(inp: NoInput) -> list[str]:
     return sorted(STOCKS)
 
 
-class GradeInput(BaseModel):
+class PrepareEditInput(BaseModel):
     input_path: str
-    params: EditParams | None = None
+    prompt: str | None = None
+    genre_hint: str | None = None
+
+
+@tool("prepare_edit", "Start an AI edit of a photo. Returns the task instructions, this "
+      "photo's statistics and current parameters, the answer schema and a preview image. "
+      "Look at the preview, decide how to edit (scene, issues, look; follow the prompt if "
+      "given), then call submit_edit with a JSON plan. Without a prompt on a fresh photo this "
+      "asks for a base grade; otherwise it changes the current edit.", PrepareEditInput)
+def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.edit import prepare_edit
+
+    return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint))
+
+
+class SubmitEditInput(BaseModel):
+    request: str
+    plan: dict[str, Any]
+    output_path: str | None = None
+    decided_by: str = "external-agent"
+    strength: float = 1.0
+
+
+@tool("submit_edit", "Submit the JSON plan for a prepare_edit request. Lumora validates it "
+      "(rejected plans return the reason, so fix and resubmit), records it in the photo's "
+      "edit history and renders output_path if given.", SubmitEditInput)
+def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
+    from lumora.ai.edit import submit_edit
+    from lumora.ai.task import TaskError
+
+    try:
+        return submit_edit(inp.request, inp.plan, inp.decided_by, inp.output_path, inp.strength)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class AutoEditInput(BaseModel):
+    input_path: str
     prompt: str | None = None
     provider: str | None = None
+    output_path: str | None = None
     strength: float = 1.0
-    rounds: int = 0
 
 
-@tool("grade_image", "Let a grading model analyse a photo and propose EditParams: with no "
-      "prompt it makes an automatic base grade over `params`; with a prompt it changes "
-      "`params` as asked (stylisation, corrections). Falls back to rule-based defaults when no "
-      "model is available. Returns the new params, scene analysis, intent and warnings.",
-      GradeInput)
-def grade_image(inp: GradeInput) -> dict[str, Any]:
-    from lumora.ai import Grader, GradingSession
-    from lumora.core.raw import load
+@tool("auto_edit", "Let Lumora's built-in model provider chain (rule-based grade as fallback) "
+      "edit a photo without you deciding. Records the step in the edit history.",
+      AutoEditInput)
+def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
+    from lumora.ai.edit import edit_with_providers
 
-    frame = load(inp.input_path, half_size=True)
-    s = GradingSession(frame.data, Grader(inp.provider), params=inp.params, meta=frame.exif)
-    r = (s.ask(inp.prompt, inp.strength, inp.rounds) if inp.prompt
-         else s.auto(inp.strength, inp.rounds))
-    return {"params": r.params.model_dump(), **r.summary()}
+    return edit_with_providers(inp.input_path, inp.prompt, inp.provider, inp.output_path,
+                               inp.strength)
+
+
+class ImageInput(BaseModel):
+    input_path: str
+
+
+@tool("edit_history", "List the edit steps of a photo: who decided, prompt, intent, warnings.",
+      ImageInput)
+def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
+    from lumora.ai.edit import EditHistory
+
+    return [{"decided_by": s.decided_by, "mode": s.mode, "prompt": s.prompt,
+             "intent": s.plan.intent if s.plan else "", "warnings": s.warnings}
+            for s in EditHistory.open(inp.input_path).steps]
+
+
+@tool("undo_edit", "Drop the last edit step of a photo.", ImageInput)
+def undo_edit_tool(inp: ImageInput) -> dict[str, Any]:
+    from lumora.ai.edit import undo_edit
+
+    return {"params": undo_edit(inp.input_path).model_dump()}
 
 
 class MeteorCandidateInput(BaseModel):

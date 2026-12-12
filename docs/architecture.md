@@ -1,19 +1,19 @@
 # 架构
 
-2026-12-12 重新设计：Lumora 是背靠 AI 的摄影后期工具（见 [ai-core.md](ai-core.md)）。所有需要判断的环节（调色、银河、流星、叠加、选片、合成、延时）都通过同一个 AI 任务接口交给模型；确定性工具负责测量和执行，规则默认值只做兜底。
+2026-12-12 重新设计：Lumora 是一个为 AI 直接使用而设计的摄影后期工具集（见 [ai-core.md](ai-core.md)、[orchestration.md](orchestration.md)）。所有需要判断的环节（调色、银河、流星、叠加、选片、合成、延时）都定义为 AI 任务；确定性工具负责测量和执行，规则默认值只做兜底。界面 app 以后单独建 repo。
 
 ```
-界面与出口   本地 Web UI → 跨平台桌面壳（Tauri 或 PySide6）；对话框 + 前后对比 + 参数面板
-             输出 XMP / 16-bit TIFF / 分层 PSD / LUT / 视频
+大脑         对话里的 Claude、Claude Code 等 agent、以后的 app（单独 repo）+ 云端模型、
+             内置 provider（批处理）、规则兜底 —— 都不属于本 repo 的核心
+     │       经 CLI（lumora ai …）或 MCP（lumora mcp）
      │
-编排层       模式 A 内置：工作流 + 对话 agent，调用配置的模型（见 orchestration.md）
-             模式 B 外接：Claude Code 等经 MCP/CLI 驱动同一批工具，并可回答 AI 任务
+AI 接口层    prepare / submit 请求文件夹（任何 AI 都能回答）、编辑历史（见 orchestration.md）
      │
-AI 核心      ai/task.py：AITask（说明 + 输入 + 输出 schema + 校验 + 规则兜底）+ run_task
-（大脑）     任务：grading（→ EditPlan → EditParams；auto / prompt / 自检）、meteor_review、
+AI 任务契约  ai/task.py：AITask（说明 + 输入 + 输出 schema + 校验 + 规则兜底）+ run_task
+             任务：grading（→ EditPlan → EditParams；auto / prompt / 自检）、meteor_review、
              以后 stack_plan、milky_way_plan、cull_judgement、merge_plan、timelapse_plan…
-             provider：Claude、OpenAI 兼容（GPT、Gemini、Ollama、LM Studio、vLLM）、
-             自训练模型（#14）、规则兜底
+             可选内置 provider：Claude、OpenAI 兼容（GPT、Gemini、Ollama、LM Studio、vLLM）、
+             自训练模型（#14）
      │
 判断层       分组 ingest/、选片 cull/（技术分 + 以后的模型审美判断）、AI 蒙版 masks/
      │

@@ -113,6 +113,15 @@ class MeteorReviewTask(AITask[MeteorReviewRequest, MeteorReview]):
             lines.append(f"{i}. " + json.dumps(feats) + ("" if has_img else " (no crop)"))
         return "\n".join(lines), images
 
+    def dump(self, req: MeteorReviewRequest) -> tuple[dict, list[bytes]]:
+        return req.model_dump(mode="json"), [c.crop_jpeg for c in req.candidates]
+
+    def load(self, data: dict, images: list[bytes]) -> MeteorReviewRequest:
+        req = MeteorReviewRequest.model_validate(data)
+        for c, img in zip(req.candidates, images, strict=True):
+            c.crop_jpeg = img
+        return req
+
     def check(self, req: MeteorReviewRequest, out: MeteorReview) -> None:
         want = [c.id for c in req.candidates]
         got = [v.id for v in out.verdicts]

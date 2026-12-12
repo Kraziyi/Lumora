@@ -3,16 +3,19 @@
 Instructions for AI coding agents (Claude Code, Codex, etc.) working in this repo.
 
 ## Project
-Lumora is a cross-platform (macOS, Windows, Linux), AI-first Python toolkit + app for
-landscape, astro and timelapse post-processing. The core of the product (owner decision,
-2026-12-12): a pluggable model looks at each photo, understands the scene and proposes how to
-edit it, and takes the user's prompts for stylised, custom edits. Deterministic tools only
-execute validated plans; rule-based defaults are the fallback when no model is available.
-Design: docs/ai-core.md. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
+Lumora is a cross-platform (macOS, Windows, Linux) Python toolkit for landscape, astro and
+timelapse post-processing, designed for AI to use directly (owner decision, 2026-12-12): an
+AI (Claude in a chat, Claude Code, a built-in provider, a future app calling a cloud model)
+reads the photo, decides, and drives the tools; Lumora prepares what the AI sees, validates
+its answers, keeps the edit history and executes deterministically. Rule-based defaults are
+the fallback when no AI is available. This repo is tools only: no GUI app (that will be a
+separate repo using this one as its engine). Design: docs/ai-core.md, docs/orchestration.md. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
 in English. The README exists in English (README.md) and Chinese (README.zh-CN.md) with a
 language switch link at the top; keep both in sync whenever either changes.
 
 ## Rules
+- New AI tasks must support external answering (`dump`/`load`) so `lumora.ai.external`
+  prepare/submit works for them, and expose CLI/MCP entry points.
 - Every judgement in any module (grading, meteor review, frame selection, culling, merge and
   timelapse decisions) goes through an `lumora.ai.task.AITask` with a rule-based `fallback`,
   run with `run_task`. Deterministic code measures and executes; models decide.

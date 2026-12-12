@@ -72,6 +72,17 @@ class AITask(ABC, Generic[R, Out]):
     def fallback(self, req: R) -> Out:
         """Deterministic rule-based answer, used when no model is available."""
 
+    def dump(self, req: R) -> tuple[dict[str, Any], list[bytes]]:
+        """Serialise a request (JSON data + images) so an external agent can answer it later."""
+        raise NotImplementedError(f"task '{self.name}' cannot be prepared for external agents")
+
+    def load(self, data: dict[str, Any], images: list[bytes]) -> R:
+        """Inverse of `dump`."""
+        raise NotImplementedError(f"task '{self.name}' cannot be prepared for external agents")
+
+    def schema(self) -> dict[str, Any]:
+        return self.output.model_json_schema()
+
     def parse(self, req: R, text: str) -> Out:
         try:
             out = self.output.model_validate(extract_json(text))

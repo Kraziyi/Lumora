@@ -1,67 +1,47 @@
-# 编排层：内置 AI 与外接 AI 两种模式
+# 编排：谁来做决定
 
-2026-12-12 yi 提出：工具是这个 repo 本身，编排层既可以是内置的模型 API，也可以是本地的 AI agent（例如 Claude Code）直接调用工具。两种不需要二选一，**共用同一套工具、同一套 AI 任务契约、同一套校验和历史**，区别只在“谁来做决定”。
+2026-12-12 yi 定下的范围：**Lumora 这个 repo 只做工具本身，并且设计成让 AI 能直接使用这些工具去修图。** 图形界面 app（拖入照片、自动调用云端模型，可能用 Swift 写）以后放在单独的 repo，把 Lumora 当引擎用。
 
-## 1. 三层
+## 1. 使用场景
+
+| 场景 | 谁是大脑 | 怎么接入 | 现在 |
+| --- | --- | --- | --- |
+| 1. 在 Claude 对话里修图：“这些照片帮我用 Lumora 修一下” | 对话里的 Claude | 命令行 `lumora ai prepare/submit`（Claude 读预览图、写计划） | **优先** |
+| 1b. Claude Code / Claude Desktop / 其他 agent | 外部 agent | MCP（`lumora mcp`：`prepare_edit`、`submit_edit` 等工具，预览图以图片形式返回）或命令行 | 已支持 |
+| 2. 以后的 app：拖入照片，自动调用云端模型 | app 调用的云端模型 | app 调 Lumora 引擎准备请求，把说明和预览发给模型，再把答案提交回来 | 单独 repo |
+| 批处理、离线 | 内置 provider 或规则 | `lumora ai auto`（Claude API、OpenAI 兼容接口、Ollama 等），都不可用时规则兜底 | 已支持 |
+
+所有场景走同一条路：**Lumora 之外的某个大脑看图做决定，Lumora 准备材料、校验、记录、执行。**
+
+## 2. 三层
 
 ```
-┌──────────────────────── 编排层（谁来决定、按什么顺序做） ───────────────────────┐
-│  模式 A：内置编排（产品默认）               模式 B：外接编排（开放能力）          │
-│  Lumora 自己调用模型：                      外部 agent 驱动 Lumora：              │
-│   - 工作流：流星雨/银河/延时/单图…            - Claude Code / Claude Desktop /     │
-│     每个判断点 = 一个 AI 任务                   Codex / 用户自己的本地 agent       │
-│   - 对话 agent：一句话 → 工具调用             - 经 MCP 或 CLI 调用同一批工具       │
-│   - 模型：云端 API 或本地模型，失败回退规则   - 外部 agent 自己就是“大脑”           │
-└────────────────────────────────┬─────────────────────────────────────────────┘
-                                 │ 同一套契约
-┌────────────────────────── AI 契约层（lumora/ai） ────────────────────────────┐
-│  AITask：任务说明 + 输入（预览图、统计、参数） + 输出 schema + 校验 + 规则兜底    │
-│  EditPlan → apply_plan（白名单、夹紧、蒙版落地）→ EditParams                    │
-│  项目历史：每一步记录 谁决定的（内置模型名 / 外部 agent / 规则 / 用户）、计划、理由 │
-└────────────────────────────────┬─────────────────────────────────────────────┘
-┌────────────────────────── 工具层（确定性，repo 本体） ─────────────────────────┐
-│  渲染器 EditParams、蒙版、合成、叠加、延时、导出；工具注册表 agent/tools.py       │
-└──────────────────────────────────────────────────────────────────────────────┘
+大脑（不在本 repo 里规定）   对话里的 Claude / Claude Code / 以后的 app + 云端模型 / 内置 provider / 规则
+          │   读：instructions.md + message.md + image_*.jpg + schema.json
+          │   写：符合 schema 的 JSON 答案
+          ▼
+AI 接口层（lumora/ai）       AITask 契约：说明、输入、答案 schema、校验、规则兜底
+                             external.prepare / submit：请求文件夹，任何 AI 都能回答
+                             edit.py：编辑计划 → apply_plan（白名单、夹紧、蒙版）→ EditParams
+                             每张图的编辑历史 .lumora/edits/<文件名>.json：谁决定的、计划、理由，可撤销
+          │
+工具层                       渲染器、蒙版、合成、叠加、延时、导出；工具注册表 → CLI 和 MCP
 ```
 
-## 2. 两种模式各自做什么
+## 3. 规则
 
-| | 模式 A：内置编排 | 模式 B：外接编排 |
-| --- | --- | --- |
-| 面向 | 普通用户：打开就能用 | 进阶用户、开发者、已有 AI 工具的人 |
-| 谁是大脑 | Lumora 配置的模型（Claude/GPT/Gemini API，或 Ollama 等本地模型），都不可用时用规则 | 外部 agent 本身 |
-| 入口 | 桌面/Web 界面、`lumora grade`、以后的 `lumora run meteor-night` 等工作流命令 | `lumora mcp`（MCP 服务）和 CLI |
-| 流程控制 | 固定工作流 + 判断点交给 AI 任务；自由请求交给内置对话 agent | 外部 agent 自己决定调用哪些工具、什么顺序 |
-| 需要的钥匙 | 用户的 API key 或本地模型 | 不需要 Lumora 侧的 key |
+- 不管决定来自哪里（对话里的 AI、外部 agent、app、内置 provider、规则），都经过同一个任务的 `parse/check` 和 `apply_plan`，写进同一份历史，并记录决策者。
+- AI 只看到缩小的预览、统计、参数和 EXIF 摘要；不拿原片、GPS、文件路径控制权、LUT 文件路径、镜头/几何控制权。
+- 请求和当前编辑状态绑定：编辑在准备之后又变了，提交会被拒绝，需要重新准备，防止覆盖别人的修改。
+- 内置 provider（Claude、OpenAI 兼容）是可选组件，只用于无人值守/批处理，也给以后的 app 当参考实现；本 repo 不做界面、不做完整的内置对话编排。
 
-两者不冲突：模式 B 的工具就是模式 A 内部使用的同一批工具。
+## 4. 代码
 
-## 3. 关键：AI 任务在两种模式下都能被回答
-
-每个 AI 任务（调色、流星判定、叠加选帧……）都可以由三种“回答者”完成，结果都要经过同一个 `check` 校验：
-
-1. **内置模型**：`run_task` 按模型链调用 provider（模式 A）。
-2. **外部 agent**（模式 B）：通过 MCP 两步完成：
-   - `prepare_task(task, input)` → 返回任务说明、JSON schema、预览图（MCP 图片内容）和统计，以及一个 `request_id`；
-   - `submit_task(request_id, answer)` → Lumora 用同一个 `parse/check` 校验；不合格就把错误返回给 agent 让它重来；合格就执行并写入历史。
-   外部 agent 不需要知道 Lumora 内部怎么提示模型，它看到的说明和内置模型看到的一模一样。
-3. **规则兜底**：没有任何模型时。
-
-外部 agent 也可以反过来让 Lumora 用内置模型完成某个任务（例如直接调用 `grade_image`），两条路都开放。
-
-## 4. 取舍与优先级
-
-- **不需要二选一**，但产品的“脸”是模式 A：普通用户不会配置 MCP，他们需要打开就能用、能用自己的 key 或本地模型、断网也能出结果。
-- 模式 B 几乎是“免费”的：只要每个能力都注册为工具、每个判断都是 AI 任务，MCP 暴露出去就行。它让 Lumora 能被 Claude Code 等工具直接驱动，也方便我们自己开发和调试（用 Claude Code 当编排层跑真实样片）。
-- 唯一要守住的原则：**任何决定不管来自哪里，都走同一套校验和历史。** 不允许外部 agent 绕过 `apply_plan` 直接写像素或任意参数（例如 LUT 路径），也不维护两套业务逻辑。
-
-## 5. 代码落点
-
-| 模块 | 内容 | 状态 |
-| --- | --- | --- |
-| `lumora/ai/task.py` | AITask 契约、`run_task`（内置回答者链 + 规则） | 已完成（PR #25） |
-| `lumora/ai/external.py` | 外部 agent 回答任务：`prepare_task` / `submit_task`，请求暂存与校验 | 待做 |
-| `lumora/agent/tools.py` + `mcp_server.py` | 工具注册表；MCP 暴露全部工具 + `prepare_task`/`submit_task`；图片作为 MCP 图片内容返回 | 部分完成，待补 |
-| `lumora/orchestrate/` | 内置编排：工作流（单图、流星雨、银河、延时）和对话 agent（LLM 工具调用，复用同一 provider 配置） | 待做 |
-| `lumora/core/project.py` | 历史记录加上 决定者、任务名、计划、理由 | 待做 |
-| 配置 | `lumora.toml` / 环境变量：内置模型链、是否允许云端、外接模式开关 | 待做 |
+| 模块 | 内容 |
+| --- | --- |
+| `lumora/ai/task.py` | `AITask`、`run_task`、任务注册表 |
+| `lumora/ai/external.py` | 请求文件夹：`prepare`、`load`、`submit`、`describe`（任意任务） |
+| `lumora/ai/edit.py` | 调色流程：`prepare_edit`、`submit_edit`、`edit_with_providers`、`EditHistory`、`undo_edit`、`render_current` |
+| `lumora/ai/providers/` | 可选内置 provider：Claude、OpenAI 兼容、规则 |
+| `lumora/cli.py` | `lumora ai tasks / spec / prepare / submit / auto / history / undo / render` |
+| `lumora/agent/tools.py` | MCP 工具：`prepare_edit`、`submit_edit`、`auto_edit`、`edit_history`、`undo_edit`、`review_meteors`… |

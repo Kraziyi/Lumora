@@ -2,58 +2,41 @@
 
 [English](README.md) | **简体中文**
 
-背靠 AI 的新一代摄影后期工具：风光、银河、流星雨、星空叠加、延时摄影，支持 macOS、Windows、Linux。**凡是需要判断的地方都交给模型：** 看懂场景并决定怎么调色，分辨流星、飞机和卫星，挑选叠加用的帧，给延时关键帧调色，并按你的一句话 prompt 做风格化修改。Lumora 校验模型的每个决定，再用确定性、可复现的工具执行；没有模型可用时，自动回退到规则默认做法。
+**一个为 AI 直接使用而设计的摄影后期工具集。** AI（对话里的 Claude、Claude Code、本地模型，或者以后调用云端模型的 app）读懂照片内容，决定怎么修，再驱动 Lumora 的工具去修。Lumora 负责四件事：准备 AI 需要看的材料、提供表达决定的精确“词汇”、校验和记录编辑历史，以及确定性、可复现的风光、银河、流星雨、星空叠加、延时摄影工具。支持 macOS、Windows、Linux。
 
-**AI 原生，两种用法。** Lumora 内置 AI 编排（用你的 API key 或本地模型），同时所有能力都通过 MCP 和命令行开放给外部 AI agent（Claude Code、Claude Desktop、你自己的 agent）。两种方式共用同一套工具、同一套 AI 任务契约、同一套校验和编辑历史。详见 [docs/orchestration.md](docs/orchestration.md)。
+> 状态：早期开发。AI 任务接口、编辑计划流程、参数化编辑器和基础蒙版可用；分组、选片、多图合成、延时有基础实现。设计见 [docs/ai-core.md](docs/ai-core.md)、[docs/orchestration.md](docs/orchestration.md)。
 
-> 状态：早期开发。模型驱动的调色核心（`lumora/ai`）、参数化编辑器和基础蒙版可用；分组、选片、多图合成、延时有基础实现。核心设计见 [docs/ai-core.md](docs/ai-core.md)。
-
-## 工作方式
+## AI 怎样用 Lumora 修一张照片
 
 ```
-照片 ──► 预览图 + 统计信息 + 当前参数 + 你的 prompt
-             │
-             ▼
-       调色模型（任意：Claude、GPT、Gemini、Ollama 上的本地 Qwen-VL、你自己训练的模型）
-             │  “湖面上的银河，地平线有暖色光污染，地景欠曝 3 档
-             │   → 白平衡偏冷、提亮地景、星点保持白色”
-             ▼
-       编辑计划（JSON）：场景分析 + 参数修改 + 局部蒙版 + 理由
-             │
-             ▼
-       校验：白名单字段、夹紧到安全范围、蒙版落地，失败则修复或回退
-             │
-             ▼
-       确定性渲染（EditParams）：可复现、可撤销、可插值
+1. 准备   lumora ai prepare photo.ARW --prompt "更冷一点，北欧冬天"
+          → 请求文件夹：预览图、统计信息、当前参数、任务说明、答案的 JSON schema
+2. 决定   AI 看预览图：“蓝调时刻的雪山山脊，轻微偏绿，天空过曝”
+          → 写出编辑计划（JSON）：场景、参数修改、局部蒙版、理由
+3. 提交   lumora ai submit <请求> plan.json --out photo.jpg
+          → 校验（白名单、安全范围、蒙版），写入这张照片的编辑历史（谁决定的、为什么），确定性渲染
+4. 迭代   新的 prompt → 在当前编辑上再准备一次；lumora ai undo 撤销
 ```
 
-- **两种模式。** `auto`：模型分析场景，给出基础调色。`prompt`：“更冷一点，像北欧冬天”“压暗天空，雪保持白”“做成反转片的感觉”，在当前编辑上逐轮修改。可选自检：模型看一眼自己的结果再纠偏。
-- **任意模型。** provider 可插拔（`lumora/ai/providers`）。内置 Claude（Anthropic SDK）和任意 OpenAI 兼容接口（OpenAI、Gemini 兼容端点、Ollama、LM Studio、vLLM）。自己训练的模型实现同一个接口即可，第三方 provider 可通过 entry point 注册。
-- **永远可用。** 没配置模型，或所有模型都失败（没密钥、离线、输出无效）时，回退到规则化的默认调色。
-- **AI 改参数，不改像素。** 每个决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
-- **默认保护隐私。** 只发送缩小的预览图（≤1024px，不带元数据）和统计数字，而且只发给你配置的模型。用本地模型则完全不出本机。
+- **AI 是大脑，Lumora 是手。** 每个判断都是一个 *AI 任务*，有说明、答案 schema 和规则兜底：现在有调色、流星/飞机判定，接下来是叠加选帧、银河处理方案、选片、合成参数、延时关键帧。
+- **谁都可以当大脑。** 同一个请求文件夹和 schema，既可以给对话里的 Claude、Claude Code 或任何通过 MCP（`lumora mcp`）、命令行接入的 agent 使用，也可以通过内置 provider 无人值守批处理（`lumora ai auto`：Claude API，以及 GPT、Gemini、Ollama、LM Studio 等 OpenAI 兼容接口）。完全没有 AI 时，回退到规则默认做法。
+- **AI 改参数，不改像素。** 决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
+- **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。
+- **只做工具。** 图形界面 app（拖入照片、调用云端模型）以后放在单独的 repo，以本工具集为引擎。
 
 ```bash
-export ANTHROPIC_API_KEY=...            # 或：ant auth login
-lumora grade photo.ARW --provider claude --out photo.jpg
-lumora grade photo.ARW --provider claude --prompt "更冷一点，北欧冬天" --prompt "对比再强一点"
-lumora grade photo.ARW --provider "openai-compat:qwen2.5vl@http://localhost:11434/v1" --local-only
-LUMORA_GRADER="claude,openai:gpt-5" lumora grade photo.ARW   # 回退链，最后是规则调色
+lumora ai tasks                      # Lumora 可以交给 AI 的决定
+lumora ai spec grading               # 任务说明 + 答案 schema
+lumora ai prepare photo.ARW          # 基础调色请求（加 --prompt "..." 则修改当前编辑）
+lumora ai submit <请求> plan.json --by claude --out photo.jpg
+lumora ai history photo.ARW          # 每一步谁决定的、为什么
+lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
+lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code
 ```
 
-```python
-from lumora.ai import Grader, GradingSession
-session = GradingSession(frame.data, Grader("claude"), meta=frame.exif)
-session.auto()                      # 场景分析 + 基础调色
-session.ask("天空更暗、更有氛围")    # 在此基础上风格化
-session.params                      # 交给渲染器的 EditParams
-```
+### AI 任务
 
-### 所有模块共用一个 AI 接口
-
-调色只是众多 AI 任务之一。每个模块都通过同一个接口（`lumora.ai.task`：`AITask` + `run_task`）向模型要决定，共用 provider、校验、隐私规则和规则兜底：
-
-| 任务 | 模型决定什么 | 状态 |
+| 任务 | AI 决定什么 | 状态 |
 | --- | --- | --- |
 | `grading` | 场景、问题、全局与局部调整、按 prompt 风格化 | 已实现 |
 | `meteor_review` | 流星、飞机、卫星还是噪点，是否属于该流星雨 | 已实现 |
@@ -65,12 +48,12 @@ session.params                      # 交给渲染器的 EditParams
 
 | 模块 | 内容 | 代码位置 |
 | --- | --- | --- |
-| **AI 核心** | 通用 AI 任务 + 规则兜底；调色（场景分析、编辑计划、prompt 风格化、自检）；流星判定；provider 注册 | `lumora/ai` |
-| Agent | 所有能力都是工具，经 MCP 提供给内置助手和外部 agent | `lumora/agent` |
-| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT）、规则默认调色 | `lumora/single` |
+| **AI 接口** | AI 任务与规则兜底、外部 AI 的准备/提交流程、编辑计划与校验、每张图的编辑历史、可选的内置 provider | `lumora/ai` |
+| Agent / MCP | 所有能力都是工具，经 MCP 和命令行提供 | `lumora/agent` |
+| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
 | 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
-| 选片 | 技术打分、星点质量、AI 审美判断（规划中）、写回 XMP 星级 | `lumora/cull` |
+| 选片 | 技术打分、星点质量、AI 判断（规划中）、写回 XMP 星级 | `lumora/cull` |
 | 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
 | 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
@@ -131,7 +114,7 @@ src/lumora/
   ingest/     拍摄分组
   cull/       打分与 XMP
   multi/      对齐、HDR、景深、星空叠加、全景、星轨
-  ai/         模型驱动调色：编辑计划、provider（Claude、OpenAI 兼容、规则）、会话
+  ai/         AI 任务、外部 AI 准备/提交、编辑计划、编辑历史、可选 provider
   single/     渲染器、规则自动调色、梯度去除、降噪、胶片
   masks/      蒙版接口与模型
   timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出

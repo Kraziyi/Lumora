@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from typing import Any
+
 from lumora.ai.plan import EditPlan, apply_plan, parse_plan
-from lumora.ai.request import GradingRequest
+from lumora.ai.request import GradingRequest, Turn
 from lumora.ai.task import AITask, register_task
+from lumora.core.params import EditParams
 
 
 class GradingTask(AITask[GradingRequest, EditPlan]):
@@ -26,6 +30,18 @@ class GradingTask(AITask[GradingRequest, EditPlan]):
         # Validate now so the model can repair errors it caused.
         apply_plan(req.current, plan, set(req.available_masks))
         return plan
+
+    def dump(self, req: GradingRequest) -> tuple[dict[str, Any], list[bytes]]:
+        d = asdict(req)
+        d.pop("preview_jpeg")
+        d["current"] = req.current.model_dump(mode="json")
+        return d, [req.preview_jpeg]
+
+    def load(self, data: dict[str, Any], images: list[bytes]) -> GradingRequest:
+        d = dict(data)
+        d["current"] = EditParams.model_validate(d["current"])
+        d["history"] = [Turn(**t) for t in d.get("history", [])]
+        return GradingRequest(preview_jpeg=images[0], **d)
 
     def fallback(self, req: GradingRequest) -> EditPlan:
         from lumora.ai.providers.rule import RuleBasedProvider

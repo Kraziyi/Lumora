@@ -33,7 +33,7 @@ run_task(task, req)                   # 按配置的模型链依次尝试，最�
 | 延时 | `timelapse_plan` | 关键帧位置、每段调色意图、区段 prompt、去闪烁区域 | 每 N 帧一个关键帧 | 计划（#16、#11） |
 | 成片自检 | `qa_review` | 光晕、色带、过度处理、偏色 | 无 | 计划 |
 
-下面第 1–9 节以单图调色（`grading`）为例说明完整设计，其它任务沿用同样的 provider、校验、回退和隐私规则。
+谁来回答这些任务（对话里的 AI、外部 agent、以后的 app、内置 provider、规则）见 [orchestration.md](orchestration.md)。下面第 1–9 节以单图调色（`grading`）为例说明完整设计，其它任务沿用同样的校验、回退和隐私规则。
 
 ## 1. 分工：大脑和手
 
