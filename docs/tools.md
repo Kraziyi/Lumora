@@ -26,6 +26,8 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 
 流星是两步决定：`detect_meteors` → AI 审核（`meteor_review`）→ `prepare_meteor_composite` → AI 定合成方案（`meteor_composite_plan`）→ `composite_meteors`。任何一步不回答都用规则。
 
+延时：`prepare_timelapse` → AI 定计划 → `plan_timelapse`（返回关键帧和 prompt）→ AI 逐个关键帧 `prepare_edit`/`submit_edit` → `render_timelapse`（读各关键帧的编辑历史并插值）。
+
 ## 现有工具
 
 | 分类 | 工具 | 做什么 | AI 决策点（任务 / 兜底） |
@@ -52,11 +54,16 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | astro | `review_meteors` | 用内置模型判断候选（不经请求文件夹） | 同上 |
 | astro | `prepare_meteor_composite` | 校验 AI 的审核结果（没有就用规则），在底图上画出编号的全部候选，准备合成决定 | 合成哪些流星、混合方式、亮度 / `meteor_composite_plan` |
 | astro | `composite_meteors` | 把选中的流星按星点配准到底图（通常是 `stack_astro` 的结果）上，只叠流星本身，不叠那一帧的天空和星点 | 规则：审核为流星且置信度 ≥ 0.5 的全部合成，lighten，亮度 1 |
+| timelapse | `prepare_timelapse` | 准备延时决定：抽样联系表 + 亮度/曝光曲线图，曝光跳档数、EV 范围、机位抖动 | 关键帧和区段 prompt、保留多少昼夜亮度变化、去闪烁窗口、是否稳定 / `timelapse_plan` |
+| timelapse | `plan_timelapse` | 校验并保存计划，返回关键帧文件和各自的调色 prompt（再用 `prepare_edit`/`submit_edit` 调关键帧） | — |
+| timelapse | `render_timelapse` | 关键帧调色插值到每一帧 + 曝光平滑（去闪烁/圣杯）+ 稳定，输出编号帧，可选 ffmpeg 编码 | 规则：均匀 3–9 个关键帧，圣杯保留一半亮度变化，否则纯去闪烁，有抖动就稳定 |
 | export | `export_look_lut` | 把颜色部分烘焙成 .cube LUT | — |
 
-## 计划中的工具（按 PR 顺序）
+## 计划中的工具
 
 | 分类 | 工具 | AI 决策点 |
 | --- | --- | --- |
-| astro | 银河处理（背景提取、星点缩小、增强） | 增强强度和风格走 `grading` |
-| timelapse | 去闪烁、圣杯曝光、关键帧调色、视频导出 | 关键帧调色走 `grading`，范围提示词由 AI 映射到关键帧 |
+| astro | 银河处理：背景/光污染梯度去除、星点缩小、银河核心增强（#31） | `milky_way_plan`：各步强度，天空与地景的调色交给 `grading` |
+| astro | 星轨 / 彗星尾（#12，`multi/startrail.py` 已有算法，未注册成工具） | 衰减长度、是否加地景 |
+| multi | 全景拼接（#12，`multi/panorama.py` 已有雏形） | 投影方式、裁切 |
+| multi | HDR 与 enfuse 对比（#9） | — |

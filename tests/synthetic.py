@@ -284,3 +284,35 @@ def add_streak(frame: np.ndarray, p0: tuple[float, float], p1: tuple[float, floa
         along = np.ones_like(t)
     add = (peak * cross * along * inside).astype(np.float32)
     return (frame + add[..., None] * np.array([0.8, 1.0, 0.9], np.float32)).astype(np.float32)
+
+
+def timelapse_sequence(n: int = 40, scene_drop_ev: float = 6.0, step_ev: float = 1 / 3,
+                       flicker_ev: float = 0.08, jitter_px: float = 1.5, h: int = 72,
+                       w: int = 96, seed: int = 0) -> tuple[list[np.ndarray], np.ndarray,
+                                                            np.ndarray]:
+    """Day-to-night ('holy grail') timelapse.
+
+    The scene darkens by `scene_drop_ev` stops; the camera opens up in `step_ev` steps to
+    keep the exposure near constant (visible jumps), plus random flicker and camera jitter.
+    Returns (frames, capture EV per frame (higher = less light), true scene log2 brightness).
+    """
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    base = gradient_sky_scene(h + 8, w + 8, seed)
+    scene = -scene_drop_ev * np.linspace(0, 1, n) ** 1.3
+    ev = np.zeros(n)
+    cur = 0.0
+    for i in range(n):  # camera follows the scene in discrete steps (lags behind)
+        while scene[i] + cur > step_ev * 0.99 or scene[i] + cur < -step_ev * 1.5:
+            cur += step_ev if scene[i] + cur < 0 else -step_ev
+        ev[i] = -cur
+    frames = []
+    for i in range(n):
+        gain = 2.0 ** (scene[i] - ev[i] + rng.normal(0, flicker_ev))
+        dx, dy = rng.normal(0, jitter_px, 2)
+        m = np.float32([[1, 0, dx], [0, 1, dy]])
+        shifted = cv2.warpAffine(base, m, (w + 8, h + 8), flags=cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_REFLECT)
+        frames.append((shifted[4:-4, 4:-4] * gain).astype(np.float32))
+    return frames, ev, scene

@@ -117,6 +117,7 @@ def _load_builtin() -> None:
     import lumora.ai.hdr  # noqa: F401
     import lumora.ai.meteor  # noqa: F401
     import lumora.ai.meteor_composite  # noqa: F401
+    import lumora.ai.timelapse  # noqa: F401
 
 
 @dataclass

@@ -173,3 +173,16 @@ def test_golden_meteor_composite():
     out = composite_meteors(base, frames, detect_streaks(frames, mask), mask)
     assert_golden("meteor_composite", out, Tolerance(max_abs=3e-2, mean_abs=1e-3,
                                                      min_psnr_db=40))
+
+
+def test_golden_timelapse_exposure_and_stabilise():
+    from lumora.timelapse.deflicker import frame_brightness
+    from lumora.timelapse.holygrail import exposure_gains
+    from lumora.timelapse.stabilise import stabilise
+    from tests.synthetic import timelapse_sequence
+
+    frames, ev, _ = timelapse_sequence(n=16)
+    gains = exposure_gains(frame_brightness(frames), ev, window=7, keep=0.5)
+    assert_golden("timelapse_gains", np.repeat(gains[None, :, None], 3, axis=2) / 8.0)
+    assert_golden("timelapse_stabilised", stabilise(frames, window=9)[8],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
