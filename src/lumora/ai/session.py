@@ -302,11 +302,19 @@ class EditSession:
         parent = self._add(Node(id="", kind="root", by="migrated", at=datetime.now(),
                                 params=EditParams(), label="v1 history start"))
         for step in h.steps:
+            by_hand = step.decided_by == "user" and not step.plan
             parent = self._add(Node(
-                id="", parent=parent.id, kind="ai" if step.plan else "user",
+                id="", parent=parent.id, kind="user" if by_hand else "ai",
                 by=step.decided_by, at=step.at, params=step.params, prompt=step.prompt,
                 plan=step.plan, base=parent.id, warnings=step.warnings,
+                label="" if step.task == "grading" else step.task,
+                extra={"task": step.task, **(step.detail or {})} if step.detail else {},
                 turn=self._next_turn()))
+            if step.task == "geometry" and by_hand and step.detail:  # v1 geometry locks
+                for f in step.detail.get("set", []):
+                    self.lock(f"geometry.{f}")
+                if step.detail.get("unlock"):
+                    self.unlock(*(f"geometry.{f}" for f in step.detail["unlock"]))
         self.state.head = parent.id
 
     # ---- tree -------------------------------------------------------------------------
@@ -673,7 +681,8 @@ class EditSession:
     @_mutation
     def add_node(self, kind: NodeKind, params: EditParams | None = None, by: str = "tool",
                  plan: EditPlan | None = None, label: str = "",
-                 extra: dict[str, Any] | None = None, parent: str | None = None) -> Node:
+                 extra: dict[str, Any] | None = None, parent: str | None = None,
+                 prompt: str | None = None) -> Node:
         """Record a state made by a tool.
 
         A `merge` (new pixels from a multi-image tool) starts a new tree with identity
@@ -687,8 +696,8 @@ class EditSession:
         node = self._add(Node(id="", parent=parent_id, kind=kind, by=by, at=datetime.now(),
                               params=params or (self.node(parent_id).params if parent_id
                                                 else EditParams()),
-                              plan=plan, label=label, extra=extra or {},
-                              turn=self._next_turn()))
+                              plan=plan, label=label, extra=extra or {}, prompt=prompt,
+                              base=parent_id, turn=self._next_turn()))
         self.state.head = node.id
         return node
 

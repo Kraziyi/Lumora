@@ -23,7 +23,7 @@
 AI 接口层（lumora/ai）       AITask 契约：说明、输入、答案 schema、校验、规则兜底
                              external.prepare / submit：请求文件夹，任何 AI 都能回答
                              edit.py：编辑计划 → apply_plan（白名单、夹紧、蒙版）→ EditParams
-                             每张图的编辑历史 .lumora/edits/<文件名>.json：谁决定的、计划、理由，可撤销
+                             每张图的编辑会话 .lumora/sessions/<文件名>/：状态树、谁决定的、计划、理由，可撤销/分支
           │
 工具层                       渲染器、蒙版、合成、叠加、延时、导出；工具注册表 → CLI 和 MCP
 ```

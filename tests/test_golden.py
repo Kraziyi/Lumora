@@ -186,3 +186,37 @@ def test_golden_timelapse_exposure_and_stabilise():
     assert_golden("timelapse_gains", np.repeat(gains[None, :, None], 3, axis=2) / 8.0)
     assert_golden("timelapse_stabilised", stabilise(frames, window=9)[8],
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_milky_way():
+    from lumora.ai.milky_way import MilkyWayPlan, execute_milky_way
+    from tests.synthetic import milky_way_scene
+
+    img, _, _ = milky_way_scene()
+    plan = MilkyWayPlan(remove_gradient=True, gradient_degree=2, star_reduction=0.3,
+                        horizon=[[0, 0.85], [1, 0.8]])
+    assert_golden("milky_way", execute_milky_way(img, plan)["result"],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_star_trails():
+    from lumora.multi.startrail import star_trails
+    from tests.synthetic import night_sequence
+
+    frames, mask = night_sequence(n=6, rot_deg=0.8, shift=(0.0, 0.0), noise=0.002)
+    out = star_trails(frames, None, mask, gap_steps=2, fade=0.3)["composite"]
+    # registration is iterative; allow small cross-platform differences
+    assert_golden("star_trails", out, Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_panorama():
+    from lumora.multi.panorama import render_panorama
+    from tests.synthetic import pano_frames, pano_world
+    from tests.test_panorama import true_model
+
+    frames, f = pano_frames(pano_world(), [0.0, 30.0, 60.0], gains=[1.0, 1.2, 0.9])
+    # known cameras: no feature detection, so the result only depends on warping, gain
+    # compensation, seams and blending
+    out = render_panorama(frames, true_model(frames, f, [0.0, 30.0, 60.0]),
+                          projection="cylindrical")["panorama"]
+    assert_golden("panorama", out, Tolerance(max_abs=5e-2, mean_abs=2e-3, min_psnr_db=38))

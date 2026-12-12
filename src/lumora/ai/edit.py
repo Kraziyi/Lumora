@@ -35,6 +35,7 @@ class EditStep(BaseModel):
     plan: EditPlan | None = None
     params: EditParams
     warnings: list[str] = []
+    detail: dict[str, Any] | None = None  # task-specific record (e.g. framing plan, fields set)
 
 
 class EditHistory(BaseModel):

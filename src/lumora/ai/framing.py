@@ -1,0 +1,326 @@
+"""The framing decision: straighten and crop (owner decision 2026-12-12: the AI proposes
+geometry; values the user set by hand are locked and never overwritten).
+
+Lumora measures the tilt from the horizon and from vertical lines (lumora.single.level).
+The model sees the photo with the detected lines drawn, and the photo levelled by that
+measurement with a rule-of-thirds grid. It decides the rotation (or keeps the current one),
+the crop (aspect ratio and box in the levelled frame) and says why. Rule fallback: apply the
+measured correction when it is confident and within 10 degrees; no crop.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+import numpy as np
+from pydantic import BaseModel, Field
+
+from lumora.ai.task import AITask, TaskError, register_task
+from lumora.core.params import EditParams, GeometryParams
+
+MAX_ROTATE = 15.0
+RULE_MIN_CONFIDENCE = 0.5
+RULE_MAX_ROTATE = 10.0
+MIN_CROP_SIDE = 0.3
+ASPECTS = {"3:2": 1.5, "2:3": 2 / 3, "4:3": 4 / 3, "3:4": 0.75, "1:1": 1.0, "16:9": 16 / 9,
+           "9:16": 9 / 16, "4:5": 0.8, "5:4": 1.25, "65:24": 65 / 24}
+LOCKABLE = ("rotate_deg", "crop")
+
+
+class FramingRequest(BaseModel):
+    width: int
+    height: int
+    level: dict[str, Any] = Field(..., description="Tilt measurement (lumora.single.level)")
+    current: GeometryParams = GeometryParams()
+    locked: list[str] = Field([], description="Geometry fields the user set by hand")
+    prompt: str | None = None
+    thumbnails: list[bytes] = Field([], exclude=True, repr=False)
+
+
+class CropBox(BaseModel):
+    x: float = Field(..., ge=0, le=1)
+    y: float = Field(..., ge=0, le=1)
+    w: float = Field(..., gt=0, le=1)
+    h: float = Field(..., gt=0, le=1)
+    aspect: str | None = Field(None, description='e.g. "3:2", "1:1", "16:9"; null = free')
+
+
+class FramingPlan(BaseModel):
+    rotate_deg: float | None = Field(None, ge=-MAX_ROTATE, le=MAX_ROTATE,
+                                     description="null = keep the current rotation")
+    crop: CropBox | Literal["none"] | None = Field(
+        None, description='Box in the levelled frame, "none" to remove a crop, null = keep')
+    reason: str = ""
+
+
+SYSTEM = """You decide how to straighten and crop a photo.
+Image 0 is the photo with the lines Lumora measured: the horizon candidates in yellow,
+near-vertical lines in cyan. Image 1 is the photo rotated by the measured correction
+(level.rotate_deg) with a rule-of-thirds grid.
+level: rotate_deg (counter-clockwise degrees that level the photo), source ("horizon" or
+"verticals"), confidence 0..1, horizon_deg, verticals_deg, horizon_y (0..1 from the top).
+current: the geometry now. locked: fields the user set by hand; leave them null.
+Decide:
+- rotate_deg: the correction to apply, or null to keep the current rotation. Trust the
+  measurement for a sea or lake horizon; for sloping land, a tilted horizon on purpose or
+  a wrong line, use your own estimate from image 0 or keep it. Within +-15.
+- crop: {x, y, w, h, aspect} in 0..1 of the levelled frame (image 1), or "none", or null to
+  keep. Crop to strengthen the composition (horizon off-centre, distractions at the
+  edges out); keep at least 30 % of each side. aspect: "3:2", "4:3", "1:1", "16:9", "4:5",
+  ... must match w/h in pixels, or null for free.
+Answer with one JSON object only:
+{"rotate_deg": float | null, "crop": {"x": f, "y": f, "w": f, "h": f, "aspect": str | null}
+ | "none" | null, "reason": str}"""
+
+
+class FramingTask(AITask[FramingRequest, FramingPlan]):
+    name = "framing"
+    output = FramingPlan
+
+    def system(self) -> str:
+        return SYSTEM
+
+    def message(self, req: FramingRequest) -> tuple[str, list[bytes]]:
+        lines = [json.dumps(req.model_dump(mode="json", exclude={"thumbnails", "prompt"}))]
+        if req.prompt:
+            lines.append(f"Photographer's note: {req.prompt}")
+        return "\n".join(lines), list(req.thumbnails)
+
+    def check(self, req: FramingRequest, out: FramingPlan) -> None:
+        if "rotate_deg" in req.locked and out.rotate_deg is not None and \
+                abs(out.rotate_deg - req.current.rotate_deg) > 1e-6:
+            raise TaskError("rotate_deg is locked by the user; answer null")
+        if "crop" in req.locked and out.crop is not None:
+            raise TaskError("crop is locked by the user; answer null")
+        c = out.crop
+        if isinstance(c, CropBox):
+            if c.x + c.w > 1 + 1e-6 or c.y + c.h > 1 + 1e-6:
+                raise TaskError("crop box must stay inside the frame (x + w <= 1, y + h <= 1)")
+            if c.w < MIN_CROP_SIDE or c.h < MIN_CROP_SIDE:
+                raise TaskError(f"crop must keep at least {MIN_CROP_SIDE:.0%} of each side")
+            if c.aspect is not None:
+                if c.aspect not in ASPECTS:
+                    raise TaskError(f"unknown aspect {c.aspect!r}; use one of "
+                                    f"{sorted(ASPECTS)} or null")
+                px = (c.w * req.width) / (c.h * req.height)
+                if abs(px / ASPECTS[c.aspect] - 1) > 0.02:
+                    raise TaskError(f"crop is {px:.3f}:1 in pixels, not {c.aspect}")
+
+    def fallback(self, req: FramingRequest) -> FramingPlan:
+        lv = req.level
+        deg = float(lv.get("rotate_deg") or 0.0)
+        ok = (lv.get("confidence", 0.0) >= RULE_MIN_CONFIDENCE and 0.2 <= abs(deg)
+              <= RULE_MAX_ROTATE and "rotate_deg" not in req.locked)
+        if ok:
+            return FramingPlan(rotate_deg=round(deg, 2),
+                               reason=f"rule: level by the {lv.get('source')} "
+                                      f"({deg:+.2f} deg, confidence {lv['confidence']:.2f})")
+        return FramingPlan(reason="rule: no confident tilt measurement; keep as is")
+
+    def dump(self, req: FramingRequest) -> tuple[dict[str, Any], list[bytes]]:
+        return req.model_dump(mode="json"), list(req.thumbnails)
+
+    def load(self, data: dict[str, Any], images: list[bytes]) -> FramingRequest:
+        return FramingRequest.model_validate({**data, "thumbnails": images})
+
+
+FRAMING_TASK = register_task(FramingTask())
+
+
+def _lines_jpeg(img: np.ndarray, max_side: int = 1024) -> bytes:
+    import cv2
+
+    from lumora.ai.frames import downscale
+    from lumora.ai.request import encode_jpeg
+    from lumora.core.io import to_display
+    from lumora.single.level import MAX_TILT, _segments
+
+    disp = np.ascontiguousarray(to_display(downscale(img, max_side)), np.float32)
+    segs, s, _, _ = _segments(img, max_side)
+    k = disp.shape[1] / (img.shape[1] * s)
+    for x0, y0, x1, y1 in segs:
+        a = np.degrees(np.arctan2(y1 - y0, x1 - x0))
+        a = (a + 90) % 180 - 90
+        col = (1.0, 0.9, 0.1) if abs(a) <= MAX_TILT else (0.1, 0.9, 1.0) \
+            if abs(abs(a) - 90) <= MAX_TILT else None
+        if col:
+            cv2.line(disp, (int(x0 * k), int(y0 * k)), (int(x1 * k), int(y1 * k)), col, 1,
+                     cv2.LINE_AA)
+    return encode_jpeg(disp)
+
+
+def _levelled_jpeg(img: np.ndarray, rotate_deg: float, max_side: int = 1024) -> bytes:
+    import cv2
+
+    from lumora.ai.frames import downscale
+    from lumora.ai.request import encode_jpeg
+    from lumora.core.io import to_display
+    from lumora.single.lens import apply_geometry
+
+    small = apply_geometry(downscale(img, max_side), GeometryParams(rotate_deg=rotate_deg))
+    disp = np.ascontiguousarray(to_display(small), np.float32)
+    h, w = disp.shape[:2]
+    for t in (1 / 3, 2 / 3):
+        cv2.line(disp, (int(w * t), 0), (int(w * t), h - 1), (1, 1, 1), 1)
+        cv2.line(disp, (0, int(h * t)), (w - 1, int(h * t)), (1, 1, 1), 1)
+    return encode_jpeg(disp)
+
+
+def build_framing_request(img: np.ndarray, current: GeometryParams | None = None,
+                          locked: list[str] | None = None, prompt: str | None = None,
+                          full_size: tuple[int, int] | None = None) -> FramingRequest:
+    from lumora.single.level import estimate_level
+
+    bad = [f for f in (locked or []) if f not in LOCKABLE]
+    if bad:
+        raise ValueError(f"unknown lockable fields {bad}; use {LOCKABLE}")
+    lv = estimate_level(img)
+    h, w = full_size or img.shape[:2]
+    return FramingRequest(width=w, height=h, level=lv, current=current or GeometryParams(),
+                          locked=sorted(set(locked or [])), prompt=prompt,
+                          thumbnails=[_lines_jpeg(img),
+                                      _levelled_jpeg(img, lv["rotate_deg"])])
+
+
+def apply_framing(params: EditParams, plan: FramingPlan, locked: list[str] | None = None
+                  ) -> EditParams:
+    """New params with the plan's geometry; locked fields and nulls keep their values."""
+    locked = set(locked or [])
+    g = params.geometry
+    upd: dict[str, Any] = {}
+    if plan.rotate_deg is not None and "rotate_deg" not in locked:
+        upd["rotate_deg"] = float(plan.rotate_deg)
+    if plan.crop is not None and "crop" not in locked:
+        c = plan.crop
+        upd["crop"] = None if c == "none" else (c.x, c.y, c.w, c.h)
+    return params.model_copy(update={"geometry": g.model_copy(update=upd)})
+
+
+# ---- workflow: request folders and the edit session ------------------------------------
+# Framing decisions are states in the photo's edit session (lumora.ai.session), like
+# grading turns; the user's own geometry is a manual change whose fields are locked there.
+
+def locked_geometry(session) -> list[str]:
+    """Geometry fields the user set by hand (session locks `geometry.<field>`)."""
+    from lumora.ai.plan import is_locked
+
+    return [f for f in LOCKABLE if is_locked(f"geometry.{f}", session.state.locks)]
+
+
+def _record(session, base_id: str, plan: FramingPlan, decided_by: str, prompt: str | None,
+            locked: list[str]):
+    params = apply_framing(session.node(base_id).params, plan, locked)
+    return session.add_node("ai", params=params, by=decided_by, parent=base_id,
+                            label="framing", prompt=prompt, extra={
+                                "task": "framing", "plan": plan.model_dump(mode="json"),
+                                "locked": locked})
+
+
+def _result(session, node, out, branched: bool = False) -> dict[str, Any]:
+    res: dict[str, Any] = {"image": str(session.image), "node": node.id,
+                           "head": session.state.head, "decided_by": node.by,
+                           "geometry": node.params.geometry.model_dump(mode="json"),
+                           "branched": branched}
+    if "plan" in node.extra:
+        res["plan"] = node.extra["plan"]
+    if out:
+        res["output"] = str(session.render(out, node.id))
+    return res
+
+
+def _load_preview(image):
+    from lumora.core.raw import load
+
+    return load(image, half_size=True)
+
+
+def _locks(session, locked: list[str] | None) -> list[str]:
+    return sorted(set(locked or []) | set(locked_geometry(session)))
+
+
+def prepare_framing(image, prompt: str | None = None, locked: list[str] | None = None):
+    """Write a framing request (from the current state) for an external AI."""
+    from lumora.ai import external
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(image)
+    head = s._ensure_root() and s.node()
+    lk = _locks(s, locked)
+    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt)
+    return external.prepare(FRAMING_TASK, req, s.dir_for(s.image) / "requests", context={
+        "image": str(s.image), "node": head.id})
+
+
+def submit_framing(request_dir, answer, decided_by: str = "external", out=None
+                   ) -> dict[str, Any]:
+    """Validate a framing answer and add it as a state after the request's state.
+
+    If the edit moved on meanwhile, the answer becomes a branch (`branched` is true).
+    """
+    from pathlib import Path
+
+    from lumora.ai import external
+    from lumora.ai.session import EditSession
+
+    task, req, plan, ctx = external.submit(Path(request_dir), answer)
+    if task.name != "framing":
+        raise TaskError(f"{request_dir} is a '{task.name}' request, not a framing request")
+    s = EditSession.open(ctx["image"])
+    base = ctx.get("node") or s._ensure_root().id
+    branched = s.state.head != base
+    node = _record(s, base, plan, decided_by, req.prompt, req.locked)
+    return _result(s, node, out, branched)
+
+
+def auto_framing(image, prompt: str | None = None, locked: list[str] | None = None,
+                 provider: str | None = None, plan: dict | None = None,
+                 decided_by: str = "external", out=None) -> dict[str, Any]:
+    """Decide with a direct plan, a built-in provider chain, or the rule; record the state."""
+    from lumora.ai.session import EditSession
+    from lumora.ai.task import run_task
+
+    s = EditSession.open(image)
+    head = s._ensure_root() and s.node()
+    lk = _locks(s, locked)
+    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt)
+    if plan is not None:
+        p, by = FRAMING_TASK.parse(req, json.dumps(plan)), decided_by
+    elif provider is not None:
+        from lumora.ai.providers import build_chain
+
+        res = run_task(FRAMING_TASK, req, build_chain(provider, folder=s.image.parent))
+        p, by = res.output, res.provider
+    else:
+        p, by = FRAMING_TASK.fallback(req), "rule"
+    return _result(s, _record(s, head.id, p, by, prompt, lk), out)
+
+
+def set_geometry(image, rotate_deg: float | None = None,
+                 crop: tuple[float, float, float, float] | None = None,
+                 clear_crop: bool = False, unlock: list[str] | None = None,
+                 out=None) -> dict[str, Any]:
+    """The user's own straighten/crop. Fields set here are locked for the AI until unlocked."""
+    from lumora.ai.session import EditSession
+
+    bad = [f for f in (unlock or []) if f not in LOCKABLE]
+    if bad:
+        raise ValueError(f"unknown lockable fields {bad}; use {LOCKABLE}")
+    s = EditSession.open(image)
+    changes: dict[str, Any] = {}
+    if rotate_deg is not None:
+        changes["geometry.rotate_deg"] = float(rotate_deg)
+    if crop is not None or clear_crop:
+        changes["geometry.crop"] = None if clear_crop else list(crop)  # type: ignore[arg-type]
+    if changes:
+        GeometryParams.model_validate({**s.current().geometry.model_dump(), **{
+            k.split(".", 1)[1]: v for k, v in changes.items()}})  # clear error before writing
+        node = s.tweak(changes, note="geometry: " + ", ".join(
+            k.split(".", 1)[1] for k in changes))
+    else:
+        node = s._ensure_root() and s.node()
+    if unlock:
+        s.unlock(*(f"geometry.{f}" for f in unlock))
+    res = _result(s, node, out)
+    res["locked"] = locked_geometry(s)
+    return res

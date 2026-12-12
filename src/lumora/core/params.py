@@ -159,6 +159,8 @@ class LocalAdjustment(BaseModel):
     tone: ToneParams = ToneParams()
     color: ColorParams = ColorParams()
     presence: PresenceParams = PresenceParams()
+    curve: ToneCurve = ToneCurve()
+    hsl: HSLParams = HSLParams()
     feather_px: float = 0.0
     invert: bool = False
     amount: float = Field(1.0, ge=0, le=1)

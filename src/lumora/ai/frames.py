@@ -140,6 +140,25 @@ class LazyFrames(Sequence):
         return self._cache[i]
 
 
+class StreamFrames(Sequence):
+    """Frames loaded from files on every access, never cached (for passes that read a long
+    full-resolution sequence once in order)."""
+
+    def __init__(self, files: Sequence[str | Path], half_size: bool = False):
+        self.files = [Path(f) for f in files]
+        self.half_size = half_size
+
+    def __len__(self) -> int:
+        return len(self.files)
+
+    def __getitem__(self, i):  # type: ignore[override]
+        from lumora.core.raw import load
+
+        if isinstance(i, slice):
+            return [self[j] for j in range(*i.indices(len(self)))]
+        return load(self.files[i], half_size=self.half_size).data
+
+
 def save_mask(mask: np.ndarray, path: Path) -> Path:
     ok, enc = cv2.imencode(".png", (np.clip(mask, 0, 1) * 255 + 0.5).astype(np.uint8))
     if not ok:
