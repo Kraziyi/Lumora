@@ -131,6 +131,8 @@ Session（一张图或一组图的一次编辑）
 
 预览按需生成并缓存；参数是真相，图片可随时重新渲染。原片从不修改。
 
+设置 `LUMORA_HOME`（或 `lumora --state-dir 目录`）后，上面整个 `.lumora/` 的内容（会话、请求、口味笔记、文件夹配置）改放到 `$LUMORA_HOME/folders/<文件夹名>-<路径哈希>/`，照片文件夹里一个文件都不写，适合只读、同步盘或读卡器上的照片（`lumora.core.state`）。
+
 ## 8. 接口
 
 Python（核心，CLI/MCP/app 都调它）：
@@ -189,4 +191,5 @@ MCP：沿用 `prepare_edit`（加 `from_node`、`kind`、`n_variants`）、`subm
 - 并发：每次修改都在锁文件下进行，并且先从磁盘重新读取会话，所以对话里的 agent、以后的界面和批处理可以同时操作同一张图，不会丢状态或撞编号。预览在释放锁之后渲染。崩溃留下的旧锁（超过 2 分钟）自动清理。
 - 口味记忆（第 6 步）：给状态打分或写评语时，同时追加到照片文件夹的 `.lumora/taste.md`；这个文件夹里之后每一轮 AI 都能看到最新的笔记。`lumora ai taste 文件夹 --add "天空不要发紫"` 或 MCP `taste_notes` 手动添加。
 - 无人值守的轮次（`run`）把每个 provider 的尝试（成功/失败、耗时、错误）记在节点的 `extra.attempts` 里，方便以后评估（#30）。
+- 发给模型的“拍摄信息”里有相机原始白平衡（`as_shot_temperature_k` / `as_shot_tint`，JPEG/TIFF 标注为假定 5500K），绝对白平衡有起点；说明里写明基础渲染是中性偏平的、对比度和黑白场由 AI 决定，以及“天空/地景”只是地平线渐变、精确时用渐变 ∩ 亮度蒙版（场景 1 的发现，#48）。
 - 用哪个模型由配置决定：用户级配置文件 + 照片文件夹的 `.lumora/config.toml` + `LUMORA_GRADER`（见 ai-core.md）；`allow_remote = false` 时预览绝不离开本机。

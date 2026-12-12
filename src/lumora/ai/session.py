@@ -13,7 +13,8 @@ checkout only move `head`, so nothing is ever lost and any state can be continue
     s.prepare(prompt="less purple in the sky", kind="edit")
     s.checkout("n2"); s.prepare(prompt="warmer instead")   # branch from an earlier state
 
-Storage: `<photo folder>/.lumora/sessions/<file name>/session.json`, previews under
+Storage: `<state dir>/sessions/<file name>/session.json` (state dir: `<photo folder>/.lumora`
+or a folder under $LUMORA_HOME, see lumora.core.state), previews under
 `nodes/<id>/`, request folders under `requests/`. Originals are never touched. A linear
 history from `.lumora/edits/<file name>.json` (v1) is migrated on first open.
 See docs/ai-contract.md.
@@ -172,7 +173,9 @@ TASTE_PROMPT_CHARS = 2000  # the newest notes are what a model sees
 
 
 def taste_path(folder: Path | str) -> Path:
-    return Path(folder).resolve() / ".lumora" / TASTE_FILE
+    from lumora.core.state import state_dir
+
+    return state_dir(folder) / TASTE_FILE
 
 
 def read_taste(folder: Path | str) -> str:
@@ -252,8 +255,10 @@ class EditSession:
 
     @staticmethod
     def dir_for(image: Path | str) -> Path:
+        from lumora.core.state import state_dir_for
+
         image = Path(image).resolve()
-        return image.parent / ".lumora" / "sessions" / image.name
+        return state_dir_for(image) / "sessions" / image.name
 
     @classmethod
     def open(cls, image: Path | str) -> EditSession:

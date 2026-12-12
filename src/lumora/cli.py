@@ -13,6 +13,17 @@ app = typer.Typer(
 )
 
 
+@app.callback()
+def _main(state_dir: Annotated[Path | None, typer.Option(
+        "--state-dir", envvar="LUMORA_HOME",
+        help="Keep edit sessions, requests and notes here instead of <photo folder>/.lumora")]
+        = None) -> None:
+    import os
+
+    if state_dir is not None:
+        os.environ["LUMORA_HOME"] = str(state_dir.expanduser().resolve())
+
+
 @app.command()
 def doctor() -> None:
     """Show hardware acceleration and external tool availability."""

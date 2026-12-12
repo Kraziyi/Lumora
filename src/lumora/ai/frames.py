@@ -71,8 +71,10 @@ def exif_exposures(frames: Sequence[Frame]) -> list[float] | None:
 
 
 def requests_root(files: Sequence[str | Path]) -> Path:
-    """Request folders for a set of files live next to the first one, like edit requests."""
-    return Path(files[0]).resolve().parent / ".lumora" / "requests"
+    """Request folders for a set of files live in the first file's state dir."""
+    from lumora.core.state import state_dir_for
+
+    return state_dir_for(files[0]) / "requests"
 
 
 def stretch(img: np.ndarray, target_median: float = 0.04) -> np.ndarray:

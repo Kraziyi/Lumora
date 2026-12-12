@@ -30,3 +30,4 @@ def _isolated_ai_config(tmp_path_factory, monkeypatch):
     """Tests never read the developer's own Lumora configuration or model chain."""
     monkeypatch.setenv("LUMORA_CONFIG", str(tmp_path_factory.getbasetemp() / "no-config.toml"))
     monkeypatch.delenv("LUMORA_GRADER", raising=False)
+    monkeypatch.delenv("LUMORA_HOME", raising=False)

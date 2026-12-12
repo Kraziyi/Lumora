@@ -1,6 +1,7 @@
 """Which models Lumora asks, and how: a small TOML file instead of only an environment variable.
 
-Lookup order (later wins): the user file, then `<photo folder>/.lumora/config.toml` for the
+Lookup order (later wins): the user file, then the photo folder's state dir `config.toml`
+(`<photo folder>/.lumora/config.toml`, or under $LUMORA_HOME, see lumora.core.state) for the
 photos being edited, then `$LUMORA_GRADER` for the chain. The user file is `$LUMORA_CONFIG`,
 or `config.toml` in the platform's config folder (`%APPDATA%\\lumora` on Windows,
 `~/Library/Application Support/lumora` on macOS, `$XDG_CONFIG_HOME/lumora` or
@@ -80,7 +81,9 @@ def user_config_path() -> Path:
 
 
 def project_config_path(folder: Path | str) -> Path:
-    return Path(folder).resolve() / ".lumora" / "config.toml"
+    from lumora.core.state import state_dir
+
+    return state_dir(folder) / "config.toml"
 
 
 def _read(path: Path) -> dict[str, Any]:
