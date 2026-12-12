@@ -27,3 +27,21 @@ models/
 
 # golden-image test failure previews
 tests/golden/_failures/
+
+# RAW formats not covered above (case-insensitive variants)
+*.3FR
+*.3fr
+*.FFF
+*.fff
+*.cr3
+*.cr2
+*.CR2
+*.arw
+*.nef
+*.raf
+*.xmp
+*.XMP
+
+# benchmark outputs (renders of local photos, timing files)
+benchmarks/quality/_out/
+benchmarks/results/

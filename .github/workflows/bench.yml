@@ -1,0 +1,48 @@
+name: bench
+# Speed regression check: runs the benchmark for the base and the head commit on the same
+# runner, so machine noise mostly cancels out. Slowdowns are reported as warnings and in the
+# job summary, not as a failure: a PR that adds a feature to an operation is expected to make
+# that row slower, and a reviewer decides. Results are kept as artifacts per commit.
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  speed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv && uv pip install -e ".[dev]"
+      - name: Benchmark base commit
+        if: github.event_name == 'pull_request'
+        run: |
+          git worktree add ../base "${{ github.event.pull_request.base.sha }}"
+          PYTHONPATH=../base/src uv run python -m benchmarks.speed \
+            --sizes preview,24mp --out bench-base.json
+      - name: Benchmark head commit
+        run: uv run python -m benchmarks.speed --sizes preview,24mp --out bench-head.json
+      - name: Compare
+        if: github.event_name == 'pull_request'
+        run: |
+          uv run python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          import sys
+          from benchmarks import speed
+          base = json.load(open("bench-base.json")); head = json.load(open("bench-head.json"))
+          print("```"); print(speed.format_compare(base, head)); print("```")
+          regs = speed.compare(base, head, threshold=0.3, min_abs_s=0.02)
+          for r in regs:
+              print(f"**Slower** {r.size} {r.op}: x{r.ratio:.2f}")
+              print(f"::warning title=speed regression::{r.size} {r.op} "
+                    f"{r.base_s * 1000:.0f} -> {r.head_s * 1000:.0f} ms (x{r.ratio:.2f})",
+                    file=sys.stderr)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ github.sha }}
+          path: bench-*.json
+          if-no-files-found: ignore
