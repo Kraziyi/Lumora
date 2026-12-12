@@ -36,7 +36,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "effects": None,
     "film": {"stock", "strength", "grain", "halation"},
 }
-ALLOWED_LOCAL = ("tone", "color", "presence")
+ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence")
 
 # Semantic targets a model may name. Names with a matching mask in the request are used
 # directly; "sky"/"foreground" fall back to a gradient at the model's horizon estimate.
@@ -75,7 +75,8 @@ class LocalEdit(BaseModel):
     target: str | None = None
     mask: MaskSpec | None = None
     adjustments: dict[str, Any] = Field(
-        default_factory=dict, description="Partial {tone, color, presence} for the masked area")
+        default_factory=dict,
+        description="Partial {tone, curve, color, hsl, presence} for the masked area")
     invert: bool = False
     feather_px: float = Field(0.0, ge=0, le=500)
     amount: float = Field(1.0, ge=0, le=1)
