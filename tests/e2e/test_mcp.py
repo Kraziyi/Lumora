@@ -49,7 +49,7 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
             "request": req, "plan": plan_answer({"tone": {"contrast": 0.3}}),
             "decided_by": "claude-code"}))
         assert sub["head"] == "n1"
-        exp = _text(await s.call_tool("export_edit", {"input_path": str(photo),
+        exp = _text(await s.call_tool("edit_render", {"input_path": str(photo),
                                                       "output_path": str(out)}))
         assert exp["output_path"] == str(out)
 
