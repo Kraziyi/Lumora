@@ -34,9 +34,10 @@ DEFAULT_OUT = Path(__file__).with_name("_out")
 
 
 def to_display(linear: np.ndarray) -> np.ndarray:
-    from lumora.core.image import linear_to_srgb
+    """Working space -> gamut-mapped sRGB in [0, 1], exactly as Lumora exports."""
+    from lumora.core.io import to_display as export_display
 
-    return np.clip(linear_to_srgb(np.clip(linear, 0, None)), 0, 1).astype(np.float32)
+    return export_display(linear).astype(np.float32)
 
 
 def read_srgb(path: Path) -> np.ndarray:
