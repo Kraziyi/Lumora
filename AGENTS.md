@@ -4,8 +4,9 @@ Instructions for AI coding agents (Claude Code, Codex, etc.) working in this rep
 
 ## Project
 Lumora is a Mac-local (Apple Silicon) Python toolkit + app for AI landscape, astro and
-timelapse post-processing. Owner communicates in Chinese; code, comments and commit
-messages are in English; user-facing docs in Chinese.
+timelapse post-processing. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
+in English. The README exists in English (README.md) and Chinese (README.zh-CN.md) with a
+language switch link at the top; keep both in sync whenever either changes.
 
 ## Rules
 - Images are linear float32 RGB `H x W x 3` everywhere (`lumora.core.image.Frame`). Convert to

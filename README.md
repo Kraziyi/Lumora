@@ -1,55 +1,57 @@
 # Lumora
 
-Mac 本地运行的 AI 风光后期软件：星空、风光、延时摄影。先由 AI 完成分组、选片、多图合成和基准调色，再由你用一句话继续调整。
+**English** | [简体中文](README.zh-CN.md)
 
-> 状态：项目框架（阶段 0）。模块接口已定，部分算法是可运行的基础实现，带 `TODO(phase-N)` 的地方待开发。完整调研与产品设计见 [docs/research.md](docs/research.md)。
+Mac-local AI post-processing for landscape, astro and timelapse photography. AI first does the grouping, culling, multi-image merges and base grading; then you keep adjusting with a one-line prompt.
 
-## 能做什么（目标）
+> Status: project scaffold (phase 0). Module interfaces are defined, some algorithms have working baseline implementations, and `TODO(phase-N)` marks what is still to be built. Full research and product design: [docs/research.md](docs/research.md) (Chinese).
 
-| 模块 | 内容 | 代码位置 |
+## What it will do
+
+| Module | Scope | Code |
 | --- | --- | --- |
-| 导入与分组 | 按时间/曝光自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
-| 选片 | 清晰度、曝光、星点质量打分，写回 XMP 星级 | `lumora/cull` |
-| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
-| 单图 | 参数化调色、AI 基准调色、光污染去除、降噪、胶片模拟 | `lumora/single` |
-| 蒙版 | 天空、地景、主体、人物、深度、亮度范围 | `lumora/masks` |
-| 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
-| Agent | 所有能力都是工具，经 MCP 提供给内置助手和外部 agent | `lumora/agent` |
-| 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
+| Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles from time/exposure | `lumora/ingest` |
+| Culling | Sharpness, exposure and star-quality scores, XMP rating write-back | `lumora/cull` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
+| Single image | Parametric renderer, AI base grading, light-pollution removal, denoise, film simulation | `lumora/single` |
+| Masks | Sky, ground, subject, people, depth, luminance ranges | `lumora/masks` |
+| Timelapse | Alignment/stabilisation, deflicker, holy-grail day-to-night ramps, AI keyframe grading, video export | `lumora/timelapse` |
+| Agent | Every capability is a tool, served over MCP to the built-in assistant and external agents | `lumora/agent` |
+| External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (called as separate processes) | `lumora/engines` |
 
-核心原则：**AI 改参数，不直接改像素**。调色、局部调整、胶片风格都表示为 `EditParams`，可复现、可撤销、可插值（延时关键帧就是靠这个）。
+Core principle: **AI changes parameters, not pixels.** Tone, color, local adjustments and film looks are expressed as `EditParams`, so every edit is reproducible, undoable and interpolatable (timelapse keyframes rely on this).
 
-## 快速开始（Apple Silicon Mac）
+## Quick start (Apple Silicon Mac)
 
 ```bash
-brew install uv ffmpeg exiftool          # 可选：siril, darktable, hugin
-git clone <this repo> && cd lumora
+brew install uv ffmpeg exiftool          # optional: siril, darktable, hugin
+git clone https://github.com/Kraziyi/lumora && cd lumora
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,raw]"           # 需要星空/AI 再加 astro,ml,psd,agent
-pytest                                   # 合成数据单测，不需要照片
-lumora doctor                            # 查看 MPS/MLX 与外部工具是否可用
-lumora cull ~/Pictures/某晚 --write-xmp
+uv pip install -e ".[dev,raw]"           # add astro,ml,psd,agent for astro/AI features
+pytest                                   # unit tests on synthetic data, no photos needed
+lumora doctor                            # check MPS/MLX and external tools
+lumora cull ~/Pictures/some-night --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
 
-## 目录
+## Layout
 
 ```
 src/lumora/
-  core/       Frame、EditParams、项目与编辑历史、RAW/EXIF/TIFF/PSD 读写
-  ingest/     拍摄分组
-  cull/       打分与 XMP
-  multi/      对齐、HDR、景深、星空叠加、全景、星轨
-  single/     渲染器、AI 基准调色、梯度去除、降噪、胶片
-  masks/      蒙版接口与模型
-  timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出
-  agent/      工具注册表、prompt、MCP 服务
-  engines/    外部 CLI 封装
-  accel/      MPS / MLX 设备选择
-docs/         调研、架构、路线图、许可证清单
-tests/        合成数据单测
+  core/       Frame, EditParams, project & edit history, RAW/EXIF/TIFF/PSD I/O
+  ingest/     shoot grouping
+  cull/       scoring and XMP
+  multi/      alignment, HDR, focus stacking, astro stacking, panorama, star trails
+  single/     renderer, AI base grading, gradient removal, denoise, film
+  masks/      mask interfaces and models
+  timelapse/  deflicker, holy grail, keyframes, ffmpeg export
+  agent/      tool registry, prompting, MCP server
+  engines/    external CLI wrappers
+  accel/      MPS / MLX device selection
+docs/         research, architecture, roadmap, licence inventory
+tests/        synthetic-data unit tests
 ```
 
-## 许可证
+## Licence
 
-本项目暂未选定许可证（是否开源取决于商业化决定，见路线图）。第三方组件许可证及**禁止商用的模型**见 [docs/licenses.md](docs/licenses.md)。
+No licence has been chosen yet (open vs. closed source depends on the commercial decision, see the roadmap). Third-party licences and **non-commercial models to avoid in shipped builds** are listed in [docs/licenses.md](docs/licenses.md).
