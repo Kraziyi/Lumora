@@ -12,25 +12,33 @@ from lumora.core.image import Frame, linear_to_srgb, srgb_to_linear
 
 
 def read_image(path: Path) -> Frame:
-    """Read an 8/16-bit sRGB image (TIFF/JPEG/PNG) into the linear working space."""
+    """Read an 8/16-bit sRGB image (TIFF/JPEG/PNG) into the linear working space, turned
+    upright by its EXIF orientation, with its capture metadata in `Frame.exif`."""
+    from lumora.core.exif import read_exif
+    from lumora.core.metadata import apply_orientation, orientation
+
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(path)
     if path.suffix.lower() in (".tif", ".tiff"):
         linear = _read_linear_tiff(path)
         if linear is not None:
-            return Frame(data=linear, path=path)
+            return Frame(data=linear, path=path, exif=read_exif(path))
     # np.fromfile + imdecode instead of imread: imread cannot open non-ASCII paths on Windows.
     buf = np.fromfile(str(path), dtype=np.uint8)
     img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED | cv2.IMREAD_ANYDEPTH) if buf.size else None
     if img is None:
         raise ValueError(f"{path.name}: unsupported or unreadable image format")
+    img = np.ascontiguousarray(apply_orientation(
+        img if img.ndim == 3 else img[..., None], orientation(path, bytes(buf[:1 << 17]))))
+    if img.shape[2] == 1:
+        img = img[..., 0]
     if img.ndim == 2:
         img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     img = cv2.cvtColor(img[..., :3], cv2.COLOR_BGR2RGB)
     scale = 65535.0 if img.dtype == np.uint16 else 255.0
     data = srgb_to_work(srgb_to_linear(img.astype(np.float32) / scale).astype(np.float32))
-    return Frame(data=data, path=path)
+    return Frame(data=data, path=path, exif=read_exif(path))
 
 
 def to_display(data: np.ndarray) -> np.ndarray:
@@ -38,30 +46,57 @@ def to_display(data: np.ndarray) -> np.ndarray:
     return linear_to_srgb(work_to_srgb(data))
 
 
-def write_tiff16(frame: Frame | np.ndarray, path: Path, gamma: bool = True) -> Path:
-    """Write a 16-bit TIFF. gamma=True stores sRGB-encoded values (what PS/LR expect)."""
+def _source_meta(source: Path | str | None, strip_gps: bool) -> tuple[dict, dict]:
+    """Capture metadata and GPS of the file an export was made from."""
+    if source is None:
+        return {}, {}
+    from lumora.core.exif import read_exif
+    from lumora.core.metadata import read_gps
+
+    return read_exif(Path(source)), ({} if strip_gps else read_gps(source))
+
+
+def write_tiff16(frame: Frame | np.ndarray, path: Path, gamma: bool = True,
+                 source: Path | str | None = None, strip_gps: bool = False) -> Path:
+    """Write a 16-bit TIFF for other apps: sRGB-encoded (gamma=True, what PS/LR expect) with
+    an sRGB ICC profile, deflate-compressed, with the capture metadata of `source`."""
     import tifffile
+
+    from lumora.core.metadata import srgb_icc, tiff_append_exif, tiff_extratags
 
     data = frame.data if isinstance(frame, Frame) else frame
     out = to_display(data) if gamma else np.clip(work_to_srgb(data), 0, 1)
-    tifffile.imwrite(str(path), (out * 65535.0 + 0.5).astype(np.uint16), photometric="rgb")
+    meta, gps = _source_meta(source, strip_gps)
+    tifffile.imwrite(str(path), (out * 65535.0 + 0.5).astype(np.uint16), photometric="rgb",
+                     compression="zlib", predictor=True,
+                     iccprofile=srgb_icc() if gamma else None,
+                     software="Lumora", extratags=tiff_extratags(meta, bool(gps)),
+                     metadata=None)
+    tiff_append_exif(Path(path), meta, gps)
     return Path(path)
 
 
 LINEAR_TAG = "lumora:linear-working-space"
 
 
-def write_linear_tiff(frame: Frame | np.ndarray, path: Path) -> Path:
+def write_linear_tiff(frame: Frame | np.ndarray, path: Path,
+                      source: Path | str | None = None) -> Path:
     """Write a 32-bit float TIFF in the linear working space, values above 1 kept.
 
     This is the lossless hand-off format between Lumora tools (a merge feeding the grader):
-    `read_image` reads it back bit-exact. Other apps see unmanaged linear float data.
+    `read_image` reads it back bit-exact, with the capture metadata of `source` (so a merge
+    keeps its camera, lens and exposure). Other apps see unmanaged linear float data.
     """
     import tifffile
 
+    from lumora.core.metadata import tiff_append_exif, tiff_extratags
+
     data = frame.data if isinstance(frame, Frame) else frame
+    meta, gps = _source_meta(source, strip_gps=False)
     tifffile.imwrite(str(path), np.ascontiguousarray(data, dtype=np.float32),
-                     photometric="rgb", description=LINEAR_TAG, metadata=None)
+                     photometric="rgb", description=LINEAR_TAG, metadata=None,
+                     extratags=tiff_extratags(meta, bool(gps)))
+    tiff_append_exif(Path(path), meta, gps)
     return Path(path)
 
 
@@ -81,31 +116,46 @@ def _read_linear_tiff(path: Path) -> np.ndarray | None:
     return data.astype(np.float32, copy=False)
 
 
-def write_output(frame: Frame | np.ndarray, path: Path, linear: bool = True) -> Path:
-    """Write a tool result, format chosen by suffix.
+def write_output(frame: Frame | np.ndarray, path: Path, linear: bool = True,
+                 source: Path | str | None = None) -> Path:
+    """Write a tool result, format chosen by suffix, with the capture metadata of `source`
+    (usually the first input file).
 
     .tif/.tiff: linear float TIFF (default, lossless input for further Lumora steps) or,
-    with linear=False, a 16-bit sRGB TIFF for other apps. Anything else: 8-bit preview at
-    full size.
+    with linear=False, a 16-bit sRGB TIFF for other apps. Anything else: 8-bit image at
+    full size with an sRGB profile.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = frame.data if isinstance(frame, Frame) else frame
     if path.suffix.lower() in (".tif", ".tiff"):
-        return write_linear_tiff(data, path) if linear else write_tiff16(data, path)
-    return write_preview(data, path, max_side=max(data.shape[:2]))
+        return (write_linear_tiff(data, path, source) if linear
+                else write_tiff16(data, path, source=source))
+    return write_preview(data, path, max_side=max(data.shape[:2]), source=source, icc=True)
 
 
-def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048) -> Path:
+def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048,
+                  source: Path | str | None = None, quality: int = 95, icc: bool = False,
+                  strip_gps: bool = False) -> Path:
+    """Write an 8-bit JPEG/PNG. Without `source` and `icc` the file carries no metadata at
+    all (what AI previews need); exports pass `source` for EXIF and get an sRGB profile."""
     data = frame.data if isinstance(frame, Frame) else frame
     h, w = data.shape[:2]
     s = min(1.0, max_side / max(h, w))
     if s < 1.0:
         data = cv2.resize(data, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
     out = (to_display(data) * 255.0 + 0.5).astype(np.uint8)
-    ok, enc = cv2.imencode(Path(path).suffix or ".jpg", cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
+    suffix = (Path(path).suffix or ".jpg").lower()
+    params = [cv2.IMWRITE_JPEG_QUALITY, int(quality)] if suffix in (".jpg", ".jpeg") else []
+    ok, enc = cv2.imencode(suffix, cv2.cvtColor(out, cv2.COLOR_RGB2BGR), params)
     if not ok:
         raise ValueError(f"cannot encode {path}")
+    if suffix in (".jpg", ".jpeg") and (source is not None or icc):
+        from lumora.core.metadata import exif_tiff, jpeg_add, srgb_icc
+
+        meta, gps = _source_meta(source, strip_gps)
+        Path(path).write_bytes(jpeg_add(enc.tobytes(), exif_tiff(meta, gps), srgb_icc()))
+        return Path(path)
     enc.tofile(str(path))
     return Path(path)
 

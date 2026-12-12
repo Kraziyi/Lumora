@@ -47,8 +47,6 @@ def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
     assert "n2" in log and "HEAD" in log
 
 
-@pytest.mark.xfail(strict=True, reason="export: no EXIF/ICC/compression, input orientation "
-                                       "ignored")
 def test_j3_export_files(cli, photo, tmp_path):
     """Exported files carry the capture metadata and a colour profile; inputs keep their
     orientation."""
@@ -81,6 +79,29 @@ def test_j3_export_files(cli, photo, tmp_path):
 
     h, w = cv2.imread(str(rot)).shape[:2]
     assert h > w
+
+    # GPS is kept by default and left out with --strip-gps
+    from lumora.core.metadata import exif_tiff, jpeg_add
+
+    gps = {1: "N", 2: [(47, 1), (36, 1), (0, 1)], 3: "W", 4: [(122, 1), (19, 1), (0, 1)]}
+    ok, enc = cv2.imencode(".jpg", rgb8)
+    geo = tmp_path / "geo.jpg"
+    geo.write_bytes(jpeg_add(enc.tobytes(), exif_tiff({"make": "Phone"}, gps), None))
+    for flag, has_gps in (([], True), (["--strip-gps"], False)):
+        o = tmp_path / f"geo_out{len(flag)}.jpg"
+        cli("edit", geo, params, "--out", o, *flag)
+        with open(o, "rb") as fh:
+            tags = exifread.process_file(fh, details=False)
+        assert ("GPS GPSLatitude" in tags) is has_gps
+        assert str(tags.get("Image Make")) == "Phone"
+
+    # the embedded profile is a valid sRGB profile
+    import io
+
+    from PIL import Image, ImageCms
+
+    icc = Image.open(jpg).info["icc_profile"]
+    assert "sRGB" in ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(icc)))
 
 
 @pytest.mark.xfail(strict=True, reason="a stale request ignores newer locks, moves HEAD and "
@@ -117,7 +138,6 @@ def test_j5_headless_provider_failure(cli, photo):
     assert len(_session(photo).state.nodes) == n
 
 
-@pytest.mark.xfail(strict=True, reason="merged images lose the capture metadata")
 def test_j6_merge_then_grade(cli, tmp_path):
     """HDR merge of a bracket, then an AI grading turn on the result."""
     d = tmp_path / "bracket"
