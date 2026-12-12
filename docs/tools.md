@@ -24,6 +24,8 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 
 合成结果之后照常走 `prepare_edit` / `submit_edit` 调色。
 
+流星是两步决定：`detect_meteors` → AI 审核（`meteor_review`）→ `prepare_meteor_composite` → AI 定合成方案（`meteor_composite_plan`）→ `composite_meteors`。任何一步不回答都用规则。
+
 ## 现有工具
 
 | 分类 | 工具 | 做什么 | AI 决策点（任务 / 兜底） |
@@ -46,13 +48,15 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | multi | `stack_focus` | 仿射对齐（处理对焦呼吸）+ 清晰度图 + 金字塔融合，避免硬切换的接缝和光晕 | 计划来源同上；规则：去掉“全图都糊、几乎没贡献”或对齐失败的帧，放大率最大的帧作参考（不留黑边） |
 | astro | `prepare_astro_stack` | 准备星空叠加决定：拉伸后的联系表（每帧编号）、参考帧 + 自动天空蒙版、每帧星数/FWHM/拉长度/背景/噪声 | 剔除哪些帧、参考帧、叠加方法、是否天地分离、地平线折线（蒙版不对时） / `astro_stack` |
 | astro | `stack_astro` | 天空按星点配准（相位相关 + ECC，只看天空）+ sigma 裁剪叠加，地景不配准单独叠加，羽化合成；可另存天空/地景两层 | 计划来源同上；规则：星数、FWHM、拖线、背景离群的帧剔除，最清晰的帧作参考，≥5 帧用 sigma 裁剪，自动蒙版 |
-| astro | `review_meteors` | 判断检测到的划痕是不是流星 | 哪些是流星 / `meteor_review`，兜底长度/直线度/帧数规则 |
+| astro | `detect_meteors` | 在序列里找划痕（每帧减去相邻帧中值，长而直的连通域），测长度/宽度/直线度/亮度曲线/出现帧数，写一个 `meteor_review` 请求（每个候选一张拉伸裁剪图） | 每条划痕是什么 / `meteor_review`，兜底长度/直线度/帧数/闪烁规则 |
+| astro | `review_meteors` | 用内置模型判断候选（不经请求文件夹） | 同上 |
+| astro | `prepare_meteor_composite` | 校验 AI 的审核结果（没有就用规则），在底图上画出编号的全部候选，准备合成决定 | 合成哪些流星、混合方式、亮度 / `meteor_composite_plan` |
+| astro | `composite_meteors` | 把选中的流星按星点配准到底图（通常是 `stack_astro` 的结果）上，只叠流星本身，不叠那一帧的天空和星点 | 规则：审核为流星且置信度 ≥ 0.5 的全部合成，lighten，亮度 1 |
 | export | `export_look_lut` | 把颜色部分烘焙成 .cube LUT | — |
 
 ## 计划中的工具（按 PR 顺序）
 
 | 分类 | 工具 | AI 决策点 |
 | --- | --- | --- |
-| astro | 流星检测、合成 | 检测之后由 `meteor_review` 判断真假，AI 选择保留哪些 |
 | astro | 银河处理（背景提取、星点缩小、增强） | 增强强度和风格走 `grading` |
 | timelapse | 去闪烁、圣杯曝光、关键帧调色、视频导出 | 关键帧调色走 `grading`，范围提示词由 AI 映射到关键帧 |

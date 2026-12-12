@@ -564,3 +564,144 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear))
     return result
+
+
+class DetectMeteorsInput(BaseModel):
+    files: list[str]
+    shower: str | None = None
+    max_side: int = 2400
+    sensitivity: float = 5.0
+
+
+@tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
+      "sequence and prepare a review: returns the candidates with their measurements, "
+      "instructions, the answer schema and one stretched crop per candidate. Label each "
+      "candidate, then call prepare_meteor_composite (or composite_meteors) with this "
+      "request and your review.", DetectMeteorsInput, category="astro",
+      decision=Decision("What each streak is: meteor, plane, satellite or noise.",
+                        "meteor_review", "length/straightness/frames/blink rules"))
+def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frames import downscale, load_frames, requests_root, save_mask
+    from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
+    from lumora.multi.astro_stack import sky_mask_from_motion
+    from lumora.multi.meteors import detect_streaks, to_candidates
+
+    small, scale = [], 1.0
+    for f in inp.files:
+        full = load_frames([f])[0].data
+        scale = min(1.0, inp.max_side / max(full.shape[:2]))
+        small.append(downscale(full, inp.max_side))
+    mask = sky_mask_from_motion(small)
+    streaks = detect_streaks(small, mask, k=inp.sensitivity)
+    total = len(streaks)
+    streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
+    streaks.sort(key=lambda s: (s.frame, s.x0))
+    req = MeteorReviewRequest(candidates=to_candidates(streaks, small), shower=inp.shower)
+    full_streaks = [s.scaled(1 / scale).to_dict() for s in streaks]
+    d = external.prepare(METEOR_REVIEW, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files], "streaks": full_streaks,
+        "sky_mask": "sky_mask.png"})
+    save_mask(mask, d / "sky_mask.png")
+    info = external.describe(d)
+    info["candidates"] = [{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
+                                             "straightness")} for s in full_streaks]
+    info["detected"] = total
+    return info
+
+
+def _review_and_streaks(review_request: str, review: dict[str, Any] | None):
+    """Validated (or rule) meteor review plus the detection context of a review request."""
+    from lumora.ai import external
+    from lumora.multi.meteors import Streak
+
+    task, req, ctx = external.load(review_request)
+    if review is None:
+        verdicts, by = task.fallback(req), "rule"
+    else:
+        _, _, verdicts, ctx = external.submit(review_request, review)
+        by = None
+    streaks = [Streak(**s) for s in ctx["streaks"]]
+    return verdicts, by, streaks, ctx
+
+
+class PrepareCompositeInput(BaseModel):
+    review_request: str
+    review: dict[str, Any] | None = None
+    base_path: str
+    prompt: str | None = None
+
+
+@tool("prepare_meteor_composite", "After reviewing a detect_meteors request: validate the "
+      "review and prepare the composite decision. Returns instructions, the reviewed "
+      "candidates and an overview of the base image with every streak numbered. Decide, "
+      "then call composite_meteors with this request and plan.", PrepareCompositeInput,
+      category="astro",
+      decision=Decision("Which meteors to composite, blend mode and brightness.",
+                        "meteor_composite_plan", "all meteors reviewed with confidence >= "
+                                                 "0.5, lighten, brightness 1"))
+def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request
+    from lumora.core.raw import load
+
+    verdicts, by, streaks, ctx = _review_and_streaks(inp.review_request, inp.review)
+    base = load(Path(inp.base_path)).data
+    req = build_composite_request(base, streaks, verdicts, inp.prompt)
+    d = external.prepare(COMPOSITE_TASK, req, Path(inp.review_request).parent, context={
+        "review_request": str(Path(inp.review_request).resolve()),
+        "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external"})
+    return external.describe(d)
+
+
+class CompositeMeteorsInput(BaseModel):
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    review_request: str | None = None
+    review: dict[str, Any] | None = None
+    base_path: str | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    linear: bool = True
+
+
+@tool("composite_meteors", "Blend the chosen meteors onto a base image (usually the "
+      "stack_astro result), each registered to it on the stars. Plan from a "
+      "prepare_meteor_composite request, or from review_request (+ review, else rules) and "
+      "base_path with a direct plan, a built-in provider or the rule fallback.",
+      CompositeMeteorsInput, category="astro",
+      decision=Decision("Which meteors to composite, blend mode and brightness.",
+                        "meteor_composite_plan", "rule plan"))
+def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
+    from lumora.ai.frames import LazyFrames, read_mask
+    from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+    from lumora.core.raw import load
+    from lumora.multi.meteors import composite_meteors
+
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            review_request, base_path = ctx["review_request"], ctx["base_path"]
+            _, _, streaks, det = _review_and_streaks(review_request, None)
+            base = load(Path(base_path)).data
+        else:
+            if not (inp.review_request and inp.base_path):
+                raise ValueError("give a prepared request, or review_request and base_path")
+            review_request = inp.review_request
+            verdicts, _, streaks, det = _review_and_streaks(review_request, inp.review)
+            base = load(Path(inp.base_path)).data
+            req = build_composite_request(base, streaks, verdicts)
+            plan, by = _decide(COMPOSITE_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    frames = LazyFrames(det["files"])
+    mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
+    out = composite_meteors(base, frames, streaks, mask, include=plan.include,
+                            blend=plan.blend, brightness=plan.brightness)
+    path = write_output(out, Path(inp.output_path), linear=inp.linear)
+    return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
+            "included": list(plan.include)}
