@@ -34,12 +34,16 @@ def test_radial_gradient(scene):
 
 def test_luminance_range(scene):
     m = rasterize(MaskSpec.of(LuminanceRangeMask(lo=0.0, hi=0.3, feather=0.05)), scene)
-    y = linear_to_srgb(0.2126 * scene[..., 0] + 0.7152 * scene[..., 1] + 0.0722 * scene[..., 2])
+    from lumora.core.color import luminance
+
+    y = linear_to_srgb(luminance(scene))
     assert m[y < 0.25].min() > 0.99 and m[y > 0.4].max() < 1e-6
 
 
 def test_color_range_selects_sky(scene):
-    sky_rgb = tuple(float(v) for v in linear_to_srgb(scene[10, 10]))
+    from lumora.core.color import work_to_srgb
+
+    sky_rgb = tuple(float(v) for v in linear_to_srgb(work_to_srgb(scene[10:11, 10:11]))[0, 0])
     m = rasterize(MaskSpec.of(ColorRangeMask(samples=[sky_rgb], tolerance=10)), scene)
     assert m[:30].mean() > 0.8 and m[60:].mean() < 0.2
 

@@ -7,10 +7,19 @@ import numpy as np
 
 
 def gaussian(x: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian blur. Large sigmas blur a downscaled copy (visually identical, far faster)."""
     if sigma <= 0:
         return x
-    return cv2.GaussianBlur(x.astype(np.float32, copy=False), (0, 0), float(sigma),
-                            borderType=cv2.BORDER_REFLECT)
+    x = x.astype(np.float32, copy=False)
+    factor = int(sigma // 4)
+    h, w = x.shape[:2]
+    if factor >= 2 and min(h, w) // factor >= 8:
+        small = cv2.resize(x, (max(1, w // factor), max(1, h // factor)),
+                           interpolation=cv2.INTER_AREA)
+        small = cv2.GaussianBlur(small, (0, 0), float(sigma) / factor,
+                                 borderType=cv2.BORDER_REFLECT)
+        return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+    return cv2.GaussianBlur(x, (0, 0), float(sigma), borderType=cv2.BORDER_REFLECT)
 
 
 def box(x: np.ndarray, r: int) -> np.ndarray:

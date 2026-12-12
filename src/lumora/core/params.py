@@ -17,6 +17,18 @@ from lumora.masks.spec import MaskSpec
 HSL_BANDS = ("red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta")
 
 
+class BaseParams(BaseModel):
+    """Base rendering that turns scene-linear RAW data into a pleasing starting point.
+
+    `auto` uses `standard` for RAW files (meta["raw"]) and `linear` (identity) otherwise,
+    mirroring how RAW editors apply a camera profile tone curve before any user edit.
+    """
+
+    profile: Literal["auto", "standard", "linear"] = "auto"
+    baseline_exposure_ev: float | None = Field(
+        None, ge=-3, le=3, description="Override the file's BaselineExposure (DNG)")
+
+
 class ToneParams(BaseModel):
     exposure_ev: float = Field(0.0, ge=-5, le=5, description="Global exposure in stops")
     contrast: float = Field(0.0, ge=-1, le=1)
@@ -162,6 +174,7 @@ class FilmParams(BaseModel):
 
 
 class EditParams(BaseModel):
+    base: BaseParams = BaseParams()
     lens: LensParams = LensParams()
     white_balance: WhiteBalanceParams = WhiteBalanceParams()
     tone: ToneParams = ToneParams()

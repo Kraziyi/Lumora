@@ -58,18 +58,24 @@ def dehaze(img: np.ndarray, amount: float) -> np.ndarray:
     """
     excess = np.maximum(img - 1.0, 0)
     disp = linear_to_srgb(img).astype(np.float32, copy=False)
-    diag = image_scale(img)
+    # Airlight and transmission are smooth: estimate them on a ~1 MP copy.
+    h, w = disp.shape[:2]
+    k = max(1, int(np.sqrt(h * w / 1.0e6)))
+    small = cv2.resize(disp, (w // k, h // k), interpolation=cv2.INTER_AREA) if k > 1 else disp
+    diag = image_scale(small)
     patch = max(3, int(0.01 * diag)) | 1
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (patch, patch))
-    dark = cv2.erode(_channel_min(disp), kernel)
+    dark = cv2.erode(_channel_min(small), kernel)
     n = max(1, dark.size // 1000)
     idx = np.argpartition(dark.ravel(), -n)[-n:]
-    airlight = np.maximum(disp.reshape(-1, 3)[idx].mean(axis=0), 0.05).astype(np.float32)
+    airlight = np.maximum(small.reshape(-1, 3)[idx].mean(axis=0), 0.05).astype(np.float32)
     if amount > 0:
-        norm_dark = cv2.erode(_channel_min(disp / airlight), kernel)
+        norm_dark = cv2.erode(_channel_min(small / airlight), kernel)
         t = 1.0 - 0.95 * amount * norm_dark
-        gray = disp @ np.full(3, 1 / 3, np.float32)
+        gray = small @ np.full(3, 1 / 3, np.float32)
         t = guided_filter(gray, t, radius=4 * patch, eps=1e-3)
+        if k > 1:
+            t = cv2.resize(t, (w, h), interpolation=cv2.INTER_LINEAR)
         t = np.clip(t, 0.1, 1.0)[..., None]
         out = (disp - airlight) / t + airlight
     else:
@@ -91,10 +97,33 @@ def _to_display(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return linear_to_srgb(img / peak).astype(np.float32, copy=False), peak
 
 
+def _self_guided(x: np.ndarray, r: int, eps: float) -> np.ndarray:
+    """Guided filter of each channel by itself, all channels at once.
+
+    Coefficients are computed at half resolution when the image is large enough and
+    upsampled (fast guided filter), then applied to the full-resolution input.
+    """
+    from lumora.single.filters import box
+
+    h, w = x.shape[:2]
+    s = 2 if min(h, w) >= 64 and r >= 2 else 1
+    lo = cv2.resize(x, (w // s, h // s), interpolation=cv2.INTER_AREA) if s > 1 else x
+    rr = max(1, r // s)
+    mean = box(lo, rr)
+    var = box(lo * lo, rr) - mean * mean
+    a = var / (var + eps)
+    b = mean - a * mean
+    a, b = box(a, rr), box(b, rr)
+    if s > 1:
+        a = cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR)
+        b = cv2.resize(b, (w, h), interpolation=cv2.INTER_LINEAR)
+    return a * x + b
+
+
 def reduce_noise(img: np.ndarray, luma: float, chroma: float) -> np.ndarray:
     """Edge-aware luminance smoothing plus chroma blur, in display space."""
     disp, peak = _to_display(img)
-    yd = disp @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    yd = luminance(disp)
     col = disp - yd[..., None]
     if luma > 0:
         r = 1 + int(round(3 * luma))
@@ -103,11 +132,12 @@ def reduce_noise(img: np.ndarray, luma: float, chroma: float) -> np.ndarray:
     if chroma > 0:
         # Self-guided per channel: colour edges (between differently coloured regions of
         # similar brightness) have far more variance than chroma noise, so they survive.
+        # Fast guided filter (He & Sun 2015): coefficients at half resolution, applied to
+        # the full-resolution chroma, so colour edges stay sharp.
         r = 2 + int(round(6 * chroma))
         eps = (0.01 + 0.04 * chroma) ** 2
         for _ in range(2):
-            col = np.dstack([guided_filter(col[..., c], col[..., c], r, eps)
-                             for c in range(3)])
+            col = _self_guided(col, r, eps)
     out = srgb_to_linear(np.clip(yd[..., None] + col, 0, 1))
     return (out * peak).astype(np.float32, copy=False)
 

@@ -65,9 +65,15 @@ lumora edit photo.ARW look.json --out photo.tif        # 16-bit TIFF (or .jpg pr
 lumora bake-lut look.json --out look.cube              # colour part as a 3D LUT for other apps
 ```
 
-Render order: lens corrections, white balance, exposure, noise reduction, dehaze/clarity/
-texture, tone, curves, colour, HSL, colour grading, local adjustments, film/LUT, sharpening,
-crop/straighten, vignette and grain. Pure NumPy + OpenCV, so results match on every OS.
+Render order: lens corrections, white balance, exposure, RAW base look, noise reduction,
+dehaze/clarity/texture, tone, curves, colour, HSL, colour grading, local adjustments,
+film/LUT, sharpening, crop/straighten, vignette and grain. Pure NumPy + OpenCV, so results
+match on every OS.
+
+Colour: RAW files are decoded without clipping into a linear Rec.2020 working space (default
+crop applied, as-shot white balance recorded), and get a camera-profile-like base curve
+(`base.profile`, `auto` by default). Export converts to sRGB with gamut mapping, so very
+saturated skies keep their hue.
 
 ## Layout
 

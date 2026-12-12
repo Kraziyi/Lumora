@@ -5,7 +5,7 @@ linear light until the display-space steps):
 
   1. lens corrections          distortion, lateral CA, lens vignetting
   2. white balance             absolute temperature/tint relative to as-shot
-  3. exposure
+  3. exposure, base look       base look = camera-profile-like curve for RAW files
   4. noise reduction           before anything that amplifies noise
   5. presence                  dehaze, clarity, texture
   6. tone                      contrast, highlights, shadows, whites, blacks
@@ -28,6 +28,7 @@ import numpy as np
 
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import rasterize
+from lumora.single.base import apply_base
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.detail import apply_presence, reduce_noise, sharpen
 from lumora.single.effects import apply_effects
@@ -65,7 +66,9 @@ def render_global_color(img: np.ndarray, params: EditParams,
     Used to bake a look into a 3D LUT.
     """
     out = apply_white_balance(img, params.white_balance, meta)
-    out = apply_tone(out, params.tone)
+    out = out * np.float32(2.0 ** params.tone.exposure_ev)
+    out = apply_base(out, params.base, meta)
+    out = apply_tone(out, params.tone.model_copy(update={"exposure_ev": 0.0}))
     out = apply_curve(out, params.curve)
     out = apply_color(out, params.color)
     out = apply_hsl(out, params.hsl)
@@ -92,6 +95,7 @@ def render(img: np.ndarray, params: EditParams,
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}
     out = apply_white_balance(out, p.white_balance, meta)
     out = out * np.float32(2.0 ** p.tone.exposure_ev)
+    out = apply_base(out, p.base, meta)
     if p.detail.noise_luminance or p.detail.noise_color:
         out = reduce_noise(out, p.detail.noise_luminance, p.detail.noise_color)
     out = apply_presence(out, p.presence)

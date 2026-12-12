@@ -2,8 +2,6 @@ import numpy as np
 import pytest
 
 from lumora.core.color import (
-    D65_XY,
-    XYZ_TO_RGB,
     luminance,
     relative_shift_matrix,
     white_balance_matrix,
@@ -50,13 +48,11 @@ def test_temperature_roundtrip(k, tint):
 
 
 def test_as_shot_from_camera_matrix():
-    # A "camera" whose native space is linear sRGB, balanced for D65.
-    cam_xyz = XYZ_TO_RGB
-    from lumora.core.color import xy_to_xyz
-
-    mult = 1.0 / (cam_xyz @ xy_to_xyz(*D65_XY))
-    k, _ = as_shot_white(cam_xyz, mult)
+    # Camera == linear sRGB, as-shot multipliers equal to daylight ones -> D65-ish white.
+    k, _ = as_shot_white(np.eye(3), [1.0, 1.0, 1.0], [1.0, 1.0, 1.0])
     assert 6300 < k < 6700
+    warm, _ = as_shot_white(np.eye(3), [1.0, 1.0, 1.0], [0.8, 1.0, 1.8])
+    assert warm < 5000
 
 
 def test_white_balance_identity_and_direction(scene):
