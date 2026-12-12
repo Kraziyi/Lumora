@@ -2,24 +2,64 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Cross-platform (macOS, Windows, Linux), local-first AI post-processing for landscape, astro and timelapse photography. AI first does the grouping, culling, multi-image merges and base grading; then you keep adjusting with a one-line prompt.
+AI-first, cross-platform (macOS, Windows, Linux) post-processing for landscape, astro and timelapse photography. **A model looks at each photo, understands the scene and decides how to edit it; you steer it with plain-language prompts.** Lumora validates what the model proposes and executes it with deterministic, reproducible editing tools.
 
-> Status: project scaffold (phase 0). Module interfaces are defined, some algorithms have working baseline implementations, and `TODO(phase-N)` marks what is still to be built. Full research and product design: [docs/research.md](docs/research.md) (Chinese).
+> Status: early development. The model-driven grading core (`lumora/ai`), the parametric editor and basic masks work; grouping, culling, multi-image merges and timelapse have baseline implementations. Design of the core: [docs/ai-core.md](docs/ai-core.md) (Chinese).
 
-## What it will do
+## How it works
+
+```
+photo ──► preview + statistics + current edit + your prompt
+              │
+              ▼
+        grading model (any: Claude, GPT, Gemini, local Qwen-VL via Ollama, your own model)
+              │   "Milky Way over a lake, warm light pollution at the horizon,
+              │    foreground 3 stops under -> cooler WB, lift ground, keep stars white"
+              ▼
+        edit plan (JSON): scene analysis + parameter changes + local masks + rationale
+              │
+              ▼
+        validation: whitelist, clamp to safe ranges, resolve masks, repair or fall back
+              │
+              ▼
+        deterministic renderer (EditParams): reproducible, undoable, interpolatable
+```
+
+- **Two modes.** `auto`: the model analyses the scene and proposes a base grade. `prompt`: "cooler, like a Nordic winter", "darken the sky, keep the snow white", "make it look like slide film", applied on top of the current edit, turn after turn. An optional self-check round lets the model look at its own result and correct it.
+- **Any model.** Providers are pluggable (`lumora/ai/providers`). Built in: Claude (Anthropic SDK) and any OpenAI-compatible endpoint (OpenAI, Gemini's compatible endpoint, Ollama, LM Studio, vLLM). Your own trained model implements the same interface. Third-party providers register through an entry point.
+- **Always works.** With no model configured, or when every model fails (no key, offline, invalid answer), Lumora falls back to its rule-based default grade.
+- **AI changes parameters, not pixels.** Every decision lands in `EditParams`, so it can be inspected, tweaked by hand, undone, exported as a LUT, and interpolated across timelapse keyframes.
+- **Private by default.** Only a downscaled preview (≤1024 px, no metadata) and numbers are sent, and only to models you configure. Local models keep everything on your machine.
+
+```bash
+export ANTHROPIC_API_KEY=...            # or: ant auth login
+lumora grade photo.ARW --provider claude --out photo.jpg
+lumora grade photo.ARW --provider claude --prompt "cooler, Nordic winter" --prompt "a bit more contrast"
+lumora grade photo.ARW --provider "openai-compat:qwen2.5vl@http://localhost:11434/v1" --local-only
+LUMORA_GRADER="claude,openai:gpt-5" lumora grade photo.ARW   # fallback chain, then rules
+```
+
+```python
+from lumora.ai import Grader, GradingSession
+session = GradingSession(frame.data, Grader("claude"), meta=frame.exif)
+session.auto()                      # scene analysis + base grade
+session.ask("darker, moodier sky")  # stylise on top
+session.params                      # EditParams for the renderer
+```
+
+## Modules
 
 | Module | Scope | Code |
 | --- | --- | --- |
-| Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles from time/exposure | `lumora/ingest` |
-| Culling | Sharpness, exposure and star-quality scores, XMP rating write-back | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
-| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs), AI base grading, light-pollution removal | `lumora/single` |
-| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
-| Timelapse | Alignment/stabilisation, deflicker, holy-grail day-to-night ramps, AI keyframe grading, video export | `lumora/timelapse` |
+| **AI grading core** | Scene analysis, edit plans, prompt-driven stylisation, self-check, provider registry and fallback | `lumora/ai` |
 | Agent | Every capability is a tool, served over MCP to the built-in assistant and external agents | `lumora/agent` |
-| External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (called as separate processes) | `lumora/engines` |
-
-Core principle: **AI changes parameters, not pixels.** Tone, color, local adjustments and film looks are expressed as `EditParams`, so every edit is reproducible, undoable and interpolatable (timelapse keyframes rely on this).
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs), rule-based defaults | `lumora/single` |
+| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
+| Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
+| Culling | Technical scores, star quality, AI aesthetic judgement (planned), XMP ratings | `lumora/cull` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
+| Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
+| External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 
 ## Platforms
 
@@ -31,7 +71,7 @@ One codebase with identical behaviour on macOS, Windows and Linux. The default p
 # install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,raw]"           # add astro,ml,psd,agent for astro/AI features
+uv pip install -e ".[dev,raw,claude,openai]"   # add astro,ml,psd,agent as needed
 pytest                                   # unit tests on synthetic data, no photos needed
 lumora doctor                            # check accelerators and external tools
 lumora cull ~/Pictures/some-night --write-xmp
@@ -86,7 +126,8 @@ src/lumora/
   ingest/     shoot grouping
   cull/       scoring and XMP
   multi/      alignment, HDR, focus stacking, astro stacking, panorama, star trails
-  single/     renderer, AI base grading, gradient removal, denoise, film
+  ai/         model-driven grading: edit plans, providers (Claude, OpenAI-compatible, rule), sessions
+  single/     renderer, rule-based auto grade, gradient removal, denoise, film
   masks/      mask interfaces and models
   timelapse/  deflicker, holy grail, keyframes, ffmpeg export
   agent/      tool registry, prompting, MCP server

@@ -10,6 +10,8 @@
 | astroalign | 星点配准 | MIT | 可以 |
 | sep | 源提取 | LGPL-3 + BSD | 可以（动态链接） |
 | psd-tools | PSD | MIT | 可以 |
+| anthropic（Python SDK，可选） | Claude 调色 provider | MIT | 可以（模型调用受 Anthropic 服务条款约束） |
+| openai（Python SDK，可选） | OpenAI / OpenAI 兼容调色 provider（GPT、Gemini 兼容端点、Ollama、LM Studio、vLLM） | Apache-2.0 | 可以（所接模型各自的许可证/条款另算，本地开源视觉模型需逐个核对） |
 | BiRefNet | 抠图 | MIT | 可以 |
 | SAM 2 | 分割 | Apache-2.0 | 可以 |
 | SAM 3 | 文本提示分割 | Meta SAM License | 可以，附出口管制条款 |

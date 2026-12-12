@@ -19,8 +19,10 @@ ml = ["torch>=2.4", "torchvision>=0.19", "transformers>=4.44", "onnxruntime>=1.1
 mlx = ["mlx>=0.20; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 psd = ["psd-tools>=1.10"]
 agent = ["mcp>=1.2"]
+claude = ["anthropic>=2.20"]
+openai = ["openai>=1.60"]
 dev = ["pytest>=8", "ruff>=0.6"]
-all = ["lumora[raw,astro,ml,psd,agent]"]
+all = ["lumora[raw,astro,ml,psd,agent,claude,openai]"]
 
 [project.scripts]
 lumora = "lumora.cli:app"

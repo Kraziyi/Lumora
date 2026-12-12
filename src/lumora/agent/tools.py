@@ -109,6 +109,31 @@ def list_film_stocks(inp: NoInput) -> list[str]:
     return sorted(STOCKS)
 
 
+class GradeInput(BaseModel):
+    input_path: str
+    params: EditParams | None = None
+    prompt: str | None = None
+    provider: str | None = None
+    strength: float = 1.0
+    rounds: int = 0
+
+
+@tool("grade_image", "Let a grading model analyse a photo and propose EditParams: with no "
+      "prompt it makes an automatic base grade over `params`; with a prompt it changes "
+      "`params` as asked (stylisation, corrections). Falls back to rule-based defaults when no "
+      "model is available. Returns the new params, scene analysis, intent and warnings.",
+      GradeInput)
+def grade_image(inp: GradeInput) -> dict[str, Any]:
+    from lumora.ai import Grader, GradingSession
+    from lumora.core.raw import load
+
+    frame = load(inp.input_path, half_size=True)
+    s = GradingSession(frame.data, Grader(inp.provider), params=inp.params, meta=frame.exif)
+    r = (s.ask(inp.prompt, inp.strength, inp.rounds) if inp.prompt
+         else s.auto(inp.strength, inp.rounds))
+    return {"params": r.params.model_dump(), **r.summary()}
+
+
 class AutoToneInput(BaseModel):
     input_path: str
 

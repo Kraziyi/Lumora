@@ -3,12 +3,28 @@
 Instructions for AI coding agents (Claude Code, Codex, etc.) working in this repo.
 
 ## Project
-Lumora is a cross-platform (macOS, Windows, Linux), local-first Python toolkit + app for AI
-landscape, astro and timelapse post-processing. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
+Lumora is a cross-platform (macOS, Windows, Linux), AI-first Python toolkit + app for
+landscape, astro and timelapse post-processing. The core of the product (owner decision,
+2026-12-12): a pluggable model looks at each photo, understands the scene and proposes how to
+edit it, and takes the user's prompts for stylised, custom edits. Deterministic tools only
+execute validated plans; rule-based defaults are the fallback when no model is available.
+Design: docs/ai-core.md. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
 in English. The README exists in English (README.md) and Chinese (README.zh-CN.md) with a
 language switch link at the top; keep both in sync whenever either changes.
 
 ## Rules
+- Editing decisions come from a grading model through `lumora.ai` (EditPlan -> apply_plan ->
+  EditParams). Do not add fixed "look" defaults to the renderer; put heuristics in
+  `RuleBasedProvider` (the fallback) or in a provider. Every default in `EditParams` stays an
+  identity.
+- Grading code must stay model-agnostic: no provider-specific logic outside
+  `lumora/ai/providers/<provider>.py`. New models implement `GradingProvider` (or
+  `VisionLanguageProvider.complete`) and register in the provider registry.
+- Model output is untrusted: it only reaches `EditParams` through `apply_plan` (whitelist,
+  clamping, mask resolution). Models never get file paths, lens/geometry or LUT-file control.
+- Only a downscaled preview, statistics, parameters and an EXIF summary may leave the machine,
+  and only to providers the user configured. Never send originals or GPS.
+- Unit tests never call real model APIs; use `ScriptedProvider` / `ScriptedVLM` or fake clients.
 - Images are linear float32 RGB `H x W x 3` everywhere (`lumora.core.image.Frame`), in the
   working space: Rec.2020 primaries, D65 (`lumora.core.color`). Use `luminance()` from there,
   never hard-coded Rec.709 weights. Convert to sRGB (with gamut mapping) only at export.

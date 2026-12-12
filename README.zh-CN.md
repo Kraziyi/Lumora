@@ -2,24 +2,64 @@
 
 [English](README.md) | **简体中文**
 
-跨平台（macOS、Windows、Linux）、本地优先的 AI 风光后期软件：星空、风光、延时摄影。先由 AI 完成分组、选片、多图合成和基准调色，再由你用一句话继续调整。
+以 AI 为核心、跨平台（macOS、Windows、Linux）的风光、星空、延时摄影后期软件。**由模型看懂每张照片的场景，决定怎么调；你用一句话告诉它想要什么风格。** Lumora 校验模型给出的方案，再用确定性、可复现的调色工具执行。
 
-> 状态：项目框架（阶段 0）。模块接口已定，部分算法是可运行的基础实现，带 `TODO(phase-N)` 的地方待开发。完整调研与产品设计见 [docs/research.md](docs/research.md)。
+> 状态：早期开发。模型驱动的调色核心（`lumora/ai`）、参数化编辑器和基础蒙版可用；分组、选片、多图合成、延时有基础实现。核心设计见 [docs/ai-core.md](docs/ai-core.md)。
 
-## 能做什么（目标）
+## 工作方式
+
+```
+照片 ──► 预览图 + 统计信息 + 当前参数 + 你的 prompt
+             │
+             ▼
+       调色模型（任意：Claude、GPT、Gemini、Ollama 上的本地 Qwen-VL、你自己训练的模型）
+             │  “湖面上的银河，地平线有暖色光污染，地景欠曝 3 档
+             │   → 白平衡偏冷、提亮地景、星点保持白色”
+             ▼
+       编辑计划（JSON）：场景分析 + 参数修改 + 局部蒙版 + 理由
+             │
+             ▼
+       校验：白名单字段、夹紧到安全范围、蒙版落地，失败则修复或回退
+             │
+             ▼
+       确定性渲染（EditParams）：可复现、可撤销、可插值
+```
+
+- **两种模式。** `auto`：模型分析场景，给出基础调色。`prompt`：“更冷一点，像北欧冬天”“压暗天空，雪保持白”“做成反转片的感觉”，在当前编辑上逐轮修改。可选自检：模型看一眼自己的结果再纠偏。
+- **任意模型。** provider 可插拔（`lumora/ai/providers`）。内置 Claude（Anthropic SDK）和任意 OpenAI 兼容接口（OpenAI、Gemini 兼容端点、Ollama、LM Studio、vLLM）。自己训练的模型实现同一个接口即可，第三方 provider 可通过 entry point 注册。
+- **永远可用。** 没配置模型，或所有模型都失败（没密钥、离线、输出无效）时，回退到规则化的默认调色。
+- **AI 改参数，不改像素。** 每个决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
+- **默认保护隐私。** 只发送缩小的预览图（≤1024px，不带元数据）和统计数字，而且只发给你配置的模型。用本地模型则完全不出本机。
+
+```bash
+export ANTHROPIC_API_KEY=...            # 或：ant auth login
+lumora grade photo.ARW --provider claude --out photo.jpg
+lumora grade photo.ARW --provider claude --prompt "更冷一点，北欧冬天" --prompt "对比再强一点"
+lumora grade photo.ARW --provider "openai-compat:qwen2.5vl@http://localhost:11434/v1" --local-only
+LUMORA_GRADER="claude,openai:gpt-5" lumora grade photo.ARW   # 回退链，最后是规则调色
+```
+
+```python
+from lumora.ai import Grader, GradingSession
+session = GradingSession(frame.data, Grader("claude"), meta=frame.exif)
+session.auto()                      # 场景分析 + 基础调色
+session.ask("天空更暗、更有氛围")    # 在此基础上风格化
+session.params                      # 交给渲染器的 EditParams
+```
+
+## 模块
 
 | 模块 | 内容 | 代码位置 |
 | --- | --- | --- |
-| 导入与分组 | 按时间/曝光自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
-| 选片 | 清晰度、曝光、星点质量打分，写回 XMP 星级 | `lumora/cull` |
-| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
-| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT）、AI 基准调色、光污染去除 | `lumora/single` |
-| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
-| 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
+| **AI 调色核心** | 场景分析、编辑计划、prompt 风格化、自检、provider 注册与回退 | `lumora/ai` |
 | Agent | 所有能力都是工具，经 MCP 提供给内置助手和外部 agent | `lumora/agent` |
+| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT）、规则默认调色 | `lumora/single` |
+| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
+| 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
+| 选片 | 技术打分、星点质量、AI 审美判断（规划中）、写回 XMP 星级 | `lumora/cull` |
+| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
+| 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
-
-核心原则：**AI 改参数，不直接改像素**。调色、局部调整、胶片风格都表示为 `EditParams`，可复现、可撤销、可插值（延时关键帧就是靠这个）。
 
 ## 平台
 
@@ -31,7 +71,7 @@
 # 按系统安装 uv 和 ffmpeg（macOS 用 brew，Windows 用 winget/scoop，Linux 用 apt/dnf）
 git clone <this repo> && cd lumora
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,raw]"           # 需要星空/AI 再加 astro,ml,psd,agent
+uv pip install -e ".[dev,raw,claude,openai]"   # 按需再加 astro,ml,psd,agent
 pytest                                   # 合成数据单测，不需要照片
 lumora doctor                            # 查看加速器与外部工具是否可用
 lumora cull ~/Pictures/某晚 --write-xmp
@@ -77,7 +117,8 @@ src/lumora/
   ingest/     拍摄分组
   cull/       打分与 XMP
   multi/      对齐、HDR、景深、星空叠加、全景、星轨
-  single/     渲染器、AI 基准调色、梯度去除、降噪、胶片
+  ai/         模型驱动调色：编辑计划、provider（Claude、OpenAI 兼容、规则）、会话
+  single/     渲染器、规则自动调色、梯度去除、降噪、胶片
   masks/      蒙版接口与模型
   timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出
   agent/      工具注册表、prompt、MCP 服务
