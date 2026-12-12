@@ -97,6 +97,9 @@ class EditPlan(BaseModel):
     intent: str = Field("", description="The look being aimed for, one sentence")
     adjustments: dict[str, Any] = Field(
         default_factory=dict, description="Partial EditParams; only the fields to change")
+    deltas: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Partial EditParams of numbers added to the current values (relative)")
     local: list[LocalEdit] = Field([], description="Local adjustments to add")
     remove_local: list[int] = Field([], description="Indices of current local adjustments to drop")
     rationale: str = ""
@@ -178,6 +181,37 @@ def _scale_numbers(cur: Any, new: Any, s: float) -> Any:
     return new
 
 
+def _resolve_deltas(current: dict[str, Any], deltas: Any, path: str,
+                    warnings: list[str]) -> dict[str, Any]:
+    """Turn relative changes into absolute values: current + delta, for every number."""
+    if not isinstance(deltas, dict):
+        warnings.append(f"{path}: expected an object, got {type(deltas).__name__}; ignored")
+        return {}
+    out: dict[str, Any] = {}
+    for key, d in deltas.items():
+        where = f"{path}.{key}"
+        cur = current.get(key) if isinstance(current, dict) else None
+        if isinstance(d, dict):
+            if isinstance(cur, dict):
+                out[key] = _resolve_deltas(cur, d, where, warnings)
+            else:
+                warnings.append(f"{where}: not an editable field; ignored")
+            continue
+        num = (int, float)
+        if isinstance(d, bool) or not isinstance(d, num):
+            warnings.append(f"{where}: a delta must be a number; ignored")
+            continue
+        if cur is None and key == "temperature_k":
+            warnings.append(f"{where}: no absolute white balance to change; use "
+                            "color.temperature_shift instead; ignored")
+            continue
+        if isinstance(cur, bool) or not isinstance(cur, num):
+            warnings.append(f"{where}: not a numeric field; ignored")
+            continue
+        out[key] = cur + d
+    return out
+
+
 # ---- masks ----------------------------------------------------------------------------
 
 def horizon_mask(horizon_y: float, softness: float = 0.08) -> MaskSpec:
@@ -234,8 +268,21 @@ def apply_plan(current: EditParams, plan: EditPlan, available_masks: set[str] | 
     available_masks = {m.lower() for m in (available_masks or set())}
     strength = float(min(max(strength, 0.0), 1.0))
 
+    adjustments = copy.deepcopy(plan.adjustments)
+    if plan.deltas:
+        rel = _resolve_deltas(current.model_dump(), plan.deltas, "deltas", warnings)
+        for section, value in rel.items():
+            fixed = adjustments.get(section)
+            if isinstance(fixed, dict) and isinstance(value, dict):
+                for k in set(fixed) & set(value):
+                    warnings.append(f"deltas.{section}.{k}: also set in adjustments; "
+                                    "the absolute value wins")
+                adjustments[section] = _deep_merge(value, fixed)
+            elif section not in adjustments:
+                adjustments[section] = value
+
     patch: dict[str, Any] = {}
-    for section, value in plan.adjustments.items():
+    for section, value in adjustments.items():
         if section not in ALLOWED_GLOBAL:
             warnings.append(f"adjustments.{section}: not editable by a model; ignored")
             continue

@@ -67,11 +67,24 @@ def parameter_guide() -> str:
     return "\n".join(lines)
 
 
-def _local_summary(la: LocalAdjustment) -> dict[str, Any]:
-    d = la.model_dump(exclude_defaults=True)
+def _round(v: Any) -> Any:
+    if isinstance(v, float):
+        return round(v, 3)
+    if isinstance(v, dict):
+        return {k: _round(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_round(x) for x in v]
+    return v
+
+
+def _local_summary(i: int, la: LocalAdjustment) -> dict[str, Any]:
+    """One current local adjustment, with its index (for remove_local) and mask geometry."""
+    d = la.model_dump(exclude_defaults=True, exclude={"mask"})
     if isinstance(la.mask, BaseModel):
-        d["mask"] = "parametric: " + ", ".join(c.shape.type for c in la.mask.components)
-    return d
+        mask: Any = [_round(c.shape.model_dump()) for c in la.mask.components]
+    else:
+        mask = la.mask
+    return {"index": i, "mask": mask, **_round(d)}
 
 
 SYSTEM_PROMPT = f"""You are the grading model of Lumora, a photo editor for landscape, astro and \
@@ -96,6 +109,7 @@ Answer with one JSON object and nothing else, following this shape:
             "horizon_y": number|null (0 top .. 1 bottom), "description": str}},
   "intent": str (the look, one sentence),
   "adjustments": {{<section>: {{<field>: value}}}} (only fields you change; absolute values),
+  "deltas": {{<section>: {{<field>: number}}}} (optional; added to the current values),
   "local": [{{"target": str, or "mask": MaskSpec, "adjustments": {{...}}, "invert": bool,
              "feather_px": number, "amount": 0..1, "reason": str}}],
   "remove_local": [int] (indices of current local adjustments to delete),
@@ -105,6 +119,12 @@ Answer with one JSON object and nothing else, following this shape:
 
 Values in "adjustments" are absolute: they replace the current value of that field. Fields \
 you leave out keep their current value. To undo a change, set the field back to its default.
+Values in "deltas" are relative: they are added to the current value (then clamped to the \
+range). Read "Current parameters" first: a fresh photo already carries automatic exposure in \
+tone.exposure_ev, tone.shadows and tone.highlights, and the preview shows it. To make the \
+picture you see brighter or darker, use deltas, e.g. {{"tone": {{"exposure_ev": -0.3}}}} \
+for a third of a stop darker; an absolute exposure_ev of -0.3 would throw the automatic \
+exposure away. Do not give the same field in both.
 
 Semantic local targets: {", ".join(SEMANTIC_TARGETS)}. A target works when it is listed in \
 available_masks; "sky", "foreground" and "ground" also work without a mask if you give \
@@ -150,7 +170,7 @@ def user_text(req: GradingRequest) -> str:
         parts.append("Photographer's taste notes:\n" + req.taste.strip()[-2000:])
     parts.append("Current parameters (non-default only): " + json.dumps(cur, default=str))
     parts.append("Current local adjustments: " + json.dumps(
-        [_local_summary(la) for la in req.current.local], default=str))
+        [_local_summary(i, la) for i, la in enumerate(req.current.local)], default=str))
     parts.append("available_masks: " + json.dumps(req.available_masks))
     if req.exif:
         parts.append("Capture: " + json.dumps(req.exif, default=str))
