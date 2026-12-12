@@ -1,0 +1,45 @@
+"""Film simulation: per-stock tone curve + color matrix + grain + halation.
+
+Stocks are original Lumora looks described by parameters (not copies of vendor LUTs).
+Third-party Hald CLUTs can be loaded too; check each pack's licence before bundling.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from lumora.core.params import FilmParams
+
+STOCKS: dict[str, dict] = {
+    # id: {matrix (3x3, linear RGB), toe, shoulder}
+    "warm-negative": {"matrix": [[1.06, -0.03, -0.03], [-0.02, 1.02, 0.0], [-0.02, -0.06, 1.08]],
+                      "toe": 0.03, "shoulder": 0.85},
+    "cool-slide": {"matrix": [[1.10, -0.08, -0.02], [-0.04, 1.08, -0.04], [0.0, -0.04, 1.04]],
+                   "toe": 0.0, "shoulder": 0.95},
+    "mono-classic": {"matrix": [[0.30, 0.59, 0.11]] * 3, "toe": 0.02, "shoulder": 0.9},
+}
+
+
+def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
+    x = np.maximum(x, 0)
+    y = x / (x + shoulder * (1 - x).clip(0) + 1e-6) if shoulder < 1 else x
+    return np.clip(y + toe * (1 - y), 0, None)
+
+
+def apply_film(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
+    if not p.stock:
+        return img
+    s = STOCKS[p.stock]
+    look = np.einsum("hwc,dc->hwd", img, np.asarray(s["matrix"], dtype=np.float32))
+    look = _curve(look, s["toe"], s["shoulder"])
+    if p.halation > 0:
+        import cv2
+
+        bright = np.clip(look - 0.8, 0, None)
+        glow = cv2.GaussianBlur(bright, (0, 0), 12) * np.array([1.0, 0.35, 0.15], np.float32)
+        look = look + p.halation * glow
+    if p.grain > 0:
+        rng = np.random.default_rng(seed)
+        y = look.mean(axis=2, keepdims=True)
+        look = look + p.grain * 0.04 * rng.standard_normal(y.shape).astype(np.float32) * np.sqrt(y)
+    return (img + (look - img) * p.strength).astype(np.float32)

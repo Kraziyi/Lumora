@@ -1,0 +1,26 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+# never commit photos or model weights
+samples/raw/
+*.CR3
+*.CR2
+*.NEF
+*.ARW
+*.RAF
+*.DNG
+*.dng
+*.tif
+*.tiff
+*.psd
+*.psb
+*.mp4
+*.mov
+models/
+.DS_Store

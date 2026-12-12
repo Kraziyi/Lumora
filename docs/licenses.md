@@ -1,0 +1,29 @@
+# 第三方许可证清单
+
+数据截至 2026-12-11。工程判断，不是法律意见；发布前请律师确认。
+
+| 组件 | 用途 | 许可证 | 商用闭源产品 |
+| --- | --- | --- | --- |
+| numpy, OpenCV, tifffile, pydantic, typer | 基础 | BSD / Apache / MIT | 可以 |
+| rawpy / LibRaw | RAW 解码 | MIT / LGPL-2.1 或 CDDL | 可以（动态链接） |
+| astropy, photutils, ccdproc | 天文 | BSD-3 | 可以 |
+| astroalign | 星点配准 | MIT | 可以 |
+| sep | 源提取 | LGPL-3 + BSD | 可以（动态链接） |
+| psd-tools | PSD | MIT | 可以 |
+| BiRefNet | 抠图 | MIT | 可以 |
+| SAM 2 | 分割 | Apache-2.0 | 可以 |
+| SAM 3 | 文本提示分割 | Meta SAM License | 可以，附出口管制条款 |
+| Depth Anything V2 Small | 深度 | Apache-2.0 | 可以 |
+| Depth Anything V2 Base/Large | 深度 | CC BY-NC 4.0 | **不可以** |
+| MetDetPy | 流星 | MPL-2.0 | 可以，改动文件需开源 |
+| MediaPipe | 人脸/人物 | Apache-2.0 | 可以 |
+| SpeciesNet (cameratrapai) | 物种 | Apache-2.0 | 可以 |
+| focus-stack | 景深合成 | MIT | 可以 |
+| Siril, darktable, RawTherapee, GraXpert 代码 | 外部引擎 | GPL-3.0 | 仅作独立进程调用，由用户自行安装 |
+| enfuse / Hugin | 外部引擎 | GPL-2.0 | 同上 |
+| ffmpeg | 视频 | LGPL 或 GPL（取决于编译选项） | 用 LGPL 构建 |
+| GraXpert AI 模型 | 梯度/降噪 | CC BY-NC-SA 4.0 | **不可以** |
+| pyiqa (IQA-PyTorch) | 画质评分 | PolyForm Noncommercial | **不可以** |
+| InsightFace 预训练模型 | 人脸 | 非商用 | **不可以** |
+| Ultralytics YOLO | 检测 | AGPL-3.0 | **需企业授权** |
+| StarNet v2 | 去星 | 闭源二进制 | **需作者授权** |
