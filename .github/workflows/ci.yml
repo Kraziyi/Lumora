@@ -15,3 +15,10 @@ jobs:
       - run: uv venv && uv pip install -e ".[dev]"
       - run: uv run ruff check .
       - run: uv run pytest -q
+      - name: Upload golden-image diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures-${{ matrix.os }}
+          path: tests/golden/_failures/
+          if-no-files-found: ignore

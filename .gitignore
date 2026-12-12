@@ -24,3 +24,6 @@ samples/raw/
 *.mov
 models/
 .DS_Store
+
+# golden-image test failure previews
+tests/golden/_failures/

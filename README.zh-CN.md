@@ -38,6 +38,10 @@ lumora cull ~/Pictures/某晚 --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
 
+## 开发规范
+
+确定性算法（调色、对齐、叠加、HDR 等）先写测试再实现，并加金标图回归测试，三平台容差比对；AI 与审美部分用指标 + 前后对比图人工评审。详见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。
+
 ## 目录
 
 ```
@@ -53,7 +57,7 @@ src/lumora/
   engines/    外部 CLI 封装
   accel/      加速器选择（CPU / CUDA / MPS / DirectML）
 docs/         调研、架构、路线图、许可证清单
-tests/        合成数据单测
+tests/        合成输入、性质测试、金标图回归（tests/golden）
 ```
 
 ## 许可证

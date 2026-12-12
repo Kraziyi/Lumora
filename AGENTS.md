@@ -30,6 +30,16 @@ language switch link at the top; keep both in sync whenever either changes.
   come later and must match the CPU output within a tested tolerance.
 - CI runs on macOS, Windows and Linux; keep all three green.
 
+## Testing rules (see CONTRIBUTING.md)
+- Deterministic algorithms are developed test-first: write failing property tests on
+  synthetic inputs from `tests/synthetic.py`, then implement.
+- Once behaviour is correct, add a golden-image regression test with
+  `tests.golden.harness.assert_golden`. Regenerate with `pytest --update-golden -k <name>`
+  only for intentional changes, inspect the output, and say so in the commit message.
+- AI/aesthetic components are judged by metrics on a fixed evaluation set plus visual
+  before/after review; their deterministic wrappers still follow the TDD rule.
+- Unit tests never read real photos.
+
 ## Commands
 ```bash
 uv pip install -e ".[dev]" && pytest -q && ruff check .

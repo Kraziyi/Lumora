@@ -38,6 +38,10 @@ lumora cull ~/Pictures/some-night --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
 
+## Contributing
+
+Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Layout
 
 ```
@@ -53,7 +57,7 @@ src/lumora/
   engines/    external CLI wrappers
   accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
 docs/         research, architecture, roadmap, licence inventory
-tests/        synthetic-data unit tests
+tests/        synthetic inputs, property tests, golden-image regression (tests/golden)
 ```
 
 ## Licence
