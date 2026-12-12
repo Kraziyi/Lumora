@@ -1,0 +1,160 @@
+"""End-to-end journeys through the `lumora` command, one per real way of using Lumora.
+
+Each test runs the installed CLI as a subprocess on synthetic files and checks what a user
+would see: exit codes, JSON output, the edit tree and the files written. Keep each journey
+short; add a step to an existing journey before adding a new one.
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from tests.e2e.conftest import jpeg_with_exif, scene_rgb, write_dng
+
+pytestmark = pytest.mark.e2e
+
+
+def _session(photo):
+    from lumora.ai.session import EditSession
+
+    return EditSession.open(photo)
+
+
+def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
+    """prepare -> answer -> submit --out -> prompt turn -> render: the chat/Claude Code loop."""
+    req = cli("ai", "prepare", photo).json()
+    rdir = tmp_path / req["request"]
+    for f in ("image_0.jpg", "instructions.md", "message.md", "schema.json"):
+        assert (rdir / f).is_file(), f
+    out = tmp_path / "turn1.jpg"
+    res = cli("ai", "submit", req["request"],
+              answer({"tone": {"contrast": 0.3}}, {"tone": {"exposure_ev": -0.2}}),
+              "--by", "claude-chat", "--out", out).json()
+    assert res["head"] == "n1" and out.is_file()
+
+    req2 = cli("ai", "prepare", photo, "--prompt", "warmer").json()
+    res2 = cli("ai", "submit", req2["request"], answer({"color": {"temperature_shift": 0.3}}),
+               "--by", "claude-chat").json()
+    assert res2["head"] == "n2" and res2["nodes"][0]["parent"] == "n1"
+
+    final = tmp_path / "final.jpg"
+    cli("ai", "render", photo, final, "--max-side", "100")
+    assert final.is_file()
+    log = cli("ai", "log", photo).out
+    assert "n2" in log and "HEAD" in log
+
+
+@pytest.mark.xfail(strict=True, reason="export: no EXIF/ICC/compression, input orientation "
+                                       "ignored")
+def test_j3_export_files(cli, photo, tmp_path):
+    """Exported files carry the capture metadata and a colour profile; inputs keep their
+    orientation."""
+    import exifread
+    import tifffile
+
+    params = tmp_path / "p.json"
+    params.write_text('{"tone": {"contrast": 0.2}}', encoding="utf-8")
+    jpg, tif = tmp_path / "out.jpg", tmp_path / "out.tif"
+    cli("edit", photo, params, "--out", jpg)
+    cli("edit", photo, params, "--out", tif)
+
+    for p in (jpg, tif):
+        with open(p, "rb") as fh:
+            tags = exifread.process_file(fh, details=False)
+        assert str(tags.get("Image Make")) == "Lumora", p
+        assert str(tags.get("Image Model")) == "Synthetic", p
+    assert b"ICC_PROFILE" in jpg.read_bytes()[:4096]
+    with tifffile.TiffFile(tif) as t:
+        page = t.pages[0]
+        assert 34675 in page.tags  # InterColorProfile
+        assert page.compression != 1  # compressed
+
+    # a portrait JPEG stored sideways with EXIF orientation 6 (rotate 90 CW to display)
+    rgb8 = (np.clip(scene_rgb(80, 120), 0, 1) ** (1 / 2.2) * 255).astype(np.uint8)
+    src = jpeg_with_exif(tmp_path / "portrait.jpg", rgb8, [(0x0112, 3, 6)])
+    rot = tmp_path / "portrait_out.jpg"
+    cli("edit", src, params, "--out", rot)
+    import cv2
+
+    h, w = cv2.imread(str(rot)).shape[:2]
+    assert h > w
+
+
+@pytest.mark.xfail(strict=True, reason="a stale request ignores newer locks, moves HEAD and "
+                                       "can be submitted twice")
+def test_j4_stale_request(cli, photo, answer):
+    """An AI answers a request prepared before the photographer changed things by hand."""
+    cli("ai", "submit", cli("ai", "prepare", photo).json()["request"], answer())
+    stale = cli("ai", "prepare", photo, "--prompt", "brighter").json()["request"]  # at n1
+    cli("ai", "tweak", photo, "tone.exposure_ev+=0.3")  # n2, locked
+    assert _session(photo).state.head == "n2"
+
+    r = cli("ai", "submit", stale, answer({"tone": {"exposure_ev": 1.5}}), check=False)
+    assert r.code != 0 and "locked" in r.err  # the newer lock applies
+
+    res = cli("ai", "submit", stale, answer({"tone": {"contrast": 0.2}})).json()
+    assert res["branched"] is True and res["nodes"][0]["parent"] == "n1"
+    assert res["warnings"]  # says why it became a branch
+    assert _session(photo).state.head == "n2"  # the photographer's state stays current
+
+    again = cli("ai", "submit", stale, answer({"tone": {"contrast": 0.1}}), check=False)
+    assert again.code != 0 and "already" in again.err
+
+
+@pytest.mark.xfail(strict=True, reason="a failing provider falls back silently and adds "
+                                       "empty states")
+def test_j5_headless_provider_failure(cli, photo):
+    """`ai auto` with a provider that cannot run (no API key) says so; no empty states."""
+    pytest.importorskip("anthropic")
+    r = cli("ai", "auto", photo, "--provider", "claude")
+    assert "claude" in r.err and "rule" in r.err  # told on stderr, not only buried in JSON
+    assert any("claude" in w for w in r.json()["warnings"])
+    n = len(_session(photo).state.nodes)
+    cli("ai", "auto", photo, "--prompt", "xyzzy", "--provider", "claude")  # no rule matches
+    assert len(_session(photo).state.nodes) == n
+
+
+@pytest.mark.xfail(strict=True, reason="merged images lose the capture metadata")
+def test_j6_merge_then_grade(cli, tmp_path):
+    """HDR merge of a bracket, then an AI grading turn on the result."""
+    d = tmp_path / "bracket"
+    d.mkdir()
+    rgb = scene_rgb()
+    files = [write_dng(d / f"b{i}.dng", rgb, g) for i, g in enumerate((0.25, 1.0, 4.0))]
+    merged = tmp_path / "hdr.tif"
+    cli("hdr", *files, "--out", merged)
+    msg = cli("ai", "prepare", merged).json()["message"]
+    capture = json.loads(msg.split("Capture: ", 1)[1].split("\n", 1)[0])
+    assert capture.get("camera") == "Synthetic"
+
+
+@pytest.mark.xfail(strict=True, reason="common errors print a traceback")
+@pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request"])
+def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
+    if case == "missing":
+        r = cli("ai", "prepare", tmp_path / "nope.dng", check=False)
+    elif case == "corrupt":
+        bad = tmp_path / "bad.dng"
+        bad.write_bytes(b"not a raw file")
+        r = cli("ai", "prepare", bad, check=False)
+    elif case == "bad_json":
+        req = cli("ai", "prepare", photo).json()["request"]
+        bad = tmp_path / "a.json"
+        bad.write_text("{not json", encoding="utf-8")
+        r = cli("ai", "submit", req, bad, check=False)
+    else:
+        r = cli("ai", "submit", tmp_path / "no-such-request", tmp_path / "a.json", check=False)
+    assert r.code != 0
+    assert r.err.startswith("error:") and len(r.err.strip().splitlines()) == 1, r.err
+    assert "Traceback" not in r.err
+
+
+def test_j8_state_dir_keeps_photo_folder_clean(cli, photo, answer, tmp_path):
+    env = {"LUMORA_HOME": str(tmp_path / "state")}
+    req = cli("ai", "prepare", photo, extra_env=env).json()["request"]
+    cli("ai", "submit", req, answer({"tone": {"contrast": 0.2}}), extra_env=env)
+    assert not (photo.parent / ".lumora").exists()
+    assert (tmp_path / "state").is_dir()

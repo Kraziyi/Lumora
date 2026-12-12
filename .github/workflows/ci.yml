@@ -3,18 +3,25 @@ on:
   push:
     branches: [main]
   pull_request:
+env:
+  # Everything a user can install except the heavy `ml` extra (torch).
+  EXTRAS: --extra dev --extra raw --extra astro --extra psd --extra agent --extra claude --extra openai
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      LUMORA_STRICT_SKIPS: "1"  # a test skipped for a missing dependency fails the run
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv venv && uv pip install -e ".[dev,raw]"  # raw: RAW tests on synthetic DNGs
-      - run: uv run ruff check .
-      - run: uv run pytest -q
+      - run: uv sync --frozen ${{ env.EXTRAS }}
+        shell: bash
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen pytest -q
       - name: Upload golden-image diffs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -22,3 +29,30 @@ jobs:
           name: golden-failures-${{ matrix.os }}
           path: tests/golden/_failures/
           if-no-files-found: ignore
+
+  install-smoke:
+    # What a new user does: build the package, install it into a clean environment with
+    # pip (no lock file), start the CLI and the MCP server, run the scenario-1 journey.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv build --wheel
+      - name: Install the wheel into a clean venv
+        run: |
+          uv venv /tmp/smoke
+          uv pip install --python /tmp/smoke "$(ls dist/*.whl)[raw,agent]" pytest anyio
+      - name: Run the installed package
+        working-directory: /tmp
+        run: |
+          /tmp/smoke/bin/lumora --help
+          /tmp/smoke/bin/lumora doctor
+      - name: Journeys against the installed package
+        # tests/ is imported from the checkout, lumora from the installed wheel
+        run: |
+          rm -rf src
+          /tmp/smoke/bin/python -m pytest -q -p no:cacheprovider tests/e2e -k "j1 or j2"

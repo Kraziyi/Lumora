@@ -5,23 +5,23 @@ description = "Cross-platform, local-first AI landscape, astro and timelapse pos
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "numpy>=1.26",
-  "opencv-python-headless>=4.9",
+  "numpy>=1.26,<3",
+  "opencv-python-headless>=4.9,<6",
   "tifffile>=2024.1",
-  "typer>=0.12",
-  "pydantic>=2.6",
+  "typer>=0.12,<1",
+  "pydantic>=2.6,<3",
 ]
 
 [project.optional-dependencies]
-raw = ["rawpy>=0.21", "exifread>=3.0"]
-astro = ["astropy>=6.0", "photutils>=1.12", "astroalign>=2.5", "sep>=1.2"]
+raw = ["rawpy>=0.21,<1", "exifread>=3.0,<4"]
+astro = ["astropy>=6.0,<9", "photutils>=1.12,<4", "astroalign>=2.5,<3", "sep>=1.2,<2"]
 ml = ["torch>=2.4", "torchvision>=0.19", "transformers>=4.44", "onnxruntime>=1.19"]
 mlx = ["mlx>=0.20; sys_platform == 'darwin' and platform_machine == 'arm64'"]
-psd = ["psd-tools>=1.10"]
-agent = ["mcp>=1.2"]
-claude = ["anthropic>=2.20"]
-openai = ["openai>=1.60"]
-dev = ["pytest>=8", "ruff>=0.6"]
+psd = ["psd-tools>=1.10,<2"]
+agent = ["mcp>=1.2,<2"]  # mcp 2.x renamed FastMCP; port before lifting
+claude = ["anthropic>=2.20,<3"]
+openai = ["openai>=1.60,<4"]
+dev = ["pytest>=8", "ruff>=0.6", "anyio>=4"]
 all = ["lumora[raw,astro,ml,psd,agent,claude,openai]"]
 
 [project.scripts]
@@ -43,3 +43,7 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+  "e2e: end-to-end journeys through the installed `lumora` command (tests/e2e)",
+  "ml: needs the heavy `ml` extra (torch); not run in CI",
+]

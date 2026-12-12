@@ -83,9 +83,9 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 ```bash
 # 按系统安装 uv 和 ffmpeg（macOS 用 brew，Windows 用 winget/scoop，Linux 用 apt/dnf）
 git clone <this repo> && cd lumora
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,raw,claude,openai]"   # 按需再加 astro,ml,psd,agent
-pytest                                   # 合成数据单测，不需要照片
+uv sync --frozen --extra dev --extra raw --extra agent   # 按需再加 astro、ml、psd、claude、openai
+uv run pytest                            # 单测 + 端到端旅程，全部用合成数据，不需要照片
+source .venv/bin/activate                # 或者在命令前加 `uv run`
 lumora doctor                            # 查看加速器与外部工具是否可用
 lumora cull ~/Pictures/某晚 --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif

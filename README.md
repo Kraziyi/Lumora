@@ -86,9 +86,9 @@ One codebase with identical behaviour on macOS, Windows and Linux. The default p
 ```bash
 # install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,raw,claude,openai]"   # add astro,ml,psd,agent as needed
-pytest                                   # unit tests on synthetic data, no photos needed
+uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, claude, openai as needed
+uv run pytest                            # unit tests + end-to-end journeys on synthetic data, no photos needed
+source .venv/bin/activate                # or prefix commands with `uv run`
 lumora doctor                            # check accelerators and external tools
 lumora cull ~/Pictures/some-night --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
