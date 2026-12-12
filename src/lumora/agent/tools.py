@@ -66,3 +66,44 @@ def list_groups(inp: ListInput) -> list[dict[str, Any]]:
     proj = Project.open(Path(inp.project_root))
     return [{"id": g.id, "kind": g.kind, "files": len(g.files),
              "params": g.current().model_dump()} for g in proj.groups]
+
+
+class RenderInput(BaseModel):
+    input_path: str
+    params: EditParams
+    output_path: str
+    max_side: int | None = None
+
+
+@tool("render_image", "Render edit parameters onto a RAW/TIFF/JPEG and write a new file "
+      "(.tif = 16-bit, .jpg/.png = 8-bit preview). Never overwrites the source.", RenderInput)
+def render_image(inp: RenderInput) -> dict[str, Any]:
+    from lumora.single.pipeline import render_file
+
+    out = render_file(inp.input_path, inp.params, inp.output_path, max_side=inp.max_side)
+    return {"output_path": str(out)}
+
+
+class BakeLutInput(BaseModel):
+    params: EditParams
+    output_path: str
+    size: int = 33
+
+
+@tool("export_look_lut", "Bake the pointwise colour part of edit parameters (white balance, "
+      "tone, curve, HSL, grading, film/LUT) into a .cube LUT for other apps.", BakeLutInput)
+def export_look_lut(inp: BakeLutInput) -> dict[str, Any]:
+    from lumora.single.pipeline import bake_look
+
+    return {"output_path": str(bake_look(inp.params, inp.output_path, inp.size))}
+
+
+class NoInput(BaseModel):
+    pass
+
+
+@tool("list_film_stocks", "List built-in film simulation ids for FilmParams.stock.", NoInput)
+def list_film_stocks(inp: NoInput) -> list[str]:
+    from lumora.single.film import STOCKS
+
+    return sorted(STOCKS)

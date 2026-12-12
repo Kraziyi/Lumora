@@ -56,11 +56,20 @@ class Frame:
         return float(np.log2(n * n / t) - np.log2(iso / 100.0))
 
 
+def _pow(x: np.ndarray, p: float) -> np.ndarray:
+    """x ** p for non-negative x; uses OpenCV's multithreaded pow for image-shaped arrays."""
+    if x.dtype == np.float32 and 1 <= x.ndim <= 3 and (x.ndim < 3 or x.shape[2] <= 4):
+        import cv2
+
+        return cv2.pow(np.ascontiguousarray(x), p)
+    return np.power(x, p)
+
+
 def linear_to_srgb(x: np.ndarray) -> np.ndarray:
-    x = np.clip(x, 0.0, 1.0)
-    return np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+    x = np.clip(np.asarray(x), 0.0, 1.0)
+    return np.where(x <= 0.0031308, 12.92 * x, 1.055 * _pow(x, 1 / 2.4) - 0.055)
 
 
 def srgb_to_linear(x: np.ndarray) -> np.ndarray:
-    x = np.clip(x, 0.0, 1.0)
-    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
+    x = np.clip(np.asarray(x), 0.0, 1.0)
+    return np.where(x <= 0.04045, x / 12.92, _pow((x + 0.055) / 1.055, 2.4))

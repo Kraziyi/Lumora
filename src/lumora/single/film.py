@@ -17,6 +17,10 @@ STOCKS: dict[str, dict] = {
     "cool-slide": {"matrix": [[1.10, -0.08, -0.02], [-0.04, 1.08, -0.04], [0.0, -0.04, 1.04]],
                    "toe": 0.0, "shoulder": 0.95},
     "mono-classic": {"matrix": [[0.30, 0.59, 0.11]] * 3, "toe": 0.02, "shoulder": 0.9},
+    "faded-matte": {"matrix": [[0.96, 0.03, 0.01], [0.02, 0.96, 0.02], [0.03, 0.05, 0.92]],
+                    "toe": 0.07, "shoulder": 0.8},
+    "night-blue": {"matrix": [[0.92, 0.04, 0.04], [0.0, 1.0, 0.0], [-0.02, 0.0, 1.12]],
+                   "toe": 0.01, "shoulder": 0.92},
 }
 
 
@@ -27,8 +31,15 @@ def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
 
 
 def apply_film(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
+    """Apply an optional external LUT, then an optional built-in stock."""
+    if p.lut:
+        from lumora.single.lut import apply_lut, load_lut
+
+        img = apply_lut(img, load_lut(p.lut), p.lut_strength)
     if not p.stock:
         return img
+    if p.stock not in STOCKS:
+        raise ValueError(f"unknown film stock {p.stock!r}; available: {sorted(STOCKS)}")
     s = STOCKS[p.stock]
     look = np.einsum("hwc,dc->hwd", img, np.asarray(s["matrix"], dtype=np.float32))
     look = _curve(look, s["toe"], s["shoulder"])
@@ -41,5 +52,6 @@ def apply_film(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     if p.grain > 0:
         rng = np.random.default_rng(seed)
         y = look.mean(axis=2, keepdims=True)
-        look = look + p.grain * 0.04 * rng.standard_normal(y.shape).astype(np.float32) * np.sqrt(y)
-    return (img + (look - img) * p.strength).astype(np.float32)
+        noise = rng.standard_normal(y.shape).astype(np.float32)
+        look = look + p.grain * 0.04 * noise * np.sqrt(y)
+    return (img + (look - img) * p.strength).astype(np.float32, copy=False)

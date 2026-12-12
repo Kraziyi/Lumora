@@ -1,0 +1,155 @@
+"""Colour science helpers: linear sRGB <-> XYZ / Lab, Planckian whites, chromatic adaptation.
+
+All RGB here is linear-light sRGB (Rec.709 primaries, D65 white), the working space of
+`Frame.data`.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+RGB_TO_XYZ = np.array([
+    [0.4124564, 0.3575761, 0.1804375],
+    [0.2126729, 0.7151522, 0.0721750],
+    [0.0193339, 0.1191920, 0.9503041],
+], dtype=np.float64)
+XYZ_TO_RGB = np.linalg.inv(RGB_TO_XYZ)
+
+BRADFORD = np.array([
+    [0.8951, 0.2664, -0.1614],
+    [-0.7502, 1.7135, 0.0367],
+    [0.0389, -0.0685, 1.0296],
+], dtype=np.float64)
+
+D65_XY = (0.3127, 0.3290)
+REC709_LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+# Reference point for relative temperature/tint nudges: the Planckian white closest to D65.
+_REF_K = 6504.0
+# Lightroom-like tint units -> Duv. +tint is magenta, which lies below the Planckian locus.
+_TINT_TO_DUV = -1.0 / 3000.0
+
+
+def luminance(img: np.ndarray) -> np.ndarray:
+    """Rec.709 relative luminance of a linear image, H x W."""
+    return img[..., 0] * 0.2126 + img[..., 1] * 0.7152 + img[..., 2] * 0.0722
+
+
+# ---- chromaticity ---------------------------------------------------------------------
+
+def kelvin_to_xy(k: float) -> tuple[float, float]:
+    """CIE 1931 xy of a Planckian radiator (Kim et al. cubic spline, 1667-25000 K)."""
+    t = float(np.clip(k, 1667.0, 25000.0))
+    if t <= 4000:
+        x = -0.2661239e9 / t**3 - 0.2343589e6 / t**2 + 0.8776956e3 / t + 0.179910
+    else:
+        x = -3.0258469e9 / t**3 + 2.1070379e6 / t**2 + 0.2226347e3 / t + 0.240390
+    if t <= 2222:
+        y = -1.1063814 * x**3 - 1.34811020 * x**2 + 2.18555832 * x - 0.20219683
+    elif t <= 4000:
+        y = -0.9549476 * x**3 - 1.37418593 * x**2 + 2.09137015 * x - 0.16748867
+    else:
+        y = 3.0817580 * x**3 - 5.87338670 * x**2 + 3.75112997 * x - 0.37001483
+    return x, y
+
+
+def xy_to_uv(x: float, y: float) -> tuple[float, float]:
+    """CIE 1960 UCS."""
+    d = -2 * x + 12 * y + 3
+    return 4 * x / d, 6 * y / d
+
+
+def uv_to_xy(u: float, v: float) -> tuple[float, float]:
+    d = 2 * u - 8 * v + 4
+    return 3 * u / d, 2 * v / d
+
+
+def _locus_normal(k: float) -> tuple[float, float]:
+    """Unit normal to the Planckian locus in uv, pointing to +Duv (towards green)."""
+    u0, v0 = xy_to_uv(*kelvin_to_xy(k * 0.99))
+    u1, v1 = xy_to_uv(*kelvin_to_xy(k * 1.01))
+    tu, tv = u1 - u0, v1 - v0
+    n = np.array([-tv, tu])
+    if n[1] < 0:
+        n = -n
+    return tuple(n / np.linalg.norm(n))
+
+
+def white_xy(k: float, tint: float = 0.0) -> tuple[float, float]:
+    """xy of a white given colour temperature and Lightroom-like tint (+ magenta)."""
+    u, v = xy_to_uv(*kelvin_to_xy(k))
+    nu, nv = _locus_normal(k)
+    duv = tint * _TINT_TO_DUV
+    return uv_to_xy(u + duv * nu, v + duv * nv)
+
+
+_GRID_K = 1e6 / np.linspace(1e6 / 25000, 1e6 / 1667, 2000)
+_GRID_UV = np.array([xy_to_uv(*kelvin_to_xy(k)) for k in _GRID_K])
+
+
+def xy_to_temperature_tint(x: float, y: float) -> tuple[float, float]:
+    """Inverse of `white_xy`: nearest Planckian temperature and signed tint."""
+    u, v = xy_to_uv(x, y)
+    d = np.hypot(_GRID_UV[:, 0] - u, _GRID_UV[:, 1] - v)
+    i = int(np.argmin(d))
+    k = float(_GRID_K[i])
+    nu, nv = _locus_normal(k)
+    pu, pv = _GRID_UV[i]
+    duv = (u - pu) * nu + (v - pv) * nv
+    return k, float(duv / _TINT_TO_DUV)
+
+
+def xy_to_xyz(x: float, y: float) -> np.ndarray:
+    return np.array([x / y, 1.0, (1 - x - y) / y])
+
+
+# ---- chromatic adaptation -------------------------------------------------------------
+
+def bradford_rgb(src_xy: tuple[float, float], dst_xy: tuple[float, float]) -> np.ndarray:
+    """3x3 matrix in linear sRGB adapting colours seen under `src` white to `dst` white."""
+    s = BRADFORD @ xy_to_xyz(*src_xy)
+    d = BRADFORD @ xy_to_xyz(*dst_xy)
+    cat = np.linalg.inv(BRADFORD) @ np.diag(d / s) @ BRADFORD
+    return XYZ_TO_RGB @ cat @ RGB_TO_XYZ
+
+
+def white_balance_matrix(as_shot: tuple[float, float], target: tuple[float, float]) -> np.ndarray:
+    """Matrix that re-balances an as-shot-balanced image for a different scene illuminant.
+
+    The decoder mapped the as-shot white to D65. A surface that is neutral under the
+    `target` illuminant therefore currently shows as `target` seen through that mapping;
+    undo the as-shot adaptation, then adapt from `target` to D65.
+    """
+    w_as = white_xy(*as_shot)
+    w_t = white_xy(*target)
+    return bradford_rgb(w_t, D65_XY) @ bradford_rgb(D65_XY, w_as)
+
+
+def relative_shift_matrix(temperature_shift: float, tint_shift: float) -> np.ndarray:
+    """Creative warm/cool and green/magenta nudge. +1 temperature is about -2500 K."""
+    if temperature_shift == 0 and tint_shift == 0:
+        return np.eye(3)
+    ref = white_xy(_REF_K)
+    dst_k = 1e6 / (1e6 / _REF_K + 100.0 * temperature_shift)
+    dst = white_xy(dst_k, 60.0 * tint_shift)
+    return bradford_rgb(ref, dst)
+
+
+def apply_matrix(img: np.ndarray, m: np.ndarray) -> np.ndarray:
+    return np.einsum("hwc,dc->hwd", img, m.astype(np.float32), optimize=True)
+
+
+# ---- Lab ------------------------------------------------------------------------------
+
+def rgb_to_lab(img: np.ndarray) -> np.ndarray:
+    """Linear sRGB -> CIELAB (D65)."""
+    xyz = apply_matrix(np.maximum(img, 0), RGB_TO_XYZ)
+    wn = xy_to_xyz(*D65_XY).astype(np.float32)
+    f = xyz / wn
+    eps, kappa = 216 / 24389, 24389 / 27
+    f = np.where(f > eps, np.cbrt(f), (kappa * f + 16) / 116)
+    lab = np.empty_like(f)
+    lab[..., 0] = 116 * f[..., 1] - 16
+    lab[..., 1] = 500 * (f[..., 0] - f[..., 1])
+    lab[..., 2] = 200 * (f[..., 1] - f[..., 2])
+    return lab

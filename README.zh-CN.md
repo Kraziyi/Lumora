@@ -13,8 +13,8 @@
 | 导入与分组 | 按时间/曝光自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 清晰度、曝光、星点质量打分，写回 XMP 星级 | `lumora/cull` |
 | 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
-| 单图 | 参数化调色、AI 基准调色、光污染去除、降噪、胶片模拟 | `lumora/single` |
-| 蒙版 | 天空、地景、主体、人物、深度、亮度范围 | `lumora/masks` |
+| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT）、AI 基准调色、光污染去除 | `lumora/single` |
+| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
 | 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
 | Agent | 所有能力都是工具，经 MCP 提供给内置助手和外部 agent | `lumora/agent` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
@@ -37,6 +37,30 @@ lumora doctor                            # 查看加速器与外部工具是否�
 lumora cull ~/Pictures/某晚 --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
+
+## 调色
+
+每次编辑都是一份 JSON 格式的 `EditParams`（`lumora params-schema` 输出完整结构）。所有默认值都是"不改变"，所以预设只需写要改的项：
+
+```json
+{
+  "white_balance": {"temperature_k": 4300},
+  "tone": {"exposure_ev": 0.4, "highlights": -0.6, "shadows": 0.4},
+  "curve": {"master": [[0.25, 0.2], [0.75, 0.8]]},
+  "presence": {"clarity": 0.3, "dehaze": 0.2},
+  "hsl": {"blue": {"saturation": -0.2, "luminance": -0.3}},
+  "detail": {"sharpen_amount": 0.5, "noise_luminance": 0.3, "noise_color": 0.4},
+  "local": [{"mask": {"components": [{"shape": {"type": "linear", "y0": 0, "y1": 0.5}}]},
+             "tone": {"exposure_ev": -0.7}}]
+}
+```
+
+```bash
+lumora edit photo.ARW look.json --out photo.tif        # 16 位 TIFF（或 .jpg 预览）
+lumora bake-lut look.json --out look.cube              # 把色彩部分导出为 3D LUT，给其他软件用
+```
+
+处理顺序：镜头校正、白平衡、曝光、降噪、去朦胧/清晰度/纹理、影调、曲线、色彩、HSL、色彩分级、局部调整、胶片/LUT、锐化、裁剪拉直、暗角与颗粒。纯 NumPy + OpenCV 实现，各系统结果一致。
 
 ## 开发规范
 

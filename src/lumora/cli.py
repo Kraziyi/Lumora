@@ -67,6 +67,38 @@ def focus(files: list[Path], out: Path = Path("focus.tif")) -> None:
 
 
 @app.command()
+def edit(image: Path, params: Path, out: Path = Path("edit.tif"),
+         max_side: int | None = None) -> None:
+    """Render the EditParams JSON file PARAMS onto IMAGE.
+
+    OUT: .tif writes 16-bit, .jpg/.png an 8-bit preview. MAX_SIDE downscales first.
+    """
+    from lumora.core.params import EditParams
+    from lumora.single.pipeline import render_file
+
+    p = EditParams.model_validate_json(params.read_text(encoding="utf-8"))
+    typer.echo(render_file(image, p, out, max_side=max_side))
+
+
+@app.command("bake-lut")
+def bake_lut(params: Path, out: Path = Path("look.cube"), size: int = 33) -> None:
+    """Export the colour part of an EditParams JSON file as a .cube LUT."""
+    from lumora.core.params import EditParams
+    from lumora.single.pipeline import bake_look
+
+    p = EditParams.model_validate_json(params.read_text(encoding="utf-8"))
+    typer.echo(bake_look(p, out, size))
+
+
+@app.command("params-schema")
+def params_schema() -> None:
+    """Print the JSON schema of EditParams (for writing presets by hand or by an agent)."""
+    from lumora.core.params import EditParams
+
+    typer.echo(json.dumps(EditParams.model_json_schema(), indent=2))
+
+
+@app.command()
 def mcp() -> None:
     """Serve Lumora tools over MCP for external agents."""
     from lumora.agent.mcp_server import serve

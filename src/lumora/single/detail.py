@@ -1,0 +1,129 @@
+"""Spatial adjustments: texture, clarity, dehaze, sharpening, noise reduction.
+
+Radii for texture/clarity/dehaze scale with the image diagonal so a preview and the full
+resolution render look the same. Sharpening and noise reduction work at pixel scale.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from lumora.core.color import luminance
+from lumora.core.image import linear_to_srgb, srgb_to_linear
+from lumora.core.params import DetailParams, PresenceParams
+from lumora.single.filters import gaussian, guided_filter, image_scale, smoothstep
+
+_LOG_MID = float(np.log2(0.18))
+
+
+def _channel_max(img: np.ndarray) -> np.ndarray:
+    return np.maximum(np.maximum(img[..., 0], img[..., 1]), img[..., 2])[..., None]
+
+
+def _channel_min(img: np.ndarray) -> np.ndarray:
+    return np.minimum(np.minimum(img[..., 0], img[..., 1]), img[..., 2])
+
+
+def _apply_log_luma_delta(img: np.ndarray, delta: np.ndarray) -> np.ndarray:
+    gain = np.exp2(delta.astype(np.float32, copy=False))[..., None]
+    return (img * gain).astype(np.float32, copy=False)
+
+
+def apply_presence(img: np.ndarray, p: PresenceParams) -> np.ndarray:
+    out = img
+    if p.dehaze:
+        out = dehaze(out, p.dehaze)
+    if p.clarity or p.texture:
+        diag = image_scale(out)
+        ly = np.log2(np.maximum(luminance(out), 1e-6)).astype(np.float32, copy=False)
+        delta = np.zeros_like(ly)
+        if p.clarity:
+            r = max(2, int(0.015 * diag))
+            base = guided_filter(ly, ly, r, eps=0.15)
+            mid = np.exp(-((ly - _LOG_MID) ** 2) / (2 * 3.0**2))
+            delta += p.clarity * 0.8 * (ly - base) * mid
+        if p.texture:
+            fine = gaussian(ly, max(0.7, 0.0015 * diag))
+            coarse = gaussian(ly, max(2.0, 0.008 * diag))
+            delta += p.texture * 1.2 * (fine - coarse)
+        out = _apply_log_luma_delta(out, delta)
+    return out
+
+
+def dehaze(img: np.ndarray, amount: float) -> np.ndarray:
+    """Dark-channel-prior dehaze (He et al. 2009) with guided-filter transmission.
+
+    Negative amounts blend towards the estimated airlight, adding haze.
+    """
+    excess = np.maximum(img - 1.0, 0)
+    disp = linear_to_srgb(img).astype(np.float32, copy=False)
+    diag = image_scale(img)
+    patch = max(3, int(0.01 * diag)) | 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (patch, patch))
+    dark = cv2.erode(_channel_min(disp), kernel)
+    n = max(1, dark.size // 1000)
+    idx = np.argpartition(dark.ravel(), -n)[-n:]
+    airlight = np.maximum(disp.reshape(-1, 3)[idx].mean(axis=0), 0.05).astype(np.float32)
+    if amount > 0:
+        norm_dark = cv2.erode(_channel_min(disp / airlight), kernel)
+        t = 1.0 - 0.95 * amount * norm_dark
+        gray = disp @ np.full(3, 1 / 3, np.float32)
+        t = guided_filter(gray, t, radius=4 * patch, eps=1e-3)
+        t = np.clip(t, 0.1, 1.0)[..., None]
+        out = (disp - airlight) / t + airlight
+    else:
+        out = disp + (-amount) * 0.6 * (airlight - disp)
+    return (srgb_to_linear(np.clip(out, 0, 1)) + excess).astype(np.float32, copy=False)
+
+
+def apply_detail(img: np.ndarray, p: DetailParams) -> np.ndarray:
+    out = img
+    if p.noise_luminance or p.noise_color:
+        out = reduce_noise(out, p.noise_luminance, p.noise_color)
+    if p.sharpen_amount:
+        out = sharpen(out, p.sharpen_amount, p.sharpen_radius, p.sharpen_masking)
+    return out
+
+
+def _to_display(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    peak = np.maximum(_channel_max(img), 1.0)
+    return linear_to_srgb(img / peak).astype(np.float32, copy=False), peak
+
+
+def reduce_noise(img: np.ndarray, luma: float, chroma: float) -> np.ndarray:
+    """Edge-aware luminance smoothing plus chroma blur, in display space."""
+    disp, peak = _to_display(img)
+    yd = disp @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    col = disp - yd[..., None]
+    if luma > 0:
+        r = 1 + int(round(3 * luma))
+        eps = (0.004 + 0.03 * luma) ** 2
+        yd = yd + (guided_filter(yd, yd, r, eps) - yd) * min(1.0, 0.5 + luma)
+    if chroma > 0:
+        # Self-guided per channel: colour edges (between differently coloured regions of
+        # similar brightness) have far more variance than chroma noise, so they survive.
+        r = 2 + int(round(6 * chroma))
+        eps = (0.01 + 0.04 * chroma) ** 2
+        for _ in range(2):
+            col = np.dstack([guided_filter(col[..., c], col[..., c], r, eps)
+                             for c in range(3)])
+    out = srgb_to_linear(np.clip(yd[..., None] + col, 0, 1))
+    return (out * peak).astype(np.float32, copy=False)
+
+
+def sharpen(img: np.ndarray, amount: float, radius: float = 1.0,
+            masking: float = 0.0) -> np.ndarray:
+    """Unsharp mask on display luminance; `masking` restricts it to edges."""
+    y = np.maximum(luminance(img), 1e-6)
+    yd = linear_to_srgb(np.minimum(y, 1.0)).astype(np.float32, copy=False)
+    detail = yd - gaussian(yd, radius)
+    if masking > 0:
+        smooth = gaussian(yd, 1.0)
+        gx = cv2.Sobel(smooth, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(smooth, cv2.CV_32F, 0, 1, ksize=3)
+        lo = 0.2 * masking
+        detail = detail * smoothstep(np.hypot(gx, gy), lo * 0.5, lo + 1e-3)
+    ny = srgb_to_linear(np.clip(yd + amount * detail, 0, 1))
+    ratio = np.where(y < 1.0, ny / y, 1.0)
+    return (img * ratio[..., None]).astype(np.float32, copy=False)

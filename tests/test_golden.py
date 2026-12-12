@@ -51,3 +51,72 @@ def test_golden_hdr_fuse():
     # OpenCV builds differ slightly across platforms; looser tolerance for this one.
     assert_golden("hdr_fuse", fuse(frames, align=False),
                   Tolerance(max_abs=3e-2, mean_abs=4e-3, min_psnr_db=40))
+
+
+# ---- basic editing pipeline (one golden per stage group) -----------------------------
+
+def _editing_cases():
+    from lumora.core.params import (
+        ColorGradingParams,
+        DetailParams,
+        EffectsParams,
+        GeometryParams,
+        GradeWheel,
+        HSLBand,
+        HSLParams,
+        LensParams,
+        LocalAdjustment,
+        PresenceParams,
+        ToneCurve,
+        WhiteBalanceParams,
+    )
+    from lumora.masks.spec import (
+        BrushMask,
+        BrushStroke,
+        ColorRangeMask,
+        LinearGradientMask,
+        LuminanceRangeMask,
+        MaskComponent,
+        MaskSpec,
+        RadialGradientMask,
+    )
+
+    meta = {"as_shot_temperature_k": 5500.0, "as_shot_tint": 0.0}
+    return {
+        "edit_white_balance": (color_checker(), EditParams(
+            white_balance=WhiteBalanceParams(temperature_k=4200, tint=10)), meta),
+        "edit_curve_hsl_grading": (color_checker(), EditParams(
+            curve=ToneCurve(master=[(0.25, 0.2), (0.75, 0.82)], blue=[(0.5, 0.55)]),
+            hsl=HSLParams(orange=HSLBand(saturation=0.4, luminance=0.2),
+                          blue=HSLBand(hue=-0.3, saturation=-0.3)),
+            grading=ColorGradingParams(shadows=GradeWheel(hue_deg=210, saturation=0.5),
+                                       highlights=GradeWheel(hue_deg=40, saturation=0.4))),
+            None),
+        "edit_presence": (gradient_sky_scene(), EditParams(
+            presence=PresenceParams(clarity=0.6, texture=0.4, dehaze=0.4)), None),
+        "edit_detail": (gradient_sky_scene(), EditParams(
+            detail=DetailParams(noise_luminance=0.5, noise_color=0.5, sharpen_amount=0.8,
+                                sharpen_masking=0.3)), None),
+        "edit_lens_geometry_effects": (gradient_sky_scene(), EditParams(
+            lens=LensParams(distortion=0.5, vignetting=0.4, ca_red=0.5, ca_blue=-0.5),
+            geometry=GeometryParams(rotate_deg=4, crop=(0.05, 0.05, 0.9, 0.9)),
+            effects=EffectsParams(vignette=-0.5, grain=0.3)), None),
+        "edit_local_masks": (gradient_sky_scene(), EditParams(local=[
+            LocalAdjustment(mask=MaskSpec.of(LinearGradientMask(y0=0, y1=0.5)),
+                            tone=ToneParams(exposure_ev=-0.7)),
+            LocalAdjustment(mask=MaskSpec(components=[
+                MaskComponent(shape=RadialGradientMask(cx=0.3, cy=0.75, rx=0.2, ry=0.1)),
+                MaskComponent(shape=LuminanceRangeMask(lo=0.4, hi=1.0), op="intersect")]),
+                tone=ToneParams(exposure_ev=0.7)),
+            LocalAdjustment(mask=MaskSpec.of(ColorRangeMask(samples=[(0.45, 0.58, 0.8)])),
+                            color=ColorParams(saturation=0.5)),
+            LocalAdjustment(mask=MaskSpec.of(BrushMask(strokes=[BrushStroke(
+                points=[(0.1, 0.9), (0.9, 0.9)], size=0.04)])),
+                tone=ToneParams(shadows=0.8)),
+        ]), None),
+    }
+
+
+def test_golden_editing_pipeline():
+    for name, (img, params, meta) in _editing_cases().items():
+        assert_golden(name, render(img, params, meta=meta))

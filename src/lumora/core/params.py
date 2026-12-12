@@ -2,11 +2,19 @@
 
 The AI never edits pixels directly for tonal/color work. It proposes parameter values;
 the renderer applies them. Every change is reproducible and undoable.
+
+Every default value is an identity: `render(img, EditParams())` returns `img` unchanged.
 """
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+from lumora.masks.spec import MaskSpec
+
+HSL_BANDS = ("red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta")
 
 
 class ToneParams(BaseModel):
@@ -18,6 +26,35 @@ class ToneParams(BaseModel):
     blacks: float = Field(0.0, ge=-1, le=1)
 
 
+class ToneCurve(BaseModel):
+    """Point curves in display (sRGB-encoded) space, monotone-cubic interpolated.
+
+    Each curve is a list of (input, output) pairs in [0, 1]; an empty list is identity.
+    `master` is applied to all channels first, then the per-channel curves.
+    """
+
+    master: list[tuple[float, float]] = []
+    red: list[tuple[float, float]] = []
+    green: list[tuple[float, float]] = []
+    blue: list[tuple[float, float]] = []
+
+    def is_identity(self) -> bool:
+        return not (self.master or self.red or self.green or self.blue)
+
+
+class WhiteBalanceParams(BaseModel):
+    """Absolute white balance: what the scene illuminant really was.
+
+    `temperature_k=None` keeps the as-shot white balance. Otherwise the renderer adapts
+    from the as-shot white (from RAW metadata, or 5500 K for JPEG/TIFF) to this one.
+    Relative creative nudges live in `ColorParams.temperature_shift` / `tint_shift`, which
+    also work inside local adjustments.
+    """
+
+    temperature_k: float | None = Field(None, ge=2000, le=25000)
+    tint: float = Field(0.0, ge=-150, le=150, description="+ magenta, - green (LR-like units)")
+
+
 class ColorParams(BaseModel):
     temperature_shift: float = Field(0.0, ge=-1, le=1, description="-1 cooler, +1 warmer")
     tint_shift: float = Field(0.0, ge=-1, le=1, description="-1 green, +1 magenta")
@@ -25,14 +62,94 @@ class ColorParams(BaseModel):
     vibrance: float = Field(0.0, ge=-1, le=1)
 
 
-class LocalAdjustment(BaseModel):
-    """An adjustment restricted to a named mask (e.g. 'sky', 'ground', 'subject')."""
+class HSLBand(BaseModel):
+    hue: float = Field(0.0, ge=-1, le=1, description="+-1 = +-30 degrees")
+    saturation: float = Field(0.0, ge=-1, le=1)
+    luminance: float = Field(0.0, ge=-1, le=1, description="+-1 = +-1 stop")
 
-    mask: str
+
+class HSLParams(BaseModel):
+    red: HSLBand = HSLBand()
+    orange: HSLBand = HSLBand()
+    yellow: HSLBand = HSLBand()
+    green: HSLBand = HSLBand()
+    aqua: HSLBand = HSLBand()
+    blue: HSLBand = HSLBand()
+    purple: HSLBand = HSLBand()
+    magenta: HSLBand = HSLBand()
+
+    def is_identity(self) -> bool:
+        return all(getattr(self, b) == HSLBand() for b in HSL_BANDS)
+
+
+class GradeWheel(BaseModel):
+    hue_deg: float = Field(0.0, ge=0, le=360)
+    saturation: float = Field(0.0, ge=0, le=1)
+    luminance: float = Field(0.0, ge=-1, le=1)
+
+
+class ColorGradingParams(BaseModel):
+    """Three-way colour grading (split toning) by luminance region."""
+
+    shadows: GradeWheel = GradeWheel()
+    midtones: GradeWheel = GradeWheel()
+    highlights: GradeWheel = GradeWheel()
+    balance: float = Field(0.0, ge=-1, le=1, description="Shift the shadow/highlight split")
+
+
+class PresenceParams(BaseModel):
+    texture: float = Field(0.0, ge=-1, le=1, description="Fine detail contrast")
+    clarity: float = Field(0.0, ge=-1, le=1, description="Midtone local contrast")
+    dehaze: float = Field(0.0, ge=-1, le=1, description="+ removes haze, - adds haze")
+
+
+class DetailParams(BaseModel):
+    sharpen_amount: float = Field(0.0, ge=0, le=1.5)
+    sharpen_radius: float = Field(1.0, ge=0.5, le=3.0, description="Pixels")
+    sharpen_masking: float = Field(0.0, ge=0, le=1, description="Restrict to edges")
+    noise_luminance: float = Field(0.0, ge=0, le=1)
+    noise_color: float = Field(0.0, ge=0, le=1)
+
+
+class LensParams(BaseModel):
+    """Manual lens corrections. Radii are normalised to the half-diagonal."""
+
+    distortion: float = Field(0.0, ge=-1, le=1, description="+ fixes barrel, - fixes pincushion")
+    vignetting: float = Field(0.0, ge=-1, le=1, description="+ brightens corners (+1 stop max)")
+    ca_red: float = Field(0.0, ge=-1, le=1, description="Lateral CA, red channel scale")
+    ca_blue: float = Field(0.0, ge=-1, le=1, description="Lateral CA, blue channel scale")
+
+
+class GeometryParams(BaseModel):
+    rotate_deg: float = Field(0.0, ge=-45, le=45, description="Straighten")
+    crop: tuple[float, float, float, float] | None = Field(
+        None, description="(x, y, w, h) normalised, applied after rotation")
+    flip_h: bool = False
+
+
+class EffectsParams(BaseModel):
+    vignette: float = Field(0.0, ge=-1, le=1, description="Post-crop vignette, - darkens")
+    vignette_midpoint: float = Field(0.5, ge=0, le=1)
+    vignette_roundness: float = Field(0.0, ge=-1, le=1)
+    vignette_feather: float = Field(0.5, ge=0, le=1)
+    grain: float = Field(0.0, ge=0, le=1)
+    grain_size: float = Field(1.0, ge=0.5, le=4)
+
+
+class LocalAdjustment(BaseModel):
+    """An adjustment restricted to a mask.
+
+    `mask` is either the name of a mask produced elsewhere (e.g. 'sky' from an AI model,
+    passed to `render(..., masks=...)`) or a parametric `MaskSpec`.
+    """
+
+    mask: str | MaskSpec
     tone: ToneParams = ToneParams()
     color: ColorParams = ColorParams()
-    feather_px: float = 8.0
+    presence: PresenceParams = PresenceParams()
+    feather_px: float = 0.0
     invert: bool = False
+    amount: float = Field(1.0, ge=0, le=1)
 
 
 class FilmParams(BaseModel):
@@ -40,25 +157,42 @@ class FilmParams(BaseModel):
     strength: float = Field(1.0, ge=0, le=1)
     grain: float = Field(0.0, ge=0, le=1)
     halation: float = Field(0.0, ge=0, le=1)
+    lut: str | None = Field(None, description="Path to a .cube or Hald CLUT .png")
+    lut_strength: float = Field(1.0, ge=0, le=1)
 
 
 class EditParams(BaseModel):
+    lens: LensParams = LensParams()
+    white_balance: WhiteBalanceParams = WhiteBalanceParams()
     tone: ToneParams = ToneParams()
+    curve: ToneCurve = ToneCurve()
+    presence: PresenceParams = PresenceParams()
     color: ColorParams = ColorParams()
+    hsl: HSLParams = HSLParams()
+    grading: ColorGradingParams = ColorGradingParams()
+    detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []
     film: FilmParams = FilmParams()
+    geometry: GeometryParams = GeometryParams()
+    effects: EffectsParams = EffectsParams()
+    version: Literal[1] = 1
 
     def lerp(self, other: EditParams, t: float) -> EditParams:
-        """Linear interpolation between two parameter sets (used for timelapse keyframes)."""
+        """Linear interpolation between two parameter sets (used for timelapse keyframes).
+
+        Numbers are interpolated; everything else (curves, crops, masks, look ids) switches
+        at t = 0.5.
+        """
         a, b = self.model_dump(), other.model_dump()
 
         def mix(x, y):
-            if isinstance(x, dict):
+            if isinstance(x, dict) and isinstance(y, dict):
                 return {k: mix(x[k], y[k]) for k in x}
-            if isinstance(x, (int, float)) and not isinstance(x, bool):
+            if (isinstance(x, (int, float)) and not isinstance(x, bool)
+                    and isinstance(y, (int, float)) and not isinstance(y, bool)):
                 return x + (y - x) * t
             return x if t < 0.5 else y
 
-        merged = {k: mix(a[k], b[k]) for k in ("tone", "color", "film")}
+        merged = {k: mix(a[k], b[k]) for k in a if k not in ("local", "version")}
         merged["local"] = a["local"] if t < 0.5 else b["local"]
         return EditParams.model_validate(merged)
