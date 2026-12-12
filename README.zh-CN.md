@@ -42,9 +42,11 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | --- | --- | --- |
 | `grading` | 场景、问题、全局与局部调整、按 prompt 风格化 | 已实现 |
 | `meteor_review` | 流星、飞机、卫星还是噪点，是否属于该流星雨 | 已实现 |
-| `stack_plan`、`milky_way_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离方式、去光污染与星点缩小强度、合成哪些流星 | 计划 |
-| `cull_judgement`、`grouping_review`、`merge_plan` | 审美与连拍择优、模糊分组裁决、HDR/景深/全景参数 | 计划 |
-| `timelapse_plan`、`qa_review` | 关键帧与分段意图、成片自检 | 计划 |
+| `hdr_merge`、`focus_stack` | 合成方式、参考帧、去鬼影、剔除哪些帧、是否对齐 | 已实现 |
+| `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
+| `milky_way_plan` | 去光污染梯度、星点缩小、下一步调色的 prompt | 已实现 |
+| `timelapse_plan` | 关键帧与分段意图、昼夜亮度过渡、去闪烁、稳定 | 已实现 |
+| `cull_judgement`、`grouping_review`、全景、`qa_review` | 审美与连拍择优、模糊分组裁决、全景投影与裁切、成片自检 | 计划 |
 
 ## 模块
 

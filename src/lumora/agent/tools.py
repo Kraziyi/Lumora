@@ -704,6 +704,105 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     return result
 
 
+# ---- star trails -------------------------------------------------------------------------
+
+@tool("prepare_star_trails", "Start an AI decision on how to blend a night sequence into "
+      "star trails. Returns instructions, per-frame sky background/stars/streaks, sky motion "
+      "against star arc length (dotted trails), the answer schema, a contact sheet and a "
+      "plain lighten blend with the detected sky tinted. Decide, then call "
+      "stack_star_trails with the request and plan.", PrepareFramesInput, category="astro",
+      decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
+                        "foreground source and horizon.", "star_trails_plan",
+                        "drop bright-sky frames; fill gaps when arcs do not join; level; "
+                        "median foreground"))
+def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frames import requests_root
+    from lumora.ai.star_trails import STAR_TRAILS_TASK, build_star_trails_request
+
+    small, meta = _small_sequence(inp.files, max_side=1024)
+    req = build_star_trails_request(small, inp.prompt, full_size=_full_size(inp.files[0]))
+    d = external.prepare(STAR_TRAILS_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files]})
+    return external.describe(d)
+
+
+def _full_size(path: str) -> tuple[int, int]:
+    from lumora.core.raw import load
+
+    return load(Path(path)).data.shape[:2]
+
+
+class StackStarTrailsInput(BaseModel):
+    files: list[str] | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    linear: bool = True
+    sequence_dir: str | None = None
+    sequence_format: str = "tif"
+    preview: PreviewOpts | None = PreviewOpts()
+
+
+@tool("stack_star_trails", "Blend a night sequence into star trails: sky lighten with gap "
+      "filling (copies moved along the measured sky rotation), per-frame sky levelling and "
+      "optional fade, foreground from the median / lighten / one frame. Reads each frame "
+      "once. Plan from a prepare_star_trails request, given directly, a built-in provider, "
+      "or the rule fallback. sequence_dir also writes the growing trails as numbered frames "
+      "(.tif linear for grading with render_timelapse, or .jpg).", StackStarTrailsInput,
+      category="astro",
+      decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
+                        "foreground source and horizon.", "star_trails_plan", "rule plan"))
+def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
+    from lumora.ai.frames import StreamFrames
+    from lumora.ai.star_trails import (
+        STAR_TRAILS_TASK,
+        build_star_trails_request,
+        execute_star_trails,
+    )
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    if inp.sequence_format not in ("tif", "jpg"):
+        return {"rejected": True, "reason": "sequence_format must be tif or jpg"}
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            files = inp.files or ctx["files"]
+            small, _ = _small_sequence(files, max_side=1024)
+        else:
+            if not inp.files:
+                raise ValueError("give files or a prepared request")
+            files = inp.files
+            small, _ = _small_sequence(files, max_side=1024)
+            req = build_star_trails_request(small, full_size=_full_size(files[0]))
+            plan, by = _decide(STAR_TRAILS_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    on_frame = None
+    seq_dir = Path(inp.sequence_dir) if inp.sequence_dir else None
+    if seq_dir is not None:
+        seq_dir.mkdir(parents=True, exist_ok=True)
+        fmt = inp.sequence_format
+
+        def on_frame(i, img):
+            write_output(img, seq_dir / f"{i:05d}.{fmt}", linear=fmt == "tif")
+
+    layers = execute_star_trails(StreamFrames(files), plan, small=small, on_frame=on_frame)
+    out = Path(inp.output_path)
+    result: dict[str, Any] = {
+        "output_path": str(write_output(layers["composite"], out, linear=inp.linear)),
+        "decided_by": by, "plan": plan.model_dump()}
+    if seq_dir is not None:
+        result["sequence_dir"] = str(seq_dir)
+    return _with_preview(result, "stack_star_trails", layers["composite"], out, inp.preview,
+                         {"files": [str(f) for f in files]},
+                         {"sequence_format": inp.sequence_format}, stretch_default=True)
+
+
 class DetectMeteorsInput(BaseModel):
     files: list[str]
     shower: str | None = None

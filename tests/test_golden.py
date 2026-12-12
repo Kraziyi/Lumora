@@ -197,3 +197,13 @@ def test_golden_milky_way():
                         horizon=[[0, 0.85], [1, 0.8]])
     assert_golden("milky_way", execute_milky_way(img, plan)["result"],
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_star_trails():
+    from lumora.multi.startrail import star_trails
+    from tests.synthetic import night_sequence
+
+    frames, mask = night_sequence(n=6, rot_deg=0.8, shift=(0.0, 0.0), noise=0.002)
+    out = star_trails(frames, None, mask, gap_steps=2, fade=0.3)["composite"]
+    # registration is iterative; allow small cross-platform differences
+    assert_golden("star_trails", out, Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
