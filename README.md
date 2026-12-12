@@ -50,6 +50,10 @@ lumora tool run render_image @args.json   # call any tool with JSON arguments
 lumora mcp                           # the same tools for Claude Desktop / Claude Code
 ```
 
+Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lumora mcp`
+(with the full path to `lumora` if it is not on `PATH`). For Claude Desktop add
+`{"mcpServers": {"lumora": {"command": "/path/to/lumora", "args": ["mcp"]}}}` to its config.
+
 ### AI tasks
 
 | Task | The AI decides | Status |

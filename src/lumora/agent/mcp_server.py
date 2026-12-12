@@ -1,37 +1,93 @@
 """Expose REGISTRY over the Model Context Protocol (`pip install lumora[agent]`).
 
-Run: `lumora mcp` then point Claude Desktop / Claude Code at it.
+Run: `lumora mcp` then point Claude Desktop / Claude Code at it, e.g.
+`claude mcp add lumora -- lumora mcp`.
+
+Uses the low-level MCP server so each tool advertises exactly its Pydantic input schema
+(`Tool.input_model`) and arguments reach the tool unchanged. Journey J2 in
+tests/e2e/test_mcp.py checks this through a real MCP client.
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
+from pathlib import Path
+from typing import Any
 
 
-def serve() -> None:  # pragma: no cover - needs mcp runtime
-    from mcp.server.fastmcp import FastMCP, Image
+def tool_list() -> list[Any]:
+    """The MCP tool descriptions: name, description (with the AI decision point) and the
+    JSON schema of the tool's input model."""
+    import mcp.types as types
 
     from lumora.agent.tools import REGISTRY
 
-    app = FastMCP("lumora")
+    out = []
     for t in REGISTRY.values():
-        def make(tool):
-            def handler(**kwargs):
-                result = tool(kwargs)
-                images = result.get("images", []) if isinstance(result, dict) else []
-                text = json.dumps(result, default=str)
-                if not images:
-                    return text
-                # Let the agent see previews directly, not only their paths.
-                return [text, *[Image(path=p) for p in images]]
-
-            handler.__name__ = tool.name
-            handler.__doc__ = tool.description
-            return handler
-
         desc = t.description
         if t.decision:
             task = f" (AI task `{t.decision.task}`)" if t.decision.task else ""
             desc += f"\n\nAI decision point: {t.decision.what}{task}"
-        app.add_tool(make(t), name=t.name, description=desc)
-    app.run()
+        out.append(types.Tool(name=t.name, description=desc,
+                              inputSchema=t.input_model.model_json_schema()))
+    return out
+
+
+def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
+    """Run one tool; return its JSON result as text plus its preview images inline, so the
+    agent sees them without opening files. Errors propagate and become MCP error results."""
+    import mcp.types as types
+
+    from lumora.agent.tools import REGISTRY
+
+    if name not in REGISTRY:
+        raise ValueError(f"unknown tool {name!r}")
+    try:
+        result = REGISTRY[name](arguments or {})
+    except Exception as e:  # noqa: BLE001 - the agent needs the kind of error, not only str(e)
+        raise RuntimeError(f"{type(e).__name__}: {e}") from e
+    content: list[Any] = [types.TextContent(type="text",
+                                            text=json.dumps(result, default=str))]
+    images = result.get("images", []) if isinstance(result, dict) else []
+    for p in images:
+        path = Path(p)
+        if path.is_file():
+            mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+            content.append(types.ImageContent(
+                type="image", data=base64.b64encode(path.read_bytes()).decode("ascii"),
+                mimeType=mime))
+    return content
+
+
+def build_server() -> Any:
+    import anyio
+    from mcp.server.lowlevel import Server
+
+    server = Server("lumora")
+
+    @server.list_tools()
+    async def _list_tools():
+        return tool_list()
+
+    @server.call_tool()
+    async def _call_tool(name: str, arguments: dict[str, Any]):
+        # tools are synchronous and can take seconds (full-size renders): keep the event
+        # loop free for the protocol
+        return await anyio.to_thread.run_sync(call, name, arguments)
+
+    return server
+
+
+def serve() -> None:
+    import anyio
+    from mcp.server.stdio import stdio_server
+
+    server = build_server()
+
+    async def main() -> None:
+        async with stdio_server() as (read, write):
+            await server.run(read, write, server.create_initialization_options())
+
+    anyio.run(main)

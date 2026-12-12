@@ -37,7 +37,6 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | meta | `list_film_stocks` | 胶片模拟 id | — |
 | meta | `ai_config` | 内置模型链（按顺序）、预览能否离开本机、来自哪些配置文件；不调用任何模型 | — |
 | project | `list_groups` | 项目里的分组 | — |
-| project | `adjust_group` | 替换分组的编辑参数（第 3 阶段） | 编辑参数 / `grading`，兜底 `auto_tone` |
 | single | `render_image` | 把编辑参数渲染到图片上，写新文件 | — |
 | single | `auto_tone` | 按直方图给出曝光、高光、阴影 | 本身就是规则兜底 |
 | ai | `prepare_edit` | 准备一轮 AI 调色：说明、编辑路径（含人手动改动、锁定字段、反馈）、当前状态和起点的预览、答案 schema；`from_node` 从旧状态分支，`kind: variants` 要几个方向 | 怎么修这张图 / `edit`（答案信封 `lumora.answer/2`），兜底 `auto_tone` + 规则调色 |

@@ -28,7 +28,6 @@ def _text(res) -> dict:
     return json.loads(res.content[0].text)
 
 
-@pytest.mark.xfail(strict=True, reason="tool arguments are exposed as one `kwargs` string")
 def test_j2_mcp_round_trip(cli, photo, tmp_path):
     from lumora.agent.tools import REGISTRY
     from tests.e2e.conftest import plan_answer
@@ -51,7 +50,7 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         assert sub["head"] == "n1"
         exp = _text(await s.call_tool("edit_render", {"input_path": str(photo),
                                                       "output_path": str(out)}))
-        assert exp["output_path"] == str(out)
+        assert exp["output"] == str(out)
 
     anyio.run(_session_calls, cli.env, tmp_path, journey)
     assert out.is_file()

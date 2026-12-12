@@ -43,5 +43,5 @@ def test_xmp(tmp_path):
 
 
 def test_tool_schemas():
-    assert {"adjust_group", "list_groups"} <= set(REGISTRY)
-    assert "input_schema" in REGISTRY["adjust_group"].schema()
+    assert {"list_groups", "prepare_edit", "edit_render"} <= set(REGISTRY)
+    assert "input_schema" in REGISTRY["prepare_edit"].schema()
