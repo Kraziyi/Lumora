@@ -1,7 +1,9 @@
 """In-memory image container.
 
-Every pipeline step works on linear-light float32 RGB in [0, 1+] (values above 1 are
-allowed for HDR). Conversion to display gamma happens only at export.
+Every pipeline step works on linear-light float32 RGB in the working space (Rec.2020
+primaries, D65; see lumora.core.color), values in [0, 1+] (above 1 is allowed for HDR).
+`linear_to_srgb` / `srgb_to_linear` below are only the sRGB *transfer curve*, used by steps
+that operate in a perceptual encoding; gamut conversion to sRGB happens at export.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import numpy as np
 class Frame:
     """One image plus the metadata the pipelines need."""
 
-    data: np.ndarray  # H x W x 3, float32, linear
+    data: np.ndarray  # H x W x 3, float32, linear working space
     path: Path | None = None
     exif: dict[str, Any] = field(default_factory=dict)
 
@@ -32,9 +34,10 @@ class Frame:
         return self.data.shape[0], self.data.shape[1]
 
     def luminance(self) -> np.ndarray:
-        """Rec.709 relative luminance, H x W."""
-        r, g, b = self.data[..., 0], self.data[..., 1], self.data[..., 2]
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        """Relative luminance, H x W."""
+        from lumora.core.color import luminance
+
+        return luminance(self.data)
 
     @property
     def exposure_seconds(self) -> float | None:
@@ -56,11 +59,54 @@ class Frame:
         return float(np.log2(n * n / t) - np.log2(iso / 100.0))
 
 
+_LUT_N = 65536
+_LUT_MIN_SIZE = 1 << 16  # below this, exact maths is cheaper than table lookups
+_tables: dict[str, np.ndarray] = {}
+
+
+def _table(name: str) -> np.ndarray:
+    if name not in _tables:
+        u = np.linspace(0, 1, _LUT_N, dtype=np.float64)
+        if name == "encode":  # indexed by sqrt(linear): dense near black where it matters
+            x = u * u
+            t = np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+        else:  # "decode", indexed by the encoded value
+            t = np.where(u <= 0.04045, u / 12.92, np.power((u + 0.055) / 1.055, 2.4))
+        _tables[name] = t.astype(np.float32)
+    return _tables[name]
+
+
+def _lookup(x: np.ndarray, name: str, sqrt_index: bool) -> np.ndarray:
+    v = np.clip(x, 0.0, 1.0, dtype=np.float32)
+    if sqrt_index:
+        np.sqrt(v, out=v)
+    v *= np.float32(_LUT_N - 1)
+    v += np.float32(0.5)
+    return _table(name)[v.astype(np.uint16)]
+
+
+def _pow(x: np.ndarray, p: float) -> np.ndarray:
+    """x ** p for non-negative x; uses OpenCV's multithreaded pow for image-shaped arrays."""
+    if x.dtype == np.float32 and 1 <= x.ndim <= 3 and (x.ndim < 3 or x.shape[2] <= 4):
+        import cv2
+
+        return cv2.pow(np.ascontiguousarray(x), p)
+    return np.power(x, p)
+
+
 def linear_to_srgb(x: np.ndarray) -> np.ndarray:
+    """sRGB transfer curve (encode), clipped to [0, 1]. Large float32 arrays use a table."""
+    x = np.asarray(x)
+    if x.dtype == np.float32 and x.size >= _LUT_MIN_SIZE:
+        return _lookup(x, "encode", sqrt_index=True)
     x = np.clip(x, 0.0, 1.0)
-    return np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+    return np.where(x <= 0.0031308, 12.92 * x, 1.055 * _pow(x, 1 / 2.4) - 0.055)
 
 
 def srgb_to_linear(x: np.ndarray) -> np.ndarray:
+    """Inverse sRGB transfer curve (decode), clipped to [0, 1]."""
+    x = np.asarray(x)
+    if x.dtype == np.float32 and x.size >= _LUT_MIN_SIZE:
+        return _lookup(x, "decode", sqrt_index=False)
     x = np.clip(x, 0.0, 1.0)
-    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
+    return np.where(x <= 0.04045, x / 12.92, _pow((x + 0.055) / 1.055, 2.4))

@@ -7,19 +7,31 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from lumora.core.color import srgb_to_work, work_to_srgb
 from lumora.core.image import Frame, linear_to_srgb, srgb_to_linear
 
 
 def read_image(path: Path) -> Frame:
-    img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED | cv2.IMREAD_ANYDEPTH)
-    if img is None:
+    """Read an 8/16-bit sRGB image (TIFF/JPEG/PNG) into the linear working space."""
+    path = Path(path)
+    if not path.exists():
         raise FileNotFoundError(path)
+    # np.fromfile + imdecode instead of imread: imread cannot open non-ASCII paths on Windows.
+    buf = np.fromfile(str(path), dtype=np.uint8)
+    img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED | cv2.IMREAD_ANYDEPTH) if buf.size else None
+    if img is None:
+        raise ValueError(f"{path.name}: unsupported or unreadable image format")
     if img.ndim == 2:
         img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     img = cv2.cvtColor(img[..., :3], cv2.COLOR_BGR2RGB)
     scale = 65535.0 if img.dtype == np.uint16 else 255.0
-    data = srgb_to_linear(img.astype(np.float32) / scale).astype(np.float32)
-    return Frame(data=data, path=Path(path))
+    data = srgb_to_work(srgb_to_linear(img.astype(np.float32) / scale).astype(np.float32))
+    return Frame(data=data, path=path)
+
+
+def to_display(data: np.ndarray) -> np.ndarray:
+    """Working space -> gamut-mapped, sRGB-encoded values in [0, 1]."""
+    return linear_to_srgb(work_to_srgb(data))
 
 
 def write_tiff16(frame: Frame | np.ndarray, path: Path, gamma: bool = True) -> Path:
@@ -27,7 +39,7 @@ def write_tiff16(frame: Frame | np.ndarray, path: Path, gamma: bool = True) -> P
     import tifffile
 
     data = frame.data if isinstance(frame, Frame) else frame
-    out = linear_to_srgb(data) if gamma else np.clip(data, 0, 1)
+    out = to_display(data) if gamma else np.clip(work_to_srgb(data), 0, 1)
     tifffile.imwrite(str(path), (out * 65535.0 + 0.5).astype(np.uint16), photometric="rgb")
     return Path(path)
 
@@ -38,8 +50,11 @@ def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048) -
     s = min(1.0, max_side / max(h, w))
     if s < 1.0:
         data = cv2.resize(data, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
-    out = (linear_to_srgb(data) * 255.0 + 0.5).astype(np.uint8)
-    cv2.imwrite(str(path), cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
+    out = (to_display(data) * 255.0 + 0.5).astype(np.uint8)
+    ok, enc = cv2.imencode(Path(path).suffix or ".jpg", cv2.cvtColor(out, cv2.COLOR_RGB2BGR))
+    if not ok:
+        raise ValueError(f"cannot encode {path}")
+    enc.tofile(str(path))
     return Path(path)
 
 
@@ -56,7 +71,7 @@ def write_layered_psd(layers: dict[str, np.ndarray], path: Path) -> Path:
     h, w = first.shape[:2]
     psd = PSDImage.new(mode="RGB", size=(w, h))
     for name, arr in layers.items():
-        img = Image.fromarray((linear_to_srgb(arr) * 255 + 0.5).astype(np.uint8))
+        img = Image.fromarray((to_display(arr) * 255 + 0.5).astype(np.uint8))
         psd.append(PixelLayer.frompil(img, psd, name))
     psd.save(str(path))
     return Path(path)

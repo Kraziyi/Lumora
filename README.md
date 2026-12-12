@@ -13,8 +13,8 @@ Cross-platform (macOS, Windows, Linux), local-first AI post-processing for lands
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles from time/exposure | `lumora/ingest` |
 | Culling | Sharpness, exposure and star-quality scores, XMP rating write-back | `lumora/cull` |
 | Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
-| Single image | Parametric renderer, AI base grading, light-pollution removal, denoise, film simulation | `lumora/single` |
-| Masks | Sky, ground, subject, people, depth, luminance ranges | `lumora/masks` |
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs), AI base grading, light-pollution removal | `lumora/single` |
+| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
 | Timelapse | Alignment/stabilisation, deflicker, holy-grail day-to-night ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | Agent | Every capability is a tool, served over MCP to the built-in assistant and external agents | `lumora/agent` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (called as separate processes) | `lumora/engines` |
@@ -41,6 +41,42 @@ lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ## Contributing
 
 Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Editing
+
+Every edit is a JSON `EditParams` document (`lumora params-schema` prints the full schema).
+Default values are identities, so a preset only lists what it changes:
+
+```json
+{
+  "white_balance": {"temperature_k": 4300},
+  "tone": {"exposure_ev": 0.4, "highlights": -0.6, "shadows": 0.4},
+  "curve": {"master": [[0.25, 0.2], [0.75, 0.8]]},
+  "presence": {"clarity": 0.3, "dehaze": 0.2},
+  "hsl": {"blue": {"saturation": -0.2, "luminance": -0.3}},
+  "detail": {"sharpen_amount": 0.5, "noise_luminance": 0.3, "noise_color": 0.4},
+  "local": [{"mask": {"components": [{"shape": {"type": "linear", "y0": 0, "y1": 0.5}}]},
+             "tone": {"exposure_ev": -0.7}}]
+}
+```
+
+```bash
+lumora edit photo.ARW look.json --out photo.tif        # 16-bit TIFF (or .jpg preview)
+lumora edit photo.ARW look.json --out photo.jpg --auto # per-image exposure/highlights/shadows
+lumora bake-lut look.json --out look.cube              # colour part as a 3D LUT for other apps
+```
+
+Render order: lens corrections, white balance, exposure, RAW base look, noise reduction,
+dehaze/clarity/texture, tone, curves, colour, HSL, colour grading, local adjustments,
+film/LUT, sharpening, crop/straighten, vignette and grain. Pure NumPy + OpenCV, so results
+match on every OS.
+
+Colour: RAW files are decoded without clipping into a linear Rec.2020 working space (default
+crop applied, as-shot white balance recorded), and get a camera-profile-like base curve
+(`base.profile`, `auto` by default) that keeps middle grey where it is and only rolls off
+highlights. Brightness is never pushed by a blanket default: `--auto` / the `auto_tone`
+tool chooses exposure, highlights and shadows for each image from its histogram. Export converts to sRGB with gamut mapping, so very
+saturated skies keep their hue.
 
 ## Layout
 

@@ -53,3 +53,100 @@ def star_field(h: int = 128, w: int = 128, n: int = 60, fwhm: float = 2.5,
         img += amp * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * sigma**2))
     img += rng.normal(0, 0.002, img.shape).astype(np.float32)
     return np.repeat(np.clip(img, 0, None)[..., None], 3, axis=2).astype(np.float32)
+
+
+# ---- synthetic RAW containers (no real photos in tests) ---------------------------------
+
+def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
+                        neutral=(1.0, 1.0, 1.0), crop=None, black: int = 512,
+                        white: int = 16383) -> None:
+    """Write a minimal Bayer (RGGB) DNG that LibRaw can decode.
+
+    scene_xyz: H x W x 3 scene colours in CIE XYZ (D65-relative, Y of white = 1).
+    cam_from_xyz: 3x3 camera matrix (DNG ColorMatrix1, calibrated for D65).
+    neutral: AsShotNeutral, the camera's raw response to the scene white.
+    crop: (left, top, width, height) DefaultCrop; pixels outside it are written black.
+    """
+    import tifffile
+
+    h, w, _ = scene_xyz.shape
+    cam = scene_xyz.reshape(-1, 3) @ np.asarray(cam_from_xyz, np.float64).T
+    # normalise so that the scene white (D65 XYZ) produces `neutral`
+    d65 = np.array([0.95047, 1.0, 1.08883])
+    white_cam = np.asarray(cam_from_xyz) @ d65
+    cam = cam / white_cam * np.asarray(neutral)
+    cam = np.clip(cam.reshape(h, w, 3) * 0.8, 0, 1)
+    cfa = np.empty((h, w))
+    cfa[0::2, 0::2] = cam[0::2, 0::2, 0]
+    cfa[0::2, 1::2] = cam[0::2, 1::2, 1]
+    cfa[1::2, 0::2] = cam[1::2, 0::2, 1]
+    cfa[1::2, 1::2] = cam[1::2, 1::2, 2]
+    data = (black + cfa * (white - black)).astype(np.uint16)
+
+    def srat(vals, den=10000):
+        return tuple(v for x in vals for v in (int(round(x * den)), den))
+
+    tags = [
+        (50706, "B", 4, (1, 4, 0, 0), True),  # DNGVersion
+        (50708, "s", 0, "Lumora Synthetic", True),  # UniqueCameraModel
+        (33421, "H", 2, (2, 2), True),  # CFARepeatPatternDim
+        (33422, "B", 4, (0, 1, 1, 2), True),  # CFAPattern RGGB
+        (50714, "H", 1, black, True),  # BlackLevel
+        (50717, "H", 1, white, True),  # WhiteLevel
+        (50721, "2i", 9, srat(np.asarray(cam_from_xyz).ravel()), True),  # ColorMatrix1
+        (50778, "H", 1, 21, True),  # CalibrationIlluminant1 = D65
+        (50728, "2I", 3, srat(neutral), True),  # AsShotNeutral
+        (271, "s", 0, "Lumora", True),
+        (272, "s", 0, "Synthetic", True),
+    ]
+    if crop is not None:
+        x, y, cw, ch = crop
+        mask = np.ones((h, w), bool)
+        mask[y:y + ch, x:x + cw] = False
+        data[mask] = black
+        tags += [(50719, "2I", 2, (x, 1, y, 1), True), (50720, "2I", 2, (cw, 1, ch, 1), True)]
+    tifffile.imwrite(str(path), data, photometric=32803, extratags=tags, subfiletype=0)
+
+
+def _tiff_ifd(entries: list[tuple[int, int, object]]) -> bytes:
+    """Little-endian TIFF with one IFD. entries: (tag, type, value); types 2, 3, 5 only."""
+    import struct
+
+    n = len(entries)
+    data_off = 8 + 2 + 12 * n + 4
+    head, tail = b"", b""
+    for tag, typ, val in sorted(entries):
+        if typ == 2:
+            raw = str(val).encode() + b"\0"
+            count = len(raw)
+        elif typ == 3:
+            raw, count = struct.pack("<H", val), 1
+        else:  # 5 = RATIONAL
+            num, den = val
+            raw, count = struct.pack("<II", num, den), 1
+        if len(raw) <= 4:
+            field = raw.ljust(4, b"\0")
+        else:
+            field = struct.pack("<I", data_off + len(tail))
+            tail += raw
+        head += struct.pack("<HHI", tag, typ, count) + field
+    return b"II*\0" + struct.pack("<I", 8) + struct.pack("<H", n) + head + b"\0\0\0\0" + tail
+
+
+def write_synthetic_cr3(path, make="Canon", model="EOS R8", exposure=(1, 250),
+                        f_number=(56, 10), iso=400, focal=(35, 1),
+                        when="2026:12:01 17:30:00", lens="RF24-105mm F4 L IS USM") -> None:
+    """Minimal ISO-BMFF container shaped like a Canon CR3 header (metadata only, no image)."""
+    import struct
+
+    def box(kind: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", 8 + len(payload)) + kind + payload
+
+    cmt1 = _tiff_ifd([(0x010F, 2, make), (0x0110, 2, model)])
+    cmt2 = _tiff_ifd([(0x829A, 5, exposure), (0x829D, 5, f_number), (0x8827, 3, iso),
+                      (0x9003, 2, when), (0x920A, 5, focal), (0xA434, 2, lens)])
+    canon_uuid = bytes.fromhex("85c0b687820f11e08111f4ce462b6a48")
+    uuid_box = box(b"uuid", canon_uuid + box(b"CMT1", cmt1) + box(b"CMT2", cmt2))
+    data = box(b"ftyp", b"crx \x00\x00\x00\x01crx isom") + box(b"moov", uuid_box)
+    with open(path, "wb") as fh:
+        fh.write(data)
