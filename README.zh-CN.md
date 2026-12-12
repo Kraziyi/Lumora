@@ -4,6 +4,8 @@
 
 背靠 AI 的新一代摄影后期工具：风光、银河、流星雨、星空叠加、延时摄影，支持 macOS、Windows、Linux。**凡是需要判断的地方都交给模型：** 看懂场景并决定怎么调色，分辨流星、飞机和卫星，挑选叠加用的帧，给延时关键帧调色，并按你的一句话 prompt 做风格化修改。Lumora 校验模型的每个决定，再用确定性、可复现的工具执行；没有模型可用时，自动回退到规则默认做法。
 
+**AI 原生，两种用法。** Lumora 内置 AI 编排（用你的 API key 或本地模型），同时所有能力都通过 MCP 和命令行开放给外部 AI agent（Claude Code、Claude Desktop、你自己的 agent）。两种方式共用同一套工具、同一套 AI 任务契约、同一套校验和编辑历史。详见 [docs/orchestration.md](docs/orchestration.md)。
+
 > 状态：早期开发。模型驱动的调色核心（`lumora/ai`）、参数化编辑器和基础蒙版可用；分组、选片、多图合成、延时有基础实现。核心设计见 [docs/ai-core.md](docs/ai-core.md)。
 
 ## 工作方式

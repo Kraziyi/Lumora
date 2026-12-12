@@ -6,7 +6,8 @@
 界面与出口   本地 Web UI → 跨平台桌面壳（Tauri 或 PySide6）；对话框 + 前后对比 + 参数面板
              输出 XMP / 16-bit TIFF / 分层 PSD / LUT / 视频
      │
-Agent 层     prompt → 工具调用（agent/）；MCP 服务；项目记忆 .lumora/taste.md
+编排层       模式 A 内置：工作流 + 对话 agent，调用配置的模型（见 orchestration.md）
+             模式 B 外接：Claude Code 等经 MCP/CLI 驱动同一批工具，并可回答 AI 任务
      │
 AI 核心      ai/task.py：AITask（说明 + 输入 + 输出 schema + 校验 + 规则兜底）+ run_task
 （大脑）     任务：grading（→ EditPlan → EditParams；auto / prompt / 自检）、meteor_review、

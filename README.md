@@ -4,6 +4,8 @@
 
 An AI-backed photography post-processing tool for a new era: landscape, Milky Way, meteor showers, star stacking and timelapse, on macOS, Windows and Linux. **Wherever a judgement is needed, a model makes it:** it understands the scene and decides how to grade it, tells meteors from planes and satellites, picks frames to stack, grades timelapse keyframes, and follows your plain-language prompts for stylised edits. Lumora validates every decision and executes it with deterministic, reproducible tools; rule-based defaults take over when no model is available.
 
+**AI-native, two ways.** Lumora orchestrates with its own built-in AI (your API key or a local model), and every capability is also open to external AI agents (Claude Code, Claude Desktop, your own agent) over MCP and the CLI. Both share the same tools, the same AI task contracts, the same validation and the same edit history. See [docs/orchestration.md](docs/orchestration.md).
+
 > Status: early development. The model-driven grading core (`lumora/ai`), the parametric editor and basic masks work; grouping, culling, multi-image merges and timelapse have baseline implementations. Design of the core: [docs/ai-core.md](docs/ai-core.md) (Chinese).
 
 ## How it works
