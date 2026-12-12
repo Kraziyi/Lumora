@@ -705,3 +705,173 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
     path = write_output(out, Path(inp.output_path), linear=inp.linear)
     return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
             "included": list(plan.include)}
+
+
+class PrepareTimelapseInput(BaseModel):
+    files: list[str]
+    exposures_ev: list[float] | None = None
+    prompt: str | None = None
+
+
+def _sequence_ev(frames, given: list[float] | None) -> list[float] | None:
+    if given is not None:
+        return given
+    evs = [f.exposure_value() for f in frames]
+    return [float(e) for e in evs] if all(e is not None for e in evs) else None
+
+
+def _small_sequence(files: list[str], max_side: int = 512):
+    """Downscaled frames plus metadata-only Frame objects (pixels dropped) for EXIF."""
+    from lumora.ai.frames import downscale
+    from lumora.core.image import Frame
+    from lumora.core.raw import load
+
+    small, meta = [], []
+    for f in files:
+        fr = load(Path(f), half_size=True)
+        small.append(downscale(fr.data, max_side))
+        meta.append(Frame(data=small[-1], path=fr.path, exif=fr.exif))
+    return small, meta
+
+
+@tool("prepare_timelapse", "Start an AI plan for a timelapse sequence. Returns instructions, "
+      "measurements (exposure steps, EV range, camera jitter, brightness curves), the answer "
+      "schema, a contact sheet of sampled frames and a brightness/exposure chart. Decide, "
+      "then call plan_timelapse with the request and plan.", PrepareTimelapseInput,
+      category="timelapse",
+      decision=Decision("Keyframes and range prompts, how much of the day-to-night change "
+                        "to keep, deflicker window, stabilisation.", "timelapse_plan",
+                        "even keyframes; keep half of a holy-grail ramp; stabilise on "
+                        "jitter"))
+def prepare_timelapse_tool(inp: PrepareTimelapseInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frames import requests_root
+    from lumora.ai.timelapse import TIMELAPSE_TASK, build_timelapse_request
+
+    small, meta = _small_sequence(inp.files)
+    ev = _sequence_ev(meta, inp.exposures_ev)
+    req = build_timelapse_request(small, ev, inp.prompt)
+    d = external.prepare(TIMELAPSE_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files], "ev": ev})
+    return external.describe(d)
+
+
+class PlanTimelapseInput(BaseModel):
+    request: str
+    plan: dict[str, Any]
+
+
+@tool("plan_timelapse", "Submit the plan for a prepare_timelapse request. Lumora validates "
+      "and stores it, and returns the keyframe files with their grading prompts: grade each "
+      "with prepare_edit/submit_edit (prompt null = base grade), then call render_timelapse "
+      "with the same request.", PlanTimelapseInput, category="timelapse")
+def plan_timelapse_tool(inp: PlanTimelapseInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.task import TaskError
+    from lumora.ai.timelapse import keyframe_prompts
+
+    try:
+        _, _, plan, ctx = external.submit(inp.request, inp.plan)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    files = ctx["files"]
+    return {"plan": plan.model_dump(), "keyframes": [
+        {"index": k, "file": files[k], "prompt": p} for k, p in keyframe_prompts(plan).items()]}
+
+
+class RenderTimelapseInput(BaseModel):
+    output_dir: str
+    files: list[str] | None = None
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    exposures_ev: list[float] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    format: str = "tif"
+    max_side: int | None = None
+    video_path: str | None = None
+    preset: str = "h265-4k"
+    fps: float = 25
+
+
+@tool("render_timelapse", "Render every frame of a timelapse: keyframe grades from each "
+      "keyframe's edit history interpolated in between, exposure smoothing (deflicker / "
+      "holy grail) and optional stabilisation, written as numbered .tif (16-bit) or .jpg "
+      "frames; video_path also encodes them with ffmpeg. Plan from a prepare_timelapse "
+      "request (its stored answer, or plan), given directly, a built-in provider, or the "
+      "rule fallback.", RenderTimelapseInput, category="timelapse",
+      decision=Decision("Keyframes, brightness ramp, deflicker window, stabilisation.",
+                        "timelapse_plan", "rule plan"))
+def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
+    import json
+
+    import numpy as np
+
+    from lumora.ai import external
+    from lumora.ai.edit import EditHistory
+    from lumora.ai.frames import downscale
+    from lumora.ai.task import TaskError
+    from lumora.ai.timelapse import TIMELAPSE_TASK, TimelapsePlan, build_timelapse_request
+    from lumora.core.io import write_output
+    from lumora.core.raw import load
+    from lumora.single.render import render
+    from lumora.timelapse.deflicker import frame_brightness
+    from lumora.timelapse.holygrail import exposure_gains
+    from lumora.timelapse.keyframes import Keyframe, propagate
+    from lumora.timelapse.stabilise import corrections, estimate_shifts, shift_frame
+
+    if inp.format not in ("tif", "jpg"):
+        return {"rejected": True, "reason": "format must be tif or jpg"}
+    try:
+        if inp.request:
+            answer = Path(inp.request) / "answer.json"
+            if inp.plan is None and answer.exists():
+                _, _, ctx = external.load(inp.request)
+                plan = TimelapsePlan.model_validate_json(answer.read_text(encoding="utf-8"))
+                by = inp.decided_by
+            else:
+                plan, by, ctx = _from_request(inp.request, inp.plan)
+                by = by or inp.decided_by
+            files, ev = inp.files or ctx["files"], inp.exposures_ev or ctx.get("ev")
+            small, _ = _small_sequence(files)
+        else:
+            if not inp.files:
+                raise ValueError("give files or a prepared request")
+            files = inp.files
+            small, meta = _small_sequence(files)
+            ev = _sequence_ev(meta, inp.exposures_ev)
+            req = build_timelapse_request(small, ev)
+            plan, by = _decide(TIMELAPSE_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    n = len(files)
+    gains = exposure_gains(frame_brightness(small), None if ev is None else np.asarray(ev),
+                           plan.deflicker_window, plan.keep_brightness_change)
+    params = propagate([Keyframe(k, EditHistory.open(Path(files[k])).current())
+                        for k in plan.keyframes], n)
+    shifts = None
+    if plan.stabilise:
+        shifts = corrections(estimate_shifts(small), plan.deflicker_window)
+    out_dir = Path(inp.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for i, f in enumerate(files):
+        fr = load(Path(f))
+        img = downscale(fr.data, inp.max_side) if inp.max_side else fr.data
+        if shifts is not None:
+            img = shift_frame(img, shifts[i] * (img.shape[1] / small[i].shape[1]))
+        p = params[i]
+        p = p.model_copy(update={"tone": p.tone.model_copy(
+            update={"exposure_ev": p.tone.exposure_ev + float(gains[i])})})
+        write_output(render(img, p, meta=fr.exif), out_dir / f"{i:05d}.{inp.format}",
+                     linear=False)
+    result = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
+              "plan": json.loads(plan.model_dump_json())}
+    if inp.video_path:
+        from lumora.timelapse.render import encode
+
+        try:
+            result["video_path"] = str(encode(str(out_dir / f"%05d.{inp.format}"),
+                                              Path(inp.video_path), inp.fps, inp.preset))
+        except (RuntimeError, ValueError, OSError) as e:
+            result["video_error"] = str(e)
+    return result
