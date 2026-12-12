@@ -209,19 +209,22 @@ class SubmitEditInput(BaseModel):
     output_path: str | None = None
     decided_by: str = "external-agent"
     strength: float = 1.0
+    max_side: int | None = None
 
 
 @tool("submit_edit", "Submit the answer for a prepare_edit request. Lumora validates it "
       "(rejected answers return the reason, so fix and resubmit), adds the new states to the "
       "photo's edit tree (one per stage or variant), returns their previews and a before/"
-      "after image, and renders output_path if given.", SubmitEditInput,
+      "after image, and renders output_path if given (max_side, e.g. 1024, for a fast "
+      "check of a large RAW).", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.edit import submit_edit
     from lumora.ai.task import TaskError
 
     try:
-        return submit_edit(inp.request, inp.plan, inp.decided_by, inp.output_path, inp.strength)
+        return submit_edit(inp.request, inp.plan, inp.decided_by, inp.output_path, inp.strength,
+                           inp.max_side)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
 

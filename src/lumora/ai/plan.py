@@ -96,6 +96,7 @@ class Stage(BaseModel):
 
     name: str = Field("", description="Short label, e.g. 'tone', 'colour', 'sky', 'look'")
     adjustments: dict[str, Any] = Field(default_factory=dict)
+    deltas: dict[str, Any] = Field(default_factory=dict)
     local: list[LocalEdit] = []
     remove_local: list[int] = []
     note: str = ""
@@ -109,6 +110,9 @@ class EditPlan(BaseModel):
     intent: str = Field("", description="The look being aimed for, one sentence")
     adjustments: dict[str, Any] = Field(
         default_factory=dict, description="Partial EditParams; only the fields to change")
+    deltas: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Partial EditParams of numbers added to the current values (relative)")
     local: list[LocalEdit] = Field([], description="Local adjustments to add")
     remove_local: list[int] = Field([], description="Indices of current local adjustments to drop")
     rationale: str = ""
@@ -124,11 +128,12 @@ def split_stages(plan: EditPlan) -> list[tuple[str, EditPlan]]:
     Top-level changes form the first part; a plan without stages is one part named "".
     """
     parts: list[tuple[str, EditPlan]] = []
-    if plan.adjustments or plan.local or plan.remove_local or not plan.stages:
+    if plan.adjustments or plan.deltas or plan.local or plan.remove_local or not plan.stages:
         parts.append(("", plan.model_copy(update={"stages": []})))
     for i, st in enumerate(plan.stages):
         parts.append((st.name or f"stage {i + 1}", EditPlan(
-            scene=plan.scene, intent=plan.intent, adjustments=st.adjustments, local=st.local,
+            scene=plan.scene, intent=plan.intent, adjustments=st.adjustments,
+            deltas=st.deltas, local=st.local,
             remove_local=st.remove_local, rationale=st.note, confidence=plan.confidence)))
     return parts
 
@@ -208,6 +213,37 @@ def _scale_numbers(cur: Any, new: Any, s: float) -> Any:
     return new
 
 
+def _resolve_deltas(current: dict[str, Any], deltas: Any, path: str,
+                    warnings: list[str]) -> dict[str, Any]:
+    """Turn relative changes into absolute values: current + delta, for every number."""
+    if not isinstance(deltas, dict):
+        warnings.append(f"{path}: expected an object, got {type(deltas).__name__}; ignored")
+        return {}
+    out: dict[str, Any] = {}
+    for key, d in deltas.items():
+        where = f"{path}.{key}"
+        cur = current.get(key) if isinstance(current, dict) else None
+        if isinstance(d, dict):
+            if isinstance(cur, dict):
+                out[key] = _resolve_deltas(cur, d, where, warnings)
+            else:
+                warnings.append(f"{where}: not an editable field; ignored")
+            continue
+        num = (int, float)
+        if isinstance(d, bool) or not isinstance(d, num):
+            warnings.append(f"{where}: a delta must be a number; ignored")
+            continue
+        if cur is None and key == "temperature_k":
+            warnings.append(f"{where}: no absolute white balance to change; use "
+                            "color.temperature_shift instead; ignored")
+            continue
+        if isinstance(cur, bool) or not isinstance(cur, num):
+            warnings.append(f"{where}: not a numeric field; ignored")
+            continue
+        out[key] = cur + d
+    return out
+
+
 # ---- masks ----------------------------------------------------------------------------
 
 def horizon_mask(horizon_y: float, softness: float = 0.08) -> MaskSpec:
@@ -282,8 +318,21 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
     available_masks = {m.lower() for m in (available_masks or set())}
     strength = float(min(max(strength, 0.0), 1.0))
 
+    adjustments = copy.deepcopy(plan.adjustments)
+    if plan.deltas:
+        rel = _resolve_deltas(current.model_dump(), plan.deltas, "deltas", warnings)
+        for section, value in rel.items():
+            fixed = adjustments.get(section)
+            if isinstance(fixed, dict) and isinstance(value, dict):
+                for k in set(fixed) & set(value):
+                    warnings.append(f"deltas.{section}.{k}: also set in adjustments; "
+                                    "the absolute value wins")
+                adjustments[section] = _deep_merge(value, fixed)
+            elif section not in adjustments:
+                adjustments[section] = value
+
     patch: dict[str, Any] = {}
-    for section, value in plan.adjustments.items():
+    for section, value in adjustments.items():
         if section not in ALLOWED_GLOBAL:
             warnings.append(f"adjustments.{section}: not editable by a model; ignored")
             continue
@@ -367,17 +416,15 @@ def drop_locked(plan: EditPlan, locks: list[str] | set[str]) -> EditPlan:
             out[k] = prune(v, path) if isinstance(v, dict) else v
         return out
 
-    def stage(adj, local, remove):
-        keep_local = not is_locked("local", locks)
-        return prune(adj, ""), (local if keep_local else []), (remove if keep_local else [])
+    keep_local = not is_locked("local", locks)
 
-    adj, local, remove = stage(plan.adjustments, plan.local, plan.remove_local)
-    stages = []
-    for st in plan.stages:
-        a, lo, r = stage(st.adjustments, st.local, st.remove_local)
-        stages.append(st.model_copy(update={"adjustments": a, "local": lo, "remove_local": r}))
-    return plan.model_copy(update={"adjustments": adj, "local": local, "remove_local": remove,
-                                   "stages": stages})
+    def stage(part):
+        return {"adjustments": prune(part.adjustments, ""), "deltas": prune(part.deltas, ""),
+                "local": part.local if keep_local else [],
+                "remove_local": part.remove_local if keep_local else []}
+
+    stages = [st.model_copy(update=stage(st)) for st in plan.stages]
+    return plan.model_copy(update={**stage(plan), "stages": stages})
 
 
 def parse_plan(text: str) -> EditPlan:

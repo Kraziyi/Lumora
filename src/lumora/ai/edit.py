@@ -78,11 +78,15 @@ def _image_of(request_dir: Path | str) -> Path:
 
 
 def submit_edit(request_dir: Path | str, answer: str | dict, decided_by: str = "external",
-                out: Path | str | None = None, strength: float = 1.0) -> dict[str, Any]:
-    """Validate an external AI's answer, add it to the session and optionally render."""
+                out: Path | str | None = None, strength: float = 1.0,
+                max_side: int | None = None) -> dict[str, Any]:
+    """Validate an external AI's answer, add it to the session and optionally render.
+
+    max_side (e.g. 1024) renders `out` small for a fast check of a large RAW.
+    """
     s = EditSession.open(_image_of(request_dir))
     res = s.submit(request_dir, answer, by=decided_by, strength=strength)
-    return _result(s, res, out)
+    return _result(s, res, out, max_side)
 
 
 def edit_with_providers(image: Path | str, prompt: str | None = None, providers=None,
@@ -94,16 +98,22 @@ def edit_with_providers(image: Path | str, prompt: str | None = None, providers=
     return _result(s, res, out)
 
 
-def _result(s: EditSession, res: dict[str, Any], out: Path | str | None) -> dict[str, Any]:
+def _result(s: EditSession, res: dict[str, Any], out: Path | str | None,
+            max_side: int | None = None) -> dict[str, Any]:
+    """What a caller (often an AI with a limited context) needs to see after a turn.
+
+    `params` holds only the non-default values; the full parameters are in the session.
+    """
     head = s.node()
     res.update({
         "image": str(s.image), "step": len(s.path()) - 1, "decided_by": head.by,
         "intent": head.plan.intent if head.plan else "",
         "scene": head.plan.scene.model_dump() if head.plan else None,
-        "params": json.loads(head.params.model_dump_json()),
+        "params": json.loads(head.params.model_dump_json(exclude_defaults=True,
+                                                          exclude={"version"})),
     })
     if out:
-        res["output"] = str(s.render(out))
+        res["output"] = str(s.render(out, max_side=max_side))
     return res
 
 
