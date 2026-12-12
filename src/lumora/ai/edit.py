@@ -39,6 +39,7 @@ class EditStep(BaseModel):
     plan: EditPlan | None = None
     params: EditParams
     warnings: list[str] = []
+    detail: dict[str, Any] | None = None  # task-specific record (e.g. framing plan, fields set)
 
 
 class EditHistory(BaseModel):
@@ -69,6 +70,15 @@ class EditHistory(BaseModel):
     def turns(self) -> list[Turn]:
         return [Turn(s.prompt, s.plan.intent if s.plan else "", s.plan.rationale if s.plan else "")
                 for s in self.steps]
+
+    def locked_geometry(self) -> list[str]:
+        """Geometry fields the user set by hand (set_geometry steps); the AI keeps them."""
+        out: set[str] = set()
+        for st in self.steps:
+            if st.task == "geometry" and st.decided_by == "user" and st.detail:
+                out |= set(st.detail.get("set", []))
+                out -= set(st.detail.get("unlock", []))
+        return sorted(out)
 
     def undo(self) -> EditParams:
         if self.steps:

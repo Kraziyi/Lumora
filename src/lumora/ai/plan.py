@@ -21,8 +21,9 @@ from lumora.masks.spec import LinearGradientMask, MaskComponent, MaskSpec
 
 PLAN_VERSION = "lumora.edit_plan/1"
 
-# EditParams sections a model may change. Lens, geometry, base profile and LUT file paths
-# stay under user control.
+# EditParams sections a model may change in a grading plan. Lens, base profile and LUT file
+# paths stay under user control; geometry goes through the `framing` task (lumora.ai.framing),
+# which keeps user-locked fields.
 ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "white_balance": None,
     "tone": None,

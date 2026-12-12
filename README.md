@@ -47,6 +47,7 @@ lumora mcp                           # the same tools for Claude Desktop / Claud
 | `meteor_review` | meteor vs plane vs satellite vs noise, shower membership | done |
 | `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
+| `framing` | straighten angle (from the measured horizon / verticals) and crop box and aspect; fields you set by hand stay locked | done |
 | `milky_way_plan` | light-pollution gradient removal, star reduction, prompt for the grading step | done |
 | `timelapse_plan` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
 | `cull_judgement`, `grouping_review`, panorama, `qa_review` | aesthetics and best-of-burst, ambiguous groups, panorama projection and crop, final quality check | planned |

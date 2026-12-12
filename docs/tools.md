@@ -44,6 +44,11 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | ai | `auto_edit` | 用内置 provider 链调色 | 同上，由内置 provider 决定 |
 | ai | `edit_history` | 编辑历史：谁决定、提示词、意图、警告 | — |
 | ai | `undo_edit` | 撤销最后一步 | — |
+| single | `measure_level` | 从地平线和竖线测倾斜：拉直角度（`rotate_deg` 的约定）、依据（地平线/竖线）、置信度、地平线高度；只测量 | — |
+| ai | `prepare_framing` | 准备构图决定：测得的倾斜、当前几何、用户锁定的字段，画出检测线的原图 + 按测量拉直后带三分线的图 | 拉直角度、裁切（比例和框）/ `framing`，兜底：测量可信且在 10° 内就拉直，不裁切 |
+| ai | `submit_framing` | 提交构图计划：校验锁定字段、裁切在画面内、比例和像素一致，记入编辑历史，可渲染 | — |
+| ai | `auto_framing` | 一步完成构图：直接给的计划、内置 provider 或规则 | 同上 |
+| ai | `set_geometry` | 用户自己拉直/裁切，记一步编辑；设过的字段对 AI 锁定，`unlock` 解锁 | — |
 | multi | `prepare_hdr` | 准备 HDR 合成决定：每帧缩略图 + 运动图、曝光/过曝/死黑/运动比例 | 合成模式、参考帧、是否去鬼影、剔除哪些帧 / `hdr_merge` |
 | multi | `merge_hdr` | 按计划合成包围曝光（辐射合成或曝光融合，去鬼影），写线性 TIFF 或预览 | 计划来自请求、调用方、内置 provider，或规则：有 EXIF 用辐射合成、中间曝光作参考（过曝严重就换暗一档）、有运动就去鬼影 |
 | multi | `prepare_focus` | 准备焦点堆栈决定：每帧缩略图 + 焦点图（每个像素来自哪一帧）、覆盖比例、清晰度、放大率（呼吸效应）、对齐质量 | 参考帧、剔除哪些帧、是否对齐 / `focus_stack` |
