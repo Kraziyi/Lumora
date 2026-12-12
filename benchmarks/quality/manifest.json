@@ -1,0 +1,392 @@
+{
+ "version": 1,
+ "samples": [
+  {
+   "id": "city-sunset-clouds",
+   "file": "B0001995.3FR",
+   "size_bytes": 211660800,
+   "fingerprint": "2d1fb32342a898568b75907b7459084f6539824c1d796e8a1bc857094580f151",
+   "make": "Hasselblad",
+   "model": "X2D 100C",
+   "scene": "cityscape",
+   "lighting": "sunset",
+   "challenges": [
+    "high-dynamic-range",
+    "backlit clouds"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "lake-lone-tree",
+   "file": "B0002005.3FR",
+   "size_bytes": 212303872,
+   "fingerprint": "b5e7a070a0cb32e224eeb61c525b288808a9813c940c068a48a19c5f45b1c040",
+   "make": "Hasselblad",
+   "model": "X2D 100C",
+   "scene": "landscape",
+   "lighting": "daylight",
+   "challenges": [
+    "water reflection",
+    "deep blue sky",
+    "foliage detail"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "mountain-lake-forest",
+   "file": "B0002011.3FR",
+   "size_bytes": 212869120,
+   "fingerprint": "363c5ac9e896f29197716232b11e4c3349cb3f19552633a116f9c29be50e074a",
+   "make": "Hasselblad",
+   "model": "X2D 100C",
+   "scene": "landscape",
+   "lighting": "daylight",
+   "challenges": [
+    "saturated greens and teal",
+    "aerial haze"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "cherry-blossom-sky",
+   "file": "B0001511.3FR",
+   "size_bytes": 213024768,
+   "fingerprint": "8e34a2b0da46c5dc410273e601edf9a112729ed66c4bbe2739cac648c0e114f1",
+   "make": "Hasselblad",
+   "model": "X2D 100C",
+   "scene": "nature",
+   "lighting": "daylight",
+   "challenges": [
+    "pink vs blue hue separation",
+    "high-key"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "plane-snow-mountain",
+   "file": "B0001983.3FR",
+   "size_bytes": 212320256,
+   "fingerprint": "b78145ee67dcd9b5a043be26e56e1667db6289fd8187d03b205bc6d23ae8921f",
+   "make": "Hasselblad",
+   "model": "X2D 100C",
+   "scene": "landscape",
+   "lighting": "daylight",
+   "challenges": [
+    "distant haze",
+    "smooth sky gradient",
+    "small subject"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "mountain-milky-way",
+   "file": "B0000310.3FR",
+   "size_bytes": 212713472,
+   "fingerprint": "bab54f9934958904e3dd793a2576770900b5bfca1b98495ead1e15316fd3249a",
+   "make": "Hasselblad",
+   "model": "X2D 100C",
+   "scene": "astro",
+   "lighting": "night",
+   "challenges": [
+    "ISO 6400 noise",
+    "star detail",
+    "dark foreground"
+   ],
+   "reference": [],
+   "notes": ""
+  },
+  {
+   "id": "crepuscular-rays",
+   "file": "IMG_6489.CR3",
+   "size_bytes": 24946834,
+   "fingerprint": "50b6f2d8c904087890db816204719454affe90a2895e1895afc24e210076aacd",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "landscape",
+   "lighting": "golden-hour",
+   "challenges": [
+    "sun rays",
+    "backlit clouds",
+    "high-dynamic-range"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "tower-dusk-horizon",
+   "file": "IMG_6579.CR3",
+   "size_bytes": 24883858,
+   "fingerprint": "11f649c8f3d187e7feb5eca771bca915cdf19916747d316774e0fe6140a4eec4",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "cityscape",
+   "lighting": "blue-hour",
+   "challenges": [
+    "bright horizon vs dark city",
+    "low light"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "red-sun-clouds",
+   "file": "IMG_6595.CR3",
+   "size_bytes": 21006994,
+   "fingerprint": "034c80258cc82a08d8f4fb753c285696bdf26c2cf0c5d6895d24f2c7d10c3895",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "sunset",
+   "lighting": "sunset",
+   "challenges": [
+    "clipped sun",
+    "saturated orange/red"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "mountain-alpenglow",
+   "file": "IMG_6735.CR3",
+   "size_bytes": 21367954,
+   "fingerprint": "2227645ca1d2035c6a8dfadd3f0b5944d30e973cebc8b54fc198d4c79016cf10",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "landscape",
+   "lighting": "dusk",
+   "challenges": [
+    "telephoto haze",
+    "subtle pink"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "total-lunar-eclipse",
+   "file": "IMG_7014.CR3",
+   "size_bytes": 20651154,
+   "fingerprint": "3c2b8acb970a3be422d579ee2f68447f05d5816f5f489f5323e3fd6a11f993c6",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "moon",
+   "lighting": "night",
+   "challenges": [
+    "very underexposed",
+    "tiny subject",
+    "black sky"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "moon-over-tower",
+   "file": "IMG_6205.CR3",
+   "size_bytes": 27802770,
+   "fingerprint": "98cdd2638562680a697b0fdcf5ab1645df574d545444aef2af29f01e2424bf13",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "cityscape",
+   "lighting": "night",
+   "challenges": [
+    "extreme contrast",
+    "bright moon vs dark structure"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "rainbow-plane",
+   "file": "IMG_9913.CR3",
+   "size_bytes": 32381074,
+   "fingerprint": "5bebeeb2eeb1c44bf0518549ee0e1d9251f20f0db3af5106b5c2f8203464c652",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "sky",
+   "lighting": "overcast",
+   "challenges": [
+    "faint rainbow",
+    "smooth gradients",
+    "banding risk"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "sea-sunset-sun",
+   "file": "IMG_0020.CR3",
+   "size_bytes": 27863698,
+   "fingerprint": "6db5a3e62f34e85846fa33110147c20cda81ffb39d031422987806f5fff9a356",
+   "make": "Canon",
+   "model": "EOS R8",
+   "scene": "seascape",
+   "lighting": "sunset",
+   "challenges": [
+    "sun in frame",
+    "specular water",
+    "deep shadows"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "wildfire-smoke-sun",
+   "file": "DSC07090.ARW",
+   "size_bytes": 54607872,
+   "fingerprint": "fc5a809c0b0abf2196ef53bf6dd6d9c8e57f96f01b48e3820b95ab63a1d6b777",
+   "make": "Sony",
+   "model": "ILCE-1M2",
+   "scene": "sun",
+   "lighting": "daylight",
+   "challenges": [
+    "saturated red disk",
+    "flat dark background"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "perseids-milky-way",
+   "file": "DSC07816.ARW",
+   "size_bytes": 64016384,
+   "fingerprint": "5983581534df0f6cc1b28cde73a41ee0082495fc5fe15c0610374ba416f48609",
+   "make": "Sony",
+   "model": "ILCE-1M2",
+   "scene": "astro",
+   "lighting": "night",
+   "challenges": [
+    "ISO 6400 noise",
+    "meteor streak",
+    "tree silhouettes"
+   ],
+   "reference": [
+    "lightroom-ai-denoise",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "partial-lunar-eclipse",
+   "file": "DSC00156.ARW",
+   "size_bytes": 52887552,
+   "fingerprint": "cc66096e30cccb88d99f9855cf4e3c044861c9720d6d0711633036ac98f67e95",
+   "make": "Sony",
+   "model": "ILCE-1M2",
+   "scene": "moon",
+   "lighting": "night",
+   "challenges": [
+    "high ISO",
+    "lunar surface detail",
+    "black sky"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "golden-hour-airliner",
+   "file": "DSC00058.ARW",
+   "size_bytes": 69619712,
+   "fingerprint": "c9ebd3c17e61a71190ded2e0200b925e320d0683b66ad1b3403f67577233e908",
+   "make": "Sony",
+   "model": "ILCE-1M2",
+   "scene": "aviation",
+   "lighting": "golden-hour",
+   "challenges": [
+    "warm white balance",
+    "colourful livery"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "gull-on-water",
+   "file": "DSC08971.ARW",
+   "size_bytes": 28237824,
+   "fingerprint": "2f48098d542f7642d9ad3961d346c9539a1b07c4952003975c333ba36cfc4517",
+   "make": "Sony",
+   "model": "ILCE-1M2",
+   "scene": "wildlife",
+   "lighting": "daylight",
+   "challenges": [
+    "white feather detail",
+    "water texture"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  },
+  {
+   "id": "blue-sky-plane-moon",
+   "file": "B0001981.3FR",
+   "size_bytes": 212447232,
+   "fingerprint": "46ad4ec39735fad8128bbde555f19d360a888fe3fe5c9dc11623076eb5e7abd0",
+   "make": "Hasselblad",
+   "model": "X2D 100C",
+   "scene": "sky",
+   "lighting": "daylight",
+   "challenges": [
+    "large smooth sky",
+    "tiny subjects",
+    "ISO 3200"
+   ],
+   "reference": [
+    "lightroom-jpg",
+    "lightroom-xmp"
+   ],
+   "notes": ""
+  }
+ ]
+}
