@@ -1,7 +1,8 @@
 """AI base grading: propose EditParams for an image.
 
-Phase 1 ships `auto_base` (statistics-based). Phase 3 replaces it with a learned model
-trained on the owner's before/after pairs (image-adaptive 3D LUT or parameter regression),
+Phase 1 ships `auto_tone` / `auto_base` (statistics-based, per image). Phase 3 replaces
+them with a learned model trained on the owner's before/after pairs (image-adaptive 3D
+LUT or parameter regression),
 plus genre-specific presets (milky way, blue hour, snow, forest...).
 """
 
@@ -11,19 +12,63 @@ import numpy as np
 
 from lumora.core.params import ColorParams, EditParams, ToneParams
 
+_ANALYSIS_PIXELS = 250_000
+EV_MIN, EV_MAX = -3.0, 2.0  # never turn a night scene into day
 
-def auto_base(img: np.ndarray, target_mid: float = 0.18) -> EditParams:
+
+def _analysis_luminance(img: np.ndarray) -> np.ndarray:
+    """Luminance of a ~0.25 MP copy, so results do not depend on resolution."""
+    import cv2
+
     from lumora.core.color import luminance
 
-    y = luminance(img)
-    med = float(np.median(y))
-    ev = float(np.clip(np.log2(target_mid / max(med, 1e-5)), -3, 3))
-    hi = float(np.percentile(y * 2**ev, 99.5))
-    highlights = float(np.clip(-(hi - 0.95) * 2, -1, 0))
+    h, w = img.shape[:2]
+    k = (h * w / _ANALYSIS_PIXELS) ** 0.5
+    if k > 1:
+        img = cv2.resize(img, (max(1, int(w / k)), max(1, int(h / k))),
+                         interpolation=cv2.INTER_AREA)
+    return np.maximum(luminance(img), 0).ravel()
+
+
+def auto_tone(img: np.ndarray, target_mid: float = 0.18) -> EditParams:
+    """Per-image exposure, highlights and shadows from the luminance histogram.
+
+    Exposure brings the robust log-average luminance (the scene "key") to middle grey,
+    clamped to [EV_MIN, EV_MAX]. Highlights are pulled down when the brightest 0.5 % would
+    exceed display white; shadows are lifted when the darkest 5 % would be nearly black.
+    Returns EditParams with only `tone` set, so it can be merged into any edit.
+    """
+    y = _analysis_luminance(img)
+    lo, hi = np.percentile(y, [1, 99])
+    core = y[(y >= lo) & (y <= hi)]
+    log_avg = float(np.exp(np.mean(np.log(np.maximum(core, 1e-5))))) if core.size else 0.18
+    ev = float(np.clip(np.log2(target_mid / max(log_avg, 1e-6)), EV_MIN, EV_MAX))
+    gain = 2.0**ev
+    p_hi = float(np.percentile(y, 99.5)) * gain
+    p_lo = float(np.percentile(y, 5)) * gain
+    highlights = 0.0
+    if p_hi > 0.9:
+        highlights = -float(np.clip(0.25 + 0.35 * np.log2(p_hi / 0.9), 0, 1))
+    shadows = 0.0
+    if p_lo < 0.02:
+        shadows = float(np.clip(0.2 + 0.15 * np.log2(0.02 / max(p_lo, 1e-5)), 0, 0.8))
+    return EditParams(tone=ToneParams(exposure_ev=round(ev, 3), highlights=round(highlights, 3),
+                                      shadows=round(shadows, 3)))
+
+
+def auto_base(img: np.ndarray, target_mid: float = 0.18) -> EditParams:
+    """`auto_tone` plus a rough white-balance nudge (placeholder until the learned grader)."""
+    p = auto_tone(img, target_mid)
     means = img.reshape(-1, 3).mean(axis=0)
     temp = float(np.clip((means[2] - means[0]) / max(means.mean(), 1e-6), -1, 1)) * 0.5
-    return EditParams(tone=ToneParams(exposure_ev=ev, highlights=highlights),
-                      color=ColorParams(temperature_shift=temp))
+    return p.model_copy(update={"color": ColorParams(temperature_shift=temp)})
+
+
+def merge_auto_tone(params: EditParams, auto: EditParams) -> EditParams:
+    """Use the automatic tone values, except where `params` already sets a tone field."""
+    user = params.tone.model_dump()
+    tone = {k: (user[k] if user[k] != 0 else v) for k, v in auto.tone.model_dump().items()}
+    return params.model_copy(update={"tone": ToneParams(**tone)})
 
 
 class GradingModel:

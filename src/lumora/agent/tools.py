@@ -107,3 +107,17 @@ def list_film_stocks(inp: NoInput) -> list[str]:
     from lumora.single.film import STOCKS
 
     return sorted(STOCKS)
+
+
+class AutoToneInput(BaseModel):
+    input_path: str
+
+
+@tool("auto_tone", "Suggest per-image exposure, highlights and shadows from the histogram "
+      "of a RAW/TIFF/JPEG (returns EditParams.tone; merge it into the group's params).",
+      AutoToneInput)
+def auto_tone_tool(inp: AutoToneInput) -> dict[str, Any]:
+    from lumora.core.raw import load
+    from lumora.single.grading import auto_tone
+
+    return auto_tone(load(inp.input_path, half_size=True).data).tone.model_dump()

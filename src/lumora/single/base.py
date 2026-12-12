@@ -1,16 +1,16 @@
 """Base look: scene-linear RAW -> pleasing starting point (like a camera profile's curve).
 
-Without it an as-shot RAW render looks flat and 1-2 stops darker than what Lightroom or
-the camera JPEG show. The `standard` look:
+The base look is deliberately neutral about brightness: it does not push exposure.
+How bright an image should be is decided per image by `lumora.single.grading.auto_tone`
+(or by the user / agent), never by a blanket default. The `standard` look:
 
-1. applies the file's baseline exposure (DNG BaselineExposure, default 0) plus a fixed
-   lift so middle grey lands where photographers expect it;
-2. adds a gentle toe (slight contrast around middle grey);
+1. applies the file's own baseline exposure (DNG BaselineExposure, default 0);
+2. adds a gentle toe (slight contrast around middle grey, which stays where it is);
 3. rolls highlights off with an exponential shoulder per channel, so values up to and
    beyond sensor clipping stay below 1.0 and keep gradation (per channel, like film, so
    very bright saturated colours desaturate instead of clipping).
 
-The constants are a first guess, to be tuned against the owner's Lightroom exports with
+The constants are to be tuned against the owner's Lightroom exports with
 `benchmarks/quality`.
 """
 
@@ -22,9 +22,8 @@ import numpy as np
 
 from lumora.core.params import BaseParams
 
-STANDARD_LIFT_EV = 1.0
 TOE_CONTRAST = 0.08  # extra log-contrast around middle grey
-SHOULDER_KNEE = 0.55  # linear value where highlight compression starts
+SHOULDER_KNEE = 0.6  # linear value where highlight compression starts
 _MID = 0.18
 
 
@@ -47,7 +46,7 @@ def apply_base(img: np.ndarray, p: BaseParams, meta: dict[str, Any] | None = Non
     baseline = p.baseline_exposure_ev
     if baseline is None:
         baseline = float((meta or {}).get("baseline_exposure_ev", 0.0))
-    out = np.maximum(img, 0) * np.float32(2.0 ** (baseline + STANDARD_LIFT_EV))
+    out = np.maximum(img, 0) * np.float32(2.0 ** baseline)
     if TOE_CONTRAST:
         # contrast in log space around middle grey, applied as a luminance ratio
         from lumora.core.color import luminance

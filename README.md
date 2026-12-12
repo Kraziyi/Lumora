@@ -62,6 +62,7 @@ Default values are identities, so a preset only lists what it changes:
 
 ```bash
 lumora edit photo.ARW look.json --out photo.tif        # 16-bit TIFF (or .jpg preview)
+lumora edit photo.ARW look.json --out photo.jpg --auto # per-image exposure/highlights/shadows
 lumora bake-lut look.json --out look.cube              # colour part as a 3D LUT for other apps
 ```
 
@@ -72,7 +73,9 @@ match on every OS.
 
 Colour: RAW files are decoded without clipping into a linear Rec.2020 working space (default
 crop applied, as-shot white balance recorded), and get a camera-profile-like base curve
-(`base.profile`, `auto` by default). Export converts to sRGB with gamut mapping, so very
+(`base.profile`, `auto` by default) that keeps middle grey where it is and only rolls off
+highlights. Brightness is never pushed by a blanket default: `--auto` / the `auto_tone`
+tool chooses exposure, highlights and shadows for each image from its histogram. Export converts to sRGB with gamut mapping, so very
 saturated skies keep their hue.
 
 ## Layout
