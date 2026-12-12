@@ -120,3 +120,69 @@ def _editing_cases():
 def test_golden_editing_pipeline():
     for name, (img, params, meta) in _editing_cases().items():
         assert_golden(name, render(img, params, meta=meta))
+
+
+def test_golden_hdr_radiance_deghost():
+    from lumora.multi.hdr import merge_radiance
+    from tests.synthetic import bracket, hdr_scene
+
+    frames = bracket(hdr_scene(), [0.25, 1.0, 4.0],
+                     movers=[(35, 10), (35, 50), (35, 90)])
+    assert_golden("hdr_radiance_deghost",
+                  merge_radiance(frames, [0.25, 1.0, 4.0], align=False, ref_index=1,
+                                 deghost=True))
+
+
+def test_golden_hdr_fuse_deghost():
+    from tests.synthetic import bracket, hdr_scene
+
+    frames = bracket(hdr_scene(), [0.25, 1.0, 4.0],
+                     movers=[(35, 10), (35, 50), (35, 90)])
+    assert_golden("hdr_fuse_deghost",
+                  fuse(frames, align=False, deghost=True, ref_index=1,
+                       exposures=[0.25, 1.0, 4.0]),
+                  Tolerance(max_abs=3e-2, mean_abs=4e-3, min_psnr_db=40))
+
+
+def test_golden_focus_pyramid():
+    from lumora.multi.focus import stack_pyramid
+    from tests.synthetic import detail_scene, focus_bracket
+
+    assert_golden("focus_pyramid",
+                  stack_pyramid(focus_bracket(detail_scene(), n=3), align=False))
+
+
+def test_golden_astro_stack():
+    from lumora.multi.astro_stack import stack_sky_and_ground
+    from tests.synthetic import night_sequence
+
+    frames, mask = night_sequence(n=5)
+    # registration is iterative; allow small cross-platform differences
+    assert_golden("astro_stack", stack_sky_and_ground(frames, mask, 0, "median")["composite"],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_meteor_composite():
+    from lumora.multi.astro_stack import stack_sky_and_ground
+    from lumora.multi.meteors import composite_meteors, detect_streaks
+    from tests.synthetic import add_streak, night_sequence
+
+    frames, mask = night_sequence(n=5, noise=0.003)
+    frames[2] = add_streak(frames[2], (30, 20), (90, 55), peak=0.5)
+    base = stack_sky_and_ground(frames, mask, 0, "median")["composite"]
+    out = composite_meteors(base, frames, detect_streaks(frames, mask), mask)
+    assert_golden("meteor_composite", out, Tolerance(max_abs=3e-2, mean_abs=1e-3,
+                                                     min_psnr_db=40))
+
+
+def test_golden_timelapse_exposure_and_stabilise():
+    from lumora.timelapse.deflicker import frame_brightness
+    from lumora.timelapse.holygrail import exposure_gains
+    from lumora.timelapse.stabilise import stabilise
+    from tests.synthetic import timelapse_sequence
+
+    frames, ev, _ = timelapse_sequence(n=16)
+    gains = exposure_gains(frame_brightness(frames), ev, window=7, keep=0.5)
+    assert_golden("timelapse_gains", np.repeat(gains[None, :, None], 3, axis=2) / 8.0)
+    assert_golden("timelapse_stabilised", stabilise(frames, window=9)[8],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))

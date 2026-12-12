@@ -48,6 +48,13 @@ Base-grading models, masks, culling scores, prompt-driven edits.
 - The deterministic wrappers around models (pre/post-processing, parameter clamping) still
   follow section 1.
 
+### 3. Benchmarks
+`benchmarks/` holds a speed benchmark (per-operation time and memory at fixed sizes; CI
+compares every PR with its base) and a quality benchmark on a curated real-RAW set that
+stays on the contributor's machine. Run the speed benchmark for any change to a pixel path;
+run the quality benchmark for changes to decoding, tone or colour. See
+[benchmarks/README.md](benchmarks/README.md).
+
 ## Cross-platform
 Every feature must work and give the same result on macOS, Windows and Linux via the CPU
 path. Accelerated backends (CUDA, MPS, DirectML, later MLX/Core ML/TensorRT) must pass the same

@@ -150,3 +150,169 @@ def write_synthetic_cr3(path, make="Canon", model="EOS R8", exposure=(1, 250),
     data = box(b"ftyp", b"crx \x00\x00\x00\x01crx isom") + box(b"moov", uuid_box)
     with open(path, "wb") as fh:
         fh.write(data)
+
+
+# ---- multi-image sets ---------------------------------------------------------------------
+
+def hdr_scene(h: int = 96, w: int = 128, seed: int = 0) -> np.ndarray:
+    """High dynamic range scene: textured dim land, mid-tone sky, a sun disc ~20x brighter."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    base = 0.02 + 0.18 * xx / (w - 1)
+    tex = rng.uniform(0.7, 1.3, (h, w)).astype(np.float32)
+    lum = np.where(yy > h * 0.6, base * tex * 0.5, base + 0.03)
+    sun = ((yy - h * 0.2) ** 2 + (xx - w * 0.8) ** 2) < (h * 0.06) ** 2
+    lum = np.where(sun, 3.0, lum)
+    tint = np.array([0.9, 1.0, 1.15], np.float32)
+    return (lum[..., None] * tint).astype(np.float32)
+
+
+def bracket(scene: np.ndarray, exposures: list[float], noise: float = 0.0005,
+            movers: list[tuple[int, int]] | None = None, mover_size: int = 10,
+            mover_value: float = 0.01, seed: int = 0) -> list[np.ndarray]:
+    """Clipped linear exposures of `scene`. movers[i] = (y, x) of a dark square in frame i
+    (a bird, a walker), to test ghost removal."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for i, t in enumerate(exposures):
+        s = scene.copy()
+        if movers is not None:
+            y, x = movers[i]
+            s[y:y + mover_size, x:x + mover_size] = mover_value
+        f = s * t + rng.normal(0, noise, s.shape).astype(np.float32)
+        out.append(np.clip(f, 0, 1).astype(np.float32))
+    return out
+
+
+def detail_scene(h: int = 128, w: int = 160, seed: int = 0) -> np.ndarray:
+    """Fine texture everywhere (a macro subject): good for sharpness and alignment tests."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    noise = rng.uniform(0, 1, (h // 2, w // 2, 3)).astype(np.float32)
+    tex = cv2.resize(noise, (w, h), interpolation=cv2.INTER_CUBIC)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    shade = 0.15 + 0.25 * (xx / w) + 0.1 * np.sin(yy / 9.0)
+    return np.clip(shade[..., None] * (0.4 + 0.9 * tex), 0, 1).astype(np.float32)
+
+
+def focus_bracket(scene: np.ndarray, n: int = 3, sigma: float = 3.0,
+                  scales: list[float] | None = None) -> list[np.ndarray]:
+    """n frames, frame i sharp in vertical band i and blurred elsewhere (more with distance
+    from its band). scales[i] magnifies frame i about the centre (focus breathing)."""
+    import cv2
+
+    h, w = scene.shape[:2]
+    band = w / n
+    xx = np.arange(w, dtype=np.float32)[None, :, None]
+    out = []
+    for i in range(n):
+        dist = np.abs((xx + 0.5) / band - (i + 0.5))  # in bands
+        blur1 = cv2.GaussianBlur(scene, (0, 0), sigma)
+        blur2 = cv2.GaussianBlur(scene, (0, 0), sigma * 2)
+        a = np.clip(dist - 0.5, 0, 1)  # 0 inside the band
+        b = np.clip(dist - 1.5, 0, 1)
+        f = scene * (1 - a) + blur1 * a
+        f = f * (1 - b) + blur2 * b
+        if scales is not None and scales[i] != 1.0:
+            m = cv2.getRotationMatrix2D((w / 2, h / 2), 0, scales[i])
+            f = cv2.warpAffine(f, m, (w, h), flags=cv2.INTER_CUBIC,
+                               borderMode=cv2.BORDER_REFLECT)
+        out.append(f.astype(np.float32))
+    return out
+
+
+def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
+                   fwhm: float = 2.5, rot_deg: float = 0.15, shift=(1.2, 0.6),
+                   noise: float = 0.004, sky: float = 0.02, seed: int = 0,
+                   horizon: bool = True) -> tuple[list[np.ndarray], np.ndarray]:
+    """Untracked night sequence: stars rotate/shift a little per frame above a static,
+    dark, textured foreground with a wavy horizon. Returns (frames, true sky mask)."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    # stars live on a larger canvas so motion never empties the frame
+    sx = rng.uniform(-0.3 * w, 1.3 * w, n_stars)
+    sy = rng.uniform(-0.3 * h, 1.3 * h, n_stars)
+    amp = rng.uniform(0.03, 0.6, n_stars) ** 1.5
+    sigma = fwhm / 2.355
+    hz = (h * 0.62 + 6 * np.sin(xx[0] / 17.0)).astype(np.float32) if horizon else None
+    mask = (yy < hz[None, :]).astype(np.float32) if horizon else np.ones((h, w), np.float32)
+    tex = (0.006 + 0.01 * rng.uniform(0, 1, (h, w))).astype(np.float32)
+    c = np.array([w / 2, h / 2])
+    frames = []
+    for i in range(n):
+        a = np.deg2rad(rot_deg * i)
+        rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        p = (np.stack([sx, sy], 1) - c) @ rot.T + c + np.array(shift) * i
+        img = np.full((h, w), sky, np.float32)
+        for (x, y), am in zip(p, amp, strict=True):
+            if -5 < x < w + 5 and -5 < y < h + 5:
+                x0, x1 = max(int(x) - 6, 0), min(int(x) + 7, w)
+                y0, y1 = max(int(y) - 6, 0), min(int(y) + 7, h)
+                if x0 < x1 and y0 < y1:
+                    img[y0:y1, x0:x1] += am * np.exp(
+                        -((yy[y0:y1, x0:x1] - y) ** 2 + (xx[y0:y1, x0:x1] - x) ** 2)
+                        / (2 * sigma**2))
+        img = img * mask + tex * (1 - mask)
+        img = img + rng.normal(0, noise, img.shape).astype(np.float32)
+        rgb = np.clip(img, 0, None)[..., None] * np.array([0.9, 1.0, 1.1], np.float32)
+        frames.append(rgb.astype(np.float32))
+    return frames, mask
+
+
+def add_streak(frame: np.ndarray, p0: tuple[float, float], p1: tuple[float, float],
+               peak: float = 0.5, width: float = 1.5, blinks: int = 0,
+               taper: bool = True) -> np.ndarray:
+    """Add a straight streak from p0 to p1 ((x, y) pixels) to a linear frame.
+
+    taper=True: brightness rises then fades (meteor). blinks > 0: that many evenly spaced
+    bright dots on a faint line (aircraft strobes)."""
+    h, w = frame.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    (x0, y0), (x1, y1) = p0, p1
+    dx, dy = x1 - x0, y1 - y0
+    length = float(np.hypot(dx, dy))
+    t = ((xx - x0) * dx + (yy - y0) * dy) / max(length**2, 1e-9)
+    dist = np.abs((xx - x0) * dy - (yy - y0) * dx) / max(length, 1e-9)
+    inside = (t >= 0) & (t <= 1)
+    cross = np.exp(-(dist**2) / (2 * (width / 2.355) ** 2))
+    if blinks:
+        along = 0.15 + 0.85 * (np.cos(2 * np.pi * t * blinks) > 0.9)
+    elif taper:
+        along = np.clip(np.sin(np.pi * np.clip(t, 0, 1)), 0, 1) ** 0.7
+    else:
+        along = np.ones_like(t)
+    add = (peak * cross * along * inside).astype(np.float32)
+    return (frame + add[..., None] * np.array([0.8, 1.0, 0.9], np.float32)).astype(np.float32)
+
+
+def timelapse_sequence(n: int = 40, scene_drop_ev: float = 6.0, step_ev: float = 1 / 3,
+                       flicker_ev: float = 0.08, jitter_px: float = 1.5, h: int = 72,
+                       w: int = 96, seed: int = 0) -> tuple[list[np.ndarray], np.ndarray,
+                                                            np.ndarray]:
+    """Day-to-night ('holy grail') timelapse.
+
+    The scene darkens by `scene_drop_ev` stops; the camera opens up in `step_ev` steps to
+    keep the exposure near constant (visible jumps), plus random flicker and camera jitter.
+    Returns (frames, capture EV per frame (higher = less light), true scene log2 brightness).
+    """
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    base = gradient_sky_scene(h + 8, w + 8, seed)
+    scene = -scene_drop_ev * np.linspace(0, 1, n) ** 1.3
+    ev = np.zeros(n)
+    cur = 0.0
+    for i in range(n):  # camera follows the scene in discrete steps (lags behind)
+        while scene[i] + cur > step_ev * 0.99 or scene[i] + cur < -step_ev * 1.5:
+            cur += step_ev if scene[i] + cur < 0 else -step_ev
+        ev[i] = -cur
+    frames = []
+    for i in range(n):
+        gain = 2.0 ** (scene[i] - ev[i] + rng.normal(0, flicker_ev))
+        dx, dy = rng.normal(0, jitter_px, 2)
+        m = np.float32([[1, 0, dx], [0, 1, dy]])
+        shifted = cv2.warpAffine(base, m, (w + 8, h + 8), flags=cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_REFLECT)
+        frames.append((shifted[4:-4, 4:-4] * gain).astype(np.float32))
+    return frames, ev, scene

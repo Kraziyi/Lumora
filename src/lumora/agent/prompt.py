@@ -2,8 +2,10 @@
 
 The LLM sees: the group's current EditParams, available masks, a downscaled preview,
 the user's taste notes (.lumora/taste.md) and the tool schemas. It must answer with tool
-calls only. Backends: local (MLX small model) or cloud (Claude API) - only parameters and
-a thumbnail are sent, never originals.
+calls only. Colour/tone requests are routed to `lumora.ai.GradingSession.ask` (the grading
+core, docs/ai-core.md); this module is for the wider agent (grouping, merges, exports).
+Model access should reuse the `lumora.ai` provider registry - only parameters and a
+thumbnail are sent, never originals.
 """
 
 from __future__ import annotations

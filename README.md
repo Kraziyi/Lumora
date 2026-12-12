@@ -2,24 +2,66 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Cross-platform (macOS, Windows, Linux), local-first AI post-processing for landscape, astro and timelapse photography. AI first does the grouping, culling, multi-image merges and base grading; then you keep adjusting with a one-line prompt.
+**A photo post-processing toolkit designed for AI to use directly.** An AI (Claude in a chat, Claude Code, a local model, or a future app calling a cloud model) reads what is in a photo, decides how to edit it, and drives Lumora's tools to do it. Lumora supplies what the AI needs to see, a precise vocabulary for its decisions, validation, an edit history, and deterministic, reproducible tools for landscape, Milky Way, meteor-shower, star-stacking and timelapse work on macOS, Windows and Linux.
 
-> Status: project scaffold (phase 0). Module interfaces are defined, some algorithms have working baseline implementations, and `TODO(phase-N)` marks what is still to be built. Full research and product design: [docs/research.md](docs/research.md) (Chinese).
+> Status: early development. The AI task interface, the edit-plan workflow, the parametric editor and basic masks work; grouping, culling, multi-image merges and timelapse have baseline implementations. Design: [docs/ai-core.md](docs/ai-core.md), [docs/orchestration.md](docs/orchestration.md) (Chinese).
 
-## What it will do
+## How an AI edits a photo with Lumora
+
+```
+1. prepare   lumora ai prepare photo.ARW --prompt "cooler, Nordic winter"
+             -> request folder: preview image, statistics, current parameters,
+                task instructions, JSON schema of the answer
+2. decide    the AI looks at the preview: "snowy ridge at blue hour, slight green cast,
+             sky clipped" -> writes an edit plan (JSON): scene, parameter changes,
+             local masks, rationale
+3. submit    lumora ai submit <request> plan.json --out photo.jpg
+             -> validated (whitelist, safe ranges, masks), recorded in the photo's
+                edit history with who decided and why, rendered deterministically
+4. iterate   new prompt -> prepare again on top of the current edit; `lumora ai undo`
+```
+
+- **The AI is the brain, Lumora is the hands.** Every judgement is an *AI task* with instructions, an answer schema and a rule-based fallback: grading today, meteor-vs-plane review today, and frame selection, Milky Way processing plans, culling, merges and timelapse keyframes next.
+- **Any AI can be the brain.** The same request folder and schema work for Claude in a conversation, Claude Code or any agent over MCP (`lumora mcp`) or the CLI, and for headless batch runs through built-in providers (`lumora ai auto`: Claude API, OpenAI-compatible endpoints such as GPT, Gemini, Ollama, LM Studio). With no AI at all, rule-based defaults take over.
+- **AI changes parameters, not pixels.** Decisions land in `EditParams`, so they can be inspected, adjusted by hand, undone, exported as a LUT and interpolated across timelapse keyframes.
+- **Private by default.** The AI only sees a downscaled preview (≤1024 px, no metadata), numbers and parameters, never the original file or GPS.
+- **Tools only.** A graphical app (drag photos in, it asks a cloud model) will live in a separate repository and use this toolkit as its engine.
+
+```bash
+lumora ai tasks                      # decisions Lumora can ask an AI to make
+lumora ai spec grading               # instructions + answer schema
+lumora ai prepare photo.ARW          # base grade request (or --prompt "..." to change the edit)
+lumora ai submit <request> plan.json --by claude --out photo.jpg
+lumora ai history photo.ARW          # who decided each step, and why
+lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
+lumora tool list                     # every tool, by category, with its AI decision point
+lumora tool run render_image @args.json   # call any tool with JSON arguments
+lumora mcp                           # the same tools for Claude Desktop / Claude Code
+```
+
+### AI tasks
+
+| Task | The AI decides | Status |
+| --- | --- | --- |
+| `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
+| `meteor_review` | meteor vs plane vs satellite vs noise, shower membership | done |
+| `stack_plan`, `milky_way_plan`, `meteor_composite_plan` | frames to reject, sky/ground strategy, light-pollution and star-reduction strength, which meteors to composite | planned |
+| `cull_judgement`, `grouping_review`, `merge_plan` | aesthetics and best-of-burst, ambiguous groups, HDR/focus/panorama settings | planned |
+| `timelapse_plan`, `qa_review` | keyframes and per-segment intent, final quality check | planned |
+
+## Modules
 
 | Module | Scope | Code |
 | --- | --- | --- |
-| Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles from time/exposure | `lumora/ingest` |
-| Culling | Sharpness, exposure and star-quality scores, XMP rating write-back | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
-| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs), AI base grading, light-pollution removal | `lumora/single` |
+| **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
+| Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
-| Timelapse | Alignment/stabilisation, deflicker, holy-grail day-to-night ramps, AI keyframe grading, video export | `lumora/timelapse` |
-| Agent | Every capability is a tool, served over MCP to the built-in assistant and external agents | `lumora/agent` |
-| External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (called as separate processes) | `lumora/engines` |
-
-Core principle: **AI changes parameters, not pixels.** Tone, color, local adjustments and film looks are expressed as `EditParams`, so every edit is reproducible, undoable and interpolatable (timelapse keyframes rely on this).
+| Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
+| Culling | Technical scores, star quality, AI judgement (planned), XMP ratings | `lumora/cull` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
+| Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
+| External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 
 ## Platforms
 
@@ -31,7 +73,7 @@ One codebase with identical behaviour on macOS, Windows and Linux. The default p
 # install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,raw]"           # add astro,ml,psd,agent for astro/AI features
+uv pip install -e ".[dev,raw,claude,openai]"   # add astro,ml,psd,agent as needed
 pytest                                   # unit tests on synthetic data, no photos needed
 lumora doctor                            # check accelerators and external tools
 lumora cull ~/Pictures/some-night --write-xmp
@@ -40,7 +82,7 @@ lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 
 ## Contributing
 
-Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md). Speed and quality benchmarks (per-operation timing with regression alerts, and a curated real-RAW set compared against Lightroom/darktable) are described in [benchmarks/README.md](benchmarks/README.md).
 
 ## Editing
 
@@ -86,7 +128,8 @@ src/lumora/
   ingest/     shoot grouping
   cull/       scoring and XMP
   multi/      alignment, HDR, focus stacking, astro stacking, panorama, star trails
-  single/     renderer, AI base grading, gradient removal, denoise, film
+  ai/         AI tasks, prepare/submit for external AIs, edit plans, history, optional providers
+  single/     renderer, rule-based auto grade, gradient removal, denoise, film
   masks/      mask interfaces and models
   timelapse/  deflicker, holy grail, keyframes, ffmpeg export
   agent/      tool registry, prompting, MCP server
@@ -94,6 +137,7 @@ src/lumora/
   accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
 docs/         research, architecture, roadmap, licence inventory
 tests/        synthetic inputs, property tests, golden-image regression (tests/golden)
+benchmarks/   speed benchmark, real-RAW quality benchmark (photos stay local)
 ```
 
 ## Licence

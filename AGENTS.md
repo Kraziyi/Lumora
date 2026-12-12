@@ -3,19 +3,43 @@
 Instructions for AI coding agents (Claude Code, Codex, etc.) working in this repo.
 
 ## Project
-Lumora is a cross-platform (macOS, Windows, Linux), local-first Python toolkit + app for AI
-landscape, astro and timelapse post-processing. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
+Lumora is a cross-platform (macOS, Windows, Linux) Python toolkit for landscape, astro and
+timelapse post-processing, designed for AI to use directly (owner decision, 2026-12-12): an
+AI (Claude in a chat, Claude Code, a built-in provider, a future app calling a cloud model)
+reads the photo, decides, and drives the tools; Lumora prepares what the AI sees, validates
+its answers, keeps the edit history and executes deterministically. Rule-based defaults are
+the fallback when no AI is available. This repo is tools only: no GUI app (that will be a
+separate repo using this one as its engine). Design: docs/ai-core.md, docs/orchestration.md. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
 in English. The README exists in English (README.md) and Chinese (README.zh-CN.md) with a
 language switch link at the top; keep both in sync whenever either changes.
 
 ## Rules
+- New AI tasks must support external answering (`dump`/`load`) so `lumora.ai.external`
+  prepare/submit works for them, and expose CLI/MCP entry points.
+- Every judgement in any module (grading, meteor review, frame selection, culling, merge and
+  timelapse decisions) goes through an `lumora.ai.task.AITask` with a rule-based `fallback`,
+  run with `run_task`. Deterministic code measures and executes; models decide.
+- Editing decisions come from a grading model through `lumora.ai` (EditPlan -> apply_plan ->
+  EditParams). Do not add fixed "look" defaults to the renderer; put heuristics in
+  `RuleBasedProvider` (the fallback) or in a provider. Every default in `EditParams` stays an
+  identity.
+- Grading code must stay model-agnostic: no provider-specific logic outside
+  `lumora/ai/providers/<provider>.py`. New models implement `GradingProvider` (or
+  `VisionLanguageProvider.complete`) and register in the provider registry.
+- Model output is untrusted: it only reaches `EditParams` through `apply_plan` (whitelist,
+  clamping, mask resolution). Models never get file paths, lens/geometry or LUT-file control.
+- Only a downscaled preview, statistics, parameters and an EXIF summary may leave the machine,
+  and only to providers the user configured. Never send originals or GPS.
+- Unit tests never call real model APIs; use `ScriptedProvider` / `ScriptedVLM` or fake clients.
 - Images are linear float32 RGB `H x W x 3` everywhere (`lumora.core.image.Frame`), in the
   working space: Rec.2020 primaries, D65 (`lumora.core.color`). Use `luminance()` from there,
   never hard-coded Rec.709 weights. Convert to sRGB (with gamut mapping) only at export.
 - Tonal/color changes go through `EditParams` + `lumora.single.render.render`. Never bake
   AI color decisions into pixels.
 - New capabilities must be registered as tools in `lumora/agent/tools.py` so the agent and
-  MCP clients can use them.
+  MCP clients can use them. Give each a `category` and, where it involves a judgement, a
+  `Decision` naming the AI task and its rule fallback; list it in `docs/tools.md`. Tools take
+  and return JSON only; multi-image results are written with `lumora.core.io.write_output`.
 - External GPL tools (Siril, darktable, enfuse, Hugin) are called as subprocesses through
   `lumora/engines`. Do not vendor or import their source.
 - Before adding a model or library, check its licence and update `docs/licenses.md`.
