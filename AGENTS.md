@@ -27,7 +27,9 @@ language switch link at the top; keep both in sync whenever either changes.
   `lumora/ai/providers/<provider>.py`. New models implement `GradingProvider` (or
   `VisionLanguageProvider.complete`) and register in the provider registry.
 - Model output is untrusted: it only reaches `EditParams` through `apply_plan` (whitelist,
-  clamping, mask resolution). Models never get file paths, lens/geometry or LUT-file control.
+  clamping, mask resolution). Models never get file paths, lens or LUT-file control.
+  Straighten/crop is proposed only through the `framing` task (owner decision 2026-12-12):
+  geometry fields the user set by hand (`set_geometry`) are locked and never overwritten.
 - Only a downscaled preview, statistics, parameters and an EXIF summary may leave the machine,
   and only to providers the user configured. Never send originals or GPS.
 - Unit tests never call real model APIs; use `ScriptedProvider` / `ScriptedVLM` or fake clients.
@@ -64,6 +66,9 @@ language switch link at the top; keep both in sync whenever either changes.
 - AI/aesthetic components are judged by metrics on a fixed evaluation set plus visual
   before/after review; their deterministic wrappers still follow the TDD rule.
 - Unit tests never read real photos.
+- Every AI task needs an example request in `tests/test_task_conformance.py` (the test
+  fails otherwise); it checks any-VLM answering with repair, external round trip, valid
+  fallback and that only small metadata-free JPEG previews leave the machine.
 
 ## Commands
 ```bash

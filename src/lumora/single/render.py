@@ -56,7 +56,9 @@ def _resolve_mask(adj: LocalAdjustment, base: np.ndarray,
 def _apply_local(img: np.ndarray, adj: LocalAdjustment) -> np.ndarray:
     out = apply_presence(img, adj.presence)
     out = apply_tone(out, adj.tone)
-    return apply_color(out, adj.color)
+    out = apply_curve(out, adj.curve)
+    out = apply_color(out, adj.color)
+    return apply_hsl(out, adj.hsl)
 
 
 def render_global_color(img: np.ndarray, params: EditParams,

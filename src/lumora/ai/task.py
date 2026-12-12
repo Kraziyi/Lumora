@@ -113,10 +113,14 @@ def list_tasks() -> list[str]:
 def _load_builtin() -> None:
     import lumora.ai.astro  # noqa: F401
     import lumora.ai.focus  # noqa: F401
+    import lumora.ai.framing  # noqa: F401
     import lumora.ai.grading  # noqa: F401
     import lumora.ai.hdr  # noqa: F401
     import lumora.ai.meteor  # noqa: F401
     import lumora.ai.meteor_composite  # noqa: F401
+    import lumora.ai.milky_way  # noqa: F401
+    import lumora.ai.panorama  # noqa: F401
+    import lumora.ai.star_trails  # noqa: F401
     import lumora.ai.timelapse  # noqa: F401
 
 

@@ -104,9 +104,14 @@ def test_unresolvable_target_is_dropped():
 def test_local_edits_only_accept_local_sections():
     new, warnings = apply_plan(EditParams(), plan(local=[{
         "mask": MaskSpec.of(LinearGradientMask()).model_dump(),
-        "adjustments": {"hsl": {"red": {"hue": 1}}, "color": {"saturation": -0.3}}}]))
-    assert new.local[0].color.saturation == -0.3
-    assert any("hsl" in w for w in warnings)
+        "adjustments": {"hsl": {"red": {"hue": 1}}, "color": {"saturation": -0.3},
+                        "curve": {"master": [[0, 0], [0.5, 0.6], [1, 1]]},
+                        "detail": {"sharpen_amount": 1.0}}}]))
+    loc = new.local[0]
+    assert loc.color.saturation == -0.3 and loc.hsl.red.hue == 1
+    assert loc.curve.master[1] == (0.5, 0.6)
+    assert any("detail" in w for w in warnings)
+    assert not any("hsl" in w or "curve" in w for w in warnings)
 
 
 def test_remove_local_by_index():
