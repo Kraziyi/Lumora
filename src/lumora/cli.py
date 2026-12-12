@@ -198,6 +198,73 @@ def ai_render(image: Path, out: Path, max_side: int | None = None) -> None:
     typer.echo(render_current(image, out, max_side))
 
 
+tool_app = typer.Typer(help="Call any Lumora tool with JSON arguments (same tools as MCP).",
+                       no_args_is_help=True)
+app.add_typer(tool_app, name="tool")
+
+
+@tool_app.command("list")
+def tool_list(
+    category: Annotated[str | None, typer.Option(help="Only this category")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Full catalogue as JSON")] = False,
+) -> None:
+    """List tools by category, with their AI decision points."""
+    from lumora.agent.tools import CATEGORIES, catalog
+
+    entries = catalog(category)
+    if as_json:
+        _echo_json(entries)
+        return
+    for cat, label in CATEGORIES.items():
+        rows = [e for e in entries if e["category"] == cat]
+        if not rows:
+            continue
+        typer.echo(f"[{cat}] {label}")
+        for e in rows:
+            first = e["description"].split(". ")[0].rstrip(".")
+            typer.echo(f"  {e['name']:<22} {first}")
+            if e["ai_decision"]:
+                d = e["ai_decision"]
+                task = f" (AI task: {d['task']})" if d["task"] else ""
+                typer.echo(f"  {'':<22} AI decides: {d['what']}{task}")
+
+
+@tool_app.command("schema")
+def tool_schema(name: str) -> None:
+    """Print one tool's description, input schema and AI decision point."""
+    from lumora.agent.tools import REGISTRY
+
+    if name not in REGISTRY:
+        typer.echo(f"unknown tool {name!r}; see `lumora tool list`", err=True)
+        raise typer.Exit(2)
+    _echo_json(REGISTRY[name].info())
+
+
+@tool_app.command("run")
+def tool_run(
+    name: str,
+    args: Annotated[str, typer.Argument(help="JSON object, or @file.json")] = "{}",
+) -> None:
+    """Run a tool and print its JSON result."""
+    from lumora.agent.tools import run_tool
+
+    text = Path(args[1:]).read_text(encoding="utf-8") if args.startswith("@") else args
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        typer.echo(f"arguments are not valid JSON: {e}", err=True)
+        raise typer.Exit(2) from e
+    try:
+        result = run_tool(name, data)
+    except KeyError as e:
+        typer.echo(e.args[0], err=True)
+        raise typer.Exit(2) from e
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    _echo_json(result)
+
+
 @app.command("grading-providers")
 def grading_providers() -> None:
     """List the grading model kinds that can be used with --provider."""

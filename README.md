@@ -34,6 +34,8 @@ lumora ai prepare photo.ARW          # base grade request (or --prompt "..." to 
 lumora ai submit <request> plan.json --by claude --out photo.jpg
 lumora ai history photo.ARW          # who decided each step, and why
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
+lumora tool list                     # every tool, by category, with its AI decision point
+lumora tool run render_image @args.json   # call any tool with JSON arguments
 lumora mcp                           # the same tools for Claude Desktop / Claude Code
 ```
 

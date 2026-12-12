@@ -29,5 +29,9 @@ def serve() -> None:  # pragma: no cover - needs mcp runtime
             handler.__doc__ = tool.description
             return handler
 
-        app.add_tool(make(t), name=t.name, description=t.description)
+        desc = t.description
+        if t.decision:
+            task = f" (AI task `{t.decision.task}`)" if t.decision.task else ""
+            desc += f"\n\nAI decision point: {t.decision.what}{task}"
+        app.add_tool(make(t), name=t.name, description=desc)
     app.run()

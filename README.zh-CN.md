@@ -31,6 +31,8 @@ lumora ai prepare photo.ARW          # 基础调色请求（加 --prompt "..." �
 lumora ai submit <请求> plan.json --by claude --out photo.jpg
 lumora ai history photo.ARW          # 每一步谁决定的、为什么
 lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
+lumora tool list                     # 全部工具，按分类列出，附 AI 决策点
+lumora tool run render_image @args.json   # 用 JSON 参数调用任意工具
 lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code
 ```
 

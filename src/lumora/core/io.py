@@ -16,6 +16,10 @@ def read_image(path: Path) -> Frame:
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(path)
+    if path.suffix.lower() in (".tif", ".tiff"):
+        linear = _read_linear_tiff(path)
+        if linear is not None:
+            return Frame(data=linear, path=path)
     # np.fromfile + imdecode instead of imread: imread cannot open non-ASCII paths on Windows.
     buf = np.fromfile(str(path), dtype=np.uint8)
     img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED | cv2.IMREAD_ANYDEPTH) if buf.size else None
@@ -42,6 +46,54 @@ def write_tiff16(frame: Frame | np.ndarray, path: Path, gamma: bool = True) -> P
     out = to_display(data) if gamma else np.clip(work_to_srgb(data), 0, 1)
     tifffile.imwrite(str(path), (out * 65535.0 + 0.5).astype(np.uint16), photometric="rgb")
     return Path(path)
+
+
+LINEAR_TAG = "lumora:linear-working-space"
+
+
+def write_linear_tiff(frame: Frame | np.ndarray, path: Path) -> Path:
+    """Write a 32-bit float TIFF in the linear working space, values above 1 kept.
+
+    This is the lossless hand-off format between Lumora tools (a merge feeding the grader):
+    `read_image` reads it back bit-exact. Other apps see unmanaged linear float data.
+    """
+    import tifffile
+
+    data = frame.data if isinstance(frame, Frame) else frame
+    tifffile.imwrite(str(path), np.ascontiguousarray(data, dtype=np.float32),
+                     photometric="rgb", description=LINEAR_TAG, metadata=None)
+    return Path(path)
+
+
+def _read_linear_tiff(path: Path) -> np.ndarray | None:
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(str(path)) as tf:
+            page = tf.pages[0]
+            if page.description != LINEAR_TAG or page.dtype != np.float32:
+                return None
+            data = page.asarray()
+    except (tifffile.TiffFileError, ValueError, IndexError):
+        return None
+    if data.ndim != 3 or data.shape[2] != 3:
+        return None
+    return data.astype(np.float32, copy=False)
+
+
+def write_output(frame: Frame | np.ndarray, path: Path, linear: bool = True) -> Path:
+    """Write a tool result, format chosen by suffix.
+
+    .tif/.tiff: linear float TIFF (default, lossless input for further Lumora steps) or,
+    with linear=False, a 16-bit sRGB TIFF for other apps. Anything else: 8-bit preview at
+    full size.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = frame.data if isinstance(frame, Frame) else frame
+    if path.suffix.lower() in (".tif", ".tiff"):
+        return write_linear_tiff(data, path) if linear else write_tiff16(data, path)
+    return write_preview(data, path, max_side=max(data.shape[:2]))
 
 
 def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048) -> Path:
