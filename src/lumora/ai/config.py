@@ -1,0 +1,131 @@
+"""Which models Lumora asks, and how: a small TOML file instead of only an environment variable.
+
+Lookup order (later wins): the user file, then `<photo folder>/.lumora/config.toml` for the
+photos being edited, then `$LUMORA_GRADER` for the chain. The user file is `$LUMORA_CONFIG`,
+or `config.toml` in the platform's config folder (`%APPDATA%\\lumora` on Windows,
+`~/Library/Application Support/lumora` on macOS, `$XDG_CONFIG_HOME/lumora` or
+`~/.config/lumora` elsewhere).
+
+    [ai]
+    chain = ["claude", "openai-compat:qwen2.5vl@http://localhost:11434/v1"]
+    allow_remote = true          # false: never send a preview off this machine
+
+    [ai.providers.claude]        # options for every spec of this kind
+    effort = "medium"
+    timeout = 120
+
+    [ai.providers.openai-compat]
+    api_key_env = "MY_SERVER_KEY"
+
+API keys are never stored here: providers read them from environment variables.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+CONFIG_ENV = "LUMORA_CONFIG"
+SECRET_KEYS = ("api_key", "key", "token", "secret", "password")
+
+TEMPLATE = '''# Lumora AI configuration. API keys stay in environment variables, never here.
+[ai]
+# Providers to ask in order; the rule-based default is always the last resort.
+# Specs: "claude", "claude:<model>", "openai:<model>", "openai-compat:<model>@<base url>"
+chain = []
+# false = never send a preview off this machine (only local providers are used)
+allow_remote = true
+
+# Options per provider kind, for example:
+# [ai.providers.claude]
+# effort = "medium"
+# timeout = 120
+#
+# [ai.providers.openai-compat]
+# api_key_env = "MY_SERVER_KEY"
+# timeout = 300
+'''
+
+
+class ConfigError(ValueError):
+    pass
+
+
+class AIConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chain: list[str] = []
+    allow_remote: bool = True
+    providers: dict[str, dict[str, Any]] = {}
+
+    def options_for(self, kind: str) -> dict[str, Any]:
+        return dict(self.providers.get(kind, {}))
+
+
+def user_config_path() -> Path:
+    if os.environ.get(CONFIG_ENV):
+        return Path(os.environ[CONFIG_ENV]).expanduser()
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "lumora" / "config.toml"
+
+
+def project_config_path(folder: Path | str) -> Path:
+    return Path(folder).resolve() / ".lumora" / "config.toml"
+
+
+def _read(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path}: {e}") from e
+    ai = data.get("ai", {})
+    for kind, opts in ai.get("providers", {}).items():
+        for k in opts:
+            if k.lower() in SECRET_KEYS:
+                raise ConfigError(f"{path}: [ai.providers.{kind}] {k}: keep secrets in "
+                                  "environment variables (use api_key_env)")
+    return ai
+
+
+def _merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    out = dict(a)
+    for k, v in b.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def load_config(folder: Path | str | None = None) -> AIConfig:
+    """The effective configuration for photos in `folder` (user file + project file + env)."""
+    data = _read(user_config_path())
+    if folder is not None:
+        data = _merge(data, _read(project_config_path(folder)))
+    from lumora.ai.providers import ENV_VAR, parse_chain
+
+    if os.environ.get(ENV_VAR):
+        data["chain"] = parse_chain(os.environ[ENV_VAR])
+    try:
+        return AIConfig.model_validate(data)
+    except ValidationError as e:
+        raise ConfigError(str(e)) from e
+
+
+def sources(folder: Path | str | None = None) -> list[str]:
+    from lumora.ai.providers import ENV_VAR
+
+    out = [str(p) for p in [user_config_path()] + (
+        [project_config_path(folder)] if folder is not None else []) if p.is_file()]
+    if os.environ.get(ENV_VAR):
+        out.append(f"${ENV_VAR}")
+    return out

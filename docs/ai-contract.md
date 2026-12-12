@@ -1,6 +1,6 @@
 # AI 任务契约层 v2：人在回路中的多轮编辑
 
-状态：已实现第 1–4、6 步（2026-12-12，yi 已确认第 11 节的三点建议）。代码：`lumora/ai/session.py`（状态树）、`lumora/ai/answer.py`（`edit` 任务和答案信封）、`lumora/ai/plan.py`（`stages`、锁定）。它取代 `ai-core.md` 里关于单轮 prepare/submit 的部分，向下兼容 `lumora.edit_plan/1`：裸计划照样接受，旧的 `.lumora/edits/*.json` 历史第一次打开时自动迁移成一条链。
+状态：已实现第 1–4、6 步，第 5 步提供了接口（2026-12-12，yi 已确认第 11 节的三点建议）。代码：`lumora/ai/session.py`（状态树）、`lumora/ai/answer.py`（`edit` 任务和答案信封）、`lumora/ai/plan.py`（`stages`、锁定）。它取代 `ai-core.md` 里关于单轮 prepare/submit 的部分，向下兼容 `lumora.edit_plan/1`：裸计划照样接受，旧的 `.lumora/edits/*.json` 历史第一次打开时自动迁移成一条链。
 
 ## 0. 要解决的问题
 
@@ -185,4 +185,8 @@ MCP：沿用 `prepare_edit`（加 `from_node`、`kind`、`n_variants`）、`subm
 - 手动修改：Python/MCP 里 `"+0.3"`、`"-0.2"` 字符串是相对值；命令行写 `tone.exposure_ev+=0.3`（相对）或 `tone.exposure_ev=0.5`（绝对）。
 - 锁定路径可以是分组（`white_balance`）、字段（`tone.exposure_ev`）或 `local`（局部调整）。规则兜底会先去掉锁定字段再应用，所以没有 AI 时也不会改锁定的内容。
 - 强度：对某个阶段节点调强度，会按强度重新应用“到这个阶段为止”的计划，生成起点下的兄弟节点。
-- 第 5 步（多图工具写节点）：工具层的 PR #40 已在每个执行类工具里返回 `state` 和预览；接入 `add_node` 在后续 PR 里做。
+- 第 5 步（多图工具写节点）：工具层的 PR #40 已在每个执行类工具里返回 `state` 和预览；`record_tool_result(输出文件, state)` 把它记成输出文件会话里的 `merge` 节点。重新合成会开一棵新树（参数归零，因为旧的调色是给旧像素的）。
+- 并发：每次修改都在锁文件下进行，并且先从磁盘重新读取会话，所以对话里的 agent、以后的界面和批处理可以同时操作同一张图，不会丢状态或撞编号。预览在释放锁之后渲染。崩溃留下的旧锁（超过 2 分钟）自动清理。
+- 口味记忆（第 6 步）：给状态打分或写评语时，同时追加到照片文件夹的 `.lumora/taste.md`；这个文件夹里之后每一轮 AI 都能看到最新的笔记。`lumora ai taste 文件夹 --add "天空不要发紫"` 或 MCP `taste_notes` 手动添加。
+- 无人值守的轮次（`run`）把每个 provider 的尝试（成功/失败、耗时、错误）记在节点的 `extra.attempts` 里，方便以后评估（#30）。
+- 用哪个模型由配置决定：用户级配置文件 + 照片文件夹的 `.lumora/config.toml` + `LUMORA_GRADER`（见 ai-core.md）；`allow_remote = false` 时预览绝不离开本机。

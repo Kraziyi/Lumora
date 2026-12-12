@@ -35,6 +35,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | meta | `list_tools` | 列出所有工具、输入 schema、分类和决策点 | — |
 | meta | `list_ai_tasks` | 列出可交给 AI 的决定 | — |
 | meta | `list_film_stocks` | 胶片模拟 id | — |
+| meta | `ai_config` | 内置模型链（按顺序）、预览能否离开本机、来自哪些配置文件；不调用任何模型 | — |
 | project | `list_groups` | 项目里的分组 | — |
 | project | `adjust_group` | 替换分组的编辑参数（第 3 阶段） | 编辑参数 / `grading`，兜底 `auto_tone` |
 | single | `render_image` | 把编辑参数渲染到图片上，写新文件 | — |
@@ -53,6 +54,9 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | ai | `edit_strength` | 把某个状态的计划按 0–1 强度重新应用，生成兄弟状态 | 人决定 |
 | ai | `edit_rate` | 给状态打分或写评语，后续轮次作为反馈 | 人决定 |
 | ai | `edit_compare` | 两个状态并排对比图（默认 HEAD 与父状态） | — |
+| ai | `edit_preview` | 某个状态（默认 HEAD）的预览图 | — |
+| ai | `taste_notes` | 读取或添加文件夹的口味笔记；评价会自动写入，之后每轮 AI 都能看到 | 人决定 |
+| export | `edit_render` | 把某个状态（默认 HEAD）渲染成全尺寸 16 位 TIFF 或 JPG/PNG | — |
 | multi | `prepare_hdr` | 准备 HDR 合成决定：每帧缩略图 + 运动图、曝光/过曝/死黑/运动比例 | 合成模式、参考帧、是否去鬼影、剔除哪些帧 / `hdr_merge` |
 | multi | `merge_hdr` | 按计划合成包围曝光（辐射合成或曝光融合，去鬼影），写线性 TIFF 或预览 | 计划来自请求、调用方、内置 provider，或规则：有 EXIF 用辐射合成、中间曝光作参考（过曝严重就换暗一档）、有运动就去鬼影 |
 | multi | `prepare_focus` | 准备焦点堆栈决定：每帧缩略图 + 焦点图（每个像素来自哪一帧）、覆盖比例、清晰度、放大率（呼吸效应）、对齐质量 | 参考帧、剔除哪些帧、是否对齐 / `focus_stack` |

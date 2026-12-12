@@ -268,6 +268,77 @@ def undo_edit_tool(inp: ImageInput) -> dict[str, Any]:
     return {"params": undo_edit(inp.input_path).model_dump()}
 
 
+class FolderInput(BaseModel):
+    folder: str | None = Field(None, description="Photo folder (adds its .lumora/config.toml)")
+
+
+class TasteInput(BaseModel):
+    folder: str
+    add: str | None = Field(None, description="A note to remember, in the photographer's words")
+
+
+@tool("taste_notes", "Read the photographer's taste notes for a photo folder, or add one. Every "
+      "AI edit turn in that folder sees the newest notes; ratings add to them automatically.",
+      TasteInput, category="ai")
+def taste_notes_tool(inp: TasteInput) -> dict[str, Any]:
+    from lumora.ai.session import add_taste, read_taste
+
+    if inp.add:
+        add_taste(inp.folder, inp.add, source="by hand")
+    return {"notes": read_taste(inp.folder)}
+
+
+class PreviewInput(BaseModel):
+    input_path: str
+    node: str | None = Field(None, description="State to show (default HEAD)")
+    max_side: int = Field(1024, ge=128, le=4096)
+
+
+@tool("edit_preview", "Show a state of a photo's edit (default HEAD) as an image.",
+      PreviewInput, category="ai")
+def edit_preview_tool(inp: PreviewInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    try:
+        return {"node": inp.node or s.state.head,
+                "images": [str(s.preview(inp.node, inp.max_side))]}
+    except KeyError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class RenderEditInput(BaseModel):
+    input_path: str
+    output_path: str
+    node: str | None = Field(None, description="State to render (default HEAD)")
+    max_side: int | None = None
+
+
+@tool("edit_render", "Render a state of a photo's edit (default HEAD) at full size: 16-bit "
+      ".tif, or .jpg/.png.", RenderEditInput, category="export")
+def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    try:
+        return {"output": str(s.render(inp.output_path, inp.node, inp.max_side))}
+    except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+@tool("ai_config", "Which built-in models Lumora would ask (in order), whether previews may "
+      "leave this machine, and which config files set that. Calls no model.", FolderInput,
+      category="meta")
+def ai_config_tool(inp: FolderInput) -> dict[str, Any]:
+    from lumora.ai.config import ConfigError
+    from lumora.ai.providers import describe_chain
+
+    try:
+        return describe_chain(inp.folder)
+    except ConfigError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
 @tool("edit_log", "The whole edit tree of a photo: every state with parent, author, prompt, "
       "label, rating, HEAD and locked fields.", ImageInput, category="ai")
 def edit_log_tool(inp: ImageInput) -> dict[str, Any]:

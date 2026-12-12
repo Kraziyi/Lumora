@@ -39,6 +39,8 @@ lumora ai prepare photo.ARW --prompt "给三个方向" --kind variants; lumora a
 lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # 手动修改，之后的 AI 轮次不能改
 lumora ai compare photo.ARW n5       # 前后对比图（还有 preview、strength、rate、lock）
 lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
+lumora ai config --init              # 一次性选好内置模型（模型链、选项、allow_remote）
+lumora ai taste photos/ --add "天空不要发紫"   # 口味笔记，这个文件夹里每轮 AI 都能看到
 lumora tool list                     # 全部工具，按分类列出，附 AI 决策点
 lumora tool run render_image @args.json   # 用 JSON 参数调用任意工具
 lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code

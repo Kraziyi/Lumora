@@ -167,6 +167,30 @@ def _file_lock(path: Path, timeout: float = LOCK_TIMEOUT) -> Iterator[None]:
         path.unlink(missing_ok=True)
 
 
+TASTE_FILE = "taste.md"
+TASTE_PROMPT_CHARS = 2000  # the newest notes are what a model sees
+
+
+def taste_path(folder: Path | str) -> Path:
+    return Path(folder).resolve() / ".lumora" / TASTE_FILE
+
+
+def read_taste(folder: Path | str) -> str:
+    """The photographer's taste notes for a folder (ratings and notes added by hand)."""
+    p = taste_path(folder)
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def add_taste(folder: Path | str, note: str, source: str = "") -> Path:
+    """Append one line to the folder's taste notes; every later AI turn there sees it."""
+    p = taste_path(folder)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    line = f"- {datetime.now():%Y-%m-%d} {note.strip()}" + (f" [{source}]" if source else "")
+    with p.open("a", encoding="utf-8") as f:
+        f.write(line.replace("\n", " ") + "\n")
+    return p
+
+
 def _read_state(p: Path) -> SessionState:
     for attempt in range(20):  # Windows: the file may be mid-replace for a moment
         try:
@@ -441,8 +465,7 @@ class EditSession:
             path=path, feedback=feedback)
 
     def _taste(self) -> str:
-        p = self.image.parent / ".lumora" / "taste.md"
-        return p.read_text(encoding="utf-8") if p.exists() else ""
+        return read_taste(self.image.parent)
 
     # ---- AI turns ---------------------------------------------------------------------
 
@@ -477,15 +500,19 @@ class EditSession:
         return self._with_previews(res, previews)
 
     def run(self, prompt: str | None = None, kind: Literal["edit", "variants"] = "edit",
-            providers=None, allow_remote: bool = True, from_node: str | None = None,
+            providers=None, allow_remote: bool | None = None, from_node: str | None = None,
             strength: float = 1.0, previews: bool = True) -> dict[str, Any]:
-        """Headless turn: ask the built-in provider chain (rules as fallback)."""
+        """Headless turn: ask the built-in provider chain (rules as fallback).
+
+        providers=None uses the configured chain for this photo's folder (lumora.ai.config);
+        allow_remote=None follows the configuration.
+        """
         from lumora.ai.providers import build_chain
 
         self._ensure_root()
         node = self.node(from_node)
         req = self._request(node, prompt, kind, 3, None, 1024)
-        r = run_task(EDIT, req, build_chain(providers, allow_remote))
+        r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent))
         attempts = [a.__dict__ for a in r.attempts]
         res = self._apply_answer(r.output, node.id, r.provider, prompt, strength,
                                  extra={"attempts": attempts})
@@ -635,6 +662,12 @@ class EditSession:
         verdict = {True: "liked", False: "disliked", None: "commented on"}[good]
         desc = n.label or (n.plan.intent if n.plan else n.kind)
         self.state.feedback.append(f"{verdict} {n.id} ({desc})" + (f": {note}" if note else ""))
+        if good is not None or note:  # remembered across photos in this folder
+            genre = n.plan.scene.genre if n.plan else ""
+            look = n.plan.intent if n.plan and n.plan.intent else desc
+            add_taste(self.image.parent, f'{verdict} "{look}"' + (f" ({genre})" if genre and
+                      genre != "other" else "") + (f": {note}" if note else ""),
+                      source=self.image.name)
         return n
 
     @_mutation
@@ -683,6 +716,17 @@ class EditSession:
         for r in sorted(self.roots(), key=lambda k: int(k.id[1:])):
             walk(r, 0)
         return "\n".join(lines)
+
+
+def record_tool_result(output: Path | str, state: dict[str, Any]) -> Node:
+    """Record a multi-image tool's result (its `state` record) as a merge node of the output.
+
+    Grading turns on the output file then continue from this node, and the log shows which
+    tool, inputs, plan and decider produced the pixels.
+    """
+    s = EditSession.open(output)
+    return s.add_node("merge", by=str(state.get("decided_by") or state.get("tool") or "tool"),
+                      label=str(state.get("tool", "")), extra=state)
 
 
 def session_json(obj: Any) -> str:

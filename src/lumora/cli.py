@@ -201,7 +201,52 @@ def ai_auto(
     from lumora.ai.edit import edit_with_providers
 
     _echo_json(edit_with_providers(image, prompt, provider, out, strength,
-                                   allow_remote=not local_only))
+                                   allow_remote=False if local_only else None))
+
+
+@ai_app.command("config")
+def ai_config(
+    folder: Annotated[Path | None, typer.Argument(
+        help="Photo folder (adds its .lumora/config.toml)")] = None,
+    init: Annotated[bool, typer.Option(help="Write a commented user config file")] = False,
+) -> None:
+    """Show which models Lumora would ask, in order, and where that comes from.
+
+    Nothing is sent to any model. Configure with the user file (see --init), a photo
+    folder's .lumora/config.toml, or $LUMORA_GRADER.
+    """
+    from lumora.ai.config import TEMPLATE, ConfigError, user_config_path
+    from lumora.ai.providers import describe_chain
+
+    if init:
+        p = user_config_path()
+        if p.exists():
+            _fail(FileExistsError(f"{p} already exists"))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(TEMPLATE, encoding="utf-8")
+        typer.echo(p)
+        return
+    try:
+        _echo_json({"user_config": str(user_config_path()), **describe_chain(folder)})
+    except ConfigError as e:
+        _fail(e)
+
+
+@ai_app.command("taste")
+def ai_taste(
+    folder: Path,
+    add: Annotated[str | None, typer.Option(help="Add a note, e.g. 'skies never purple'")]
+    = None,
+) -> None:
+    """Show or add the photographer's taste notes for a folder (every AI turn there sees them).
+
+    Ratings with `lumora ai rate --good/--bad --note` are added automatically.
+    """
+    from lumora.ai.session import add_taste, read_taste
+
+    if add:
+        add_taste(folder, add, source="by hand")
+    typer.echo(read_taste(folder) or "no taste notes yet")
 
 
 @ai_app.command("log")

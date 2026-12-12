@@ -86,7 +86,7 @@ def submit_edit(request_dir: Path | str, answer: str | dict, decided_by: str = "
 
 def edit_with_providers(image: Path | str, prompt: str | None = None, providers=None,
                         out: Path | str | None = None, strength: float = 1.0,
-                        allow_remote: bool = True) -> dict[str, Any]:
+                        allow_remote: bool | None = None) -> dict[str, Any]:
     """Headless: ask the configured provider chain (rules as fallback) and record the turn."""
     s = EditSession.open(image)
     res = s.run(prompt, providers=providers, allow_remote=allow_remote, strength=strength)
