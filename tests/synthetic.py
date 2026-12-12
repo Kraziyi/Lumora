@@ -220,3 +220,41 @@ def focus_bracket(scene: np.ndarray, n: int = 3, sigma: float = 3.0,
                                borderMode=cv2.BORDER_REFLECT)
         out.append(f.astype(np.float32))
     return out
+
+
+def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
+                   fwhm: float = 2.5, rot_deg: float = 0.15, shift=(1.2, 0.6),
+                   noise: float = 0.004, sky: float = 0.02, seed: int = 0,
+                   horizon: bool = True) -> tuple[list[np.ndarray], np.ndarray]:
+    """Untracked night sequence: stars rotate/shift a little per frame above a static,
+    dark, textured foreground with a wavy horizon. Returns (frames, true sky mask)."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    # stars live on a larger canvas so motion never empties the frame
+    sx = rng.uniform(-0.3 * w, 1.3 * w, n_stars)
+    sy = rng.uniform(-0.3 * h, 1.3 * h, n_stars)
+    amp = rng.uniform(0.03, 0.6, n_stars) ** 1.5
+    sigma = fwhm / 2.355
+    hz = (h * 0.62 + 6 * np.sin(xx[0] / 17.0)).astype(np.float32) if horizon else None
+    mask = (yy < hz[None, :]).astype(np.float32) if horizon else np.ones((h, w), np.float32)
+    tex = (0.006 + 0.01 * rng.uniform(0, 1, (h, w))).astype(np.float32)
+    c = np.array([w / 2, h / 2])
+    frames = []
+    for i in range(n):
+        a = np.deg2rad(rot_deg * i)
+        rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        p = (np.stack([sx, sy], 1) - c) @ rot.T + c + np.array(shift) * i
+        img = np.full((h, w), sky, np.float32)
+        for (x, y), am in zip(p, amp, strict=True):
+            if -5 < x < w + 5 and -5 < y < h + 5:
+                x0, x1 = max(int(x) - 6, 0), min(int(x) + 7, w)
+                y0, y1 = max(int(y) - 6, 0), min(int(y) + 7, h)
+                if x0 < x1 and y0 < y1:
+                    img[y0:y1, x0:x1] += am * np.exp(
+                        -((yy[y0:y1, x0:x1] - y) ** 2 + (xx[y0:y1, x0:x1] - x) ** 2)
+                        / (2 * sigma**2))
+        img = img * mask + tex * (1 - mask)
+        img = img + rng.normal(0, noise, img.shape).astype(np.float32)
+        rgb = np.clip(img, 0, None)[..., None] * np.array([0.9, 1.0, 1.1], np.float32)
+        frames.append(rgb.astype(np.float32))
+    return frames, mask

@@ -73,3 +73,46 @@ def exif_exposures(frames: Sequence[Frame]) -> list[float] | None:
 def requests_root(files: Sequence[str | Path]) -> Path:
     """Request folders for a set of files live next to the first one, like edit requests."""
     return Path(files[0]).resolve().parent / ".lumora" / "requests"
+
+
+def stretch(img: np.ndarray, target_median: float = 0.04) -> np.ndarray:
+    """Auto-stretch a dark linear (night) image for viewing only: black point at the 0.5th
+    percentile, white at the 99.9th, then a midtone transfer putting the median at
+    `target_median` (linear, about 0.22 after sRGB encoding). Never used for output."""
+    y = img.mean(axis=2) if img.ndim == 3 else img
+    lo, hi = np.percentile(y, [0.5, 99.9])
+    x = np.clip((img - lo) / max(hi - lo, 1e-9), 0, 1)
+    med = float(np.clip(np.median(np.clip((y - lo) / max(hi - lo, 1e-9), 0, 1)), 1e-6, 0.999))
+    t = target_median
+    if med >= t:
+        return x.astype(np.float32)
+    # midtone transfer function MTF(m, x) with MTF(m, med) = t
+    m = med * (t - 1) / (2 * t * med - t - med)
+    return ((m - 1) * x / ((2 * m - 1) * x - m)).astype(np.float32)
+
+
+def contact_sheet(images: Sequence[np.ndarray], labels: Sequence[str] | None = None,
+                  tile: int = 192, max_tiles: int = 30) -> tuple[bytes, list[int]]:
+    """Grid of labelled thumbnails as one JPEG. Returns (jpeg, indices shown); with more
+    images than `max_tiles`, an even sample is shown."""
+    from lumora.ai.request import encode_jpeg
+    from lumora.core.io import to_display
+
+    n = len(images)
+    shown = sorted({round(i * (n - 1) / (max_tiles - 1)) for i in range(max_tiles)}) \
+        if n > max_tiles else list(range(n))
+    cols = int(np.ceil(np.sqrt(len(shown))))
+    rows = int(np.ceil(len(shown) / cols))
+    h, w = images[0].shape[:2]
+    s = tile / max(h, w)
+    th, tw = max(1, round(h * s)), max(1, round(w * s))
+    sheet = np.zeros((rows * th, cols * tw, 3), np.uint8)
+    for k, i in enumerate(shown):
+        r, c = divmod(k, cols)
+        t = to_display(cv2.resize(images[i], (tw, th), interpolation=cv2.INTER_AREA))
+        t8 = np.ascontiguousarray((np.clip(t, 0, 1) * 255 + 0.5).astype(np.uint8))
+        text = labels[i] if labels else str(i)
+        cv2.putText(t8, text, (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 60), 1,
+                    cv2.LINE_AA)
+        sheet[r * th:(r + 1) * th, c * tw:(c + 1) * tw] = t8
+    return encode_jpeg(sheet.astype(np.float32) / 255.0), shown

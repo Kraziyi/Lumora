@@ -496,3 +496,71 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
     out = execute_focus([f.data for f in frames], plan, align=inp.align)
     path = write_output(out, Path(inp.output_path), linear=inp.linear)
     return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+
+
+@tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
+      "Returns instructions, per-frame star count/FWHM/elongation/background, the answer "
+      "schema, a contact sheet of stretched frames and the reference frame with the detected "
+      "sky tinted. Decide, then call stack_astro with the request and plan.",
+      PrepareFramesInput, category="astro",
+      decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
+                        "horizon.", "astro_stack",
+                        "reject outlier frames; sigma clip; automatic sky mask"))
+def prepare_astro_stack_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.astro import ASTRO_TASK, build_astro_request
+    from lumora.ai.frames import load_frames, requests_root
+
+    frames = load_frames(inp.files, half_size=True)
+    req = build_astro_request([f.data for f in frames], inp.prompt)
+    d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files]})
+    return external.describe(d)
+
+
+class StackAstroInput(BaseModel):
+    files: list[str] | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    save_layers: bool = False
+    linear: bool = True
+
+
+@tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
+      "outliers (planes, satellites, noise), stack the foreground separately and blend. "
+      "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
+      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground.",
+      StackAstroInput, category="astro",
+      decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
+                        "horizon.", "astro_stack", "rule plan"))
+def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
+    from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
+    from lumora.ai.frames import load_frames
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            frames = load_frames(inp.files or ctx["files"])
+        else:
+            if not inp.files:
+                raise ValueError("give files or a prepared request")
+            frames = load_frames(inp.files)
+            req = build_astro_request([f.data for f in frames])
+            plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    layers = execute_astro([f.data for f in frames], plan)
+    out = Path(inp.output_path)
+    result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear)),
+              "decided_by": by, "plan": plan.model_dump()}
+    if inp.save_layers:
+        for name in ("sky", "ground"):
+            p = out.with_name(f"{out.stem}_{name}{out.suffix}")
+            result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear))
+    return result

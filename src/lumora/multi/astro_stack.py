@@ -1,14 +1,31 @@
 """Astro stacking with separate sky and foreground.
 
 Phase-0 reference: github.com/Wang-Zhiping/geminids-2025-processing (MIT).
-Sky: register on stars (astroalign), sigma-clipped mean. Foreground: plain mean or median
-of unregistered frames. Blend with a sky mask (lumora.masks.sky).
-For heavy datasets, delegate to Siril (lumora.engines.siril).
+
+- `detect_stars` / `star_quality`: background-subtracted peak detection and second-moment
+  star shapes (FWHM, elongation): the measurements for frame selection.
+- `register_sky`: phase correlation seed + ECC (rotation + shift) on a star image restricted
+  to the sky, so the foreground does not drag the registration.
+- `sky_mask_from_motion`: rough sky/ground split from where stars move and the background
+  is brighter; the AI can override it with a horizon polyline (lumora.ai.astro).
+- `stack_sky_and_ground`: registered, outlier-rejected sky stack; unregistered foreground
+  stack; feathered composite.
+
+For heavy datasets, delegate to Siril (lumora.engines.siril). Which frames to keep, the
+reference, the rejection method and the horizon are decisions (lumora.ai.astro).
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Literal
+
+import cv2
 import numpy as np
+
+from lumora.core.color import luminance
+
+Method = Literal["sigma_clip", "median", "mean"]
 
 
 def sigma_clip_mean(stack: np.ndarray, kappa: float = 2.5, iters: int = 3) -> np.ndarray:
@@ -28,8 +45,194 @@ def sigma_clip_mean(stack: np.ndarray, kappa: float = 2.5, iters: int = 3) -> np
     return (np.where(mask, data, 0).sum(axis=0) / cnt).astype(np.float32)
 
 
+def combine(stack: np.ndarray, method: Method = "sigma_clip", kappa: float = 2.5) -> np.ndarray:
+    if method == "sigma_clip":
+        return sigma_clip_mean(stack, kappa)
+    if method == "median":
+        return np.median(stack, axis=0).astype(np.float32)
+    if method == "mean":
+        return stack.mean(axis=0).astype(np.float32)
+    raise ValueError(f"unknown stacking method {method!r}")
+
+
+# ---- stars ----------------------------------------------------------------------------------
+
+def _residual(y: np.ndarray, size: int = 9) -> tuple[np.ndarray, np.ndarray, float]:
+    """(star residual, background, noise sigma) of a luminance image."""
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+    bg = cv2.GaussianBlur(cv2.morphologyEx(y, cv2.MORPH_OPEN, k), (0, 0), size / 2)
+    r = y - bg
+    noise = 1.4826 * float(np.median(np.abs(r - np.median(r))))
+    return r, bg, max(noise, 1e-7)
+
+
+def detect_stars(img: np.ndarray, mask: np.ndarray | None = None, k: float = 5.0,
+                 max_stars: int = 500) -> np.ndarray:
+    """Star positions and peaks, brightest first: N x 3 array of (x, y, peak residual)."""
+    y = luminance(img).astype(np.float32) if img.ndim == 3 else img.astype(np.float32)
+    r, _, noise = _residual(y)
+    sm = cv2.GaussianBlur(r, (0, 0), 1.0)
+    peaks = (sm == cv2.dilate(sm, np.ones((5, 5), np.uint8))) & (r > k * noise)
+    edge = 4
+    peaks[:edge], peaks[-edge:], peaks[:, :edge], peaks[:, -edge:] = False, False, False, False
+    if mask is not None:
+        peaks &= mask > 0.5
+    ys, xs = np.nonzero(peaks)
+    order = np.argsort(-r[ys, xs])[:max_stars]
+    return np.stack([xs[order], ys[order], r[ys, xs][order]], axis=1).astype(np.float32) \
+        if len(order) else np.zeros((0, 3), np.float32)
+
+
+def star_quality(img: np.ndarray, mask: np.ndarray | None = None,
+                 n_shape: int = 40, half: int = 7) -> dict[str, float]:
+    """Star count, median FWHM (px), median elongation (1 = round), background and noise."""
+    y = luminance(img).astype(np.float32) if img.ndim == 3 else img.astype(np.float32)
+    r, bg, noise = _residual(y)
+    stars = detect_stars(y, mask)
+    fwhms, elongs = [], []
+    yy, xx = np.mgrid[-half:half + 1, -half:half + 1].astype(np.float32)
+    h, w = y.shape
+    for x, yc, _ in stars[:n_shape]:
+        x, yc = int(x), int(yc)
+        if not (half <= x < w - half and half <= yc < h - half):
+            continue
+        win = np.clip(r[yc - half:yc + half + 1, x - half:x + half + 1] - 2 * noise, 0, None)
+        s = win.sum()
+        if s <= 0:
+            continue
+        mx, my = (win * xx).sum() / s, (win * yy).sum() / s
+        ixx = (win * (xx - mx) ** 2).sum() / s
+        iyy = (win * (yy - my) ** 2).sum() / s
+        ixy = (win * (xx - mx) * (yy - my)).sum() / s
+        tr, det = ixx + iyy, ixx * iyy - ixy * ixy
+        disc = np.sqrt(max(tr * tr / 4 - det, 0))
+        l1, l2 = tr / 2 + disc, max(tr / 2 - disc, 1e-6)
+        fwhms.append(2.355 * np.sqrt((l1 + l2) / 2))
+        elongs.append(np.sqrt(l1 / l2))
+    sel = mask > 0.5 if mask is not None else slice(None)
+    return {"stars": int(len(stars)),
+            "fwhm_px": round(float(np.median(fwhms)), 3) if fwhms else 0.0,
+            "elongation": round(float(np.median(elongs)), 3) if elongs else 0.0,
+            "background": round(float(np.median(bg[sel])), 5),
+            "noise": round(noise, 6)}
+
+
+# ---- registration -----------------------------------------------------------------------------
+
+def _star_image(img: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
+    y = luminance(img).astype(np.float32)
+    r, _, noise = _residual(y)
+    s = np.sqrt(np.clip(r - 2 * noise, 0, None))
+    if mask is not None:
+        s = s * (mask > 0.5)
+    return cv2.GaussianBlur(s, (0, 0), 1.5)
+
+
+def register_sky(ref: np.ndarray, mov: np.ndarray, sky_mask: np.ndarray | None = None,
+                 max_side: int = 2000) -> np.ndarray:
+    """2x3 rigid warp mapping reference coordinates to `mov` (use WARP_INVERSE_MAP)."""
+    h, w = ref.shape[:2]
+    s = min(1.0, max_side / max(h, w))
+    if s < 1.0:
+        size = (round(w * s), round(h * s))
+        ref = cv2.resize(ref, size, interpolation=cv2.INTER_AREA)
+        mov = cv2.resize(mov, size, interpolation=cv2.INTER_AREA)
+        if sky_mask is not None:
+            sky_mask = cv2.resize(sky_mask, size, interpolation=cv2.INTER_AREA)
+    a, b = _star_image(ref, sky_mask), _star_image(mov, sky_mask)
+    win = cv2.createHanningWindow((a.shape[1], a.shape[0]), cv2.CV_32F)
+    (dx, dy), _ = cv2.phaseCorrelate(a, b, win)
+    warp = np.array([[1, 0, dx], [0, 1, dy]], np.float32)
+    m = None if sky_mask is None else (sky_mask > 0.5).astype(np.uint8)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
+    try:
+        _, warp = cv2.findTransformECC(a, b, warp, cv2.MOTION_EUCLIDEAN, criteria, m, 3)
+    except cv2.error:
+        pass
+    warp = warp.astype(np.float32).copy()
+    warp[:, 2] /= s
+    return warp
+
+
+# ---- sky / ground -------------------------------------------------------------------------------
+
+def sky_mask_from_motion(frames: Sequence[np.ndarray], max_side: int = 800,
+                         min_contrast: float = 0.15) -> np.ndarray:
+    """Rough sky mask (H x W, 0..1): per column, the split that best separates the moving,
+    brighter sky from the static foreground. All sky when there is no clear split."""
+    h, w = frames[0].shape[:2]
+    sc = min(1.0, max_side / max(h, w))
+    size = (max(1, round(w * sc)), max(1, round(h * sc)))
+    res, bgs = [], []
+    for f in frames:
+        y = luminance(cv2.resize(f, size, interpolation=cv2.INTER_AREA)).astype(np.float32)
+        r, bg, _ = _residual(y)
+        res.append(np.clip(r, 0, None))
+        bgs.append(bg)
+    sigma = max(size) / 60
+    motion = cv2.GaussianBlur(np.std(np.stack(res), axis=0), (0, 0), sigma)
+    bright = cv2.GaussianBlur(np.median(np.stack(bgs), axis=0), (0, 0), sigma)
+
+    def norm(a):
+        lo, hi = np.percentile(a, [2, 98])
+        return np.clip((a - lo) / max(hi - lo, 1e-9), 0, 1)
+
+    score = 0.5 * norm(motion) + 0.5 * norm(bright)
+    hh = score.shape[0]
+    csum = np.cumsum(score, axis=0)
+    total = csum[-1]
+    k = np.arange(1, hh)[:, None]
+    above = csum[:-1] / k
+    below = (total - csum[:-1]) / (hh - k)
+    contrast = above - below
+    # Otsu-style between-class variance: a tiny bright segment cannot win on contrast alone
+    frac = k / hh
+    between = frac * (1 - frac) * np.clip(contrast, 0, None) ** 2
+    split = np.argmax(between, axis=0) + 1
+    best = contrast[split - 1, np.arange(score.shape[1])]
+    if float(np.median(best)) < min_contrast:
+        return np.ones((h, w), np.float32)
+    # Columns without a clear split (e.g. no stars passed there) take their neighbours'.
+    cols = np.arange(score.shape[1])
+    good = best >= 0.6 * float(np.median(best))
+    split = np.interp(cols, cols[good], split[good]) if good.any() else split
+    win = max(3, (score.shape[1] // 10) | 1)
+    pad = win // 2
+    padded = np.pad(split.astype(np.float32), pad, mode="edge")
+    smooth = np.array([np.median(padded[i:i + win]) for i in range(score.shape[1])])
+    horizon = cv2.resize(smooth[None, :] / hh, (w, 1), interpolation=cv2.INTER_LINEAR)[0]
+    rows = (np.arange(h, dtype=np.float32)[:, None] + 0.5) / h
+    mask = (rows < horizon[None, :]).astype(np.float32)
+    return cv2.GaussianBlur(mask, (0, 0), max(1.0, max(h, w) / 400))
+
+
+def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
+                         ref_index: int = 0, method: Method = "sigma_clip",
+                         kappa: float = 2.5) -> dict[str, np.ndarray]:
+    """Return {'sky', 'ground', 'composite'}. sky_mask: H x W in [0, 1] (1 = sky); None =
+    all sky (tracked or sky-only sequences: everything is registered)."""
+    ref = frames[ref_index]
+    h, w = ref.shape[:2]
+    m = np.ones((h, w), np.float32) if sky_mask is None else sky_mask.astype(np.float32)
+    reg = []
+    for i, f in enumerate(frames):
+        if i == ref_index:
+            reg.append(f)
+            continue
+        warp = register_sky(ref, f, m)
+        reg.append(cv2.warpAffine(f, warp, (w, h), flags=cv2.INTER_LINEAR
+                                  | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT))
+    sky = combine(np.stack(reg), method, kappa)
+    if sky_mask is None:
+        return {"sky": sky, "ground": sky, "composite": sky}
+    ground = combine(np.stack(frames), method, kappa)
+    mm = m[..., None]
+    return {"sky": sky, "ground": ground, "composite": (sky * mm + ground * (1 - mm))
+            .astype(np.float32)}
+
+
 def register_stars(frames: list[np.ndarray], ref_index: int = 0) -> list[np.ndarray]:
-    """Register frames on stars with astroalign (`lumora[astro]`)."""
+    """Register frames on stars with astroalign (`lumora[astro]`), for large rotations."""
     import astroalign as aa
 
     ref = frames[ref_index]
@@ -42,11 +245,3 @@ def register_stars(frames: list[np.ndarray], ref_index: int = 0) -> list[np.ndar
         tf, _ = aa.find_transform(f.mean(axis=2), ref_l)
         out.append(np.dstack([aa.apply_transform(tf, f[..., c], ref_l)[0] for c in range(3)]))
     return out
-
-
-def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray) -> dict[str, np.ndarray]:
-    """Return {'sky', 'ground', 'composite'}; sky_mask is H x W in [0,1] (1 = sky)."""
-    sky = sigma_clip_mean(np.stack(register_stars(frames)))
-    ground = np.median(np.stack(frames), axis=0).astype(np.float32)
-    m = sky_mask[..., None]
-    return {"sky": sky, "ground": ground, "composite": sky * m + ground * (1 - m)}
