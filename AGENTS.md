@@ -66,6 +66,9 @@ language switch link at the top; keep both in sync whenever either changes.
 - AI/aesthetic components are judged by metrics on a fixed evaluation set plus visual
   before/after review; their deterministic wrappers still follow the TDD rule.
 - Unit tests never read real photos.
+- Every AI task needs an example request in `tests/test_task_conformance.py` (the test
+  fails otherwise); it checks any-VLM answering with repair, external round trip, valid
+  fallback and that only small metadata-free JPEG previews leave the machine.
 
 ## Commands
 ```bash
