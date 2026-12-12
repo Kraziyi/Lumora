@@ -50,6 +50,8 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | multi | `stack_focus` | 仿射对齐（处理对焦呼吸）+ 清晰度图 + 金字塔融合，避免硬切换的接缝和光晕 | 计划来源同上；规则：去掉“全图都糊、几乎没贡献”或对齐失败的帧，放大率最大的帧作参考（不留黑边） |
 | astro | `prepare_astro_stack` | 准备星空叠加决定：拉伸后的联系表（每帧编号）、参考帧 + 自动天空蒙版、每帧星数/FWHM/拉长度/背景/噪声 | 剔除哪些帧、参考帧、叠加方法、是否天地分离、地平线折线（蒙版不对时） / `astro_stack` |
 | astro | `stack_astro` | 天空按星点配准（相位相关 + ECC，只看天空）+ sigma 裁剪叠加，地景不配准单独叠加，羽化合成；可另存天空/地景两层 | 计划来源同上；规则：星数、FWHM、拖线、背景离群的帧剔除，最清晰的帧作参考，≥5 帧用 sigma 裁剪，自动蒙版 |
+| astro | `prepare_milky_way` | 准备银河处理决定：拉伸后的照片 + 将被减去的天空背景（同一拉伸）、梯度强度（背景起伏占天空亮度的 %）、星数/密度/FWHM | 去不去梯度、多项式阶数和强度、星点缩小多少、地平线折线、下一步调色的 prompt / `milky_way_plan` |
+| astro | `process_milky_way` | 地平线以上去除光污染/气辉梯度（多项式 + 鲁棒拟合），可选缩小星点；可另存背景/星点两层；返回 `next`：用计划里的 prompt 调 `prepare_edit` 调色 | 计划来源同上；规则：梯度 > 10 % 就去（二阶），星密度 > 400/MP 缩小 0.3，不给 prompt |
 | astro | `detect_meteors` | 在序列里找划痕（每帧减去相邻帧中值，长而直的连通域），测长度/宽度/直线度/亮度曲线/出现帧数，写一个 `meteor_review` 请求（每个候选一张拉伸裁剪图） | 每条划痕是什么 / `meteor_review`，兜底长度/直线度/帧数/闪烁规则 |
 | astro | `review_meteors` | 用内置模型判断候选（不经请求文件夹） | 同上 |
 | astro | `prepare_meteor_composite` | 校验 AI 的审核结果（没有就用规则），在底图上画出编号的全部候选，准备合成决定 | 合成哪些流星、混合方式、亮度 / `meteor_composite_plan` |
@@ -59,11 +61,14 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | timelapse | `render_timelapse` | 关键帧调色插值到每一帧 + 曝光平滑（去闪烁/圣杯）+ 稳定，输出编号帧，可选 ffmpeg 编码 | 规则：均匀 3–9 个关键帧，圣杯保留一半亮度变化，否则纯去闪烁，有抖动就稳定 |
 | export | `export_look_lut` | 把颜色部分烘焙成 .cube LUT | — |
 
+## 中间预览和状态记录
+
+执行类工具（`merge_hdr`、`stack_focus`、`stack_astro`、`composite_meteors`、`process_milky_way`、`render_timelapse`）都接受 `preview: {max_side, stretch}`（默认 1600 像素；夜景工具默认拉伸显示，只用于查看），在输出旁写 `<输出名>_preview.jpg`（sRGB，无元数据；延时是关键帧联系表 `preview.jpg`），结果里返回 `preview_path`、`images`（MCP 客户端直接显示）和 `state`：`{tool, inputs, params, decided_by, plan, outputs}`。人看完中间结果再给新的提示词时，AI 拿这条记录重新决定，会话树把它存成一个节点（见 docs/ai-contract.md）。`preview: null` 不写预览。
+
 ## 计划中的工具
 
 | 分类 | 工具 | AI 决策点 |
 | --- | --- | --- |
-| astro | 银河处理：背景/光污染梯度去除、星点缩小、银河核心增强（#31） | `milky_way_plan`：各步强度，天空与地景的调色交给 `grading` |
 | astro | 星轨 / 彗星尾（#12，`multi/startrail.py` 已有算法，未注册成工具） | 衰减长度、是否加地景 |
 | multi | 全景拼接（#12，`multi/panorama.py` 已有雏形） | 投影方式、裁切 |
 | multi | HDR 与 enfuse 对比（#9） | — |

@@ -316,3 +316,21 @@ def timelapse_sequence(n: int = 40, scene_drop_ev: float = 6.0, step_ev: float =
                                  borderMode=cv2.BORDER_REFLECT)
         frames.append((shifted[4:-4, 4:-4] * gain).astype(np.float32))
     return frames, ev, scene
+
+
+def milky_way_scene(h: int = 120, w: int = 160, seed: int = 0, gradient: float = 0.06,
+                    band: float = 0.05) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Night sky with stars, a broad diagonal Milky Way band and a light-pollution gradient
+    rising towards the bottom-left. Returns (image, band layer, gradient layer)."""
+    import cv2
+
+    stars = star_field(h, w, n=150, fwhm=2.5, sky=0.02, seed=seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    d = np.abs((xx / w - 0.15) - (yy / h) * 0.9) / 0.18  # distance from the band axis
+    rng = np.random.default_rng(seed + 1)
+    tex = cv2.GaussianBlur(rng.uniform(0.6, 1.4, (h, w)).astype(np.float32), (0, 0), 3)
+    band_l = (band * np.exp(-d**2) * tex)[..., None] * np.array([1.0, 0.95, 0.85], np.float32)
+    grad = (gradient * ((1 - xx / w) * 0.5 + (yy / h) * 0.8))[..., None] \
+        * np.array([1.2, 1.0, 0.7], np.float32)
+    return (stars + band_l + grad).astype(np.float32), band_l.astype(np.float32), \
+        grad.astype(np.float32)

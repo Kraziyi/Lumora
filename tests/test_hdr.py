@@ -193,3 +193,20 @@ def test_cli_hdr_uses_the_rule_plan(bracket_files, tmp_path):
     res = CliRunner().invoke(app, ["hdr", *bracket_files, "--out", str(tmp_path / "h.jpg")])
     assert res.exit_code == 0, res.output
     assert json.loads(res.output)["decided_by"] == "rule"
+
+
+def test_merge_hdr_returns_preview_and_state(bracket_files, tmp_path):
+    from lumora.agent.tools import run_tool
+
+    out = tmp_path / "hdr.tif"
+    res = run_tool("merge_hdr", {"files": bracket_files, "output_path": str(out),
+                                 "exposures": T, "align": False,
+                                 "preview": {"max_side": 64}})
+    assert res["images"] == [res["preview_path"]] == [str(tmp_path / "hdr_preview.jpg")]
+    st = res["state"]
+    assert st["tool"] == "merge_hdr" and st["decided_by"] == "rule"
+    assert st["plan"] == res["plan"] and st["outputs"]["output_path"] == str(out)
+    assert len(st["inputs"]["files"]) == len(bracket_files)
+    none = run_tool("merge_hdr", {"files": bracket_files, "output_path": str(out),
+                                  "exposures": T, "align": False, "preview": None})
+    assert "preview_path" not in none and none["state"]["tool"] == "merge_hdr"

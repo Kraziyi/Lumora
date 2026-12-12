@@ -186,3 +186,14 @@ def test_golden_timelapse_exposure_and_stabilise():
     assert_golden("timelapse_gains", np.repeat(gains[None, :, None], 3, axis=2) / 8.0)
     assert_golden("timelapse_stabilised", stabilise(frames, window=9)[8],
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_milky_way():
+    from lumora.ai.milky_way import MilkyWayPlan, execute_milky_way
+    from tests.synthetic import milky_way_scene
+
+    img, _, _ = milky_way_scene()
+    plan = MilkyWayPlan(remove_gradient=True, gradient_degree=2, star_reduction=0.3,
+                        horizon=[[0, 0.85], [1, 0.8]])
+    assert_golden("milky_way", execute_milky_way(img, plan)["result"],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))

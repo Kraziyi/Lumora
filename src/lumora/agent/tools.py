@@ -329,6 +329,48 @@ def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
     return catalog(inp.category)
 
 
+# ---- intermediate previews and state records ---------------------------------------------
+# Every executing tool can write a small sRGB preview next to its output and returns a
+# `state` record, so a person (or the AI) sees the intermediate result before the next
+# prompt, and a session can store the step (see docs/ai-contract.md).
+
+class PreviewOpts(BaseModel):
+    max_side: int = 1600
+    stretch: bool | None = None  # None: the tool's default (night-sky tools stretch)
+
+
+def _preview(img, out: Path, opts: PreviewOpts | None, stretch_default: bool = False
+             ) -> str | None:
+    """Write `<out stem>_preview.jpg` (sRGB, metadata-free) for viewing only."""
+    if opts is None:
+        return None
+    from lumora.ai.frames import stretch, thumbnail_jpeg
+
+    view = stretch(img) if (stretch_default if opts.stretch is None else opts.stretch) else img
+    p = out.with_name(f"{out.stem}_preview.jpg")
+    p.write_bytes(thumbnail_jpeg(view, opts.max_side))
+    return str(p)
+
+
+def _state(tool_name: str, inputs: dict[str, Any], params: dict[str, Any], decided_by: str,
+           plan: dict[str, Any] | None, outputs: dict[str, str]) -> dict[str, Any]:
+    return {"tool": tool_name, "inputs": inputs, "params": params, "decided_by": decided_by,
+            "plan": plan, "outputs": outputs}
+
+
+def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
+                  opts: PreviewOpts | None, inputs: dict[str, Any], params: dict[str, Any],
+                  stretch_default: bool = False) -> dict[str, Any]:
+    pv = _preview(img, out, opts, stretch_default)
+    outputs = {k: v for k, v in result.items() if k.endswith("_path") and isinstance(v, str)}
+    if pv:
+        result["preview_path"] = pv
+        result["images"] = [pv]
+    result["state"] = _state(tool_name, inputs, params, result.get("decided_by", "rule"),
+                             result.get("plan"), outputs)
+    return result
+
+
 # ---- multi-image tools ----------------------------------------------------------------
 # Pattern shared by every multi-image tool: `prepare_<x>` writes a request folder for an
 # external AI (thumbnails + measurements + answer schema); `<x>` executes with a plan that
@@ -398,6 +440,7 @@ class MergeHDRInput(BaseModel):
     decided_by: str = "external-agent"
     align: bool = True
     linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
 
 
 @tool("merge_hdr", "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
@@ -430,7 +473,10 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
     path = write_output(out, Path(inp.output_path), linear=inp.linear)
-    return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+    result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+    return _with_preview(result, "merge_hdr", out, path, inp.preview,
+                         {"files": [str(f.path) for f in frames], "exposures": exposures},
+                         {"align": inp.align})
 
 
 class PrepareFramesInput(BaseModel):
@@ -466,6 +512,7 @@ class StackFocusInput(BaseModel):
     decided_by: str = "external-agent"
     align: bool = True
     linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
 
 
 @tool("stack_focus", "Focus-stack frames into one image sharp front to back (affine "
@@ -495,7 +542,9 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     out = execute_focus([f.data for f in frames], plan, align=inp.align)
     path = write_output(out, Path(inp.output_path), linear=inp.linear)
-    return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+    result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+    return _with_preview(result, "stack_focus", out, path, inp.preview,
+                         {"files": [str(f.path) for f in frames]}, {"align": inp.align})
 
 
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
@@ -527,6 +576,7 @@ class StackAstroInput(BaseModel):
     decided_by: str = "external-agent"
     save_layers: bool = False
     linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
 
 
 @tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
@@ -563,6 +613,94 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
         for name in ("sky", "ground"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear))
+    return _with_preview(result, "stack_astro", layers["composite"], out, inp.preview,
+                         {"files": [str(f.path) for f in frames]},
+                         {"save_layers": inp.save_layers}, stretch_default=True)
+
+
+# ---- Milky Way ---------------------------------------------------------------------------
+
+class PrepareMilkyWayInput(BaseModel):
+    input_path: str
+    prompt: str | None = None
+
+
+@tool("prepare_milky_way", "Start an AI decision on how to clean up a Milky Way / night-sky "
+      "image before grading. Returns instructions, gradient strength, star count/size, the "
+      "answer schema, the photo stretched and the sky background that gradient removal "
+      "would subtract. Decide, then call process_milky_way with the request and plan.",
+      PrepareMilkyWayInput, category="astro",
+      decision=Decision("Gradient removal (degree, strength), star reduction, horizon and "
+                        "the prompt for the grading step.", "milky_way_plan",
+                        "remove gradient above 10 %; reduce stars 0.3 when dense"))
+def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frames import load_frames, requests_root
+    from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request
+
+    img = load_frames([inp.input_path], half_size=True)[0].data
+    req = build_milky_way_request(img, inp.prompt)
+    d = external.prepare(MILKY_WAY_TASK, req, requests_root([inp.input_path]), context={
+        "input_path": str(Path(inp.input_path).resolve())})
+    return external.describe(d)
+
+
+class ProcessMilkyWayInput(BaseModel):
+    input_path: str | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    save_layers: bool = False
+    linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
+
+
+@tool("process_milky_way", "Clean up a Milky Way / night-sky image: remove the sky gradient "
+      "(light pollution, airglow) above the horizon and optionally reduce stars. Plan from a "
+      "prepare_milky_way request, given directly, from a built-in provider, or the rule "
+      "fallback. Returns a stretched preview, the state record and `next`: the prepare_edit "
+      "call that grades the result with the plan's grading prompt. save_layers also writes "
+      "<out>_background and <out>_stars.",
+      ProcessMilkyWayInput, category="astro",
+      decision=Decision("Gradient removal (degree, strength), star reduction, horizon and "
+                        "the prompt for the grading step.", "milky_way_plan", "rule plan"))
+def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
+    from lumora.ai.frames import load_frames
+    from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request, execute_milky_way
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            src = inp.input_path or ctx["input_path"]
+            img = load_frames([src])[0].data
+        else:
+            if not inp.input_path:
+                raise ValueError("give input_path or a prepared request")
+            src = inp.input_path
+            img = load_frames([src])[0].data
+            req = build_milky_way_request(img)
+            plan, by = _decide(MILKY_WAY_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    layers = execute_milky_way(img, plan)
+    out = Path(inp.output_path)
+    result: dict[str, Any] = {
+        "output_path": str(write_output(layers["result"], out, linear=inp.linear)),
+        "decided_by": by, "plan": plan.model_dump()}
+    if inp.save_layers:
+        for name in ("background", "stars"):
+            p = out.with_name(f"{out.stem}_{name}{out.suffix}")
+            result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear))
+    result = _with_preview(result, "process_milky_way", layers["result"], out, inp.preview,
+                           {"input_path": str(src)}, {"save_layers": inp.save_layers},
+                           stretch_default=True)
+    result["next"] = {"tool": "prepare_edit", "input_path": result["output_path"],
+                      "prompt": plan.grading_prompt}
     return result
 
 
@@ -664,6 +802,7 @@ class CompositeMeteorsInput(BaseModel):
     provider: str | None = None
     decided_by: str = "external-agent"
     linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
 
 
 @tool("composite_meteors", "Blend the chosen meteors onto a base image (usually the "
@@ -691,9 +830,9 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
         else:
             if not (inp.review_request and inp.base_path):
                 raise ValueError("give a prepared request, or review_request and base_path")
-            review_request = inp.review_request
+            review_request, base_path = inp.review_request, inp.base_path
             verdicts, _, streaks, det = _review_and_streaks(review_request, inp.review)
-            base = load(Path(inp.base_path)).data
+            base = load(Path(base_path)).data
             req = build_composite_request(base, streaks, verdicts)
             plan, by = _decide(COMPOSITE_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
@@ -703,8 +842,12 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
     out = composite_meteors(base, frames, streaks, mask, include=plan.include,
                             blend=plan.blend, brightness=plan.brightness)
     path = write_output(out, Path(inp.output_path), linear=inp.linear)
-    return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
-            "included": list(plan.include)}
+    result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
+              "included": list(plan.include)}
+    return _with_preview(result, "composite_meteors", out, path, inp.preview,
+                         {"review_request": str(review_request),
+                          "base_path": str(base_path)}, {},
+                         stretch_default=True)
 
 
 class PrepareTimelapseInput(BaseModel):
@@ -792,6 +935,7 @@ class RenderTimelapseInput(BaseModel):
     video_path: str | None = None
     preset: str = "h265-4k"
     fps: float = 25
+    preview: PreviewOpts | None = PreviewOpts()
 
 
 @tool("render_timelapse", "Render every frame of a timelapse: keyframe grades from each "
@@ -854,6 +998,8 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
         shifts = corrections(estimate_shifts(small), plan.deflicker_window)
     out_dir = Path(inp.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    keys = sorted(set(plan.keyframes))
+    key_views: list = []
     for i, f in enumerate(files):
         fr = load(Path(f))
         img = downscale(fr.data, inp.max_side) if inp.max_side else fr.data
@@ -862,10 +1008,26 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
         p = params[i]
         p = p.model_copy(update={"tone": p.tone.model_copy(
             update={"exposure_ev": p.tone.exposure_ev + float(gains[i])})})
-        write_output(render(img, p, meta=fr.exif), out_dir / f"{i:05d}.{inp.format}",
-                     linear=False)
-    result = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
-              "plan": json.loads(plan.model_dump_json())}
+        rendered = render(img, p, meta=fr.exif)
+        write_output(rendered, out_dir / f"{i:05d}.{inp.format}", linear=False)
+        if inp.preview is not None and i in keys:
+            key_views.append(downscale(rendered, inp.preview.max_side))
+    result: dict[str, Any] = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
+                              "plan": json.loads(plan.model_dump_json())}
+    if key_views:
+        from lumora.ai.frames import contact_sheet
+
+        cols = int(np.ceil(np.sqrt(len(key_views))))
+        jpg, _ = contact_sheet(key_views, [f"key {k}" for k in keys],
+                               tile=max(64, inp.preview.max_side // cols))
+        pv = out_dir / "preview.jpg"
+        pv.write_bytes(jpg)
+        result["preview_path"] = str(pv)
+        result["images"] = [str(pv)]
+    result["state"] = _state("render_timelapse",
+                             {"files": [str(f) for f in files], "exposures_ev": ev},
+                             {"format": inp.format, "max_side": inp.max_side}, by,
+                             result["plan"], {"output_dir": str(out_dir)})
     if inp.video_path:
         from lumora.timelapse.render import encode
 
