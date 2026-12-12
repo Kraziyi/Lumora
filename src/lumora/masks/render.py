@@ -5,7 +5,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from lumora.core.color import luminance, rgb_to_lab
+from lumora.core.color import luminance, rgb_to_lab, srgb_to_work
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.masks.spec import (
     BrushMask,
@@ -54,7 +54,8 @@ def luminance_range(img: np.ndarray, s: LuminanceRangeMask) -> np.ndarray:
 
 def color_range(img: np.ndarray, s: ColorRangeMask) -> np.ndarray:
     lab = rgb_to_lab(img)
-    targets = rgb_to_lab(srgb_to_linear(np.asarray(s.samples, np.float32))[None])[0]
+    picked = srgb_to_work(srgb_to_linear(np.asarray(s.samples, np.float32))[None])
+    targets = rgb_to_lab(picked)[0]
     out = np.zeros(img.shape[:2], np.float32)
     for t in targets:
         d = lab - t

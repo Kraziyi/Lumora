@@ -1,19 +1,31 @@
-"""Colour science helpers: linear sRGB <-> XYZ / Lab, Planckian whites, chromatic adaptation.
+"""Colour science helpers: working space <-> XYZ / Lab / sRGB, Planckian whites, adaptation.
 
-All RGB here is linear-light sRGB (Rec.709 primaries, D65 white), the working space of
-`Frame.data`.
+The working space of `Frame.data` is linear-light Rec.2020 (ITU-R BT.2020 primaries, D65
+white), unbounded float32. It is wide enough to hold the colours cameras record (deep blue
+skies, saturated sunsets) without clipping; conversion to sRGB, with gamut mapping, happens
+only at export.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-RGB_TO_XYZ = np.array([
+SRGB_TO_XYZ = np.array([
     [0.4124564, 0.3575761, 0.1804375],
     [0.2126729, 0.7151522, 0.0721750],
     [0.0193339, 0.1191920, 0.9503041],
 ], dtype=np.float64)
+REC2020_TO_XYZ = np.array([
+    [0.6369580, 0.1446169, 0.1688810],
+    [0.2627002, 0.6779981, 0.0593017],
+    [0.0000000, 0.0280727, 1.0609851],
+], dtype=np.float64)
+
+# Working space (what every pipeline stage sees).
+RGB_TO_XYZ = REC2020_TO_XYZ
 XYZ_TO_RGB = np.linalg.inv(RGB_TO_XYZ)
+SRGB_TO_WORK = XYZ_TO_RGB @ SRGB_TO_XYZ
+WORK_TO_SRGB = np.linalg.inv(SRGB_TO_XYZ) @ RGB_TO_XYZ
 
 BRADFORD = np.array([
     [0.8951, 0.2664, -0.1614],
@@ -22,7 +34,7 @@ BRADFORD = np.array([
 ], dtype=np.float64)
 
 D65_XY = (0.3127, 0.3290)
-REC709_LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+LUMA = RGB_TO_XYZ[1].astype(np.float32)  # relative luminance weights of the working space
 
 # Reference point for relative temperature/tint nudges: the Planckian white closest to D65.
 _REF_K = 6504.0
@@ -31,8 +43,37 @@ _TINT_TO_DUV = -1.0 / 3000.0
 
 
 def luminance(img: np.ndarray) -> np.ndarray:
-    """Rec.709 relative luminance of a linear image, H x W."""
-    return img[..., 0] * 0.2126 + img[..., 1] * 0.7152 + img[..., 2] * 0.0722
+    """Relative luminance (CIE Y) of a linear working-space image, H x W."""
+    wr, wg, wb = (float(v) for v in LUMA)
+    return img[..., 0] * wr + img[..., 1] * wg + img[..., 2] * wb
+
+
+def srgb_to_work(img: np.ndarray) -> np.ndarray:
+    """Linear sRGB -> linear working space."""
+    return apply_matrix(np.asarray(img, np.float32), SRGB_TO_WORK)
+
+
+def work_to_srgb(img: np.ndarray, gamut_map: bool = True) -> np.ndarray:
+    """Linear working space -> linear sRGB.
+
+    With gamut_map, colours outside sRGB are desaturated towards their own luminance just
+    enough to bring every channel to >= 0, which keeps hue far better than clipping
+    (a deep blue sky stays blue instead of turning cyan).
+    """
+    out = apply_matrix(np.asarray(img, np.float32), WORK_TO_SRGB)
+    if not gamut_map:
+        return out
+    lo = np.minimum(np.minimum(out[..., 0], out[..., 1]), out[..., 2])
+    bad = lo < 0
+    if np.any(bad):
+        y = np.maximum(luminance_srgb(out), 0)
+        t = np.where(bad, y / np.maximum(y - lo, 1e-12), 1.0)[..., None]
+        out = np.where(bad[..., None], y[..., None] + (out - y[..., None]) * t, out)
+    return np.maximum(out, 0).astype(np.float32, copy=False)
+
+
+def luminance_srgb(img: np.ndarray) -> np.ndarray:
+    return img[..., 0] * 0.2126729 + img[..., 1] * 0.7151522 + img[..., 2] * 0.0721750
 
 
 # ---- chromaticity ---------------------------------------------------------------------
@@ -136,13 +177,15 @@ def relative_shift_matrix(temperature_shift: float, tint_shift: float) -> np.nda
 
 
 def apply_matrix(img: np.ndarray, m: np.ndarray) -> np.ndarray:
-    return np.einsum("hwc,dc->hwd", img, m.astype(np.float32), optimize=True)
+    """Multiply every pixel (last axis) by 3x3 matrix `m`."""
+    x = np.asarray(img, np.float32)
+    return (x.reshape(-1, 3) @ m.T.astype(np.float32)).reshape(x.shape)
 
 
 # ---- Lab ------------------------------------------------------------------------------
 
 def rgb_to_lab(img: np.ndarray) -> np.ndarray:
-    """Linear sRGB -> CIELAB (D65)."""
+    """Linear working space -> CIELAB (D65)."""
     xyz = apply_matrix(np.maximum(img, 0), RGB_TO_XYZ)
     wn = xy_to_xyz(*D65_XY).astype(np.float32)
     f = xyz / wn

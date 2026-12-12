@@ -62,6 +62,9 @@ def apply_color(img: np.ndarray, p: ColorParams) -> np.ndarray:
     return (y + chroma * (1.0 + p.saturation + vib)).astype(np.float32, copy=False)
 
 
+_HUE_BINS = 3600
+
+
 def _band_weights(hue: np.ndarray, only: set[str] | None = None) -> dict[str, np.ndarray]:
     """Smooth partition of unity over the eight hue bands (hue in degrees)."""
     names = list(HSL_BANDS)
@@ -88,18 +91,21 @@ def apply_hsl(img: np.ndarray, p: HSLParams) -> np.ndarray:
     disp = linear_to_srgb(img / peak).astype(np.float32, copy=False)
     hsv = cv2.cvtColor(disp, cv2.COLOR_RGB2HSV)
     h, s = hsv[..., 0], hsv[..., 1]
+    # Band weights depend on hue only: tabulate the summed adjustments at 0.1 degree steps.
+    grid = np.arange(_HUE_BINS, dtype=np.float32) * np.float32(360.0 / _HUE_BINS)
     active = {b for b in HSL_BANDS if getattr(p, b) != HSLBand()}
-    w = _band_weights(h, active)
-    zero = np.zeros_like(h)
-    dh = sum((w[b] * np.float32(getattr(p, b).hue * 30.0) for b in active), zero)
-    ds = sum((w[b] * np.float32(getattr(p, b).saturation) for b in active), zero)
-    dl = sum((w[b] * np.float32(getattr(p, b).luminance) for b in active), zero) * s
-    if np.any(dh):
-        hsv[..., 0] = (h + dh) % 360.0
-    hsv[..., 1] = np.clip(s * (1.0 + ds), 0, 1)
+    w = _band_weights(grid, active)
+    zero = np.zeros_like(grid)
+    t_hue = sum((w[b] * np.float32(getattr(p, b).hue * 30.0) for b in active), zero)
+    t_sat = sum((w[b] * np.float32(getattr(p, b).saturation) for b in active), zero)
+    t_lum = sum((w[b] * np.float32(getattr(p, b).luminance) for b in active), zero)
+    idx = (h * np.float32(_HUE_BINS / 360.0)).astype(np.int32) % _HUE_BINS
+    if np.any(t_hue):
+        hsv[..., 0] = (h + t_hue[idx]) % 360.0
+    hsv[..., 1] = np.clip(s * (1.0 + t_sat[idx]), 0, 1)
     rgb = srgb_to_linear(cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)).astype(np.float32, copy=False)
-    if np.any(dl):
-        rgb *= np.exp2(dl)[..., None]
+    if np.any(t_lum):
+        rgb *= np.exp2(t_lum[idx] * s)[..., None]
     return (rgb * peak).astype(np.float32, copy=False)
 
 

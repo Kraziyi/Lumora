@@ -5,7 +5,6 @@ from __future__ import annotations
 import numpy as np
 
 from lumora.core.color import luminance
-from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.core.params import ToneCurve, ToneParams
 from lumora.single.filters import smoothstep
 
@@ -74,15 +73,38 @@ def _lookup(x: np.ndarray, table: np.ndarray) -> np.ndarray:
     return t[i0] + f * (t[i0 + 1] - t[i0])
 
 
+_CURVE_N = 65536
+
+
+def _linear_domain_table(curves: list[np.ndarray]) -> np.ndarray:
+    """Compose encode -> curves (display space) -> decode into one table over sqrt(linear)."""
+    u = np.linspace(0, 1, _CURVE_N, dtype=np.float64)
+    x = u * u
+    disp = np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+    for t in curves:
+        disp = np.interp(disp, np.linspace(0, 1, len(t)), t)
+    lin = np.where(disp <= 0.04045, disp / 12.92, np.power((disp + 0.055) / 1.055, 2.4))
+    return lin.astype(np.float32)
+
+
 def apply_curve(img: np.ndarray, c: ToneCurve) -> np.ndarray:
-    """Apply point curves in display space. Linear values above 1 keep their excess."""
+    """Apply point curves in display space. Linear values above 1 keep their excess.
+
+    Implemented as one precomputed 64k table per channel (indexed by sqrt of the linear
+    value), so the per-pixel cost is a single lookup.
+    """
     if c.is_identity():
         return img
-    excess = np.maximum(img - 1.0, 0)
-    disp = linear_to_srgb(img).astype(np.float32, copy=False)
-    if c.master:
-        disp = _lookup(disp, pchip(c.master))
+    master = [pchip(c.master)] if c.master else []
+    out = np.empty(img.shape, np.float32)
     for ch, pts in enumerate((c.red, c.green, c.blue)):
-        if pts:
-            disp[..., ch] = _lookup(disp[..., ch], pchip(pts))
-    return (srgb_to_linear(disp) + excess).astype(np.float32, copy=False)
+        table = _linear_domain_table(master + ([pchip(pts)] if pts else []))
+        x = img[..., ch]
+        v = np.clip(x, 0, 1, dtype=np.float32)
+        np.sqrt(v, out=v)
+        v *= np.float32(_CURVE_N - 1)
+        v += np.float32(0.5)
+        res = table[v.astype(np.uint16)]
+        res += np.maximum(x - 1.0, 0)
+        out[..., ch] = res
+    return out

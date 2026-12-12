@@ -41,13 +41,15 @@ def apply_film(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     if p.stock not in STOCKS:
         raise ValueError(f"unknown film stock {p.stock!r}; available: {sorted(STOCKS)}")
     s = STOCKS[p.stock]
-    look = np.einsum("hwc,dc->hwd", img, np.asarray(s["matrix"], dtype=np.float32))
+    from lumora.core.color import apply_matrix
+
+    look = apply_matrix(img, np.asarray(s["matrix"], dtype=np.float32))
     look = _curve(look, s["toe"], s["shoulder"])
     if p.halation > 0:
-        import cv2
+        from lumora.single.filters import gaussian
 
         bright = np.clip(look - 0.8, 0, None)
-        glow = cv2.GaussianBlur(bright, (0, 0), 12) * np.array([1.0, 0.35, 0.15], np.float32)
+        glow = gaussian(bright, 12) * np.array([1.0, 0.35, 0.15], np.float32)
         look = look + p.halation * glow
     if p.grain > 0:
         rng = np.random.default_rng(seed)

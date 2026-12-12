@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv venv && uv pip install -e ".[dev]"
+      - run: uv venv && uv pip install -e ".[dev,raw]"  # raw: RAW tests on synthetic DNGs
       - run: uv run ruff check .
       - run: uv run pytest -q
       - name: Upload golden-image diffs

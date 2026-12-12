@@ -14,7 +14,9 @@ class MaskModel(Protocol):
 
 
 def luminance_range(img: np.ndarray, lo: float, hi: float, soft: float = 0.05) -> np.ndarray:
-    y = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
+    from lumora.core.color import luminance
+
+    y = luminance(img)
     a = np.clip((y - lo + soft) / (2 * soft), 0, 1)
     b = np.clip((hi + soft - y) / (2 * soft), 0, 1)
     return (a * b).astype(np.float32)

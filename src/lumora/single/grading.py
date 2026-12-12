@@ -13,7 +13,9 @@ from lumora.core.params import ColorParams, EditParams, ToneParams
 
 
 def auto_base(img: np.ndarray, target_mid: float = 0.18) -> EditParams:
-    y = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
+    from lumora.core.color import luminance
+
+    y = luminance(img)
     med = float(np.median(y))
     ev = float(np.clip(np.log2(target_mid / max(med, 1e-5)), -3, 3))
     hi = float(np.percentile(y * 2**ev, 99.5))

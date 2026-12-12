@@ -1,7 +1,8 @@
 """3D LUTs: read/apply .cube and Hald CLUT images, and bake pointwise looks to .cube.
 
-LUTs are applied to display-encoded (sRGB) values, which is what almost all creative
-LUTs expect. Check each third-party LUT pack's licence before bundling it.
+LUTs are applied to sRGB-encoded values (converted from and back to the working space),
+which is what almost all creative LUTs expect. Check each third-party LUT pack's licence
+before bundling it.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from lumora.core.color import srgb_to_work, work_to_srgb
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 
 
@@ -123,17 +125,17 @@ def load_lut(path: str) -> LUT3D:
 
 
 def apply_lut(img: np.ndarray, lut: LUT3D, strength: float = 1.0) -> np.ndarray:
-    """Apply to a linear image; values above 1 keep their excess."""
-    excess = np.maximum(img - 1.0, 0)
-    disp = linear_to_srgb(img).astype(np.float32, copy=False)
-    looked = srgb_to_linear(np.clip(lut.apply(disp), 0, 1)).astype(np.float32, copy=False)
-    base = np.minimum(np.maximum(img, 0), 1.0)
-    return (base + (looked - base) * strength + excess).astype(np.float32, copy=False)
+    """Apply to a working-space image; out-of-range parts outside sRGB [0, 1] are kept."""
+    srgb = work_to_srgb(img)
+    inside = np.clip(srgb, 0, 1)
+    looked = srgb_to_linear(np.clip(lut.apply(linear_to_srgb(inside)), 0, 1))
+    delta = srgb_to_work((looked - inside).astype(np.float32, copy=False))
+    return (img + delta * strength).astype(np.float32, copy=False)
 
 
 def bake(fn: Callable[[np.ndarray], np.ndarray], size: int = 33) -> LUT3D:
-    """Bake a pointwise linear->linear colour transform into a display-space LUT."""
+    """Bake a pointwise working-space colour transform into an sRGB-encoded LUT."""
     ident = LUT3D.identity(size).table
-    lin = srgb_to_linear(ident.reshape(1, -1, 3)).astype(np.float32, copy=False)
-    out = linear_to_srgb(np.asarray(fn(lin), np.float32)).reshape(ident.shape)
+    lin = srgb_to_work(srgb_to_linear(ident.reshape(1, -1, 3)).astype(np.float32))
+    out = linear_to_srgb(work_to_srgb(np.asarray(fn(lin), np.float32))).reshape(ident.shape)
     return LUT3D(np.clip(out, 0, 1))

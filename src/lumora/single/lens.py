@@ -57,6 +57,8 @@ def apply_lens(img: np.ndarray, p: LensParams) -> np.ndarray:
     if maps is None:
         return out
     dx, dy, scales = maps
+    if not (p.ca_red or p.ca_blue):  # one remap for all channels
+        return _remap(np.ascontiguousarray(out, np.float32), dx, dy, scales[1])
     return np.dstack([_remap(np.ascontiguousarray(out[..., c]), dx, dy, scales[c])
                       for c in range(3)]).astype(np.float32, copy=False)
 
