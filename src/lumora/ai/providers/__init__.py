@@ -20,9 +20,14 @@ from dataclasses import dataclass, field
 from importlib.metadata import entry_points
 from typing import Any
 
-from lumora.ai.providers.base import GradingProvider, ProviderError, VisionLanguageProvider
+from lumora.ai.providers.base import (
+    GradingProvider,
+    ModelProvider,
+    ProviderError,
+    VisionLanguageProvider,
+)
 
-Factory = Callable[..., GradingProvider]
+Factory = Callable[..., ModelProvider]
 _REGISTRY: dict[str, Factory] = {}
 ENV_VAR = "LUMORA_GRADER"
 
@@ -92,7 +97,7 @@ class ProviderSpec:
         return cls(kind=kind.strip(), model=model.strip() or None, base_url=base_url or None)
 
 
-def create_provider(spec: str | ProviderSpec, **options: Any) -> GradingProvider:
+def create_provider(spec: str | ProviderSpec, **options: Any) -> ModelProvider:
     if isinstance(spec, str):
         spec = ProviderSpec.parse(spec)
     factory = _REGISTRY.get(spec.kind)
@@ -115,5 +120,36 @@ def parse_chain(text: str | None) -> list[str]:
     return [s.strip() for s in (text or "").split(",") if s.strip()]
 
 
-__all__ = ["GradingProvider", "VisionLanguageProvider", "ProviderError", "ProviderSpec",
-           "register_provider", "create_provider", "available_kinds", "parse_chain", "ENV_VAR"]
+def build_chain(specs: list[ModelProvider | str] | str | None = None,
+                allow_remote: bool = True) -> list[ModelProvider | tuple[str, str]]:
+    """Providers from specs (default: $LUMORA_GRADER). Specs that cannot be created are kept
+    as (spec, error) pairs so callers can report them as failed attempts."""
+    import os
+
+    if specs is None:
+        specs = parse_chain(os.environ.get(ENV_VAR))
+    elif isinstance(specs, str):
+        specs = parse_chain(specs)
+    chain: list[ModelProvider | tuple[str, str]] = []
+    for s in specs:
+        if isinstance(s, ModelProvider):
+            chain.append(s)
+            continue
+        try:
+            chain.append(create_provider(s))
+        except ProviderError as e:
+            chain.append((s, str(e)))
+    if not allow_remote:
+        chain = [p for p in chain if not (isinstance(p, ModelProvider) and p.remote)]
+    return chain
+
+
+def default_chain() -> list[ModelProvider | tuple[str, str]]:
+    return build_chain(None)
+
+
+__all__ = [
+    "ENV_VAR", "GradingProvider", "ModelProvider", "ProviderError", "ProviderSpec",
+    "VisionLanguageProvider", "available_kinds", "build_chain", "create_provider",
+    "default_chain", "parse_chain", "register_provider",
+]

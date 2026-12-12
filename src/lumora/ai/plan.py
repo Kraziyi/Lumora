@@ -15,6 +15,7 @@ from typing import Any
 from annotated_types import Ge, Gt, Le, Lt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from lumora.ai.task import TaskError, extract_json
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.spec import LinearGradientMask, MaskComponent, MaskSpec
 
@@ -43,7 +44,7 @@ SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountain
 HORIZON_FALLBACK = {"sky": False, "foreground": True, "ground": True}  # value: invert
 
 
-class PlanError(ValueError):
+class PlanError(TaskError):
     """The plan cannot be turned into valid EditParams."""
 
 
@@ -277,22 +278,10 @@ def apply_plan(current: EditParams, plan: EditPlan, available_masks: set[str] | 
 
 def parse_plan(text: str) -> EditPlan:
     """Parse a model reply into an EditPlan. Accepts bare JSON or JSON inside a code fence."""
-    import json
-    import re
-
-    s = text.strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", s, re.S)
-    if fence:
-        s = fence.group(1)
-    elif not s.startswith("{"):
-        start, end = s.find("{"), s.rfind("}")
-        if start < 0 or end <= start:
-            raise PlanError("the reply contains no JSON object")
-        s = s[start:end + 1]
     try:
-        data = json.loads(s)
-    except json.JSONDecodeError as e:
-        raise PlanError(f"invalid JSON: {e}") from e
+        data = extract_json(text)
+    except TaskError as e:
+        raise PlanError(str(e)) from e
     try:
         return EditPlan.model_validate(data)
     except ValidationError as e:

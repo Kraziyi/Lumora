@@ -13,32 +13,19 @@ When no provider is configured, or every configured provider fails, the rule-bas
 
 from __future__ import annotations
 
-import os
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
+from lumora.ai.grading import GRADING
 from lumora.ai.plan import EditPlan, PlanError, apply_plan
-from lumora.ai.providers import (
-    ENV_VAR,
-    GradingProvider,
-    ProviderError,
-    create_provider,
-    parse_chain,
-)
+from lumora.ai.providers import ModelProvider, ProviderError, build_chain
 from lumora.ai.providers.rule import RuleBasedProvider
 from lumora.ai.request import Mode, Turn, build_request
+from lumora.ai.task import Attempt
 from lumora.core.params import EditParams
-
-
-@dataclass
-class Attempt:
-    provider: str
-    ok: bool
-    error: str | None = None
-    seconds: float = 0.0
 
 
 @dataclass
@@ -67,42 +54,29 @@ class GradingResult:
 
 
 class Grader:
-    def __init__(self, providers: list[GradingProvider | str] | str | None = None, *,
+    def __init__(self, providers: list[ModelProvider | str] | str | None = None, *,
                  allow_remote: bool = True, include_rule: bool = True):
-        if providers is None:
-            providers = parse_chain(os.environ.get(ENV_VAR))
-        elif isinstance(providers, str):
-            providers = parse_chain(providers)
-        self.chain: list[GradingProvider | tuple[str, str]] = []
-        for p in providers:
-            if isinstance(p, GradingProvider):
-                self.chain.append(p)
-                continue
-            try:
-                self.chain.append(create_provider(p))
-            except ProviderError as e:
-                self.chain.append((p, str(e)))  # reported as a failed attempt
-        if not allow_remote:
-            self.chain = [p for p in self.chain
-                          if not (isinstance(p, GradingProvider) and p.remote)]
+        self.chain = build_chain(providers, allow_remote)
         if include_rule and not any(isinstance(p, RuleBasedProvider) for p in self.chain):
             self.chain.append(RuleBasedProvider())
 
     def describe(self) -> list[str]:
-        return [p.name if isinstance(p, GradingProvider) else f"{p[0]} (unavailable)"
+        return [p.name if isinstance(p, ModelProvider) else f"{p[0]} (unavailable)"
                 for p in self.chain]
 
     def run(self, request_factory, current: EditParams, available_masks: set[str],
-            strength: float = 1.0) -> tuple[GradingProvider, EditPlan, EditParams, list[str],
+            strength: float = 1.0) -> tuple[ModelProvider, EditPlan, EditParams, list[str],
                                             list[Attempt]]:
         attempts: list[Attempt] = []
         for p in self.chain:
-            if not isinstance(p, GradingProvider):
+            if not isinstance(p, ModelProvider):
                 attempts.append(Attempt(p[0], False, p[1]))
+                continue
+            if not p.supports(GRADING):
                 continue
             t0 = time.perf_counter()
             try:
-                plan = p.propose(request_factory())
+                plan = p.run(GRADING, request_factory())
                 params, warnings = apply_plan(current, plan, available_masks, strength)
             except (ProviderError, PlanError) as e:
                 attempts.append(Attempt(p.name, False, str(e)[:500], time.perf_counter() - t0))
@@ -151,7 +125,7 @@ class GradingSession:
             if isinstance(p, RuleBasedProvider):
                 break
             try:
-                fix = p.propose(self._request("refine", result.params, prompt,
+                fix = p.run(GRADING, self._request("refine", result.params, prompt,
                                               plan.model_dump())())
                 result.params, w = apply_plan(result.params, fix, names)
             except (ProviderError, PlanError) as e:

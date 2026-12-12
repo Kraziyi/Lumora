@@ -134,6 +134,51 @@ def grade_image(inp: GradeInput) -> dict[str, Any]:
     return {"params": r.params.model_dump(), **r.summary()}
 
 
+class MeteorCandidateInput(BaseModel):
+    id: str
+    crop_path: str | None = None
+    length_px: float
+    frames_present: int = 1
+    straightness: float = 1.0
+    width_px: float = 2.0
+    peak_brightness: float = 0.5
+    brightness_profile: list[float] = []
+    radiant_offset_deg: float | None = None
+
+
+class ReviewMeteorsInput(BaseModel):
+    candidates: list[MeteorCandidateInput]
+    shower: str | None = None
+    provider: str | None = None
+
+
+@tool("review_meteors", "Classify detected streaks as meteor / plane / satellite / noise with "
+      "the configured AI model (rule-based fallback). Returns one verdict per candidate.",
+      ReviewMeteorsInput)
+def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
+    from pathlib import Path
+
+    from lumora.ai.meteor import MeteorCandidate, MeteorReviewRequest, review_meteors
+    from lumora.ai.providers import build_chain
+
+    cands = []
+    for c in inp.candidates:
+        data = c.model_dump(exclude={"crop_path"})
+        crop = Path(c.crop_path).read_bytes() if c.crop_path else b""
+        cands.append(MeteorCandidate(crop_jpeg=crop, **data))
+    review, results = review_meteors(MeteorReviewRequest(candidates=cands, shower=inp.shower),
+                                     build_chain(inp.provider))
+    return {"verdicts": [v.model_dump() for v in review.verdicts],
+            "providers": sorted({r.provider for r in results})}
+
+
+@tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput)
+def list_ai_tasks(inp: NoInput) -> list[str]:
+    from lumora.ai.task import list_tasks
+
+    return list_tasks()
+
+
 class AutoToneInput(BaseModel):
     input_path: str
 

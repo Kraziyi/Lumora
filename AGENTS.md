@@ -13,6 +13,9 @@ in English. The README exists in English (README.md) and Chinese (README.zh-CN.m
 language switch link at the top; keep both in sync whenever either changes.
 
 ## Rules
+- Every judgement in any module (grading, meteor review, frame selection, culling, merge and
+  timelapse decisions) goes through an `lumora.ai.task.AITask` with a rule-based `fallback`,
+  run with `run_task`. Deterministic code measures and executes; models decide.
 - Editing decisions come from a grading model through `lumora.ai` (EditPlan -> apply_plan ->
   EditParams). Do not add fixed "look" defaults to the renderer; put heuristics in
   `RuleBasedProvider` (the fallback) or in a provider. Every default in `EditParams` stays an

@@ -1,6 +1,6 @@
 # 架构
 
-2026-12-12 重新设计：项目以“模型驱动调色”为核心（见 [ai-core.md](ai-core.md)）。模型负责判断和风格化，确定性工具负责执行，规则默认值只做兜底。
+2026-12-12 重新设计：Lumora 是背靠 AI 的摄影后期工具（见 [ai-core.md](ai-core.md)）。所有需要判断的环节（调色、银河、流星、叠加、选片、合成、延时）都通过同一个 AI 任务接口交给模型；确定性工具负责测量和执行，规则默认值只做兜底。
 
 ```
 界面与出口   本地 Web UI → 跨平台桌面壳（Tauri 或 PySide6）；对话框 + 前后对比 + 参数面板
@@ -8,8 +8,9 @@
      │
 Agent 层     prompt → 工具调用（agent/）；MCP 服务；项目记忆 .lumora/taste.md
      │
-AI 调色核心  ai/：GradingRequest（预览+统计+参数+prompt）→ provider 链 → EditPlan
-（大脑）     → 校验/夹紧/蒙版落地 → EditParams；auto / prompt / 自检三种模式
+AI 核心      ai/task.py：AITask（说明 + 输入 + 输出 schema + 校验 + 规则兜底）+ run_task
+（大脑）     任务：grading（→ EditPlan → EditParams；auto / prompt / 自检）、meteor_review、
+             以后 stack_plan、milky_way_plan、cull_judgement、merge_plan、timelapse_plan…
              provider：Claude、OpenAI 兼容（GPT、Gemini、Ollama、LM Studio、vLLM）、
              自训练模型（#14）、规则兜底
      │

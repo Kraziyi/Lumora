@@ -156,8 +156,3 @@ def user_text(req: GradingRequest) -> str:
         parts.append("Capture: " + json.dumps(req.exif, default=str))
     parts.append("Statistics of the preview: " + json.dumps(req.stats))
     return "\n\n".join(parts)
-
-
-def repair_text(error: str) -> str:
-    return ("Your previous answer could not be used: " + error[:1500]
-            + "\nAnswer again with one corrected JSON object only.")

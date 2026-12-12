@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-AI-first, cross-platform (macOS, Windows, Linux) post-processing for landscape, astro and timelapse photography. **A model looks at each photo, understands the scene and decides how to edit it; you steer it with plain-language prompts.** Lumora validates what the model proposes and executes it with deterministic, reproducible editing tools.
+An AI-backed photography post-processing tool for a new era: landscape, Milky Way, meteor showers, star stacking and timelapse, on macOS, Windows and Linux. **Wherever a judgement is needed, a model makes it:** it understands the scene and decides how to grade it, tells meteors from planes and satellites, picks frames to stack, grades timelapse keyframes, and follows your plain-language prompts for stylised edits. Lumora validates every decision and executes it with deterministic, reproducible tools; rule-based defaults take over when no model is available.
 
 > Status: early development. The model-driven grading core (`lumora/ai`), the parametric editor and basic masks work; grouping, culling, multi-image merges and timelapse have baseline implementations. Design of the core: [docs/ai-core.md](docs/ai-core.md) (Chinese).
 
@@ -47,11 +47,23 @@ session.ask("darker, moodier sky")  # stylise on top
 session.params                      # EditParams for the renderer
 ```
 
+### One AI interface for every module
+
+Grading is one of many AI tasks. Every module asks for decisions through the same interface (`lumora.ai.task`: `AITask` + `run_task`), with the same providers, validation, privacy rules and rule-based fallback:
+
+| Task | The model decides | Status |
+| --- | --- | --- |
+| `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
+| `meteor_review` | meteor vs plane vs satellite vs noise, shower membership | done |
+| `stack_plan`, `milky_way_plan`, `meteor_composite_plan` | frames to reject, sky/ground strategy, light-pollution and star-reduction strength, which meteors to composite | planned |
+| `cull_judgement`, `grouping_review`, `merge_plan` | aesthetics and best-of-burst, ambiguous groups, HDR/focus/panorama settings | planned |
+| `timelapse_plan`, `qa_review` | keyframes and per-segment intent, final quality check | planned |
+
 ## Modules
 
 | Module | Scope | Code |
 | --- | --- | --- |
-| **AI grading core** | Scene analysis, edit plans, prompt-driven stylisation, self-check, provider registry and fallback | `lumora/ai` |
+| **AI core** | Generic AI tasks with rule fallbacks; grading (scene analysis, edit plans, prompt-driven stylisation, self-check); meteor review; provider registry | `lumora/ai` |
 | Agent | Every capability is a tool, served over MCP to the built-in assistant and external agents | `lumora/agent` |
 | Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs), rule-based defaults | `lumora/single` |
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |

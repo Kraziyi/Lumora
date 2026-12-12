@@ -366,3 +366,71 @@ def test_grade_image_tool_falls_back_offline(tmp_path, monkeypatch):
     out = REGISTRY["grade_image"]({"input_path": str(src), "prompt": "warmer"})
     assert out["provider"] == "rule" and out["mode"] == "prompt"
     assert out["params"]["color"]["temperature_shift"] > 0
+
+
+# ---- generic tasks ------------------------------------------------------------------------
+
+def _cand(i, **kw):
+    from lumora.ai.meteor import MeteorCandidate
+
+    base = dict(id=f"c{i}", length_px=120, frames_present=1, straightness=0.99,
+                crop_jpeg=b"\xff\xd8fake")
+    base.update(kw)
+    return MeteorCandidate(**base)
+
+
+def test_task_registry_lists_builtin_tasks():
+    from lumora.ai import list_tasks
+
+    assert {"grading", "meteor_review"} <= set(list_tasks())
+
+
+def test_meteor_rules_without_a_model():
+    from lumora.ai.meteor import MeteorReviewRequest, review_meteors
+
+    strobe = [0.1] * 30
+    for i in range(2, 30, 5):
+        strobe[i] = 0.9
+    req = MeteorReviewRequest(candidates=[
+        _cand(0, radiant_offset_deg=5), _cand(1, frames_present=4), _cand(2, frames_present=2),
+        _cand(3, straightness=0.5), _cand(4, brightness_profile=strobe)])
+    review, results = review_meteors(req, providers=[])
+    labels = [v.label for v in review.verdicts]
+    assert labels == ["meteor", "plane", "satellite", "noise", "plane"]
+    assert review.verdicts[0].shower_member is True
+    assert review.keep() == ["c0"] and results[0].provider == "rule"
+
+
+def test_any_vlm_runs_any_task_with_repair():
+    from lumora.ai import run_task
+    from lumora.ai.meteor import METEOR_REVIEW, MeteorReviewRequest
+
+    req = MeteorReviewRequest(candidates=[_cand(0), _cand(1)], shower="geminids")
+    incomplete = json.dumps({"verdicts": [{"id": "c0", "label": "meteor"}]})
+    full = json.dumps({"verdicts": [{"id": "c0", "label": "meteor", "confidence": 0.9},
+                                    {"id": "c1", "label": "plane", "confidence": 0.8}]})
+    vlm = ScriptedVLM([incomplete, full])
+    r = run_task(METEOR_REVIEW, req, [vlm])
+    assert r.provider == "scripted-vlm" and [v.label for v in r.output.verdicts] == [
+        "meteor", "plane"]
+    system, msgs = vlm.calls[0]
+    assert "meteor" in system and len(msgs[0]["images"]) == 2 and "geminids" in msgs[0]["text"]
+    assert "missing ['c1']" in vlm.calls[1][1][-1]["text"]
+
+
+def test_grading_only_providers_are_skipped_for_other_tasks():
+    from lumora.ai import run_task
+    from lumora.ai.meteor import METEOR_REVIEW, MeteorReviewRequest
+
+    sp = ScriptedProvider([{"intent": "x"}])
+    r = run_task(METEOR_REVIEW, MeteorReviewRequest(candidates=[_cand(0)]), [sp])
+    assert r.provider == "rule" and sp.requests == []
+
+
+def test_meteor_batches_large_candidate_lists():
+    from lumora.ai.meteor import MAX_PER_REQUEST, MeteorReviewRequest, review_meteors
+
+    n = MAX_PER_REQUEST + 3
+    review, results = review_meteors(
+        MeteorReviewRequest(candidates=[_cand(i) for i in range(n)]), providers=[])
+    assert len(review.verdicts) == n and len(results) == 2
