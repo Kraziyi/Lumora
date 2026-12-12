@@ -1,0 +1,158 @@
+"""Prompts for vision-language grading models.
+
+The parameter guide is generated from the `EditParams` pydantic definitions, so it always
+matches what the renderer accepts.
+"""
+
+from __future__ import annotations
+
+import json
+import types
+import typing
+from typing import Any
+
+from pydantic import BaseModel
+
+from lumora.ai.plan import ALLOWED_GLOBAL, ALLOWED_LOCAL, PLAN_VERSION, SEMANTIC_TARGETS, _bounds
+from lumora.ai.request import GradingRequest
+from lumora.core.params import HSL_BANDS, EditParams, LocalAdjustment
+
+PROMPT_VERSION = "1"
+
+
+def _type_name(annotation: Any) -> str:
+    origin = typing.get_origin(annotation)
+    if origin in (typing.Union, types.UnionType):
+        return " | ".join(_type_name(a) for a in typing.get_args(annotation)).replace(
+            "NoneType", "null")
+    if origin is not None:
+        return str(annotation).replace("typing.", "")
+    return getattr(annotation, "__name__", str(annotation))
+
+
+def _guide(model: type[BaseModel], prefix: str, allowed: set[str] | None = None) -> list[str]:
+    lines = []
+    for name, f in model.model_fields.items():
+        if allowed is not None and name not in allowed:
+            continue
+        path = f"{prefix}.{name}"
+        ann = f.annotation
+        if isinstance(ann, type) and issubclass(ann, BaseModel):
+            if path.startswith("hsl.") and name != "red":
+                continue  # all HSL bands share one description
+            sub = "hsl.<band>" if path.startswith("hsl.") else path
+            lines += _guide(ann, sub)
+            continue
+        lo, hi = _bounds(f)
+        rng = f" [{lo:g}, {hi:g}]" if lo is not None and hi is not None else ""
+        default = f" default {f.default!r}" if f.default is not None else " default null"
+        desc = f" - {f.description}" if f.description else ""
+        lines.append(f"{path}: {_type_name(ann)}{rng}{default}{desc}")
+    return lines
+
+
+def parameter_guide() -> str:
+    lines = []
+    for section, allowed in ALLOWED_GLOBAL.items():
+        ann = EditParams.model_fields[section].annotation
+        lines += _guide(ann, section, allowed)
+    from lumora.single.film import STOCKS
+
+    lines.append("hsl bands: " + ", ".join(HSL_BANDS))
+    lines.append("film.stock ids: " + ", ".join(sorted(STOCKS)))
+    lines.append("curve points are [input, output] pairs in display (sRGB-encoded) space, "
+                 "0..1, monotone; [] means identity.")
+    lines.append("Local adjustment fields (inside local[].adjustments): "
+                 + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
+    return "\n".join(lines)
+
+
+def _local_summary(la: LocalAdjustment) -> dict[str, Any]:
+    d = la.model_dump(exclude_defaults=True)
+    if isinstance(la.mask, BaseModel):
+        d["mask"] = "parametric: " + ", ".join(c.shape.type for c in la.mask.components)
+    return d
+
+
+SYSTEM_PROMPT = f"""You are the grading model of Lumora, a photo editor for landscape, astro and \
+timelapse photography. You look at a photo and decide how to edit it. You never edit pixels: \
+you answer with an edit plan that Lumora validates and renders with deterministic tools.
+
+How to work:
+1. Analyse the scene: genre, subjects, light, time of day, weather, mood, and technical issues \
+you can see (colour casts, clipped highlights, crushed shadows, haze, noise, tilted horizon).
+2. Decide on a look that suits the scene and the photographer's request and taste notes. \
+Respect the scene: a night sky stays a night sky; snow stays white; stars stay neutral.
+3. Express the look as parameter values. Prefer a few purposeful changes over many tiny ones. \
+Use local adjustments when sky and foreground need different treatment.
+4. Use the statistics as well as your eyes: percentiles are sRGB luma in [0, 1], mean_lab is \
+CIELAB (a*>0 magenta/red, b*>0 yellow).
+
+Answer with one JSON object and nothing else, following this shape:
+{{
+  "version": "{PLAN_VERSION}",
+  "scene": {{"genre": str, "subjects": [str], "time_of_day": str|null, "lighting": str|null,
+            "weather": str|null, "mood": str|null, "issues": [str],
+            "horizon_y": number|null (0 top .. 1 bottom), "description": str}},
+  "intent": str (the look, one sentence),
+  "adjustments": {{<section>: {{<field>: value}}}} (only fields you change; absolute values),
+  "local": [{{"target": str, or "mask": MaskSpec, "adjustments": {{...}}, "invert": bool,
+             "feather_px": number, "amount": 0..1, "reason": str}}],
+  "remove_local": [int] (indices of current local adjustments to delete),
+  "rationale": str (why, briefly),
+  "confidence": 0..1
+}}
+
+Values in "adjustments" are absolute: they replace the current value of that field. Fields \
+you leave out keep their current value. To undo a change, set the field back to its default.
+
+Semantic local targets: {", ".join(SEMANTIC_TARGETS)}. A target works when it is listed in \
+available_masks; "sky", "foreground" and "ground" also work without a mask if you give \
+scene.horizon_y. Otherwise use a parametric MaskSpec, for example
+{{"components": [{{"shape": {{"type": "linear", "x0": 0.5, "y0": 0.0, "x1": 0.5, "y1": 0.5}}}}]}}
+(linear: 1 at (x0, y0) fading to 0 at (x1, y1); also "radial" cx, cy, rx, ry, feather; \
+"luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; coordinates are 0..1 \
+from the top-left).
+
+Editable parameters (path: type [range] default - meaning):
+{{guide}}
+"""
+
+
+def system_prompt() -> str:
+    return SYSTEM_PROMPT.replace("{guide}", parameter_guide())
+
+
+def user_text(req: GradingRequest) -> str:
+    cur = req.current.model_dump(exclude_defaults=True, exclude={"local", "version"})
+    parts: list[str] = []
+    if req.mode == "auto":
+        parts.append("Task: propose a base grade for this photo. The preview shows it with the "
+                     "current parameters (a neutral rendering with automatic exposure).")
+    elif req.mode == "prompt":
+        parts.append("Task: change the current edit as the photographer asks. Keep what they "
+                     "did not ask to change. The preview shows the current edit.")
+        parts.append(f"Photographer's request: {req.prompt}")
+    else:
+        parts.append("Task: the preview shows the result of the plan below. Check it critically "
+                     "(over-processing, colour casts, clipped or muddy tones, halos, a look that "
+                     "misses the intent) and answer with a corrected plan. If it is already good, "
+                     "answer with the same intent and an empty adjustments object.")
+        parts.append("Plan being checked: " + json.dumps(req.previous_plan, ensure_ascii=False))
+        if req.prompt:
+            parts.append(f"Photographer's request: {req.prompt}")
+    if req.genre_hint:
+        parts.append(f"Genre hint from the photographer: {req.genre_hint}")
+    if req.history:
+        parts.append("Earlier requests in this session:\n" + "\n".join(
+            f"- {t.prompt or '(auto)'} -> {t.intent}" for t in req.history[-8:]))
+    if req.taste.strip():
+        parts.append("Photographer's taste notes:\n" + req.taste.strip()[-2000:])
+    parts.append("Current parameters (non-default only): " + json.dumps(cur, default=str))
+    parts.append("Current local adjustments: " + json.dumps(
+        [_local_summary(la) for la in req.current.local], default=str))
+    parts.append("available_masks: " + json.dumps(req.available_masks))
+    if req.exif:
+        parts.append("Capture: " + json.dumps(req.exif, default=str))
+    parts.append("Statistics of the preview: " + json.dumps(req.stats))
+    return "\n\n".join(parts)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -79,6 +80,130 @@ def edit(image: Path, params: Path, out: Path = Path("edit.tif"),
 
     p = EditParams.model_validate_json(params.read_text(encoding="utf-8"))
     typer.echo(render_file(image, p, out, max_side=max_side, auto=auto))
+
+
+ai_app = typer.Typer(help="Let an AI edit photos: prepare a task, the AI decides, submit.",
+                     no_args_is_help=True)
+app.add_typer(ai_app, name="ai")
+
+
+def _echo_json(obj) -> None:
+    typer.echo(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
+
+
+@ai_app.command("tasks")
+def ai_tasks() -> None:
+    """List the decisions Lumora asks an AI to make."""
+    from lumora.ai.task import list_tasks
+
+    typer.echo("\n".join(list_tasks()))
+
+
+@ai_app.command("spec")
+def ai_spec(task: str) -> None:
+    """Print a task's instructions and answer schema."""
+    from lumora.ai.task import get_task
+
+    t = get_task(task)
+    _echo_json({"task": t.name, "instructions": t.system(), "schema": t.schema()})
+
+
+@ai_app.command("prepare")
+def ai_prepare(
+    image: Path,
+    prompt: Annotated[str | None, typer.Option(help="The photographer's request")] = None,
+    genre: Annotated[str | None, typer.Option(help="Genre hint, e.g. milky_way")] = None,
+) -> None:
+    """Prepare a grading request for an AI: preview image, instructions, schema.
+
+    Without a prompt on a fresh photo this asks for a base grade; otherwise it asks to change
+    the current edit. Read instructions.md and message.md, look at image_0.jpg, write a JSON
+    plan, then run `lumora ai submit`.
+    """
+    from lumora.ai import external
+    from lumora.ai.edit import prepare_edit
+
+    d = external.describe(prepare_edit(image, prompt, genre))
+    d.pop("instructions"), d.pop("schema")
+    _echo_json({**d, "instructions_file": str(Path(d["request"]) / "instructions.md"),
+                "schema_file": str(Path(d["request"]) / "schema.json")})
+
+
+@ai_app.command("submit")
+def ai_submit(
+    request: Path,
+    answer: Annotated[Path, typer.Argument(help="JSON answer file, or - for stdin")],
+    out: Annotated[Path | None, typer.Option(help="Render the result here")] = None,
+    by: Annotated[str, typer.Option(help="Who decided, recorded in the history")] = "external",
+    strength: float = 1.0,
+) -> None:
+    """Validate an AI's answer, record it in the edit history and render it."""
+    import sys
+
+    from lumora.ai.edit import submit_edit
+    from lumora.ai.task import TaskError
+
+    text = sys.stdin.read() if str(answer) == "-" else answer.read_text(encoding="utf-8")
+    try:
+        _echo_json(submit_edit(request, text, by, out, strength))
+    except TaskError as e:
+        typer.echo(f"answer rejected: {e}", err=True)
+        raise typer.Exit(1) from e
+
+
+@ai_app.command("auto")
+def ai_auto(
+    image: Path,
+    prompt: Annotated[str | None, typer.Option(help="The photographer's request")] = None,
+    provider: Annotated[str | None, typer.Option(
+        help="Built-in model chain, e.g. 'claude' or 'openai-compat:qwen2.5vl@"
+             "http://localhost:11434/v1'. Defaults to $LUMORA_GRADER; rules as fallback.")] = None,
+    out: Annotated[Path | None, typer.Option(help="Render the result here")] = None,
+    local_only: Annotated[bool, typer.Option(help="Never send the preview off this machine")]
+    = False,
+    strength: float = 1.0,
+) -> None:
+    """Headless: let a built-in model provider decide (rule-based grade as fallback)."""
+    from lumora.ai.edit import edit_with_providers
+
+    _echo_json(edit_with_providers(image, prompt, provider, out, strength,
+                                   allow_remote=not local_only))
+
+
+@ai_app.command("history")
+def ai_history(image: Path) -> None:
+    """Show who decided each edit step of IMAGE, and why."""
+    from lumora.ai.edit import EditHistory
+
+    h = EditHistory.open(image)
+    _echo_json([{"step": i + 1, "at": s.at, "decided_by": s.decided_by, "mode": s.mode,
+                 "prompt": s.prompt, "intent": s.plan.intent if s.plan else "",
+                 "warnings": s.warnings} for i, s in enumerate(h.steps)])
+
+
+@ai_app.command("undo")
+def ai_undo(image: Path) -> None:
+    """Drop the last edit step of IMAGE."""
+    from lumora.ai.edit import EditHistory, undo_edit
+
+    undo_edit(image)
+    typer.echo(f"{len(EditHistory.open(image).steps)} step(s) left")
+
+
+@ai_app.command("render")
+def ai_render(image: Path, out: Path, max_side: int | None = None) -> None:
+    """Render the current edit of IMAGE (16-bit .tif or .jpg/.png preview)."""
+    from lumora.ai.edit import render_current
+
+    typer.echo(render_current(image, out, max_side))
+
+
+@app.command("grading-providers")
+def grading_providers() -> None:
+    """List the grading model kinds that can be used with --provider."""
+    from lumora.ai.providers import available_kinds
+
+    typer.echo("\n".join(available_kinds()))
 
 
 @app.command("bake-lut")

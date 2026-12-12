@@ -1,0 +1,288 @@
+"""Edit plans: what a grading model proposes, and how it becomes `EditParams`.
+
+A model never touches pixels. It returns an `EditPlan` (scene analysis + the parameter
+fields it wants to change + local adjustments + rationale). `apply_plan` validates the plan
+against a whitelist, clamps out-of-range numbers to the `EditParams` bounds, resolves
+semantic mask targets, and merges the result over the current edit. The deterministic
+renderer does the rest.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from annotated_types import Ge, Gt, Le, Lt
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from lumora.ai.task import TaskError, extract_json
+from lumora.core.params import EditParams, LocalAdjustment
+from lumora.masks.spec import LinearGradientMask, MaskComponent, MaskSpec
+
+PLAN_VERSION = "lumora.edit_plan/1"
+
+# EditParams sections a model may change. Lens, geometry, base profile and LUT file paths
+# stay under user control.
+ALLOWED_GLOBAL: dict[str, set[str] | None] = {
+    "white_balance": None,
+    "tone": None,
+    "curve": None,
+    "presence": None,
+    "color": None,
+    "hsl": None,
+    "grading": None,
+    "detail": None,
+    "effects": None,
+    "film": {"stock", "strength", "grain", "halation"},
+}
+ALLOWED_LOCAL = ("tone", "color", "presence")
+
+# Semantic targets a model may name. Names with a matching mask in the request are used
+# directly; "sky"/"foreground" fall back to a gradient at the model's horizon estimate.
+SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountains", "trees",
+                    "people", "background")
+HORIZON_FALLBACK = {"sky": False, "foreground": True, "ground": True}  # value: invert
+
+
+class PlanError(TaskError):
+    """The plan cannot be turned into valid EditParams."""
+
+
+class SceneAnalysis(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    genre: str = Field("other", description=(
+        "e.g. milky_way, astro, aurora, night_city, blue_hour, golden_hour, sunset, sunrise, "
+        "snow, forest, mountain, seascape, desert, fog, waterfall, cityscape, portrait, "
+        "wildlife, other"))
+    subjects: list[str] = []
+    time_of_day: str | None = None
+    lighting: str | None = None
+    weather: str | None = None
+    mood: str | None = None
+    issues: list[str] = Field([], description="Technical problems seen in the preview")
+    horizon_y: float | None = Field(
+        None, ge=0, le=1, description="Horizon height, 0 = top edge, 1 = bottom edge")
+    description: str = ""
+
+
+class LocalEdit(BaseModel):
+    """A local adjustment: either a semantic `target` or a parametric `mask`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    target: str | None = None
+    mask: MaskSpec | None = None
+    adjustments: dict[str, Any] = Field(
+        default_factory=dict, description="Partial {tone, color, presence} for the masked area")
+    invert: bool = False
+    feather_px: float = Field(0.0, ge=0, le=500)
+    amount: float = Field(1.0, ge=0, le=1)
+    reason: str = ""
+
+    @model_validator(mode="after")
+    def _one_mask(self) -> LocalEdit:
+        if (self.target is None) == (self.mask is None):
+            raise ValueError("a local edit needs exactly one of `target` or `mask`")
+        return self
+
+
+class EditPlan(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    version: str = PLAN_VERSION
+    scene: SceneAnalysis = SceneAnalysis()
+    intent: str = Field("", description="The look being aimed for, one sentence")
+    adjustments: dict[str, Any] = Field(
+        default_factory=dict, description="Partial EditParams; only the fields to change")
+    local: list[LocalEdit] = Field([], description="Local adjustments to add")
+    remove_local: list[int] = Field([], description="Indices of current local adjustments to drop")
+    rationale: str = ""
+    confidence: float = Field(0.5, ge=0, le=1)
+
+
+# ---- sanitising -----------------------------------------------------------------------
+
+def _bounds(field) -> tuple[float | None, float | None]:
+    lo = hi = None
+    for m in field.metadata:
+        if isinstance(m, (Ge, Gt)):
+            lo = float(m.ge if isinstance(m, Ge) else m.gt)
+        elif isinstance(m, (Le, Lt)):
+            hi = float(m.le if isinstance(m, Le) else m.lt)
+    return lo, hi
+
+
+def _sub_model(annotation) -> type[BaseModel] | None:
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation
+    return None
+
+
+def sanitize(model: type[BaseModel], data: Any, path: str, warnings: list[str],
+             allowed: set[str] | None = None) -> dict[str, Any]:
+    """Drop unknown/forbidden keys and clamp numbers to the field bounds of `model`.
+
+    Values that pydantic will reject for other reasons (wrong types, malformed curves) are
+    left in place so validation reports them.
+    """
+    if not isinstance(data, dict):
+        warnings.append(f"{path}: expected an object, got {type(data).__name__}; ignored")
+        return {}
+    out: dict[str, Any] = {}
+    for key, value in data.items():
+        where = f"{path}.{key}" if path else key
+        field = model.model_fields.get(key)
+        if field is None or (allowed is not None and key not in allowed):
+            warnings.append(f"{where}: not an editable field; ignored")
+            continue
+        sub = _sub_model(field.annotation)
+        if sub is not None:
+            out[key] = sanitize(sub, value, where, warnings)
+            continue
+        lo, hi = _bounds(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            out[key] = value
+            continue
+        v = float(value)
+        if lo is not None and v < lo:
+            warnings.append(f"{where}: {v:g} clamped to {lo:g}")
+            v = lo
+        if hi is not None and v > hi:
+            warnings.append(f"{where}: {v:g} clamped to {hi:g}")
+            v = hi
+        out[key] = v
+    return out
+
+
+def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _scale_numbers(cur: Any, new: Any, s: float) -> Any:
+    """cur + (new - cur) * s for every number; other values switch to `new`."""
+    if isinstance(cur, dict) and isinstance(new, dict):
+        return {k: _scale_numbers(cur.get(k), v, s) for k, v in new.items()}
+    num = (int, float)
+    if (isinstance(cur, num) and isinstance(new, num)
+            and not isinstance(cur, bool) and not isinstance(new, bool)):
+        return cur + (new - cur) * s
+    return new
+
+
+# ---- masks ----------------------------------------------------------------------------
+
+def horizon_mask(horizon_y: float, softness: float = 0.08) -> MaskSpec:
+    """Gradient that is 1 above the horizon and 0 below it (sky approximation)."""
+    y0 = max(0.0, horizon_y - softness)
+    y1 = min(1.0, horizon_y + softness / 2)
+    if y1 <= y0:
+        y1 = min(1.0, y0 + 1e-3)
+    return MaskSpec(components=[MaskComponent(
+        shape=LinearGradientMask(x0=0.5, y0=y0, x1=0.5, y1=y1))])
+
+
+def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[str],
+                  warnings: list[str], where: str) -> LocalAdjustment | None:
+    adj = {k: v for k, v in edit.adjustments.items()}
+    for k in list(adj):
+        if k not in ALLOWED_LOCAL:
+            warnings.append(f"{where}.adjustments.{k}: not editable locally; ignored")
+            del adj[k]
+    clean = sanitize(LocalAdjustment, adj, f"{where}.adjustments", warnings)
+    invert = edit.invert
+    if edit.mask is not None:
+        mask: str | MaskSpec = edit.mask
+    else:
+        name = edit.target.strip().lower()
+        if name in available_masks:
+            mask = name
+        elif name in HORIZON_FALLBACK and scene.horizon_y is not None:
+            mask = horizon_mask(scene.horizon_y)
+            invert = invert != HORIZON_FALLBACK[name]
+            warnings.append(f"{where}: no '{name}' mask available; "
+                            f"approximated with a gradient at horizon_y={scene.horizon_y:g}")
+        else:
+            warnings.append(f"{where}: no mask for target '{name}'; local edit dropped")
+            return None
+    try:
+        return LocalAdjustment(mask=mask, invert=invert, feather_px=edit.feather_px,
+                               amount=edit.amount, **clean)
+    except ValidationError as e:
+        raise PlanError(f"{where}: {e}") from e
+
+
+# ---- apply ----------------------------------------------------------------------------
+
+def apply_plan(current: EditParams, plan: EditPlan, available_masks: set[str] | None = None,
+               strength: float = 1.0) -> tuple[EditParams, list[str]]:
+    """Merge `plan` over `current`. Returns the new params and a list of warnings.
+
+    strength scales the plan: 0 keeps `current`, 1 applies the plan as proposed. Global
+    numbers are interpolated; new local adjustments get their `amount` scaled.
+    Raises PlanError if the result is not valid EditParams.
+    """
+    warnings: list[str] = []
+    available_masks = {m.lower() for m in (available_masks or set())}
+    strength = float(min(max(strength, 0.0), 1.0))
+
+    patch: dict[str, Any] = {}
+    for section, value in plan.adjustments.items():
+        if section not in ALLOWED_GLOBAL:
+            warnings.append(f"adjustments.{section}: not editable by a model; ignored")
+            continue
+        field = EditParams.model_fields[section]
+        patch[section] = sanitize(field.annotation, value, f"adjustments.{section}", warnings,
+                                  allowed=ALLOWED_GLOBAL[section])
+
+    stock = patch.get("film", {}).get("stock")
+    if stock is not None:
+        from lumora.single.film import STOCKS
+
+        if stock not in STOCKS:
+            warnings.append(f"adjustments.film.stock: unknown film look '{stock}'; ignored")
+            del patch["film"]["stock"]
+
+    base = current.model_dump()
+    merged = _deep_merge(base, patch)
+    if strength < 1.0:
+        merged = _deep_merge(base, _scale_numbers(base, {k: merged[k] for k in patch}, strength))
+
+    local = list(current.local)
+    drop = set()
+    for i in plan.remove_local:
+        if 0 <= i < len(local):
+            drop.add(i)
+        else:
+            warnings.append(f"remove_local: no local adjustment #{i}")
+    local = [la for i, la in enumerate(local) if i not in drop]
+    for i, edit in enumerate(plan.local):
+        la = resolve_local(edit, plan.scene, available_masks, warnings, f"local[{i}]")
+        if la is not None:
+            if strength < 1.0:
+                la = la.model_copy(update={"amount": la.amount * strength})
+            local.append(la)
+    merged["local"] = [la.model_dump() for la in local]
+
+    try:
+        return EditParams.model_validate(merged), warnings
+    except ValidationError as e:
+        raise PlanError(str(e)) from e
+
+
+def parse_plan(text: str) -> EditPlan:
+    """Parse a model reply into an EditPlan. Accepts bare JSON or JSON inside a code fence."""
+    try:
+        data = extract_json(text)
+    except TaskError as e:
+        raise PlanError(str(e)) from e
+    try:
+        return EditPlan.model_validate(data)
+    except ValidationError as e:
+        raise PlanError(str(e)) from e

@@ -2,24 +2,61 @@
 
 [English](README.md) | **简体中文**
 
-跨平台（macOS、Windows、Linux）、本地优先的 AI 风光后期软件：星空、风光、延时摄影。先由 AI 完成分组、选片、多图合成和基准调色，再由你用一句话继续调整。
+**一个为 AI 直接使用而设计的摄影后期工具集。** AI（对话里的 Claude、Claude Code、本地模型，或者以后调用云端模型的 app）读懂照片内容，决定怎么修，再驱动 Lumora 的工具去修。Lumora 负责四件事：准备 AI 需要看的材料、提供表达决定的精确“词汇”、校验和记录编辑历史，以及确定性、可复现的风光、银河、流星雨、星空叠加、延时摄影工具。支持 macOS、Windows、Linux。
 
-> 状态：项目框架（阶段 0）。模块接口已定，部分算法是可运行的基础实现，带 `TODO(phase-N)` 的地方待开发。完整调研与产品设计见 [docs/research.md](docs/research.md)。
+> 状态：早期开发。AI 任务接口、编辑计划流程、参数化编辑器和基础蒙版可用；分组、选片、多图合成、延时有基础实现。设计见 [docs/ai-core.md](docs/ai-core.md)、[docs/orchestration.md](docs/orchestration.md)。
 
-## 能做什么（目标）
+## AI 怎样用 Lumora 修一张照片
+
+```
+1. 准备   lumora ai prepare photo.ARW --prompt "更冷一点，北欧冬天"
+          → 请求文件夹：预览图、统计信息、当前参数、任务说明、答案的 JSON schema
+2. 决定   AI 看预览图：“蓝调时刻的雪山山脊，轻微偏绿，天空过曝”
+          → 写出编辑计划（JSON）：场景、参数修改、局部蒙版、理由
+3. 提交   lumora ai submit <请求> plan.json --out photo.jpg
+          → 校验（白名单、安全范围、蒙版），写入这张照片的编辑历史（谁决定的、为什么），确定性渲染
+4. 迭代   新的 prompt → 在当前编辑上再准备一次；lumora ai undo 撤销
+```
+
+- **AI 是大脑，Lumora 是手。** 每个判断都是一个 *AI 任务*，有说明、答案 schema 和规则兜底：现在有调色、流星/飞机判定，接下来是叠加选帧、银河处理方案、选片、合成参数、延时关键帧。
+- **谁都可以当大脑。** 同一个请求文件夹和 schema，既可以给对话里的 Claude、Claude Code 或任何通过 MCP（`lumora mcp`）、命令行接入的 agent 使用，也可以通过内置 provider 无人值守批处理（`lumora ai auto`：Claude API，以及 GPT、Gemini、Ollama、LM Studio 等 OpenAI 兼容接口）。完全没有 AI 时，回退到规则默认做法。
+- **AI 改参数，不改像素。** 决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
+- **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。
+- **只做工具。** 图形界面 app（拖入照片、调用云端模型）以后放在单独的 repo，以本工具集为引擎。
+
+```bash
+lumora ai tasks                      # Lumora 可以交给 AI 的决定
+lumora ai spec grading               # 任务说明 + 答案 schema
+lumora ai prepare photo.ARW          # 基础调色请求（加 --prompt "..." 则修改当前编辑）
+lumora ai submit <请求> plan.json --by claude --out photo.jpg
+lumora ai history photo.ARW          # 每一步谁决定的、为什么
+lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
+lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code
+```
+
+### AI 任务
+
+| 任务 | AI 决定什么 | 状态 |
+| --- | --- | --- |
+| `grading` | 场景、问题、全局与局部调整、按 prompt 风格化 | 已实现 |
+| `meteor_review` | 流星、飞机、卫星还是噪点，是否属于该流星雨 | 已实现 |
+| `stack_plan`、`milky_way_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离方式、去光污染与星点缩小强度、合成哪些流星 | 计划 |
+| `cull_judgement`、`grouping_review`、`merge_plan` | 审美与连拍择优、模糊分组裁决、HDR/景深/全景参数 | 计划 |
+| `timelapse_plan`、`qa_review` | 关键帧与分段意图、成片自检 | 计划 |
+
+## 模块
 
 | 模块 | 内容 | 代码位置 |
 | --- | --- | --- |
-| 导入与分组 | 按时间/曝光自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
-| 选片 | 清晰度、曝光、星点质量打分，写回 XMP 星级 | `lumora/cull` |
-| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
-| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT）、AI 基准调色、光污染去除 | `lumora/single` |
+| **AI 接口** | AI 任务与规则兜底、外部 AI 的准备/提交流程、编辑计划与校验、每张图的编辑历史、可选的内置 provider | `lumora/ai` |
+| Agent / MCP | 所有能力都是工具，经 MCP 和命令行提供 | `lumora/agent` |
+| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
 | 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
+| 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
+| 选片 | 技术打分、星点质量、AI 判断（规划中）、写回 XMP 星级 | `lumora/cull` |
+| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
 | 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
-| Agent | 所有能力都是工具，经 MCP 提供给内置助手和外部 agent | `lumora/agent` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
-
-核心原则：**AI 改参数，不直接改像素**。调色、局部调整、胶片风格都表示为 `EditParams`，可复现、可撤销、可插值（延时关键帧就是靠这个）。
 
 ## 平台
 
@@ -31,7 +68,7 @@
 # 按系统安装 uv 和 ffmpeg（macOS 用 brew，Windows 用 winget/scoop，Linux 用 apt/dnf）
 git clone <this repo> && cd lumora
 uv venv && source .venv/bin/activate
-uv pip install -e ".[dev,raw]"           # 需要星空/AI 再加 astro,ml,psd,agent
+uv pip install -e ".[dev,raw,claude,openai]"   # 按需再加 astro,ml,psd,agent
 pytest                                   # 合成数据单测，不需要照片
 lumora doctor                            # 查看加速器与外部工具是否可用
 lumora cull ~/Pictures/某晚 --write-xmp
@@ -77,7 +114,8 @@ src/lumora/
   ingest/     拍摄分组
   cull/       打分与 XMP
   multi/      对齐、HDR、景深、星空叠加、全景、星轨
-  single/     渲染器、AI 基准调色、梯度去除、降噪、胶片
+  ai/         AI 任务、外部 AI 准备/提交、编辑计划、编辑历史、可选 provider
+  single/     渲染器、规则自动调色、梯度去除、降噪、胶片
   masks/      蒙版接口与模型
   timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出
   agent/      工具注册表、prompt、MCP 服务

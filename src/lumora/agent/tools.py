@@ -109,6 +109,129 @@ def list_film_stocks(inp: NoInput) -> list[str]:
     return sorted(STOCKS)
 
 
+class PrepareEditInput(BaseModel):
+    input_path: str
+    prompt: str | None = None
+    genre_hint: str | None = None
+
+
+@tool("prepare_edit", "Start an AI edit of a photo. Returns the task instructions, this "
+      "photo's statistics and current parameters, the answer schema and a preview image. "
+      "Look at the preview, decide how to edit (scene, issues, look; follow the prompt if "
+      "given), then call submit_edit with a JSON plan. Without a prompt on a fresh photo this "
+      "asks for a base grade; otherwise it changes the current edit.", PrepareEditInput)
+def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.edit import prepare_edit
+
+    return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint))
+
+
+class SubmitEditInput(BaseModel):
+    request: str
+    plan: dict[str, Any]
+    output_path: str | None = None
+    decided_by: str = "external-agent"
+    strength: float = 1.0
+
+
+@tool("submit_edit", "Submit the JSON plan for a prepare_edit request. Lumora validates it "
+      "(rejected plans return the reason, so fix and resubmit), records it in the photo's "
+      "edit history and renders output_path if given.", SubmitEditInput)
+def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
+    from lumora.ai.edit import submit_edit
+    from lumora.ai.task import TaskError
+
+    try:
+        return submit_edit(inp.request, inp.plan, inp.decided_by, inp.output_path, inp.strength)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class AutoEditInput(BaseModel):
+    input_path: str
+    prompt: str | None = None
+    provider: str | None = None
+    output_path: str | None = None
+    strength: float = 1.0
+
+
+@tool("auto_edit", "Let Lumora's built-in model provider chain (rule-based grade as fallback) "
+      "edit a photo without you deciding. Records the step in the edit history.",
+      AutoEditInput)
+def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
+    from lumora.ai.edit import edit_with_providers
+
+    return edit_with_providers(inp.input_path, inp.prompt, inp.provider, inp.output_path,
+                               inp.strength)
+
+
+class ImageInput(BaseModel):
+    input_path: str
+
+
+@tool("edit_history", "List the edit steps of a photo: who decided, prompt, intent, warnings.",
+      ImageInput)
+def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
+    from lumora.ai.edit import EditHistory
+
+    return [{"decided_by": s.decided_by, "mode": s.mode, "prompt": s.prompt,
+             "intent": s.plan.intent if s.plan else "", "warnings": s.warnings}
+            for s in EditHistory.open(inp.input_path).steps]
+
+
+@tool("undo_edit", "Drop the last edit step of a photo.", ImageInput)
+def undo_edit_tool(inp: ImageInput) -> dict[str, Any]:
+    from lumora.ai.edit import undo_edit
+
+    return {"params": undo_edit(inp.input_path).model_dump()}
+
+
+class MeteorCandidateInput(BaseModel):
+    id: str
+    crop_path: str | None = None
+    length_px: float
+    frames_present: int = 1
+    straightness: float = 1.0
+    width_px: float = 2.0
+    peak_brightness: float = 0.5
+    brightness_profile: list[float] = []
+    radiant_offset_deg: float | None = None
+
+
+class ReviewMeteorsInput(BaseModel):
+    candidates: list[MeteorCandidateInput]
+    shower: str | None = None
+    provider: str | None = None
+
+
+@tool("review_meteors", "Classify detected streaks as meteor / plane / satellite / noise with "
+      "the configured AI model (rule-based fallback). Returns one verdict per candidate.",
+      ReviewMeteorsInput)
+def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
+    from pathlib import Path
+
+    from lumora.ai.meteor import MeteorCandidate, MeteorReviewRequest, review_meteors
+    from lumora.ai.providers import build_chain
+
+    cands = []
+    for c in inp.candidates:
+        data = c.model_dump(exclude={"crop_path"})
+        crop = Path(c.crop_path).read_bytes() if c.crop_path else b""
+        cands.append(MeteorCandidate(crop_jpeg=crop, **data))
+    review, results = review_meteors(MeteorReviewRequest(candidates=cands, shower=inp.shower),
+                                     build_chain(inp.provider))
+    return {"verdicts": [v.model_dump() for v in review.verdicts],
+            "providers": sorted({r.provider for r in results})}
+
+
+@tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput)
+def list_ai_tasks(inp: NoInput) -> list[str]:
+    from lumora.ai.task import list_tasks
+
+    return list_tasks()
+
+
 class AutoToneInput(BaseModel):
     input_path: str
 

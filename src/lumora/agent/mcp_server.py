@@ -9,7 +9,7 @@ import json
 
 
 def serve() -> None:  # pragma: no cover - needs mcp runtime
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp import FastMCP, Image
 
     from lumora.agent.tools import REGISTRY
 
@@ -17,7 +17,13 @@ def serve() -> None:  # pragma: no cover - needs mcp runtime
     for t in REGISTRY.values():
         def make(tool):
             def handler(**kwargs):
-                return json.dumps(tool(kwargs), default=str)
+                result = tool(kwargs)
+                images = result.get("images", []) if isinstance(result, dict) else []
+                text = json.dumps(result, default=str)
+                if not images:
+                    return text
+                # Let the agent see previews directly, not only their paths.
+                return [text, *[Image(path=p) for p in images]]
 
             handler.__name__ = tool.name
             handler.__doc__ = tool.description
