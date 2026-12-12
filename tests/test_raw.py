@@ -122,14 +122,15 @@ def test_base_look_only_for_raw(scene):
     assert np.allclose(render(scene, linear, meta=RAW_META), scene, atol=1e-4)
 
 
-def test_base_look_brightens_midtones_and_rolls_off_highlights():
+def test_base_look_is_neutral_at_middle_grey_and_rolls_off_highlights():
+    # No blanket brightening: exposure is decided per image (auto_tone), not by the base look.
     ramp = np.array([0.02, 0.09, 0.18, 0.5, 1.0, 2.0, 4.0], np.float32)
     img = np.repeat(ramp[None, :, None], 3, axis=2)
     out = render(img, EditParams(), meta=RAW_META)[0, :, 1]
-    lstar = lambda y: 116 * np.cbrt(y) - 16  # noqa: E731
-    assert lstar(out[2]) - lstar(0.18) > 8  # mid grey clearly brighter
+    assert abs(np.log2(out[2] / 0.18)) < 0.1  # middle grey stays put (within 0.1 EV)
     assert np.all(np.diff(out) > 0)  # monotone
-    assert out[-2] < 1.0 and out[-1] <= 1.0  # sensor clip and above still not clipped
+    assert out[4] < 1.0 and out[-1] <= 1.0  # sensor clip and above are rolled off, not clipped
+    assert out[-2] - out[4] > 0.01  # gradation kept above the clip point
 
 
 def test_baseline_exposure_from_metadata():
@@ -153,4 +154,4 @@ def test_raw_end_to_end_is_displayable(tmp_path):
     f = load(p)
     out = render(f.data, EditParams(), meta=f.exif)
     disp = linear_to_srgb(work_to_srgb(out))
-    assert 0.3 < float(np.median(luminance(disp))) < 0.8
+    assert 0.25 < float(np.median(luminance(disp))) < 0.8

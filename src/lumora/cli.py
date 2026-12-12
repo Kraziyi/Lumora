@@ -68,16 +68,17 @@ def focus(files: list[Path], out: Path = Path("focus.tif")) -> None:
 
 @app.command()
 def edit(image: Path, params: Path, out: Path = Path("edit.tif"),
-         max_side: int | None = None) -> None:
+         max_side: int | None = None, auto: bool = False) -> None:
     """Render the EditParams JSON file PARAMS onto IMAGE.
 
     OUT: .tif writes 16-bit, .jpg/.png an 8-bit preview. MAX_SIDE downscales first.
+    AUTO fills exposure/highlights/shadows per image where PARAMS leaves them at 0.
     """
     from lumora.core.params import EditParams
     from lumora.single.pipeline import render_file
 
     p = EditParams.model_validate_json(params.read_text(encoding="utf-8"))
-    typer.echo(render_file(image, p, out, max_side=max_side))
+    typer.echo(render_file(image, p, out, max_side=max_side, auto=auto))
 
 
 @app.command("bake-lut")

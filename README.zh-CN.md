@@ -57,12 +57,13 @@ lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 
 ```bash
 lumora edit photo.ARW look.json --out photo.tif        # 16 位 TIFF（或 .jpg 预览）
+lumora edit photo.ARW look.json --out photo.jpg --auto # 每张图自动定曝光、高光、阴影
 lumora bake-lut look.json --out look.cube              # 把色彩部分导出为 3D LUT，给其他软件用
 ```
 
 处理顺序：镜头校正、白平衡、曝光、RAW 基础影调、降噪、去朦胧/清晰度/纹理、影调、曲线、色彩、HSL、色彩分级、局部调整、胶片/LUT、锐化、裁剪拉直、暗角与颗粒。纯 NumPy + OpenCV 实现，各系统结果一致。
 
-色彩：RAW 解码不截断，进入线性 Rec.2020 工作空间（按文件默认裁切，记录拍摄白平衡），并默认套用类似相机配置文件的基础影调曲线（`base.profile`，默认 `auto`）。导出时转成 sRGB 并做色域映射，饱和度很高的天空也不会变色。
+色彩：RAW 解码不截断，进入线性 Rec.2020 工作空间（按文件默认裁切，记录拍摄白平衡），并默认套用类似相机配置文件的基础影调曲线（`base.profile`，默认 `auto`）：中间灰保持不变，只柔化高光，不统一提亮。亮度由 `--auto` 或 `auto_tone` 工具按每张图的直方图单独决定曝光、高光和阴影。导出时转成 sRGB 并做色域映射，饱和度很高的天空也不会变色。
 
 ## 开发规范
 
