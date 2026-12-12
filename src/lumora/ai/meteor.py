@@ -83,6 +83,7 @@ def _blinks(profile: list[float]) -> bool:
     peaks = [i for i in range(1, len(profile) - 1)
              if profile[i] > 1.6 * mean and profile[i] >= profile[i - 1]
              and profile[i] >= profile[i + 1]]
+    peaks = [p for k, p in enumerate(peaks) if k == 0 or p - peaks[k - 1] > 1]  # plateaus
     if len(peaks) < 3:
         return False
     gaps = [b - a for a, b in zip(peaks, peaks[1:], strict=False)]

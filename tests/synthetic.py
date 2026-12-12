@@ -258,3 +258,29 @@ def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
         rgb = np.clip(img, 0, None)[..., None] * np.array([0.9, 1.0, 1.1], np.float32)
         frames.append(rgb.astype(np.float32))
     return frames, mask
+
+
+def add_streak(frame: np.ndarray, p0: tuple[float, float], p1: tuple[float, float],
+               peak: float = 0.5, width: float = 1.5, blinks: int = 0,
+               taper: bool = True) -> np.ndarray:
+    """Add a straight streak from p0 to p1 ((x, y) pixels) to a linear frame.
+
+    taper=True: brightness rises then fades (meteor). blinks > 0: that many evenly spaced
+    bright dots on a faint line (aircraft strobes)."""
+    h, w = frame.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    (x0, y0), (x1, y1) = p0, p1
+    dx, dy = x1 - x0, y1 - y0
+    length = float(np.hypot(dx, dy))
+    t = ((xx - x0) * dx + (yy - y0) * dy) / max(length**2, 1e-9)
+    dist = np.abs((xx - x0) * dy - (yy - y0) * dx) / max(length, 1e-9)
+    inside = (t >= 0) & (t <= 1)
+    cross = np.exp(-(dist**2) / (2 * (width / 2.355) ** 2))
+    if blinks:
+        along = 0.15 + 0.85 * (np.cos(2 * np.pi * t * blinks) > 0.9)
+    elif taper:
+        along = np.clip(np.sin(np.pi * np.clip(t, 0, 1)), 0, 1) ** 0.7
+    else:
+        along = np.ones_like(t)
+    add = (peak * cross * along * inside).astype(np.float32)
+    return (frame + add[..., None] * np.array([0.8, 1.0, 0.9], np.float32)).astype(np.float32)

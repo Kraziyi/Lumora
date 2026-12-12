@@ -160,3 +160,16 @@ def test_golden_astro_stack():
     # registration is iterative; allow small cross-platform differences
     assert_golden("astro_stack", stack_sky_and_ground(frames, mask, 0, "median")["composite"],
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_meteor_composite():
+    from lumora.multi.astro_stack import stack_sky_and_ground
+    from lumora.multi.meteors import composite_meteors, detect_streaks
+    from tests.synthetic import add_streak, night_sequence
+
+    frames, mask = night_sequence(n=5, noise=0.003)
+    frames[2] = add_streak(frames[2], (30, 20), (90, 55), peak=0.5)
+    base = stack_sky_and_ground(frames, mask, 0, "median")["composite"]
+    out = composite_meteors(base, frames, detect_streaks(frames, mask), mask)
+    assert_golden("meteor_composite", out, Tolerance(max_abs=3e-2, mean_abs=1e-3,
+                                                     min_psnr_db=40))

@@ -116,3 +116,41 @@ def contact_sheet(images: Sequence[np.ndarray], labels: Sequence[str] | None = N
                     cv2.LINE_AA)
         sheet[r * th:(r + 1) * th, c * tw:(c + 1) * tw] = t8
     return encode_jpeg(sheet.astype(np.float32) / 255.0), shown
+
+
+class LazyFrames(Sequence):
+    """Frames loaded from files on first access and cached (for tools that touch only a few
+    frames of a long sequence)."""
+
+    def __init__(self, files: Sequence[str | Path], half_size: bool = False):
+        self.files = [Path(f) for f in files]
+        self.half_size = half_size
+        self._cache: dict[int, np.ndarray] = {}
+
+    def __len__(self) -> int:
+        return len(self.files)
+
+    def __getitem__(self, i):  # type: ignore[override]
+        from lumora.core.raw import load
+
+        if isinstance(i, slice):
+            return [self[j] for j in range(*i.indices(len(self)))]
+        if i not in self._cache:
+            self._cache[i] = load(self.files[i], half_size=self.half_size).data
+        return self._cache[i]
+
+
+def save_mask(mask: np.ndarray, path: Path) -> Path:
+    ok, enc = cv2.imencode(".png", (np.clip(mask, 0, 1) * 255 + 0.5).astype(np.uint8))
+    if not ok:
+        raise ValueError("cannot encode mask")
+    enc.tofile(str(path))
+    return path
+
+
+def read_mask(path: Path, shape: tuple[int, int] | None = None) -> np.ndarray:
+    m = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_GRAYSCALE)
+    m = m.astype(np.float32) / 255.0
+    if shape is not None and m.shape != shape:
+        m = cv2.resize(m, (shape[1], shape[0]), interpolation=cv2.INTER_LINEAR)
+    return m
