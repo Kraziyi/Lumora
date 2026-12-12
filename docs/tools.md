@@ -15,6 +15,15 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 - 多图合成的结果默认写成 **线性 32 位浮点 TIFF**（`write_output`，带 `lumora:linear-working-space` 标记），保留高光余量，后续调色（`prepare_edit` / `render_image`）无损读回。要给 Photoshop/Lightroom 用，传 `"linear": false` 得到 16 位 sRGB TIFF；`.jpg/.png` 是预览。
 - 不覆盖原图；不读写 GPS；输入路径只读。
 
+## 多图工具的统一模式
+
+每个多图能力是一对工具：
+
+1. `prepare_<x>`：读取文件、在缩小的副本上测量，写一个请求文件夹（每帧缩略图 + 辅助图、测量值、答案 schema），返回给 AI 看。
+2. `<x>`：按计划执行。计划可以来自 (a) `request` + `plan`（AI 看完请求后的回答，用任务自己的校验）、(b) 直接给 `plan`、(c) `provider`（内置模型）、(d) 都没有时任务的规则兜底。结果里写明 `decided_by` 和最终计划；计划不合法返回 `{"rejected": true, "reason": ...}`，AI 改正后重新提交。
+
+合成结果之后照常走 `prepare_edit` / `submit_edit` 调色。
+
 ## 现有工具
 
 | 分类 | 工具 | 做什么 | AI 决策点（任务 / 兜底） |
@@ -31,6 +40,8 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | ai | `auto_edit` | 用内置 provider 链调色 | 同上，由内置 provider 决定 |
 | ai | `edit_history` | 编辑历史：谁决定、提示词、意图、警告 | — |
 | ai | `undo_edit` | 撤销最后一步 | — |
+| multi | `prepare_hdr` | 准备 HDR 合成决定：每帧缩略图 + 运动图、曝光/过曝/死黑/运动比例 | 合成模式、参考帧、是否去鬼影、剔除哪些帧 / `hdr_merge` |
+| multi | `merge_hdr` | 按计划合成包围曝光（辐射合成或曝光融合，去鬼影），写线性 TIFF 或预览 | 计划来自请求、调用方、内置 provider，或规则：有 EXIF 用辐射合成、中间曝光作参考（过曝严重就换暗一档）、有运动就去鬼影 |
 | astro | `review_meteors` | 判断检测到的划痕是不是流星 | 哪些是流星 / `meteor_review`，兜底长度/直线度/帧数规则 |
 | export | `export_look_lut` | 把颜色部分烘焙成 .cube LUT | — |
 
@@ -38,7 +49,6 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 
 | 分类 | 工具 | AI 决策点 |
 | --- | --- | --- |
-| multi | HDR 包围合成（去鬼影，融合 / 辐射两种模式） | 用哪种合成、以哪张为鬼影参考；结果再走 `grading` |
 | multi | 焦点堆栈 | 选哪些帧、是否需要对齐；结果走 `grading` |
 | astro | 星空天地分离叠加 | 天空蒙版是否正确、哪些帧有云或拖线要剔除 |
 | astro | 流星检测、合成 | 检测之后由 `meteor_review` 判断真假，AI 选择保留哪些 |

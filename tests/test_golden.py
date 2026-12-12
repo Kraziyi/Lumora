@@ -120,3 +120,25 @@ def _editing_cases():
 def test_golden_editing_pipeline():
     for name, (img, params, meta) in _editing_cases().items():
         assert_golden(name, render(img, params, meta=meta))
+
+
+def test_golden_hdr_radiance_deghost():
+    from lumora.multi.hdr import merge_radiance
+    from tests.synthetic import bracket, hdr_scene
+
+    frames = bracket(hdr_scene(), [0.25, 1.0, 4.0],
+                     movers=[(35, 10), (35, 50), (35, 90)])
+    assert_golden("hdr_radiance_deghost",
+                  merge_radiance(frames, [0.25, 1.0, 4.0], align=False, ref_index=1,
+                                 deghost=True))
+
+
+def test_golden_hdr_fuse_deghost():
+    from tests.synthetic import bracket, hdr_scene
+
+    frames = bracket(hdr_scene(), [0.25, 1.0, 4.0],
+                     movers=[(35, 10), (35, 50), (35, 90)])
+    assert_golden("hdr_fuse_deghost",
+                  fuse(frames, align=False, deghost=True, ref_index=1,
+                       exposures=[0.25, 1.0, 4.0]),
+                  Tolerance(max_abs=3e-2, mean_abs=4e-3, min_psnr_db=40))

@@ -150,3 +150,35 @@ def write_synthetic_cr3(path, make="Canon", model="EOS R8", exposure=(1, 250),
     data = box(b"ftyp", b"crx \x00\x00\x00\x01crx isom") + box(b"moov", uuid_box)
     with open(path, "wb") as fh:
         fh.write(data)
+
+
+# ---- multi-image sets ---------------------------------------------------------------------
+
+def hdr_scene(h: int = 96, w: int = 128, seed: int = 0) -> np.ndarray:
+    """High dynamic range scene: textured dim land, mid-tone sky, a sun disc ~20x brighter."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    base = 0.02 + 0.18 * xx / (w - 1)
+    tex = rng.uniform(0.7, 1.3, (h, w)).astype(np.float32)
+    lum = np.where(yy > h * 0.6, base * tex * 0.5, base + 0.03)
+    sun = ((yy - h * 0.2) ** 2 + (xx - w * 0.8) ** 2) < (h * 0.06) ** 2
+    lum = np.where(sun, 3.0, lum)
+    tint = np.array([0.9, 1.0, 1.15], np.float32)
+    return (lum[..., None] * tint).astype(np.float32)
+
+
+def bracket(scene: np.ndarray, exposures: list[float], noise: float = 0.0005,
+            movers: list[tuple[int, int]] | None = None, mover_size: int = 10,
+            mover_value: float = 0.01, seed: int = 0) -> list[np.ndarray]:
+    """Clipped linear exposures of `scene`. movers[i] = (y, x) of a dark square in frame i
+    (a bird, a walker), to test ghost removal."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for i, t in enumerate(exposures):
+        s = scene.copy()
+        if movers is not None:
+            y, x = movers[i]
+            s[y:y + mover_size, x:x + mover_size] = mover_value
+        f = s * t + rng.normal(0, noise, s.shape).astype(np.float32)
+        out.append(np.clip(f, 0, 1).astype(np.float32))
+    return out
