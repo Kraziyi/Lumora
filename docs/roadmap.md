@@ -3,7 +3,7 @@
 工期为业余时间 + AI 辅助编码的粗估。每个阶段以“过关标准”结束。
 
 ## 阶段 0 · 跑通基线（1–2 周）
-- 在 Mac 上复现 geminids-2025-processing，记录耗时与问题
+- 在你的电脑上复现 geminids-2025-processing，记录耗时与问题
 - 整理样片集：星空叠加、包围曝光、景深合成、延时各 1–2 组，附修后成片
 - `lumora doctor` 在你的机器上全部绿灯
 - 过关：一晚真实素材自动出图，质量不输手工
@@ -32,7 +32,8 @@
 - 过关：5–10 位影友试用，统计愿意付费的比例
 
 ## 阶段 4 · 产品化与扩展（按需）
-- Swift 外壳，Core ML 导出
+- 跨平台桌面壳（Tauri 或 PySide6），三平台安装包
+- 平台专属加速：MLX / Core ML（Apple Silicon）、TensorRT（NVIDIA）、DirectML（Windows），与 CPU 结果对齐
 - 替换非商用模型（去星、梯度、画质评分）
 - 人像（MediaPipe）与动物（SpeciesNet）
 - 定价、分发、许可证选择

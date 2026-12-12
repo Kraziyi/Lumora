@@ -3,8 +3,8 @@
 Instructions for AI coding agents (Claude Code, Codex, etc.) working in this repo.
 
 ## Project
-Lumora is a Mac-local (Apple Silicon) Python toolkit + app for AI landscape, astro and
-timelapse post-processing. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
+Lumora is a cross-platform (macOS, Windows, Linux), local-first Python toolkit + app for AI
+landscape, astro and timelapse post-processing. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
 in English. The README exists in English (README.md) and Chinese (README.zh-CN.md) with a
 language switch link at the top; keep both in sync whenever either changes.
 
@@ -23,7 +23,12 @@ language switch link at the top; keep both in sync whenever either changes.
 - Never commit photos, RAW files, model weights, or videos (see `.gitignore`). Put local
   samples in `samples/raw/` (ignored).
 - Heavy deps are optional extras; `pip install -e .[dev]` + `pytest` must work without them.
-- Prefer PyTorch MPS for existing models, MLX for custom array math; keep a CPU fallback.
+- Cross-platform first: every feature must work and give the same result on macOS, Windows
+  and Linux using the CPU path. Use pathlib, no shell-specific code, no OS-only APIs in core.
+- Accelerators are optional backends behind `lumora/accel` (PyTorch CUDA/MPS, ONNX Runtime
+  with CUDA/CoreML/DirectML providers). Platform-specific backends (MLX, Core ML, TensorRT)
+  come later and must match the CPU output within a tested tolerance.
+- CI runs on macOS, Windows and Linux; keep all three green.
 
 ## Commands
 ```bash

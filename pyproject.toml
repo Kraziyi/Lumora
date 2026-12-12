@@ -1,7 +1,7 @@
 [project]
 name = "lumora"
 version = "0.0.1"
-description = "Mac-local AI landscape, astro and timelapse post-processing: culling, multi-image merges, AI base grading, prompt-driven adjustments."
+description = "Cross-platform, local-first AI landscape, astro and timelapse post-processing: culling, multi-image merges, AI base grading, prompt-driven adjustments."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -15,7 +15,7 @@ dependencies = [
 [project.optional-dependencies]
 raw = ["rawpy>=0.21", "exifread>=3.0"]
 astro = ["astropy>=6.0", "photutils>=1.12", "astroalign>=2.5", "sep>=1.2"]
-ml = ["torch>=2.4", "torchvision>=0.19", "transformers>=4.44"]
+ml = ["torch>=2.4", "torchvision>=0.19", "transformers>=4.44", "onnxruntime>=1.19"]
 mlx = ["mlx>=0.20; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 psd = ["psd-tools>=1.10"]
 agent = ["mcp>=1.2"]

@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-Mac 本地运行的 AI 风光后期软件：星空、风光、延时摄影。先由 AI 完成分组、选片、多图合成和基准调色，再由你用一句话继续调整。
+跨平台（macOS、Windows、Linux）、本地优先的 AI 风光后期软件：星空、风光、延时摄影。先由 AI 完成分组、选片、多图合成和基准调色，再由你用一句话继续调整。
 
 > 状态：项目框架（阶段 0）。模块接口已定，部分算法是可运行的基础实现，带 `TODO(phase-N)` 的地方待开发。完整调研与产品设计见 [docs/research.md](docs/research.md)。
 
@@ -21,15 +21,19 @@ Mac 本地运行的 AI 风光后期软件：星空、风光、延时摄影。先
 
 核心原则：**AI 改参数，不直接改像素**。调色、局部调整、胶片风格都表示为 `EditParams`，可复现、可撤销、可插值（延时关键帧就是靠这个）。
 
-## 快速开始（Apple Silicon Mac）
+## 平台
+
+一套代码，在 macOS、Windows、Linux 上行为一致。默认路径是纯 Python + NumPy/OpenCV（CPU），AI 模型通过 PyTorch / ONNX Runtime 运行在可用的加速器上（CUDA、Apple MPS、DirectML 或 CPU）。各平台专属加速（Apple Silicon 的 MLX / Core ML、NVIDIA 的 TensorRT 等）以后作为可选后端加入，且结果必须与 CPU 路径一致。
+
+## 快速开始
 
 ```bash
-brew install uv ffmpeg exiftool          # 可选：siril, darktable, hugin
+# 按系统安装 uv 和 ffmpeg（macOS 用 brew，Windows 用 winget/scoop，Linux 用 apt/dnf）
 git clone <this repo> && cd lumora
 uv venv && source .venv/bin/activate
 uv pip install -e ".[dev,raw]"           # 需要星空/AI 再加 astro,ml,psd,agent
 pytest                                   # 合成数据单测，不需要照片
-lumora doctor                            # 查看 MPS/MLX 与外部工具是否可用
+lumora doctor                            # 查看加速器与外部工具是否可用
 lumora cull ~/Pictures/某晚 --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
@@ -47,7 +51,7 @@ src/lumora/
   timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出
   agent/      工具注册表、prompt、MCP 服务
   engines/    外部 CLI 封装
-  accel/      MPS / MLX 设备选择
+  accel/      加速器选择（CPU / CUDA / MPS / DirectML）
 docs/         调研、架构、路线图、许可证清单
 tests/        合成数据单测
 ```

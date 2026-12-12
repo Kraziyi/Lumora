@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Mac-local AI post-processing for landscape, astro and timelapse photography. AI first does the grouping, culling, multi-image merges and base grading; then you keep adjusting with a one-line prompt.
+Cross-platform (macOS, Windows, Linux), local-first AI post-processing for landscape, astro and timelapse photography. AI first does the grouping, culling, multi-image merges and base grading; then you keep adjusting with a one-line prompt.
 
 > Status: project scaffold (phase 0). Module interfaces are defined, some algorithms have working baseline implementations, and `TODO(phase-N)` marks what is still to be built. Full research and product design: [docs/research.md](docs/research.md) (Chinese).
 
@@ -21,15 +21,19 @@ Mac-local AI post-processing for landscape, astro and timelapse photography. AI 
 
 Core principle: **AI changes parameters, not pixels.** Tone, color, local adjustments and film looks are expressed as `EditParams`, so every edit is reproducible, undoable and interpolatable (timelapse keyframes rely on this).
 
-## Quick start (Apple Silicon Mac)
+## Platforms
+
+One codebase with identical behaviour on macOS, Windows and Linux. The default path is pure Python + NumPy/OpenCV on CPU, and AI models run through PyTorch / ONNX Runtime on whatever accelerator is present (CUDA, Apple MPS, DirectML, or CPU). Platform-specific acceleration (MLX / Core ML on Apple Silicon, TensorRT on NVIDIA, etc.) comes later as optional backends that must produce the same results as the CPU path.
+
+## Quick start
 
 ```bash
-brew install uv ffmpeg exiftool          # optional: siril, darktable, hugin
+# install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
 uv venv && source .venv/bin/activate
 uv pip install -e ".[dev,raw]"           # add astro,ml,psd,agent for astro/AI features
 pytest                                   # unit tests on synthetic data, no photos needed
-lumora doctor                            # check MPS/MLX and external tools
+lumora doctor                            # check accelerators and external tools
 lumora cull ~/Pictures/some-night --write-xmp
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
@@ -47,7 +51,7 @@ src/lumora/
   timelapse/  deflicker, holy grail, keyframes, ffmpeg export
   agent/      tool registry, prompting, MCP server
   engines/    external CLI wrappers
-  accel/      MPS / MLX device selection
+  accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
 docs/         research, architecture, roadmap, licence inventory
 tests/        synthetic-data unit tests
 ```
