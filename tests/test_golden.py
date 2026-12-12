@@ -150,3 +150,13 @@ def test_golden_focus_pyramid():
 
     assert_golden("focus_pyramid",
                   stack_pyramid(focus_bracket(detail_scene(), n=3), align=False))
+
+
+def test_golden_astro_stack():
+    from lumora.multi.astro_stack import stack_sky_and_ground
+    from tests.synthetic import night_sequence
+
+    frames, mask = night_sequence(n=5)
+    # registration is iterative; allow small cross-platform differences
+    assert_golden("astro_stack", stack_sky_and_ground(frames, mask, 0, "median")["composite"],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
