@@ -197,33 +197,35 @@ def apply_framing(params: EditParams, plan: FramingPlan, locked: list[str] | Non
     return params.model_copy(update={"geometry": g.model_copy(update=upd)})
 
 
-# ---- workflow: request folders and the edit history ------------------------------------
+# ---- workflow: request folders and the edit session ------------------------------------
+# Framing decisions are states in the photo's edit session (lumora.ai.session), like
+# grading turns; the user's own geometry is a manual change whose fields are locked there.
 
-def _record(image, history, plan: FramingPlan, decided_by: str, prompt: str | None,
+def locked_geometry(session) -> list[str]:
+    """Geometry fields the user set by hand (session locks `geometry.<field>`)."""
+    from lumora.ai.plan import is_locked
+
+    return [f for f in LOCKABLE if is_locked(f"geometry.{f}", session.state.locks)]
+
+
+def _record(session, base_id: str, plan: FramingPlan, decided_by: str, prompt: str | None,
             locked: list[str]):
-    from datetime import datetime
-
-    from lumora.ai.edit import EditStep
-
-    params = apply_framing(history.current(), plan, locked)
-    step = EditStep(at=datetime.now(), task="framing", mode="framing", decided_by=decided_by,
-                    prompt=prompt, params=params,
-                    detail={"plan": plan.model_dump(mode="json"), "locked": locked})
-    history.steps.append(step)
-    history.save()
-    return step
+    params = apply_framing(session.node(base_id).params, plan, locked)
+    return session.add_node("ai", params=params, by=decided_by, parent=base_id,
+                            label="framing", prompt=prompt, extra={
+                                "task": "framing", "plan": plan.model_dump(mode="json"),
+                                "locked": locked})
 
 
-def _result(image, step, out) -> dict[str, Any]:
-    from lumora.ai.edit import EditHistory, render_current
-
-    res: dict[str, Any] = {"image": str(image), "step": len(EditHistory.open(image).steps),
-                           "decided_by": step.decided_by,
-                           "geometry": step.params.geometry.model_dump(mode="json")}
-    if step.detail and "plan" in step.detail:
-        res["plan"] = step.detail["plan"]
+def _result(session, node, out, branched: bool = False) -> dict[str, Any]:
+    res: dict[str, Any] = {"image": str(session.image), "node": node.id,
+                           "head": session.state.head, "decided_by": node.by,
+                           "geometry": node.params.geometry.model_dump(mode="json"),
+                           "branched": branched}
+    if "plan" in node.extra:
+        res["plan"] = node.extra["plan"]
     if out:
-        res["output"] = str(render_current(image, out))
+        res["output"] = str(session.render(out, node.id))
     return res
 
 
@@ -233,66 +235,65 @@ def _load_preview(image):
     return load(image, half_size=True)
 
 
+def _locks(session, locked: list[str] | None) -> list[str]:
+    return sorted(set(locked or []) | set(locked_geometry(session)))
+
+
 def prepare_framing(image, prompt: str | None = None, locked: list[str] | None = None):
-    """Write a framing request for an external AI. Returns the request folder."""
-    from pathlib import Path
-
+    """Write a framing request (from the current state) for an external AI."""
     from lumora.ai import external
-    from lumora.ai.edit import EditHistory
+    from lumora.ai.session import EditSession
 
-    image = Path(image)
-    frame = _load_preview(image)
-    history = EditHistory.open(image)
-    lk = sorted(set(locked or []) | set(history.locked_geometry()))
-    req = build_framing_request(frame.data, history.current().geometry, lk, prompt)
-    root = EditHistory.path_for(image).parent.parent / "requests"
-    return external.prepare(FRAMING_TASK, req, root, context={
-        "image": str(image.resolve()), "history_len": len(history.steps)})
+    s = EditSession.open(image)
+    head = s._ensure_root() and s.node()
+    lk = _locks(s, locked)
+    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt)
+    return external.prepare(FRAMING_TASK, req, s.dir_for(s.image) / "requests", context={
+        "image": str(s.image), "node": head.id})
 
 
 def submit_framing(request_dir, answer, decided_by: str = "external", out=None
                    ) -> dict[str, Any]:
+    """Validate a framing answer and add it as a state after the request's state.
+
+    If the edit moved on meanwhile, the answer becomes a branch (`branched` is true).
+    """
     from pathlib import Path
 
     from lumora.ai import external
-    from lumora.ai.edit import EditHistory
+    from lumora.ai.session import EditSession
 
     task, req, plan, ctx = external.submit(Path(request_dir), answer)
     if task.name != "framing":
         raise TaskError(f"{request_dir} is a '{task.name}' request, not a framing request")
-    image = Path(ctx["image"])
-    history = EditHistory.open(image)
-    if len(history.steps) != ctx["history_len"]:
-        raise TaskError("the edit changed after this request was prepared; prepare it again")
-    step = _record(image, history, plan, decided_by, req.prompt, req.locked)
-    return _result(image, step, out)
+    s = EditSession.open(ctx["image"])
+    base = ctx.get("node") or s._ensure_root().id
+    branched = s.state.head != base
+    node = _record(s, base, plan, decided_by, req.prompt, req.locked)
+    return _result(s, node, out, branched)
 
 
 def auto_framing(image, prompt: str | None = None, locked: list[str] | None = None,
                  provider: str | None = None, plan: dict | None = None,
                  decided_by: str = "external", out=None) -> dict[str, Any]:
-    """Decide with a direct plan, a built-in provider chain, or the rule; record the step."""
-    from pathlib import Path
-
-    from lumora.ai.edit import EditHistory
+    """Decide with a direct plan, a built-in provider chain, or the rule; record the state."""
+    from lumora.ai.session import EditSession
     from lumora.ai.task import run_task
 
-    image = Path(image)
-    history = EditHistory.open(image)
-    lk = sorted(set(locked or []) | set(history.locked_geometry()))
-    req = build_framing_request(_load_preview(image).data, history.current().geometry, lk,
-                                prompt)
+    s = EditSession.open(image)
+    head = s._ensure_root() and s.node()
+    lk = _locks(s, locked)
+    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt)
     if plan is not None:
         p, by = FRAMING_TASK.parse(req, json.dumps(plan)), decided_by
     elif provider is not None:
         from lumora.ai.providers import build_chain
 
-        res = run_task(FRAMING_TASK, req, build_chain(provider))
+        res = run_task(FRAMING_TASK, req, build_chain(provider, folder=s.image.parent))
         p, by = res.output, res.provider
     else:
         p, by = FRAMING_TASK.fallback(req), "rule"
-    step = _record(image, history, p, by, prompt, lk)
-    return _result(image, step, out)
+    return _result(s, _record(s, head.id, p, by, prompt, lk), out)
 
 
 def set_geometry(image, rotate_deg: float | None = None,
@@ -300,31 +301,26 @@ def set_geometry(image, rotate_deg: float | None = None,
                  clear_crop: bool = False, unlock: list[str] | None = None,
                  out=None) -> dict[str, Any]:
     """The user's own straighten/crop. Fields set here are locked for the AI until unlocked."""
-    from datetime import datetime
-    from pathlib import Path
+    from lumora.ai.session import EditSession
 
-    from lumora.ai.edit import EditHistory, EditStep
-
-    image = Path(image)
-    history = EditHistory.open(image)
-    g = history.current().geometry
-    upd: dict[str, Any] = {}
-    fields: list[str] = []
-    if rotate_deg is not None:
-        upd["rotate_deg"] = float(rotate_deg)
-        fields.append("rotate_deg")
-    if crop is not None or clear_crop:
-        upd["crop"] = None if clear_crop else tuple(crop)  # type: ignore[arg-type]
-        fields.append("crop")
     bad = [f for f in (unlock or []) if f not in LOCKABLE]
     if bad:
         raise ValueError(f"unknown lockable fields {bad}; use {LOCKABLE}")
-    geometry = GeometryParams.model_validate({**g.model_dump(), **upd})
-    params = history.current().model_copy(update={"geometry": geometry})
-    step = EditStep(at=datetime.now(), task="geometry", mode="manual", decided_by="user",
-                    params=params, detail={"set": fields, "unlock": list(unlock or [])})
-    history.steps.append(step)
-    history.save()
-    res = _result(image, step, out)
-    res["locked"] = history.locked_geometry()
+    s = EditSession.open(image)
+    changes: dict[str, Any] = {}
+    if rotate_deg is not None:
+        changes["geometry.rotate_deg"] = float(rotate_deg)
+    if crop is not None or clear_crop:
+        changes["geometry.crop"] = None if clear_crop else list(crop)  # type: ignore[arg-type]
+    if changes:
+        GeometryParams.model_validate({**s.current().geometry.model_dump(), **{
+            k.split(".", 1)[1]: v for k, v in changes.items()}})  # clear error before writing
+        node = s.tweak(changes, note="geometry: " + ", ".join(
+            k.split(".", 1)[1] for k in changes))
+    else:
+        node = s._ensure_root() and s.node()
+    if unlock:
+        s.unlock(*(f"geometry.{f}" for f in unlock))
+    res = _result(s, node, out)
+    res["locked"] = locked_geometry(s)
     return res

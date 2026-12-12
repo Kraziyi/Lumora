@@ -96,8 +96,13 @@ def test_prepare_then_submit_framing(photo, tmp_path):
         "output_path": str(tmp_path / "framed.jpg")})
     assert res["decided_by"] == "claude" and res["geometry"]["rotate_deg"] == 3.0
     assert (tmp_path / "framed.jpg").exists()
-    stale = run_tool("submit_framing", {"request": info["request"], "plan": {}})
-    assert stale["rejected"] and "changed" in stale["reason"]
+    again = run_tool("submit_framing", {"request": info["request"], "plan": {}})
+    assert again["branched"]  # the edit moved on: the answer becomes a branch, not an error
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(photo)
+    assert s.node(again["node"]).parent == s.node(res["node"]).parent
+    assert s.node(res["node"]).extra["task"] == "framing"
 
 
 def test_user_geometry_is_locked_for_the_ai(photo):

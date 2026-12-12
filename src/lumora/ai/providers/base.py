@@ -41,9 +41,15 @@ class GradingProvider(ModelProvider, ABC):
     """
 
     def supports(self, task: AITask) -> bool:
-        return task.name == "grading"
+        return task.name in ("grading", "edit")
 
     def run(self, task: AITask, req: Any) -> Any:
+        if task.name == "edit":  # one plan per turn; the envelope adds nothing to propose()
+            from lumora.ai.answer import Answer
+
+            plan = self.propose(req)
+            task.parse(req, Answer(plan=plan).model_dump_json())  # same validation and locks
+            return Answer(plan=plan)
         if task.name != "grading":
             return super().run(task, req)
         return self.propose(req)

@@ -35,20 +35,33 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | meta | `list_tools` | 列出所有工具、输入 schema、分类和决策点 | — |
 | meta | `list_ai_tasks` | 列出可交给 AI 的决定 | — |
 | meta | `list_film_stocks` | 胶片模拟 id | — |
+| meta | `ai_config` | 内置模型链（按顺序）、预览能否离开本机、来自哪些配置文件；不调用任何模型 | — |
 | project | `list_groups` | 项目里的分组 | — |
 | project | `adjust_group` | 替换分组的编辑参数（第 3 阶段） | 编辑参数 / `grading`，兜底 `auto_tone` |
 | single | `render_image` | 把编辑参数渲染到图片上，写新文件 | — |
 | single | `auto_tone` | 按直方图给出曝光、高光、阴影 | 本身就是规则兜底 |
-| ai | `prepare_edit` | 准备一次 AI 调色：说明、统计、预览、答案 schema | 怎么修这张图 / `grading`，兜底 `auto_tone` + 规则调色 |
-| ai | `submit_edit` | 提交计划：校验、记入历史、渲染 | — |
+| ai | `prepare_edit` | 准备一轮 AI 调色：说明、编辑路径（含人手动改动、锁定字段、反馈）、当前状态和起点的预览、答案 schema；`from_node` 从旧状态分支，`kind: variants` 要几个方向 | 怎么修这张图 / `edit`（答案信封 `lumora.answer/2`），兜底 `auto_tone` + 规则调色 |
+| ai | `submit_edit` | 提交答案：校验（含锁定）、每个阶段/变体生成一个状态节点、返回预览和前后对比 | — |
 | ai | `auto_edit` | 用内置 provider 链调色 | 同上，由内置 provider 决定 |
-| ai | `edit_history` | 编辑历史：谁决定、提示词、意图、警告 | — |
-| ai | `undo_edit` | 撤销最后一步 | — |
+| ai | `edit_history` | 从起点到 HEAD 的每个状态：谁做的、提示词、意图、改了哪些字段 | — |
+| ai | `edit_log` | 整棵编辑树：所有状态、HEAD、锁定字段、待回答的问题 | — |
+| ai | `undo_edit` | HEAD 回到父状态（不删除任何东西） | — |
+| ai | `edit_redo` | HEAD 前进到最新的子状态 | — |
+| ai | `edit_checkout` | HEAD 移到任意状态，下一句 prompt 从那里继续 | — |
+| ai | `edit_select` | 从 AI 给的几个方向里选一个，没选的记为反馈 | 人决定 |
+| ai | `edit_tweak` | 人手动改参数（`'+0.3'` 为相对值），生成新状态并自动锁定 | 人决定 |
+| ai | `edit_lock` | 锁定/解锁字段或分组，AI 改了会被拒绝 | 人决定 |
+| ai | `edit_strength` | 把某个状态的计划按 0–1 强度重新应用，生成兄弟状态 | 人决定 |
+| ai | `edit_rate` | 给状态打分或写评语，后续轮次作为反馈 | 人决定 |
+| ai | `edit_compare` | 两个状态并排对比图（默认 HEAD 与父状态） | — |
+| ai | `edit_preview` | 某个状态（默认 HEAD）的预览图 | — |
+| ai | `taste_notes` | 读取或添加文件夹的口味笔记；评价会自动写入，之后每轮 AI 都能看到 | 人决定 |
+| export | `edit_render` | 把某个状态（默认 HEAD）渲染成全尺寸 16 位 TIFF 或 JPG/PNG | — |
 | single | `measure_level` | 从地平线和竖线测倾斜：拉直角度（`rotate_deg` 的约定）、依据（地平线/竖线）、置信度、地平线高度；只测量 | — |
 | ai | `prepare_framing` | 准备构图决定：测得的倾斜、当前几何、用户锁定的字段，画出检测线的原图 + 按测量拉直后带三分线的图 | 拉直角度、裁切（比例和框）/ `framing`，兜底：测量可信且在 10° 内就拉直，不裁切 |
-| ai | `submit_framing` | 提交构图计划：校验锁定字段、裁切在画面内、比例和像素一致，记入编辑历史，可渲染 | — |
+| ai | `submit_framing` | 提交构图计划：校验锁定字段、裁切在画面内、比例和像素一致，作为编辑树里的一个状态记录（编辑已变化则成为分支），可渲染 | — |
 | ai | `auto_framing` | 一步完成构图：直接给的计划、内置 provider 或规则 | 同上 |
-| ai | `set_geometry` | 用户自己拉直/裁切，记一步编辑；设过的字段对 AI 锁定，`unlock` 解锁 | — |
+| ai | `set_geometry` | 用户自己拉直/裁切，作为手动状态记录；设过的字段在会话里锁定（`geometry.rotate_deg` / `geometry.crop`），`unlock` 解锁 | — |
 | multi | `prepare_hdr` | 准备 HDR 合成决定：每帧缩略图 + 运动图、曝光/过曝/死黑/运动比例 | 合成模式、参考帧、是否去鬼影、剔除哪些帧 / `hdr_merge` |
 | multi | `merge_hdr` | 按计划合成包围曝光（辐射合成或曝光融合，去鬼影），写线性 TIFF 或预览 | 计划来自请求、调用方、内置 provider，或规则：有 EXIF 用辐射合成、中间曝光作参考（过曝严重就换暗一档）、有运动就去鬼影 |
 | multi | `prepare_focus` | 准备焦点堆栈决定：每帧缩略图 + 焦点图（每个像素来自哪一帧）、覆盖比例、清晰度、放大率（呼吸效应）、对齐质量 | 参考帧、剔除哪些帧、是否对齐 / `focus_stack` |

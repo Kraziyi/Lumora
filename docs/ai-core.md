@@ -23,6 +23,7 @@ run_task(task, req)                   # 按配置的模型链依次尝试，最�
 | 环节 | AI 任务 | 模型决定什么 | 规则兜底 | 状态 |
 | --- | --- | --- | --- | --- |
 | 单图调色 | `grading` | 场景、问题、全局参数、局部蒙版；按 prompt 风格化 | auto_tone + 轻微校色 | 已实现 |
+| 多轮编辑（人在回路） | `edit` | 一轮的答案信封 `lumora.answer/2`：计划（可分阶段）、2–4 个方向或一个澄清问题，附说明和建议；遵守锁定字段 | 规则调色（去掉锁定字段） | 已实现，见 [ai-contract.md](ai-contract.md) |
 | 流星雨 | `meteor_review` | 每条亮线是流星、飞机、卫星还是噪点，是否属于该流星雨 | 出现帧数、频闪、直线度、辐射点夹角 | 已实现 |
 | 流星合成 | `meteor_composite_plan` | 选哪些流星、按辐射点重新定位、亮度与混合 | 保留全部判定为流星的 | 计划（#12） |
 | 银河 | `milky_way_plan` | 去光污染强度、星点缩小、银河核心增强、天空/地景分别怎么调 | 固定流程 | 计划 |
@@ -33,7 +34,7 @@ run_task(task, req)                   # 按配置的模型链依次尝试，最�
 | 延时 | `timelapse_plan` | 关键帧位置、每段调色意图、区段 prompt、去闪烁区域 | 每 N 帧一个关键帧 | 计划（#16、#11） |
 | 成片自检 | `qa_review` | 光晕、色带、过度处理、偏色 | 无 | 计划 |
 
-谁来回答这些任务（对话里的 AI、外部 agent、以后的 app、内置 provider、规则）见 [orchestration.md](orchestration.md)。下面第 1–9 节以单图调色（`grading`）为例说明完整设计，其它任务沿用同样的校验、回退和隐私规则。
+谁来回答这些任务（对话里的 AI、外部 agent、以后的 app、内置 provider、规则）见 [orchestration.md](orchestration.md)。多轮编辑（状态树、中间状态、人插话、锁定）见 [ai-contract.md](ai-contract.md)。下面第 1–9 节以单图调色（`grading`）为例说明完整设计，其它任务沿用同样的校验、回退和隐私规则。
 
 ## 1. 分工：大脑和手
 
@@ -130,7 +131,7 @@ class VisionLanguageProvider(GradingProvider):
 - 视觉语言模型（Claude、GPT、Gemini、Qwen-VL、本地 Ollama/LM Studio/vLLM）实现 `complete()` 即可，几十行。
 - 自己训练的模型（参数回归、自适应 3D LUT，#14）直接实现 `propose()`，不走提示词。
 - 注册表：`register_provider("name", factory)`，第三方包可用 entry point `lumora.grading_providers` 自动注册。
-- 用字符串选模型：`claude:claude-opus-5-5`、`openai:gpt-5`、`openai-compat:qwen2.5vl@http://localhost:11434/v1`（Ollama）、`rule`。命令行 `--provider`，或环境变量 `LUMORA_GRADER`（逗号分隔即回退顺序）。
+- 用字符串选模型：`claude:claude-opus-5-5`、`openai:gpt-5`、`openai-compat:qwen2.5vl@http://localhost:11434/v1`（Ollama）、`rule`。命令行 `--provider`，环境变量 `LUMORA_GRADER`（逗号分隔即回退顺序），或配置文件（用户级 + 照片文件夹的 `.lumora/config.toml`：模型链、每种 provider 的选项、`allow_remote`；`lumora ai config` 查看实际生效的链，`--init` 生成模板；密钥只放环境变量）。
 - 首批内置：`claude`（Anthropic 官方 SDK）、`openai` / `openai-compat`（OpenAI SDK，覆盖 OpenAI、Gemini 的 OpenAI 兼容端点、Ollama、LM Studio、vLLM 等本地服务）、`rule`（规则兜底）、`scripted`（测试用，返回预设计划）。
 
 ## 6. 兜底与失败处理

@@ -23,7 +23,7 @@
 AI 接口层（lumora/ai）       AITask 契约：说明、输入、答案 schema、校验、规则兜底
                              external.prepare / submit：请求文件夹，任何 AI 都能回答
                              edit.py：编辑计划 → apply_plan（白名单、夹紧、蒙版）→ EditParams
-                             每张图的编辑历史 .lumora/edits/<文件名>.json：谁决定的、计划、理由，可撤销
+                             每张图的编辑会话 .lumora/sessions/<文件名>/：状态树、谁决定的、计划、理由，可撤销/分支
           │
 工具层                       渲染器、蒙版、合成、叠加、延时、导出；工具注册表 → CLI 和 MCP
 ```
@@ -41,7 +41,9 @@ AI 接口层（lumora/ai）       AITask 契约：说明、输入、答案 schem
 | --- | --- |
 | `lumora/ai/task.py` | `AITask`、`run_task`、任务注册表 |
 | `lumora/ai/external.py` | 请求文件夹：`prepare`、`load`、`submit`、`describe`（任意任务） |
-| `lumora/ai/edit.py` | 调色流程：`prepare_edit`、`submit_edit`、`edit_with_providers`、`EditHistory`、`undo_edit`、`render_current` |
+| `lumora/ai/session.py` | 编辑会话：状态树、HEAD、阶段/变体节点、手动修改与锁定、强度、评价、预览与对比（docs/ai-contract.md） |
+| `lumora/ai/answer.py` | `edit` 任务与答案信封 `lumora.answer/2`（plan / variants / clarify） |
+| `lumora/ai/edit.py` | 单次调用封装：`prepare_edit`、`submit_edit`、`edit_with_providers`、`undo_edit`、`render_current`；v1 历史格式（只用于迁移） |
 | `lumora/ai/providers/` | 可选内置 provider：Claude、OpenAI 兼容、规则 |
-| `lumora/cli.py` | `lumora ai tasks / spec / prepare / submit / auto / history / undo / render` |
-| `lumora/agent/tools.py` | MCP 工具：`prepare_edit`、`submit_edit`、`auto_edit`、`edit_history`、`undo_edit`、`review_meteors`… |
+| `lumora/cli.py` | `lumora ai tasks / spec / prepare / submit / auto / log / history / checkout / select / undo / redo / tweak / lock / unlock / strength / rate / preview / compare / render` |
+| `lumora/agent/tools.py` | MCP 工具：`prepare_edit`、`submit_edit`、`auto_edit`、`edit_log`、`edit_history`、`edit_checkout`、`edit_select`、`undo_edit`、`edit_redo`、`edit_tweak`、`edit_lock`、`edit_strength`、`edit_rate`、`edit_compare`、`review_meteors`… |

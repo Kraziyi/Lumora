@@ -176,7 +176,8 @@ def test_request_preview_is_small_jpeg_without_metadata():
     arr = cv2.imdecode(np.frombuffer(req.preview_jpeg, np.uint8), cv2.IMREAD_COLOR)
     assert max(arr.shape[:2]) == 1024
     assert b"Exif" not in req.preview_jpeg[:200]
-    assert req.exif == {"camera": "X", "iso": 100}
+    assert req.exif == {"camera": "X", "iso": 100, "as_shot_temperature_k": 5500.0,
+                        "as_shot_tint": 0.0, "as_shot_white_assumed": True}  # no GPS
     assert set(req.stats) >= {"luma_percentiles", "mean_lab", "histogram_16"}
 
 
@@ -462,3 +463,28 @@ def test_user_text_lists_local_adjustments_with_index_and_geometry():
                         "darker sky")
     text = user_text(req)
     assert '"index": 0' in text and '"y1": 0.45' in text and '"exposure_ev": -0.3' in text
+
+
+def test_as_shot_white_reaches_the_model():
+    req = build_request(IMG, EditParams(), meta={"raw": True, "as_shot_temperature_k": 4312.7,
+                                                 "as_shot_tint": 3.14})
+    assert req.exif == {"raw": True, "as_shot_temperature_k": 4313.0, "as_shot_tint": 3.1}
+    from lumora.ai.prompts import system_prompt, user_text
+
+    assert '"as_shot_temperature_k": 4313.0' in user_text(req)
+    assert "start from the as-shot value" in system_prompt()
+    assert '"op": "intersect"' in system_prompt()
+
+
+def test_stages_carry_deltas_and_locks_prune_them():
+    from lumora.ai.plan import apply_stages, drop_locked
+
+    cur = EditParams(tone=ToneParams(exposure_ev=0.5))
+    plan = EditPlan(deltas={"tone": {"exposure_ev": -0.2}},
+                    stages=[{"name": "look", "deltas": {"tone": {"contrast": 0.1}}}])
+    states = apply_stages(cur, plan)
+    assert [n for n, _, _ in states] == ["", "look"]
+    assert states[0][1].tone.exposure_ev == pytest.approx(0.3)
+    assert states[1][1].tone.contrast == pytest.approx(0.1)
+    kept = drop_locked(plan, ["tone.exposure_ev"])
+    assert kept.deltas == {"tone": {}} and kept.stages[0].deltas == {"tone": {"contrast": 0.1}}

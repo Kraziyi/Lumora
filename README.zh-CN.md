@@ -12,25 +12,36 @@
 1. 准备   lumora ai prepare photo.ARW --prompt "更冷一点，北欧冬天"
           → 请求文件夹：预览图、统计信息、当前参数、任务说明、答案的 JSON schema
 2. 决定   AI 看预览图：“蓝调时刻的雪山山脊，轻微偏绿，天空过曝”
-          → 写出编辑计划（JSON）：场景、参数修改、局部蒙版、理由
-3. 提交   lumora ai submit <请求> plan.json --out photo.jpg
-          → 校验（白名单、安全范围、蒙版），写入这张照片的编辑历史（谁决定的、为什么），确定性渲染
-4. 迭代   新的 prompt → 在当前编辑上再准备一次；lumora ai undo 撤销
+          → 回答（JSON）：编辑计划（场景、参数修改、局部蒙版、理由，可分阶段），
+            或 2–4 个方向，或一个澄清问题；附一句说明和下一步建议
+3. 提交   lumora ai submit <请求> answer.json --out photo.jpg
+          → 校验（白名单、安全范围、蒙版、锁定字段）；每个阶段或方向都成为这张照片
+            编辑树里的一个状态，带预览图
+4. 迭代   人随时看任意状态并插话：在当前状态或旧状态（分支）上说新的 prompt、
+          挑一个方向、手动拉滑杆（之后 AI 不能改）、撤销/重做、对比、打分
 ```
 
 - **AI 是大脑，Lumora 是手。** 每个判断都是一个 *AI 任务*，有说明、答案 schema 和规则兜底：现在有调色、流星/飞机判定，接下来是叠加选帧、银河处理方案、选片、合成参数、延时关键帧。
 - **谁都可以当大脑。** 同一个请求文件夹和 schema，既可以给对话里的 Claude、Claude Code 或任何通过 MCP（`lumora mcp`）、命令行接入的 agent 使用，也可以通过内置 provider 无人值守批处理（`lumora ai auto`：Claude API，以及 GPT、Gemini、Ollama、LM Studio 等 OpenAI 兼容接口）。完全没有 AI 时，回退到规则默认做法。
+- **人始终在回路里。** 每次编辑是一棵状态树（`lumora ai log`）：中间状态看得见，可以从任何状态继续，AI 尊重人的手动修改和锁定，什么都不会被删除。见 [docs/ai-contract.md](docs/ai-contract.md)。
 - **AI 改参数，不改像素。** 决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
 - **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。
 - **只做工具。** 图形界面 app（拖入照片、调用云端模型）以后放在单独的 repo，以本工具集为引擎。
 
 ```bash
 lumora ai tasks                      # Lumora 可以交给 AI 的决定
-lumora ai spec grading               # 任务说明 + 答案 schema
+lumora ai spec edit                  # 任务说明 + 答案 schema
 lumora ai prepare photo.ARW          # 基础调色请求（加 --prompt "..." 则修改当前编辑）
-lumora ai submit <请求> plan.json --by claude --out photo.jpg
-lumora ai history photo.ARW          # 每一步谁决定的、为什么
+lumora ai submit <请求> answer.json --by claude --out photo.jpg
+lumora ai log photo.ARW              # 编辑树：每个状态、谁做的、HEAD 在哪
+lumora ai checkout photo.ARW n2      # 从旧状态继续（还有 undo、redo）
+lumora ai prepare photo.ARW --prompt "给三个方向" --kind variants; lumora ai select photo.ARW n7
+lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # 手动修改，之后的 AI 轮次不能改
+lumora ai compare photo.ARW n5       # 前后对比图（还有 preview、strength、rate、lock）
 lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
+lumora ai config --init              # 一次性选好内置模型（模型链、选项、allow_remote）
+lumora --state-dir ~/lumora-state ai prepare photo.ARW   # 会话和笔记不写在照片文件夹里（或设 LUMORA_HOME）
+lumora ai taste photos/ --add "天空不要发紫"   # 口味笔记，这个文件夹里每轮 AI 都能看到
 lumora tool list                     # 全部工具，按分类列出，附 AI 决策点
 lumora tool run render_image @args.json   # 用 JSON 参数调用任意工具
 lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code

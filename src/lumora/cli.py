@@ -13,6 +13,17 @@ app = typer.Typer(
 )
 
 
+@app.callback()
+def _main(state_dir: Annotated[Path | None, typer.Option(
+        "--state-dir", envvar="LUMORA_HOME",
+        help="Keep edit sessions, requests and notes here instead of <photo folder>/.lumora")]
+        = None) -> None:
+    import os
+
+    if state_dir is not None:
+        os.environ["LUMORA_HOME"] = str(state_dir.expanduser().resolve())
+
+
 @app.command()
 def doctor() -> None:
     """Show hardware acceleration and external tool availability."""
@@ -120,22 +131,44 @@ def ai_spec(task: str) -> None:
     _echo_json({"task": t.name, "instructions": t.system(), "schema": t.schema()})
 
 
+def _session(image: Path):
+    from lumora.ai.session import EditSession
+
+    return EditSession.open(image)
+
+
+def _fail(e: Exception) -> None:
+    typer.echo(f"error: {e}", err=True)
+    raise typer.Exit(1) from e
+
+
 @ai_app.command("prepare")
 def ai_prepare(
     image: Path,
     prompt: Annotated[str | None, typer.Option(help="The photographer's request")] = None,
     genre: Annotated[str | None, typer.Option(help="Genre hint, e.g. milky_way")] = None,
+    from_node: Annotated[str | None, typer.Option(
+        "--from", help="Continue from this state instead of HEAD (makes a branch)")] = None,
+    kind: Annotated[str, typer.Option(help="edit, or variants for several directions")]
+    = "edit",
+    n: Annotated[int, typer.Option(help="Number of variants")] = 3,
 ) -> None:
-    """Prepare a grading request for an AI: preview image, instructions, schema.
+    """Prepare an edit turn for an AI: previews, instructions, the edit path, answer schema.
 
     Without a prompt on a fresh photo this asks for a base grade; otherwise it asks to change
-    the current edit. Read instructions.md and message.md, look at image_0.jpg, write a JSON
-    plan, then run `lumora ai submit`.
+    the current state (HEAD). Read instructions.md and message.md, look at image_0.jpg
+    (current state) and image_1.jpg (starting point), write a JSON answer, then run
+    `lumora ai submit`.
     """
     from lumora.ai import external
-    from lumora.ai.edit import prepare_edit
 
-    d = external.describe(prepare_edit(image, prompt, genre))
+    if kind not in ("edit", "variants"):
+        _fail(ValueError("--kind must be edit or variants"))
+    try:
+        req = _session(image).prepare(prompt, kind, from_node, n, genre)  # type: ignore[arg-type]
+    except KeyError as e:
+        _fail(e)
+    d = external.describe(req)
     d.pop("instructions"), d.pop("schema")
     _echo_json({**d, "instructions_file": str(Path(d["request"]) / "instructions.md"),
                 "schema_file": str(Path(d["request"]) / "schema.json")})
@@ -152,7 +185,7 @@ def ai_submit(
         help="Render --out at most this many pixels on the long side (fast check, e.g. 1024)")]
     = None,
 ) -> None:
-    """Validate an AI's answer, record it in the edit history and render it."""
+    """Validate an AI's answer, add its states to the edit tree, write previews."""
     import sys
 
     from lumora.ai.edit import submit_edit
@@ -182,35 +215,186 @@ def ai_auto(
     from lumora.ai.edit import edit_with_providers
 
     _echo_json(edit_with_providers(image, prompt, provider, out, strength,
-                                   allow_remote=not local_only))
+                                   allow_remote=False if local_only else None))
+
+
+@ai_app.command("config")
+def ai_config(
+    folder: Annotated[Path | None, typer.Argument(
+        help="Photo folder (adds its .lumora/config.toml)")] = None,
+    init: Annotated[bool, typer.Option(help="Write a commented user config file")] = False,
+) -> None:
+    """Show which models Lumora would ask, in order, and where that comes from.
+
+    Nothing is sent to any model. Configure with the user file (see --init), a photo
+    folder's .lumora/config.toml, or $LUMORA_GRADER.
+    """
+    from lumora.ai.config import TEMPLATE, ConfigError, user_config_path
+    from lumora.ai.providers import describe_chain
+
+    if init:
+        p = user_config_path()
+        if p.exists():
+            _fail(FileExistsError(f"{p} already exists"))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(TEMPLATE, encoding="utf-8")
+        typer.echo(p)
+        return
+    try:
+        _echo_json({"user_config": str(user_config_path()), **describe_chain(folder)})
+    except ConfigError as e:
+        _fail(e)
+
+
+@ai_app.command("taste")
+def ai_taste(
+    folder: Path,
+    add: Annotated[str | None, typer.Option(help="Add a note, e.g. 'skies never purple'")]
+    = None,
+) -> None:
+    """Show or add the photographer's taste notes for a folder (every AI turn there sees them).
+
+    Ratings with `lumora ai rate --good/--bad --note` are added automatically.
+    """
+    from lumora.ai.session import add_taste, read_taste
+
+    if add:
+        add_taste(folder, add, source="by hand")
+    typer.echo(read_taste(folder) or "no taste notes yet")
+
+
+@ai_app.command("log")
+def ai_log(image: Path,
+           as_json: Annotated[bool, typer.Option("--json", help="Full tree as JSON")] = False
+           ) -> None:
+    """Show the edit tree of IMAGE: every state, who made it, and where HEAD is."""
+    s = _session(image)
+    if as_json:
+        _echo_json(s.log())
+    else:
+        typer.echo(s.tree_text() or "no edits yet")
+        if s.state.locks:
+            typer.echo("locked: " + ", ".join(s.state.locks))
 
 
 @ai_app.command("history")
 def ai_history(image: Path) -> None:
-    """Show who decided each edit step of IMAGE, and why."""
-    from lumora.ai.edit import EditHistory
+    """The states from the start to HEAD: who decided each one, and why."""
+    s = _session(image)
+    _echo_json([{"step": i, **n.summary(), "decided_by": n.by}
+                for i, n in enumerate(s.path()) if n.parent is not None] if s.state.head else [])
 
-    h = EditHistory.open(image)
-    _echo_json([{"step": i + 1, "at": s.at, "decided_by": s.decided_by, "mode": s.mode,
-                 "prompt": s.prompt, "intent": s.plan.intent if s.plan else "",
-                 "warnings": s.warnings} for i, s in enumerate(h.steps)])
+
+@ai_app.command("checkout")
+def ai_checkout(image: Path, node: str) -> None:
+    """Move HEAD to another state; the next prompt continues from there."""
+    try:
+        _echo_json(_session(image).checkout(node).summary())
+    except KeyError as e:
+        _fail(e)
+
+
+@ai_app.command("select")
+def ai_select(image: Path, node: str) -> None:
+    """Pick one of the variants an AI offered (the others are noted as not chosen)."""
+    try:
+        _echo_json(_session(image).select(node).summary())
+    except KeyError as e:
+        _fail(e)
 
 
 @ai_app.command("undo")
 def ai_undo(image: Path) -> None:
-    """Drop the last edit step of IMAGE."""
-    from lumora.ai.edit import EditHistory, undo_edit
+    """Move HEAD back to the parent state (nothing is deleted; see `redo`)."""
+    s = _session(image)
+    typer.echo(f"HEAD at {s.undo().id}" if s.state.head else "no edits yet")
 
-    undo_edit(image)
-    typer.echo(f"{len(EditHistory.open(image).steps)} step(s) left")
+
+@ai_app.command("redo")
+def ai_redo(image: Path) -> None:
+    """Move HEAD to the newest child state."""
+    s = _session(image)
+    typer.echo(f"HEAD at {s.redo().id}" if s.state.head else "no edits yet")
+
+
+@ai_app.command("tweak")
+def ai_tweak(
+    image: Path,
+    changes: Annotated[list[str], typer.Argument(
+        help="path=value sets, path+=0.3 / path-=0.3 adjust, e.g. tone.exposure_ev+=0.3")],
+    no_lock: Annotated[bool, typer.Option(help="Do not lock the changed fields")] = False,
+) -> None:
+    """Change parameters by hand (a new state by the photographer). Locks them by default."""
+    parsed: dict[str, object] = {}
+    for c in changes:
+        if "=" not in c:
+            _fail(ValueError(f"expected path=value, got {c!r}"))
+        k, v = c.split("=", 1)
+        if k.endswith(("+", "-")):  # relative: tone.exposure_ev+=0.3
+            parsed[k[:-1].strip()] = k[-1] + v.strip()
+            continue
+        try:
+            parsed[k.strip()] = json.loads(v)
+        except json.JSONDecodeError:
+            parsed[k.strip()] = v
+    try:
+        node = _session(image).tweak(parsed, lock=not no_lock)
+    except (KeyError, ValueError) as e:
+        _fail(e)
+    _echo_json(node.summary())
+
+
+@ai_app.command("lock")
+def ai_lock(image: Path, paths: list[str]) -> None:
+    """Lock fields or sections (e.g. white_balance, tone.exposure_ev): the AI must keep them."""
+    typer.echo(", ".join(_session(image).lock(*paths)))
+
+
+@ai_app.command("unlock")
+def ai_unlock(image: Path, paths: list[str]) -> None:
+    """Unlock fields or sections."""
+    typer.echo(", ".join(_session(image).unlock(*paths)) or "nothing locked")
+
+
+@ai_app.command("strength")
+def ai_strength(image: Path, node: str, value: float) -> None:
+    """Re-apply the plan of NODE at another strength (0..1), as a sibling state."""
+    try:
+        _echo_json(_session(image).strength(node, value).summary())
+    except (KeyError, ValueError) as e:
+        _fail(e)
+
+
+@ai_app.command("rate")
+def ai_rate(
+    image: Path,
+    node: Annotated[str | None, typer.Argument(help="State to rate (default HEAD)")] = None,
+    good: Annotated[bool | None, typer.Option("--good/--bad")] = None,
+    note: str = "",
+) -> None:
+    """Rate a state; the AI sees the feedback in later turns."""
+    _echo_json(_session(image).rate(node, good, note).summary())
+
+
+@ai_app.command("preview")
+def ai_preview(image: Path, node: Annotated[str | None, typer.Argument()] = None,
+               max_side: int = 1024) -> None:
+    """Write (or reuse) the preview of a state and print its path."""
+    typer.echo(_session(image).preview(node, max_side))
+
+
+@ai_app.command("compare")
+def ai_compare(image: Path, a: str, b: Annotated[str | None, typer.Argument(
+        help="Left side (default: A's parent)")] = None, max_side: int = 1024) -> None:
+    """Side-by-side image of two states and print its path."""
+    typer.echo(_session(image).compare(a, b, max_side))
 
 
 @ai_app.command("render")
-def ai_render(image: Path, out: Path, max_side: int | None = None) -> None:
-    """Render the current edit of IMAGE (16-bit .tif or .jpg/.png preview)."""
-    from lumora.ai.edit import render_current
-
-    typer.echo(render_current(image, out, max_side))
+def ai_render(image: Path, out: Path, node: Annotated[str | None, typer.Option(
+        help="State to render (default HEAD)")] = None, max_side: int | None = None) -> None:
+    """Render a state of IMAGE (16-bit .tif or .jpg/.png preview)."""
+    typer.echo(_session(image).render(out, node, max_side))
 
 
 tool_app = typer.Typer(help="Call any Lumora tool with JSON arguments (same tools as MCP).",

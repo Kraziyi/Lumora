@@ -27,6 +27,18 @@ def _grading():
     return build_request(gradient_sky_scene(), EditParams())
 
 
+def _edit():
+    from lumora.ai.request import build_request
+    from lumora.core.params import EditParams, ToneParams
+    from tests.synthetic import gradient_sky_scene
+
+    return build_request(gradient_sky_scene(), EditParams(tone=ToneParams(exposure_ev=0.3)),
+                         "prompt", "three directions", base=EditParams(),
+                         request_kind="variants", locks=["tone.exposure_ev"],
+                         path=["n1 [photographer (by hand)] changed tone.exposure_ev 0 -> 0.3"],
+                         feedback=['liked n1 ("bright")'])
+
+
 def _meteor_review():
     from lumora.ai.meteor import MeteorReviewRequest
     from lumora.multi.meteors import detect_streaks, to_candidates
@@ -101,7 +113,7 @@ def _framing():
 
 
 EXAMPLES = {
-    "grading": _grading, "meteor_review": _meteor_review,
+    "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
     "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "focus_stack": _focus,
     "astro_stack": _astro, "milky_way_plan": _milky_way, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,

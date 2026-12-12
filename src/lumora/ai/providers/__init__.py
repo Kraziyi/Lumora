@@ -121,13 +121,20 @@ def parse_chain(text: str | None) -> list[str]:
 
 
 def build_chain(specs: list[ModelProvider | str] | str | None = None,
-                allow_remote: bool = True) -> list[ModelProvider | tuple[str, str]]:
-    """Providers from specs (default: $LUMORA_GRADER). Specs that cannot be created are kept
-    as (spec, error) pairs so callers can report them as failed attempts."""
-    import os
+                allow_remote: bool | None = True, config=None,
+                folder: Any = None) -> list[ModelProvider | tuple[str, str]]:
+    """Providers from specs (default: the configured chain, see lumora.ai.config).
 
+    Options for each provider kind come from the configuration. allow_remote=False, or
+    `allow_remote = false` in the configuration, drops providers that would send previews
+    off this machine. Specs that cannot be created are kept as (spec, error) pairs so
+    callers can report them as failed attempts.
+    """
+    from lumora.ai.config import load_config
+
+    config = config or load_config(folder)
     if specs is None:
-        specs = parse_chain(os.environ.get(ENV_VAR))
+        specs = list(config.chain)
     elif isinstance(specs, str):
         specs = parse_chain(specs)
     chain: list[ModelProvider | tuple[str, str]] = []
@@ -136,12 +143,33 @@ def build_chain(specs: list[ModelProvider | str] | str | None = None,
             chain.append(s)
             continue
         try:
-            chain.append(create_provider(s))
+            spec = ProviderSpec.parse(s)
+            chain.append(create_provider(spec, **config.options_for(spec.kind)))
         except ProviderError as e:
             chain.append((s, str(e)))
-    if not allow_remote:
+        except TypeError as e:  # an option the provider does not take
+            chain.append((s, f"bad option in the configuration: {e}"))
+    if allow_remote is False or not config.allow_remote:
         chain = [p for p in chain if not (isinstance(p, ModelProvider) and p.remote)]
     return chain
+
+
+def describe_chain(folder: Any = None) -> dict[str, Any]:
+    """The effective chain without calling any model: what would be asked, in which order."""
+    from lumora.ai.config import load_config, sources
+
+    config = load_config(folder)
+    rows = []
+    for item in build_chain(None, True, config.model_copy(update={"allow_remote": True})):
+        if isinstance(item, ModelProvider):
+            row = {"provider": item.name, "ok": True, "remote": item.remote}
+            if item.remote and not config.allow_remote:
+                row.update(ok=False, error="skipped: allow_remote = false")
+            rows.append(row)
+        else:
+            rows.append({"provider": item[0], "ok": False, "error": item[1]})
+    rows.append({"provider": "rule", "ok": True, "remote": False, "note": "always last"})
+    return {"sources": sources(folder), "allow_remote": config.allow_remote, "chain": rows}
 
 
 def default_chain() -> list[ModelProvider | tuple[str, str]]:
@@ -151,5 +179,5 @@ def default_chain() -> list[ModelProvider | tuple[str, str]]:
 __all__ = [
     "ENV_VAR", "GradingProvider", "ModelProvider", "ProviderError", "ProviderSpec",
     "VisionLanguageProvider", "available_kinds", "build_chain", "create_provider",
-    "default_chain", "parse_chain", "register_provider",
+    "default_chain", "describe_chain", "parse_chain", "register_provider",
 ]

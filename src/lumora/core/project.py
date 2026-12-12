@@ -46,7 +46,9 @@ class Project(BaseModel):
 
     @property
     def dir(self) -> Path:
-        return Path(self.root) / ".lumora"
+        from lumora.core.state import state_dir
+
+        return state_dir(self.root)
 
     def save(self) -> Path:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -56,7 +58,9 @@ class Project(BaseModel):
 
     @classmethod
     def open(cls, root: Path) -> Project:
-        p = Path(root) / ".lumora" / "project.json"
+        from lumora.core.state import state_dir
+
+        p = state_dir(root) / "project.json"
         if p.exists():
             return cls.model_validate(json.loads(p.read_text()))
         return cls(root=str(root))
