@@ -182,3 +182,41 @@ def bracket(scene: np.ndarray, exposures: list[float], noise: float = 0.0005,
         f = s * t + rng.normal(0, noise, s.shape).astype(np.float32)
         out.append(np.clip(f, 0, 1).astype(np.float32))
     return out
+
+
+def detail_scene(h: int = 128, w: int = 160, seed: int = 0) -> np.ndarray:
+    """Fine texture everywhere (a macro subject): good for sharpness and alignment tests."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    noise = rng.uniform(0, 1, (h // 2, w // 2, 3)).astype(np.float32)
+    tex = cv2.resize(noise, (w, h), interpolation=cv2.INTER_CUBIC)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    shade = 0.15 + 0.25 * (xx / w) + 0.1 * np.sin(yy / 9.0)
+    return np.clip(shade[..., None] * (0.4 + 0.9 * tex), 0, 1).astype(np.float32)
+
+
+def focus_bracket(scene: np.ndarray, n: int = 3, sigma: float = 3.0,
+                  scales: list[float] | None = None) -> list[np.ndarray]:
+    """n frames, frame i sharp in vertical band i and blurred elsewhere (more with distance
+    from its band). scales[i] magnifies frame i about the centre (focus breathing)."""
+    import cv2
+
+    h, w = scene.shape[:2]
+    band = w / n
+    xx = np.arange(w, dtype=np.float32)[None, :, None]
+    out = []
+    for i in range(n):
+        dist = np.abs((xx + 0.5) / band - (i + 0.5))  # in bands
+        blur1 = cv2.GaussianBlur(scene, (0, 0), sigma)
+        blur2 = cv2.GaussianBlur(scene, (0, 0), sigma * 2)
+        a = np.clip(dist - 0.5, 0, 1)  # 0 inside the band
+        b = np.clip(dist - 1.5, 0, 1)
+        f = scene * (1 - a) + blur1 * a
+        f = f * (1 - b) + blur2 * b
+        if scales is not None and scales[i] != 1.0:
+            m = cv2.getRotationMatrix2D((w / 2, h / 2), 0, scales[i])
+            f = cv2.warpAffine(f, m, (w, h), flags=cv2.INTER_CUBIC,
+                               borderMode=cv2.BORDER_REFLECT)
+        out.append(f.astype(np.float32))
+    return out

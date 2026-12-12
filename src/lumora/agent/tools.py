@@ -431,3 +431,68 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
     out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
     path = write_output(out, Path(inp.output_path), linear=inp.linear)
     return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+
+
+class PrepareFramesInput(BaseModel):
+    files: list[str]
+    prompt: str | None = None
+
+
+@tool("prepare_focus", "Start an AI decision on how to focus-stack frames shot at different "
+      "focus distances. Returns instructions, per-frame coverage/sharpness/magnification/"
+      "alignment, the answer schema and thumbnails (frames plus a focus map). Decide, then "
+      "call stack_focus with the request and plan.", PrepareFramesInput, category="multi",
+      decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
+                        "drop frames soft everywhere or misaligned; most magnified frame "
+                        "as reference"))
+def prepare_focus_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.focus import FOCUS_TASK, build_focus_request
+    from lumora.ai.frames import load_frames, requests_root
+
+    frames = load_frames(inp.files, half_size=True)
+    req = build_focus_request([f.data for f in frames], inp.prompt)
+    d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files]})
+    return external.describe(d)
+
+
+class StackFocusInput(BaseModel):
+    files: list[str] | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    align: bool = True
+    linear: bool = True
+
+
+@tool("stack_focus", "Focus-stack frames into one image sharp front to back (affine "
+      "alignment for focus breathing, pyramid blending). Plan from a prepare_focus request, "
+      "given directly, from a built-in provider, or the rule fallback. align=false skips "
+      "alignment regardless of the plan.", StackFocusInput, category="multi",
+      decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
+                        "rule plan"))
+def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
+    from lumora.ai.focus import FOCUS_TASK, build_focus_request, execute_focus
+    from lumora.ai.frames import load_frames
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            frames = load_frames(inp.files or ctx["files"])
+        else:
+            if not inp.files:
+                raise ValueError("give files or a prepared request")
+            frames = load_frames(inp.files)
+            req = build_focus_request([f.data for f in frames])
+            plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    out = execute_focus([f.data for f in frames], plan, align=inp.align)
+    path = write_output(out, Path(inp.output_path), linear=inp.linear)
+    return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}

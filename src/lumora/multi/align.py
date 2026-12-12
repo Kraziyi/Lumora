@@ -43,3 +43,49 @@ def align_stack(frames: list[np.ndarray], ref_index: int = 0) -> list[np.ndarray
     for i, f in enumerate(frames):
         out.append(f if i == ref_index else warp_to(ref.shape[:2], f, ecc_translation(ref, f)))
     return out
+
+
+def ecc_affine(ref: np.ndarray, mov: np.ndarray,
+               max_side: int = 1600) -> tuple[np.ndarray, float]:
+    """2x3 affine mapping reference coordinates to `mov` coordinates (use with
+    WARP_INVERSE_MAP), and the ECC correlation (1 = perfect, < ~0.8 = unreliable).
+
+    Handles focus breathing (small scale changes) and small shifts/rotations. A translation
+    estimate seeds the affine search so larger shifts converge.
+    """
+    r, s = _gray8(ref, max_side)
+    m, _ = _gray8(mov, max_side)
+    r32, m32 = r.astype(np.float32), m.astype(np.float32)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 200, 1e-6)
+    warp = np.eye(2, 3, dtype=np.float32)
+    cc = 0.0
+    try:
+        _, warp = cv2.findTransformECC(r32, m32, warp, cv2.MOTION_TRANSLATION, criteria,
+                                       None, 5)
+        cc, warp = cv2.findTransformECC(r32, m32, warp, cv2.MOTION_AFFINE, criteria, None, 5)
+    except cv2.error:
+        pass
+    warp = warp.copy()
+    warp[:, 2] /= s
+    return warp, float(cc)
+
+
+def align_affine(frames: list[np.ndarray], ref_index: int = 0,
+                 max_side: int = 1600) -> tuple[list[np.ndarray], list[dict[str, float]]]:
+    """Align every frame onto frames[ref_index] with an affine warp.
+
+    Returns the aligned frames and, per frame, its magnification relative to the reference,
+    shift in pixels and ECC correlation.
+    """
+    ref = frames[ref_index]
+    out, info = [], []
+    for i, f in enumerate(frames):
+        if i == ref_index:
+            out.append(f)
+            info.append({"scale": 1.0, "dx": 0.0, "dy": 0.0, "correlation": 1.0})
+            continue
+        warp, cc = ecc_affine(ref, f, max_side)
+        out.append(warp_to(ref.shape[:2], f, warp))
+        info.append({"scale": float(np.sqrt(abs(np.linalg.det(warp[:, :2])))),
+                     "dx": float(warp[0, 2]), "dy": float(warp[1, 2]), "correlation": cc})
+    return out, info

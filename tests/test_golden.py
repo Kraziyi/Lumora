@@ -142,3 +142,11 @@ def test_golden_hdr_fuse_deghost():
                   fuse(frames, align=False, deghost=True, ref_index=1,
                        exposures=[0.25, 1.0, 4.0]),
                   Tolerance(max_abs=3e-2, mean_abs=4e-3, min_psnr_db=40))
+
+
+def test_golden_focus_pyramid():
+    from lumora.multi.focus import stack_pyramid
+    from tests.synthetic import detail_scene, focus_bracket
+
+    assert_golden("focus_pyramid",
+                  stack_pyramid(focus_bracket(detail_scene(), n=3), align=False))
