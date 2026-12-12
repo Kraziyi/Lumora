@@ -152,6 +152,8 @@ s.log(); s.tree_text()
 s.add_node("merge", by="merge_hdr", extra=state)  # 多图工具的结果
 ```
 
+旧请求（2026-12-12，yi 确认）：prepare 之后摄影师又改了（HEAD 变了），AI 的答案仍挂在 prepare 时的状态下作为分支（`branched: true` 并给出 warning），按**当前**的锁校验，HEAD 留在摄影师的状态上。一个请求只能回答一次，再次提交会被拒绝，要重新 prepare。
+
 CLI：`lumora ai prepare/submit`（加 `--from NODE`、`--kind variants`、`--n`），新增 `log`、`checkout`、`select`、`redo`、`tweak`、`lock`、`unlock`、`strength`、`rate`、`preview`、`compare`；`history` 显示根到 HEAD 的路径，`render --node` 渲染任意状态。
 
 MCP：沿用 `prepare_edit`（加 `from_node`、`kind`、`n_variants`）、`submit_edit`、`edit_history`、`undo_edit`，新增 `edit_log`、`edit_checkout`、`edit_select`、`edit_redo`、`edit_tweak`、`edit_lock`、`edit_strength`、`edit_rate`、`edit_compare`；结果里的预览以图片形式返回。

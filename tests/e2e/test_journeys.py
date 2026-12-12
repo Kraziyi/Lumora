@@ -83,8 +83,6 @@ def test_j3_export_files(cli, photo, tmp_path):
     assert h > w
 
 
-@pytest.mark.xfail(strict=True, reason="a stale request ignores newer locks, moves HEAD and "
-                                       "can be submitted twice")
 def test_j4_stale_request(cli, photo, answer):
     """An AI answers a request prepared before the photographer changed things by hand."""
     cli("ai", "submit", cli("ai", "prepare", photo).json()["request"], answer())
@@ -104,8 +102,6 @@ def test_j4_stale_request(cli, photo, answer):
     assert again.code != 0 and "already" in again.err
 
 
-@pytest.mark.xfail(strict=True, reason="a failing provider falls back silently and adds "
-                                       "empty states")
 def test_j5_headless_provider_failure(cli, photo):
     """`ai auto` with a provider that cannot run (no API key) says so; no empty states."""
     pytest.importorskip("anthropic")
@@ -131,7 +127,6 @@ def test_j6_merge_then_grade(cli, tmp_path):
     assert capture.get("camera") == "Synthetic"
 
 
-@pytest.mark.xfail(strict=True, reason="common errors print a traceback")
 @pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request"])
 def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
     if case == "missing":

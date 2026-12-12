@@ -25,7 +25,7 @@ dev = ["pytest>=8", "ruff>=0.6", "anyio>=4"]
 all = ["lumora[raw,astro,ml,psd,agent,claude,openai]"]
 
 [project.scripts]
-lumora = "lumora.cli:app"
+lumora = "lumora.cli:main"
 
 [build-system]
 requires = ["hatchling"]
