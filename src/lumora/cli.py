@@ -148,6 +148,9 @@ def ai_submit(
     out: Annotated[Path | None, typer.Option(help="Render the result here")] = None,
     by: Annotated[str, typer.Option(help="Who decided, recorded in the history")] = "external",
     strength: float = 1.0,
+    max_side: Annotated[int | None, typer.Option(
+        help="Render --out at most this many pixels on the long side (fast check, e.g. 1024)")]
+    = None,
 ) -> None:
     """Validate an AI's answer, record it in the edit history and render it."""
     import sys
@@ -157,7 +160,7 @@ def ai_submit(
 
     text = sys.stdin.read() if str(answer) == "-" else answer.read_text(encoding="utf-8")
     try:
-        _echo_json(submit_edit(request, text, by, out, strength))
+        _echo_json(submit_edit(request, text, by, out, strength, max_side))
     except TaskError as e:
         typer.echo(f"answer rejected: {e}", err=True)
         raise typer.Exit(1) from e

@@ -131,7 +131,8 @@ def _record(image: Path, history: EditHistory, req, plan: EditPlan, decided_by: 
 
 
 def submit_edit(request_dir: Path | str, answer: str | dict, decided_by: str = "external",
-                out: Path | str | None = None, strength: float = 1.0) -> dict[str, Any]:
+                out: Path | str | None = None, strength: float = 1.0,
+                max_side: int | None = None) -> dict[str, Any]:
     """Validate an external AI's plan, record it in the history and optionally render."""
     task, req, plan, ctx = external.submit(Path(request_dir), answer)
     if task.name != "grading":
@@ -141,7 +142,7 @@ def submit_edit(request_dir: Path | str, answer: str | dict, decided_by: str = "
     if len(history.steps) != ctx["history_len"]:
         raise TaskError("the edit changed after this request was prepared; prepare it again")
     step = _record(image, history, req, plan, decided_by, strength)
-    return _result(image, step, out)
+    return _result(image, step, out, max_side)
 
 
 def edit_with_providers(image: Path | str, prompt: str | None = None, providers=None,
@@ -163,15 +164,22 @@ def edit_with_providers(image: Path | str, prompt: str | None = None, providers=
     return res
 
 
-def _result(image: Path, step: EditStep, out: Path | str | None) -> dict[str, Any]:
+def _result(image: Path, step: EditStep, out: Path | str | None,
+            max_side: int | None = None) -> dict[str, Any]:
+    """What a caller (often an AI with a limited context) needs to see after a step.
+
+    `params` holds only the non-default values; the full parameters are in the history.
+    """
     res: dict[str, Any] = {
         "image": str(image), "step": len(EditHistory.open(image).steps),
         "decided_by": step.decided_by, "intent": step.plan.intent if step.plan else "",
         "scene": step.plan.scene.model_dump() if step.plan else None,
-        "warnings": step.warnings, "params": json.loads(step.params.model_dump_json()),
+        "warnings": step.warnings,
+        "params": json.loads(step.params.model_dump_json(exclude_defaults=True,
+                                                          exclude={"version"})),
     }
     if out:
-        res["output"] = str(render_current(image, out))
+        res["output"] = str(render_current(image, out, max_side=max_side))
     return res
 
 
