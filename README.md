@@ -40,7 +40,7 @@ lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 
 ## Contributing
 
-Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md). Speed and quality benchmarks (per-operation timing with regression alerts, and a curated real-RAW set compared against Lightroom/darktable) are described in [benchmarks/README.md](benchmarks/README.md).
 
 ## Editing
 
@@ -94,6 +94,7 @@ src/lumora/
   accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
 docs/         research, architecture, roadmap, licence inventory
 tests/        synthetic inputs, property tests, golden-image regression (tests/golden)
+benchmarks/   speed benchmark, real-RAW quality benchmark (photos stay local)
 ```
 
 ## Licence
