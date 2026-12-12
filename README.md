@@ -13,26 +13,34 @@
              -> request folder: preview image, statistics, current parameters,
                 task instructions, JSON schema of the answer
 2. decide    the AI looks at the preview: "snowy ridge at blue hour, slight green cast,
-             sky clipped" -> writes an edit plan (JSON): scene, parameter changes,
-             local masks, rationale
-3. submit    lumora ai submit <request> plan.json --out photo.jpg
-             -> validated (whitelist, safe ranges, masks), recorded in the photo's
-                edit history with who decided and why, rendered deterministically
-4. iterate   new prompt -> prepare again on top of the current edit; `lumora ai undo`
+             sky clipped" -> answers (JSON): an edit plan (scene, parameter changes,
+             local masks, rationale), optionally in stages, or 2-4 variants, or one
+             clarifying question, plus a message and suggested next prompts
+3. submit    lumora ai submit <request> answer.json --out photo.jpg
+             -> validated (whitelist, safe ranges, masks, locked fields); every stage or
+                variant becomes a state in the photo's edit tree with a preview
+4. iterate   the person looks at any state and steps in: a new prompt on the current
+             state or an earlier one (a branch), pick a variant, change a slider by hand
+             (locked for the AI from then on), undo/redo, compare, rate
 ```
 
 - **The AI is the brain, Lumora is the hands.** Every judgement is an *AI task* with instructions, an answer schema and a rule-based fallback: grading today, meteor-vs-plane review today, and frame selection, Milky Way processing plans, culling, merges and timelapse keyframes next.
 - **Any AI can be the brain.** The same request folder and schema work for Claude in a conversation, Claude Code or any agent over MCP (`lumora mcp`) or the CLI, and for headless batch runs through built-in providers (`lumora ai auto`: Claude API, OpenAI-compatible endpoints such as GPT, Gemini, Ollama, LM Studio). With no AI at all, rule-based defaults take over.
+- **People stay in the loop.** Each edit is a tree of states (`lumora ai log`). Intermediate states are visible, any state can be continued from, manual changes and locks are respected by the AI, and nothing is ever deleted. See [docs/ai-contract.md](docs/ai-contract.md).
 - **AI changes parameters, not pixels.** Decisions land in `EditParams`, so they can be inspected, adjusted by hand, undone, exported as a LUT and interpolated across timelapse keyframes.
 - **Private by default.** The AI only sees a downscaled preview (≤1024 px, no metadata), numbers and parameters, never the original file or GPS.
 - **Tools only.** A graphical app (drag photos in, it asks a cloud model) will live in a separate repository and use this toolkit as its engine.
 
 ```bash
 lumora ai tasks                      # decisions Lumora can ask an AI to make
-lumora ai spec grading               # instructions + answer schema
+lumora ai spec edit                  # instructions + answer schema
 lumora ai prepare photo.ARW          # base grade request (or --prompt "..." to change the edit)
-lumora ai submit <request> plan.json --by claude --out photo.jpg
-lumora ai history photo.ARW          # who decided each step, and why
+lumora ai submit <request> answer.json --by claude --out photo.jpg
+lumora ai log photo.ARW              # the edit tree: every state, who made it, HEAD
+lumora ai checkout photo.ARW n2      # continue from an earlier state (also: undo, redo)
+lumora ai prepare photo.ARW --prompt "three directions" --kind variants; lumora ai select photo.ARW n7
+lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # by hand; locked for later AI turns
+lumora ai compare photo.ARW n5       # before | after image (also: preview, strength, rate, lock)
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
 lumora tool list                     # every tool, by category, with its AI decision point
 lumora tool run render_image @args.json   # call any tool with JSON arguments

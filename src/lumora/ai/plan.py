@@ -87,6 +87,18 @@ class LocalEdit(BaseModel):
         return self
 
 
+class Stage(BaseModel):
+    """One step of a staged plan; each stage becomes an intermediate state people can see."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field("", description="Short label, e.g. 'tone', 'colour', 'sky', 'look'")
+    adjustments: dict[str, Any] = Field(default_factory=dict)
+    local: list[LocalEdit] = []
+    remove_local: list[int] = []
+    note: str = ""
+
+
 class EditPlan(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -99,6 +111,24 @@ class EditPlan(BaseModel):
     remove_local: list[int] = Field([], description="Indices of current local adjustments to drop")
     rationale: str = ""
     confidence: float = Field(0.5, ge=0, le=1)
+    stages: list[Stage] = Field([], description=(
+        "Optional ordered stages applied after the top-level changes; each one produces an "
+        "intermediate state the photographer can see and branch from"))
+
+
+def split_stages(plan: EditPlan) -> list[tuple[str, EditPlan]]:
+    """The plan as an ordered list of (stage name, single-stage plan).
+
+    Top-level changes form the first part; a plan without stages is one part named "".
+    """
+    parts: list[tuple[str, EditPlan]] = []
+    if plan.adjustments or plan.local or plan.remove_local or not plan.stages:
+        parts.append(("", plan.model_copy(update={"stages": []})))
+    for i, st in enumerate(plan.stages):
+        parts.append((st.name or f"stage {i + 1}", EditPlan(
+            scene=plan.scene, intent=plan.intent, adjustments=st.adjustments, local=st.local,
+            remove_local=st.remove_local, rationale=st.note, confidence=plan.confidence)))
+    return parts
 
 
 # ---- sanitising -----------------------------------------------------------------------
@@ -222,12 +252,30 @@ def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[st
 
 def apply_plan(current: EditParams, plan: EditPlan, available_masks: set[str] | None = None,
                strength: float = 1.0) -> tuple[EditParams, list[str]]:
-    """Merge `plan` over `current`. Returns the new params and a list of warnings.
+    """Merge `plan` (all its stages, in order) over `current`.
 
-    strength scales the plan: 0 keeps `current`, 1 applies the plan as proposed. Global
-    numbers are interpolated; new local adjustments get their `amount` scaled.
-    Raises PlanError if the result is not valid EditParams.
+    Returns the new params and a list of warnings. strength scales the plan: 0 keeps
+    `current`, 1 applies the plan as proposed. Global numbers are interpolated; new local
+    adjustments get their `amount` scaled. Raises PlanError if the result is not valid.
     """
+    states = apply_stages(current, plan, available_masks, strength)
+    return states[-1][1], [w for _, _, ws in states for w in ws]
+
+
+def apply_stages(current: EditParams, plan: EditPlan, available_masks: set[str] | None = None,
+                 strength: float = 1.0) -> list[tuple[str, EditParams, list[str]]]:
+    """Apply a plan stage by stage: [(stage name, params after it, its warnings)]."""
+    out = []
+    for name, part in split_stages(plan):
+        current, warnings = _apply_one(current, part, available_masks, strength)
+        if name:
+            warnings = [f"[{name}] {w}" for w in warnings]
+        out.append((name, current, warnings))
+    return out
+
+
+def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | None,
+               strength: float) -> tuple[EditParams, list[str]]:
     warnings: list[str] = []
     available_masks = {m.lower() for m in (available_masks or set())}
     strength = float(min(max(strength, 0.0), 1.0))
@@ -274,6 +322,60 @@ def apply_plan(current: EditParams, plan: EditPlan, available_masks: set[str] | 
         return EditParams.model_validate(merged), warnings
     except ValidationError as e:
         raise PlanError(str(e)) from e
+
+
+# ---- locks ----------------------------------------------------------------------------
+
+def flatten(d: Any, prefix: str = "") -> dict[str, Any]:
+    """{"tone": {"exposure_ev": 1}} -> {"tone.exposure_ev": 1}; lists are leaves."""
+    if not isinstance(d, dict):
+        return {prefix: d}
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        out.update(flatten(v, f"{prefix}.{k}" if prefix else k))
+    return out
+
+
+def changed_paths(before: EditParams, after: EditParams) -> list[str]:
+    """Dotted paths of every field that differs (local adjustments count as `local`)."""
+    a, b = flatten(before.model_dump(mode="json")), flatten(after.model_dump(mode="json"))
+    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+
+
+def is_locked(path: str, locks: list[str] | set[str]) -> bool:
+    return any(path == lk or path.startswith(lk + ".") for lk in locks)
+
+
+def lock_violations(before: EditParams, after: EditParams, locks: list[str] | set[str]
+                    ) -> list[str]:
+    return [p for p in changed_paths(before, after) if is_locked(p, locks)]
+
+
+def drop_locked(plan: EditPlan, locks: list[str] | set[str]) -> EditPlan:
+    """A copy of `plan` without changes to locked fields (used for rule-based answers)."""
+    if not locks:
+        return plan
+
+    def prune(d: dict[str, Any], prefix: str) -> dict[str, Any]:
+        out = {}
+        for k, v in d.items():
+            path = f"{prefix}.{k}" if prefix else k
+            if is_locked(path, locks):
+                continue
+            out[k] = prune(v, path) if isinstance(v, dict) else v
+        return out
+
+    def stage(adj, local, remove):
+        keep_local = not is_locked("local", locks)
+        return prune(adj, ""), (local if keep_local else []), (remove if keep_local else [])
+
+    adj, local, remove = stage(plan.adjustments, plan.local, plan.remove_local)
+    stages = []
+    for st in plan.stages:
+        a, lo, r = stage(st.adjustments, st.local, st.remove_local)
+        stages.append(st.model_copy(update={"adjustments": a, "local": lo, "remove_local": r}))
+    return plan.model_copy(update={"adjustments": adj, "local": local, "remove_local": remove,
+                                   "stages": stages})
 
 
 def parse_plan(text: str) -> EditPlan:

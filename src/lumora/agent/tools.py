@@ -15,9 +15,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 CATEGORIES = {
     "meta": "Discover tools and AI tasks",
@@ -176,21 +176,31 @@ class PrepareEditInput(BaseModel):
     input_path: str
     prompt: str | None = None
     genre_hint: str | None = None
+    from_node: str | None = Field(None, description="Continue from this state, not HEAD")
+    kind: Literal["edit", "variants"] = "edit"
+    n_variants: int = Field(3, ge=2, le=4)
 
 
-@tool("prepare_edit", "Start an AI edit of a photo. Returns the task instructions, this "
-      "photo's statistics and current parameters, the answer schema and a preview image. "
-      "Look at the preview, decide how to edit (scene, issues, look; follow the prompt if "
-      "given), then call submit_edit with a JSON plan. Without a prompt on a fresh photo this "
-      "asks for a base grade; otherwise it changes the current edit.", PrepareEditInput,
+@tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the instructions, "
+      "the edit path so far (including the photographer's own changes and locked fields), "
+      "the answer schema and previews (current state, starting point). Look, decide (scene, "
+      "issues, look; follow the prompt), then call submit_edit with a lumora.answer/2 "
+      "envelope (a plan, optionally in stages; 2-4 variants; or one clarifying question) or "
+      "a bare plan. Without a prompt on a fresh photo this asks for a base grade. from_node "
+      "branches from an earlier state.", PrepareEditInput,
       category="ai",
       decision=Decision("How to edit this photo (scene, issues, look, prompt).", "grading",
                         "auto_tone + rule-based grade"))
 def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.edit import prepare_edit
+    from lumora.ai.session import EditSession
 
-    return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint))
+    if inp.from_node is None and inp.kind == "edit":
+        return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint))
+    s = EditSession.open(inp.input_path)
+    return external.describe(s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants,
+                                       inp.genre_hint))
 
 
 class SubmitEditInput(BaseModel):
@@ -201,9 +211,10 @@ class SubmitEditInput(BaseModel):
     strength: float = 1.0
 
 
-@tool("submit_edit", "Submit the JSON plan for a prepare_edit request. Lumora validates it "
-      "(rejected plans return the reason, so fix and resubmit), records it in the photo's "
-      "edit history and renders output_path if given.", SubmitEditInput,
+@tool("submit_edit", "Submit the answer for a prepare_edit request. Lumora validates it "
+      "(rejected answers return the reason, so fix and resubmit), adds the new states to the "
+      "photo's edit tree (one per stage or variant), returns their previews and a before/"
+      "after image, and renders output_path if given.", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.edit import submit_edit
@@ -239,21 +250,157 @@ class ImageInput(BaseModel):
     input_path: str
 
 
-@tool("edit_history", "List the edit steps of a photo: who decided, prompt, intent, warnings.",
+@tool("edit_history", "The states from the start of a photo's edit to HEAD: who made each "
+      "one (AI, rules or the photographer by hand), prompt, intent, changed fields.",
       ImageInput, category="ai")
 def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
-    from lumora.ai.edit import EditHistory
+    from lumora.ai.session import EditSession
 
-    return [{"decided_by": s.decided_by, "mode": s.mode, "prompt": s.prompt,
-             "intent": s.plan.intent if s.plan else "", "warnings": s.warnings}
-            for s in EditHistory.open(inp.input_path).steps]
+    s = EditSession.open(inp.input_path)
+    return [{**n.summary(), "decided_by": n.by} for n in s.path()[1:]] if s.state.head else []
 
 
-@tool("undo_edit", "Drop the last edit step of a photo.", ImageInput, category="ai")
+@tool("undo_edit", "Move HEAD back to the parent state (nothing is deleted).", ImageInput,
+      category="ai")
 def undo_edit_tool(inp: ImageInput) -> dict[str, Any]:
     from lumora.ai.edit import undo_edit
 
     return {"params": undo_edit(inp.input_path).model_dump()}
+
+
+@tool("edit_log", "The whole edit tree of a photo: every state with parent, author, prompt, "
+      "label, rating, HEAD and locked fields.", ImageInput, category="ai")
+def edit_log_tool(inp: ImageInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    return {**s.log(), "tree": s.tree_text()}
+
+
+class NodeInput(BaseModel):
+    input_path: str
+    node: str
+
+
+def _node_result(s, n) -> dict[str, Any]:
+    return {**n.summary(), "head": s.state.head, "images": [str(s.preview(n.id))]}
+
+
+@tool("edit_checkout", "Move HEAD to another state (to look at it or continue from it).",
+      NodeInput, category="ai")
+def edit_checkout_tool(inp: NodeInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    return _node_result(s, s.checkout(inp.node))
+
+
+@tool("edit_select", "Pick one of the variants an AI offered; the others are recorded as not "
+      "chosen and the AI sees that in later turns.", NodeInput, category="ai")
+def edit_select_tool(inp: NodeInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    return _node_result(s, s.select(inp.node))
+
+
+@tool("edit_redo", "Move HEAD to its newest child state.", ImageInput, category="ai")
+def edit_redo_tool(inp: ImageInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    return _node_result(s, s.redo())
+
+
+class TweakInput(BaseModel):
+    input_path: str
+    changes: dict[str, Any] = Field(description=(
+        "Dotted EditParams paths to values, e.g. {'tone.exposure_ev': '+0.3', "
+        "'color.vibrance': 0.2}; '+x' / '-x' strings are relative"))
+    lock: bool = True
+    note: str = ""
+
+
+@tool("edit_tweak", "Apply the photographer's own parameter change as a new state. The "
+      "changed fields are locked so later AI turns keep them (unless lock is false).",
+      TweakInput, category="ai")
+def edit_tweak_tool(inp: TweakInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    try:
+        n = s.tweak(inp.changes, lock=inp.lock, note=inp.note)
+    except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e)}
+    return {**_node_result(s, n), "locks": s.state.locks}
+
+
+class LockInput(BaseModel):
+    input_path: str
+    paths: list[str] = Field(description="Sections or fields, e.g. white_balance, "
+                                          "tone.exposure_ev, local")
+    unlock: bool = False
+
+
+@tool("edit_lock", "Lock (or unlock) fields: AI answers that change locked fields are "
+      "rejected.", LockInput, category="ai")
+def edit_lock_tool(inp: LockInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    return {"locks": s.unlock(*inp.paths) if inp.unlock else s.lock(*inp.paths)}
+
+
+class StrengthInput(BaseModel):
+    input_path: str
+    node: str
+    strength: float = Field(ge=0, le=1)
+
+
+@tool("edit_strength", "Re-apply the plan that made a state at another strength (0..1), as a "
+      "new sibling state. No AI call.", StrengthInput, category="ai")
+def edit_strength_tool(inp: StrengthInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    try:
+        return _node_result(s, s.strength(inp.node, inp.strength))
+    except ValueError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class RateInput(BaseModel):
+    input_path: str
+    node: str | None = None
+    good: bool | None = None
+    note: str = ""
+
+
+@tool("edit_rate", "Record the photographer's rating or comment on a state (default HEAD); "
+      "later AI turns see it as feedback.", RateInput, category="ai")
+def edit_rate_tool(inp: RateInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    return EditSession.open(inp.input_path).rate(inp.node, inp.good, inp.note).summary()
+
+
+class CompareInput(BaseModel):
+    input_path: str
+    a: str | None = Field(None, description="Right-hand state (default HEAD)")
+    b: str | None = Field(None, description="Left-hand state (default: a's parent)")
+    max_side: int = Field(1024, ge=128, le=4096)
+
+
+@tool("edit_compare", "Side-by-side image of two states (default: HEAD against its parent).",
+      CompareInput, category="ai")
+def edit_compare_tool(inp: CompareInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    a = inp.a or s.state.head
+    if a is None:
+        return {"rejected": True, "reason": "this photo has no edit yet"}
+    return {"images": [str(s.compare(a, inp.b, inp.max_side))]}
 
 
 class MeteorCandidateInput(BaseModel):
@@ -808,8 +955,8 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     import numpy as np
 
     from lumora.ai import external
-    from lumora.ai.edit import EditHistory
     from lumora.ai.frames import downscale
+    from lumora.ai.session import EditSession
     from lumora.ai.task import TaskError
     from lumora.ai.timelapse import TIMELAPSE_TASK, TimelapsePlan, build_timelapse_request
     from lumora.core.io import write_output
@@ -847,7 +994,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     n = len(files)
     gains = exposure_gains(frame_brightness(small), None if ev is None else np.asarray(ev),
                            plan.deflicker_window, plan.keep_brightness_change)
-    params = propagate([Keyframe(k, EditHistory.open(Path(files[k])).current())
+    params = propagate([Keyframe(k, EditSession.open(Path(files[k])).current())
                         for k in plan.keyframes], n)
     shifts = None
     if plan.stabilise:

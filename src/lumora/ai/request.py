@@ -15,6 +15,7 @@ import numpy as np
 from lumora.core.params import EditParams
 
 Mode = Literal["auto", "prompt", "refine"]
+RequestKind = Literal["edit", "variants"]
 PREVIEW_MAX_SIDE = 1024
 EXIF_KEYS = ("make", "camera", "lens", "focal_length", "f_number", "exposure_time", "iso",
              "captured_at")
@@ -42,6 +43,13 @@ class GradingRequest:
     exif: dict[str, Any] = field(default_factory=dict)
     genre_hint: str | None = None
     previous_plan: dict[str, Any] | None = None  # refine mode: the plan being checked
+    # Multi-turn editing (docs/ai-contract.md). Defaults keep single-shot requests unchanged.
+    request_kind: RequestKind = "edit"
+    n_variants: int = 3
+    locks: list[str] = field(default_factory=list)  # dotted EditParams paths the AI must keep
+    path: list[str] = field(default_factory=list)  # summaries of every step root -> HEAD
+    feedback: list[str] = field(default_factory=list)  # ratings, rejected variants, answers
+    base_preview_jpeg: bytes | None = None  # the starting point, for reference
 
 
 def downscale(img: np.ndarray, max_side: int) -> np.ndarray:
@@ -96,7 +104,8 @@ def build_request(img: np.ndarray, current: EditParams, mode: Mode = "auto",
                   meta: dict[str, Any] | None = None, history: list[Turn] | None = None,
                   taste: str = "", genre_hint: str | None = None,
                   previous_plan: dict[str, Any] | None = None,
-                  max_side: int = PREVIEW_MAX_SIDE) -> GradingRequest:
+                  max_side: int = PREVIEW_MAX_SIDE, base: EditParams | None = None,
+                  **extra: Any) -> GradingRequest:
     """Render `current` onto a downscaled copy of linear `img` and package it for a model."""
     from lumora.core.io import to_display
     from lumora.single.render import render
@@ -108,8 +117,11 @@ def build_request(img: np.ndarray, current: EditParams, mode: Mode = "auto",
         small_masks = {k: cv2.resize(np.asarray(v, np.float32), (w, h),
                                      interpolation=cv2.INTER_AREA) for k, v in masks.items()}
     display = to_display(render(small, current, masks=small_masks, meta=meta))
+    if base is not None:
+        extra["base_preview_jpeg"] = encode_jpeg(
+            to_display(render(small, base, masks=small_masks, meta=meta)))
     return GradingRequest(
         mode=mode, preview_jpeg=encode_jpeg(display), current=current,
         stats=image_stats(display), prompt=prompt, history=list(history or []), taste=taste,
         available_masks=sorted(masks or {}), exif=exif_summary(meta), genre_hint=genre_hint,
-        previous_plan=previous_plan)
+        previous_plan=previous_plan, **extra)

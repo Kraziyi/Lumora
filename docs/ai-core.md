@@ -23,6 +23,7 @@ run_task(task, req)                   # 按配置的模型链依次尝试，最�
 | 环节 | AI 任务 | 模型决定什么 | 规则兜底 | 状态 |
 | --- | --- | --- | --- | --- |
 | 单图调色 | `grading` | 场景、问题、全局参数、局部蒙版；按 prompt 风格化 | auto_tone + 轻微校色 | 已实现 |
+| 多轮编辑（人在回路） | `edit` | 一轮的答案信封 `lumora.answer/2`：计划（可分阶段）、2–4 个方向或一个澄清问题，附说明和建议；遵守锁定字段 | 规则调色（去掉锁定字段） | 已实现，见 [ai-contract.md](ai-contract.md) |
 | 流星雨 | `meteor_review` | 每条亮线是流星、飞机、卫星还是噪点，是否属于该流星雨 | 出现帧数、频闪、直线度、辐射点夹角 | 已实现 |
 | 流星合成 | `meteor_composite_plan` | 选哪些流星、按辐射点重新定位、亮度与混合 | 保留全部判定为流星的 | 计划（#12） |
 | 银河 | `milky_way_plan` | 去光污染强度、星点缩小、银河核心增强、天空/地景分别怎么调 | 固定流程 | 计划 |
@@ -33,7 +34,7 @@ run_task(task, req)                   # 按配置的模型链依次尝试，最�
 | 延时 | `timelapse_plan` | 关键帧位置、每段调色意图、区段 prompt、去闪烁区域 | 每 N 帧一个关键帧 | 计划（#16、#11） |
 | 成片自检 | `qa_review` | 光晕、色带、过度处理、偏色 | 无 | 计划 |
 
-谁来回答这些任务（对话里的 AI、外部 agent、以后的 app、内置 provider、规则）见 [orchestration.md](orchestration.md)。下面第 1–9 节以单图调色（`grading`）为例说明完整设计，其它任务沿用同样的校验、回退和隐私规则。
+谁来回答这些任务（对话里的 AI、外部 agent、以后的 app、内置 provider、规则）见 [orchestration.md](orchestration.md)。多轮编辑（状态树、中间状态、人插话、锁定）见 [ai-contract.md](ai-contract.md)。下面第 1–9 节以单图调色（`grading`）为例说明完整设计，其它任务沿用同样的校验、回退和隐私规则。
 
 ## 1. 分工：大脑和手
 

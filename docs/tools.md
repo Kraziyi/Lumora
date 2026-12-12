@@ -39,11 +39,20 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | project | `adjust_group` | 替换分组的编辑参数（第 3 阶段） | 编辑参数 / `grading`，兜底 `auto_tone` |
 | single | `render_image` | 把编辑参数渲染到图片上，写新文件 | — |
 | single | `auto_tone` | 按直方图给出曝光、高光、阴影 | 本身就是规则兜底 |
-| ai | `prepare_edit` | 准备一次 AI 调色：说明、统计、预览、答案 schema | 怎么修这张图 / `grading`，兜底 `auto_tone` + 规则调色 |
-| ai | `submit_edit` | 提交计划：校验、记入历史、渲染 | — |
+| ai | `prepare_edit` | 准备一轮 AI 调色：说明、编辑路径（含人手动改动、锁定字段、反馈）、当前状态和起点的预览、答案 schema；`from_node` 从旧状态分支，`kind: variants` 要几个方向 | 怎么修这张图 / `edit`（答案信封 `lumora.answer/2`），兜底 `auto_tone` + 规则调色 |
+| ai | `submit_edit` | 提交答案：校验（含锁定）、每个阶段/变体生成一个状态节点、返回预览和前后对比 | — |
 | ai | `auto_edit` | 用内置 provider 链调色 | 同上，由内置 provider 决定 |
-| ai | `edit_history` | 编辑历史：谁决定、提示词、意图、警告 | — |
-| ai | `undo_edit` | 撤销最后一步 | — |
+| ai | `edit_history` | 从起点到 HEAD 的每个状态：谁做的、提示词、意图、改了哪些字段 | — |
+| ai | `edit_log` | 整棵编辑树：所有状态、HEAD、锁定字段、待回答的问题 | — |
+| ai | `undo_edit` | HEAD 回到父状态（不删除任何东西） | — |
+| ai | `edit_redo` | HEAD 前进到最新的子状态 | — |
+| ai | `edit_checkout` | HEAD 移到任意状态，下一句 prompt 从那里继续 | — |
+| ai | `edit_select` | 从 AI 给的几个方向里选一个，没选的记为反馈 | 人决定 |
+| ai | `edit_tweak` | 人手动改参数（`'+0.3'` 为相对值），生成新状态并自动锁定 | 人决定 |
+| ai | `edit_lock` | 锁定/解锁字段或分组，AI 改了会被拒绝 | 人决定 |
+| ai | `edit_strength` | 把某个状态的计划按 0–1 强度重新应用，生成兄弟状态 | 人决定 |
+| ai | `edit_rate` | 给状态打分或写评语，后续轮次作为反馈 | 人决定 |
+| ai | `edit_compare` | 两个状态并排对比图（默认 HEAD 与父状态） | — |
 | multi | `prepare_hdr` | 准备 HDR 合成决定：每帧缩略图 + 运动图、曝光/过曝/死黑/运动比例 | 合成模式、参考帧、是否去鬼影、剔除哪些帧 / `hdr_merge` |
 | multi | `merge_hdr` | 按计划合成包围曝光（辐射合成或曝光融合，去鬼影），写线性 TIFF 或预览 | 计划来自请求、调用方、内置 provider，或规则：有 EXIF 用辐射合成、中间曝光作参考（过曝严重就换暗一档）、有运动就去鬼影 |
 | multi | `prepare_focus` | 准备焦点堆栈决定：每帧缩略图 + 焦点图（每个像素来自哪一帧）、覆盖比例、清晰度、放大率（呼吸效应）、对齐质量 | 参考帧、剔除哪些帧、是否对齐 / `focus_stack` |
