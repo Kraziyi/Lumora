@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -326,3 +327,107 @@ class ListToolsInput(BaseModel):
       ListToolsInput, category="meta")
 def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
     return catalog(inp.category)
+
+
+# ---- multi-image tools ----------------------------------------------------------------
+# Pattern shared by every multi-image tool: `prepare_<x>` writes a request folder for an
+# external AI (thumbnails + measurements + answer schema); `<x>` executes with a plan that
+# comes from that request, from the caller directly, from a built-in provider, or from the
+# task's rule fallback. Rejected plans come back as {"rejected": True, "reason": ...}.
+
+def _decide(task, req, plan: dict[str, Any] | None, provider: str | None,
+            decided_by: str) -> tuple[Any, str]:
+    import json
+
+    from lumora.ai.task import run_task
+
+    if plan is not None:
+        return task.parse(req, json.dumps(plan)), decided_by
+    if provider is not None:
+        from lumora.ai.providers import build_chain
+
+        res = run_task(task, req, build_chain(provider))
+        return res.output, res.provider
+    return task.fallback(req), "rule"
+
+
+def _from_request(request: str, plan: dict[str, Any] | None) -> tuple[Any, Any, dict]:
+    """Load a prepared request; validate `plan` against it if given (None: rule)."""
+    from lumora.ai import external
+
+    task, req, ctx = external.load(request)
+    if plan is None:
+        return task.fallback(req), "rule", ctx
+    _, _, out, ctx = external.submit(request, plan)
+    return out, None, ctx
+
+
+class PrepareHDRInput(BaseModel):
+    files: list[str]
+    exposures: list[float] | None = None
+    prompt: str | None = None
+
+
+@tool("prepare_hdr", "Start an AI decision on how to merge a bracketed exposure set. "
+      "Returns instructions, per-frame measurements, the answer schema and thumbnails (one "
+      "per frame plus a motion map). Decide, then call merge_hdr with the request and plan.",
+      PrepareHDRInput, category="multi",
+      decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
+                        "hdr_merge", "radiance if EXIF exposures, middle exposure as "
+                                     "reference, deghost when motion is found"))
+def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frames import exif_exposures, load_frames, requests_root
+    from lumora.ai.hdr import HDR_TASK, build_hdr_request
+
+    frames = load_frames(inp.files, half_size=True)
+    exposures = inp.exposures or exif_exposures(frames)
+    req = build_hdr_request([f.data for f in frames], exposures, inp.prompt)
+    d = external.prepare(HDR_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files], "exposures": exposures})
+    return external.describe(d)
+
+
+class MergeHDRInput(BaseModel):
+    files: list[str] | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    exposures: list[float] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    align: bool = True
+    linear: bool = True
+
+
+@tool("merge_hdr", "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
+      "request, given directly, from a built-in provider, or the rule fallback when none. "
+      "Writes a linear float TIFF (.tif, keeps highlight headroom for grading; "
+      "linear=false: 16-bit sRGB) or a .jpg preview.", MergeHDRInput, category="multi",
+      decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
+                        "hdr_merge", "rule plan"))
+def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
+    from lumora.ai.frames import exif_exposures, load_frames
+    from lumora.ai.hdr import HDR_TASK, build_hdr_request, execute_hdr
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            files = inp.files or ctx["files"]
+            exposures = inp.exposures or ctx.get("exposures")
+            frames = load_frames(files)
+        else:
+            if not inp.files:
+                raise ValueError("give files or a prepared request")
+            frames = load_frames(inp.files)
+            exposures = inp.exposures or exif_exposures(frames)
+            req = build_hdr_request([f.data for f in frames], exposures)
+            plan, by = _decide(HDR_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
+    path = write_output(out, Path(inp.output_path), linear=inp.linear)
+    return {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}

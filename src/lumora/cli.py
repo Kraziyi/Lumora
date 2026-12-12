@@ -46,14 +46,20 @@ def cull(folder: Path, write_xmp: bool = False) -> None:
 
 
 @app.command()
-def hdr(files: list[Path], out: Path = Path("hdr.tif")) -> None:
-    """Fuse a bracketed set into one 16-bit TIFF."""
-    from lumora.core.io import write_tiff16
-    from lumora.core.raw import load
-    from lumora.multi.hdr import fuse
+def hdr(files: list[Path], out: Path = Path("hdr.tif"),
+        plan: Annotated[Path | None, typer.Option(help="JSON plan (else the rule plan)")] = None,
+        provider: Annotated[str | None, typer.Option(help="Let a built-in AI decide")] = None,
+        linear: bool = True) -> None:
+    """Merge a bracketed set (see `lumora tool schema merge_hdr`)."""
+    from lumora.agent.tools import run_tool
 
-    write_tiff16(fuse([load(f).data for f in files]), out)
-    typer.echo(out)
+    res = run_tool("merge_hdr", {
+        "files": [str(f) for f in files], "output_path": str(out), "provider": provider,
+        "plan": json.loads(plan.read_text(encoding="utf-8")) if plan else None,
+        "decided_by": "cli", "linear": linear})
+    _echo_json(res)
+    if res.get("rejected"):
+        raise typer.Exit(1)
 
 
 @app.command()
