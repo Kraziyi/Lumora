@@ -1,0 +1,46 @@
+# 工具层
+
+Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py`）：输入是 JSON，输出是 JSON（路径、参数、统计、分数），不直接返回像素。三种入口用的是同一份注册表：
+
+| 入口 | 用法 |
+| --- | --- |
+| Python | `from lumora.agent.tools import run_tool; run_tool("render_image", {...})` |
+| 命令行（对话里的 Claude 用这个） | `lumora tool list`、`lumora tool schema NAME`、`lumora tool run NAME '{"...": ...}'` 或 `lumora tool run NAME @args.json` |
+| MCP（Claude Code / Desktop / 其他 agent） | `lumora mcp` |
+
+## 规则
+
+- 工具本身是确定性的，不调用模型。需要判断的地方写成 **AI 决策点**：要决定什么、由哪个 AI 任务（`lumora ai tasks`）来回答、没有人决定时用什么规则兜底。`lumora tool list` 会把决策点一起列出来。
+- 新能力一律注册成工具，带上 `category` 和（如果有）`decision`。`tests/test_tools.py` 检查每个工具都写进了这份文档。
+- 多图合成的结果默认写成 **线性 32 位浮点 TIFF**（`write_output`，带 `lumora:linear-working-space` 标记），保留高光余量，后续调色（`prepare_edit` / `render_image`）无损读回。要给 Photoshop/Lightroom 用，传 `"linear": false` 得到 16 位 sRGB TIFF；`.jpg/.png` 是预览。
+- 不覆盖原图；不读写 GPS；输入路径只读。
+
+## 现有工具
+
+| 分类 | 工具 | 做什么 | AI 决策点（任务 / 兜底） |
+| --- | --- | --- | --- |
+| meta | `list_tools` | 列出所有工具、输入 schema、分类和决策点 | — |
+| meta | `list_ai_tasks` | 列出可交给 AI 的决定 | — |
+| meta | `list_film_stocks` | 胶片模拟 id | — |
+| project | `list_groups` | 项目里的分组 | — |
+| project | `adjust_group` | 替换分组的编辑参数（第 3 阶段） | 编辑参数 / `grading`，兜底 `auto_tone` |
+| single | `render_image` | 把编辑参数渲染到图片上，写新文件 | — |
+| single | `auto_tone` | 按直方图给出曝光、高光、阴影 | 本身就是规则兜底 |
+| ai | `prepare_edit` | 准备一次 AI 调色：说明、统计、预览、答案 schema | 怎么修这张图 / `grading`，兜底 `auto_tone` + 规则调色 |
+| ai | `submit_edit` | 提交计划：校验、记入历史、渲染 | — |
+| ai | `auto_edit` | 用内置 provider 链调色 | 同上，由内置 provider 决定 |
+| ai | `edit_history` | 编辑历史：谁决定、提示词、意图、警告 | — |
+| ai | `undo_edit` | 撤销最后一步 | — |
+| astro | `review_meteors` | 判断检测到的划痕是不是流星 | 哪些是流星 / `meteor_review`，兜底长度/直线度/帧数规则 |
+| export | `export_look_lut` | 把颜色部分烘焙成 .cube LUT | — |
+
+## 计划中的工具（按 PR 顺序）
+
+| 分类 | 工具 | AI 决策点 |
+| --- | --- | --- |
+| multi | HDR 包围合成（去鬼影，融合 / 辐射两种模式） | 用哪种合成、以哪张为鬼影参考；结果再走 `grading` |
+| multi | 焦点堆栈 | 选哪些帧、是否需要对齐；结果走 `grading` |
+| astro | 星空天地分离叠加 | 天空蒙版是否正确、哪些帧有云或拖线要剔除 |
+| astro | 流星检测、合成 | 检测之后由 `meteor_review` 判断真假，AI 选择保留哪些 |
+| astro | 银河处理（背景提取、星点缩小、增强） | 增强强度和风格走 `grading` |
+| timelapse | 去闪烁、圣杯曝光、关键帧调色、视频导出 | 关键帧调色走 `grading`，范围提示词由 AI 映射到关键帧 |

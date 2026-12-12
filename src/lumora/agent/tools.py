@@ -1,12 +1,42 @@
-"""Tool registry. Tools take/return JSON-serialisable values only (paths, params, scores)."""
+"""Tool registry: every Lumora capability as one JSON-in / JSON-out tool.
+
+Tools take and return JSON-serialisable values only (paths, params, scores, stats), so the
+same registry serves Python callers, the `lumora tool` CLI (Claude in a chat drives Lumora
+through it) and MCP clients (`lumora mcp`).
+
+Each tool states its category and, when the tool involves a judgement call, its AI decision
+point: what has to be decided, which AI task (lumora.ai.task) answers it if there is one,
+and the deterministic rule used when no model is involved. Tools themselves never call a
+model; the brain lives outside (see docs/orchestration.md and docs/tools.md).
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
+
+CATEGORIES = {
+    "meta": "Discover tools and AI tasks",
+    "project": "Projects and groups of files",
+    "single": "Single-image rendering and analysis",
+    "ai": "AI decision requests, submission and edit history",
+    "multi": "Multi-image merges: HDR, focus stacking, panorama",
+    "astro": "Night sky: stacking, star trails, meteors, Milky Way",
+    "timelapse": "Timelapse sequences",
+    "export": "Export and interchange formats",
+}
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Where an AI (or the user) makes a judgement call for this tool."""
+
+    what: str  # the decision, in one sentence
+    task: str | None = None  # lumora.ai.task name that asks a model for it, if any
+    fallback: str = ""  # deterministic default when nobody decides
 
 
 @dataclass
@@ -15,11 +45,17 @@ class Tool:
     description: str
     input_model: type[BaseModel]
     fn: Callable[[BaseModel], Any]
+    category: str = "single"
+    decision: Decision | None = None
     destructive: bool = False  # requires confirmation in UI / agent
 
     def schema(self) -> dict[str, Any]:
         return {"name": self.name, "description": self.description,
                 "input_schema": self.input_model.model_json_schema()}
+
+    def info(self) -> dict[str, Any]:
+        return {**self.schema(), "category": self.category, "destructive": self.destructive,
+                "ai_decision": asdict(self.decision) if self.decision else None}
 
     def __call__(self, raw: dict[str, Any]) -> Any:
         return self.fn(self.input_model.model_validate(raw))
@@ -28,12 +64,34 @@ class Tool:
 REGISTRY: dict[str, Tool] = {}
 
 
-def tool(name: str, description: str, input_model: type[BaseModel], destructive: bool = False):
+def tool(name: str, description: str, input_model: type[BaseModel], *,
+         category: str = "single", decision: Decision | None = None,
+         destructive: bool = False):
+    if category not in CATEGORIES:
+        raise ValueError(f"unknown tool category {category!r}")
+
     def deco(fn):
-        REGISTRY[name] = Tool(name, description, input_model, fn, destructive)
+        REGISTRY[name] = Tool(name, description, input_model, fn, category, decision,
+                              destructive)
         return fn
 
     return deco
+
+
+def catalog(category: str | None = None) -> list[dict[str, Any]]:
+    """Every tool's name, description, input schema, category and AI decision point."""
+    return [t.info() for t in REGISTRY.values() if category in (None, t.category)]
+
+
+def run_tool(name: str, args: dict[str, Any]) -> Any:
+    """Validate `args` against the tool's input model and run it."""
+    if name not in REGISTRY:
+        raise KeyError(f"unknown tool {name!r}; see `lumora tool list`")
+    try:
+        inp = REGISTRY[name].input_model.model_validate(args)
+    except ValidationError as e:
+        raise ValueError(f"invalid arguments for {name}: {e}") from e
+    return REGISTRY[name].fn(inp)
 
 
 # ---- built-in tools -------------------------------------------------------------------
@@ -47,7 +105,9 @@ class AdjustInput(BaseModel):
 
 
 @tool("adjust_group", "Replace the edit parameters of a group (undoable). "
-      "Use for any tonal, color, local-mask or film-look change.", AdjustInput)
+      "Use for any tonal, color, local-mask or film-look change.", AdjustInput,
+      category="project",
+      decision=Decision("The edit parameters of the group.", "grading", "auto_tone"))
 def adjust_group(inp: AdjustInput) -> dict[str, Any]:
     raise NotImplementedError("phase 3: load project, push EditStep, re-render preview")
 
@@ -57,7 +117,7 @@ class ListInput(BaseModel):
 
 
 @tool("list_groups", "List groups in a project with kind, file count and current params.",
-      ListInput)
+      ListInput, category="project")
 def list_groups(inp: ListInput) -> list[dict[str, Any]]:
     from pathlib import Path
 
@@ -91,7 +151,8 @@ class BakeLutInput(BaseModel):
 
 
 @tool("export_look_lut", "Bake the pointwise colour part of edit parameters (white balance, "
-      "tone, curve, HSL, grading, film/LUT) into a .cube LUT for other apps.", BakeLutInput)
+      "tone, curve, HSL, grading, film/LUT) into a .cube LUT for other apps.", BakeLutInput,
+      category="export")
 def export_look_lut(inp: BakeLutInput) -> dict[str, Any]:
     from lumora.single.pipeline import bake_look
 
@@ -102,7 +163,8 @@ class NoInput(BaseModel):
     pass
 
 
-@tool("list_film_stocks", "List built-in film simulation ids for FilmParams.stock.", NoInput)
+@tool("list_film_stocks", "List built-in film simulation ids for FilmParams.stock.", NoInput,
+      category="meta")
 def list_film_stocks(inp: NoInput) -> list[str]:
     from lumora.single.film import STOCKS
 
@@ -119,7 +181,10 @@ class PrepareEditInput(BaseModel):
       "photo's statistics and current parameters, the answer schema and a preview image. "
       "Look at the preview, decide how to edit (scene, issues, look; follow the prompt if "
       "given), then call submit_edit with a JSON plan. Without a prompt on a fresh photo this "
-      "asks for a base grade; otherwise it changes the current edit.", PrepareEditInput)
+      "asks for a base grade; otherwise it changes the current edit.", PrepareEditInput,
+      category="ai",
+      decision=Decision("How to edit this photo (scene, issues, look, prompt).", "grading",
+                        "auto_tone + rule-based grade"))
 def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.edit import prepare_edit
@@ -137,7 +202,8 @@ class SubmitEditInput(BaseModel):
 
 @tool("submit_edit", "Submit the JSON plan for a prepare_edit request. Lumora validates it "
       "(rejected plans return the reason, so fix and resubmit), records it in the photo's "
-      "edit history and renders output_path if given.", SubmitEditInput)
+      "edit history and renders output_path if given.", SubmitEditInput,
+      category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.edit import submit_edit
     from lumora.ai.task import TaskError
@@ -158,7 +224,9 @@ class AutoEditInput(BaseModel):
 
 @tool("auto_edit", "Let Lumora's built-in model provider chain (rule-based grade as fallback) "
       "edit a photo without you deciding. Records the step in the edit history.",
-      AutoEditInput)
+      AutoEditInput, category="ai",
+      decision=Decision("How to edit this photo, by a built-in provider.", "grading",
+                        "auto_tone + rule-based grade"))
 def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
     from lumora.ai.edit import edit_with_providers
 
@@ -171,7 +239,7 @@ class ImageInput(BaseModel):
 
 
 @tool("edit_history", "List the edit steps of a photo: who decided, prompt, intent, warnings.",
-      ImageInput)
+      ImageInput, category="ai")
 def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
     from lumora.ai.edit import EditHistory
 
@@ -180,7 +248,7 @@ def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
             for s in EditHistory.open(inp.input_path).steps]
 
 
-@tool("undo_edit", "Drop the last edit step of a photo.", ImageInput)
+@tool("undo_edit", "Drop the last edit step of a photo.", ImageInput, category="ai")
 def undo_edit_tool(inp: ImageInput) -> dict[str, Any]:
     from lumora.ai.edit import undo_edit
 
@@ -207,7 +275,9 @@ class ReviewMeteorsInput(BaseModel):
 
 @tool("review_meteors", "Classify detected streaks as meteor / plane / satellite / noise with "
       "the configured AI model (rule-based fallback). Returns one verdict per candidate.",
-      ReviewMeteorsInput)
+      ReviewMeteorsInput, category="astro",
+      decision=Decision("Which detected streaks are meteors.", "meteor_review",
+                        "length/straightness/frames rules"))
 def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
     from pathlib import Path
 
@@ -225,7 +295,8 @@ def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
             "providers": sorted({r.provider for r in results})}
 
 
-@tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput)
+@tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput,
+      category="meta")
 def list_ai_tasks(inp: NoInput) -> list[str]:
     from lumora.ai.task import list_tasks
 
@@ -244,3 +315,14 @@ def auto_tone_tool(inp: AutoToneInput) -> dict[str, Any]:
     from lumora.single.grading import auto_tone
 
     return auto_tone(load(inp.input_path, half_size=True).data).tone.model_dump()
+
+
+class ListToolsInput(BaseModel):
+    category: str | None = None
+
+
+@tool("list_tools", "List Lumora's tools with their input schema, category and AI decision "
+      "point (what must be decided, by which AI task, and the rule fallback).",
+      ListToolsInput, category="meta")
+def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
+    return catalog(inp.category)
