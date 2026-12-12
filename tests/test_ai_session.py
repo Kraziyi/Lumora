@@ -344,3 +344,52 @@ def test_agent_tools_for_sessions(photo):
     assert REGISTRY["edit_redo"]({"input_path": str(photo)})["head"]
     hist = REGISTRY["edit_history"]({"input_path": str(photo)})
     assert [h["kind"] for h in hist] == ["strength"]
+
+
+# ---- concurrency ----------------------------------------------------------------------
+
+def test_two_sessions_on_one_photo_do_not_lose_states(photo):
+    a, b = EditSession.open(photo), EditSession.open(photo)
+    a.tweak({"tone.contrast": 0.1})
+    b.tweak({"tone.contrast": 0.2})  # b's in-memory state is stale; it reloads first
+    s = EditSession.open(photo)
+    assert sorted(s.state.nodes) == ["n0", "n1", "n2"]
+    assert s.node("n2").parent == "n1"
+
+
+def test_parallel_changes_are_serialised(photo):
+    from concurrent.futures import ThreadPoolExecutor
+
+    EditSession.open(photo).tweak({"tone.contrast": 0.0})
+    with ThreadPoolExecutor(6) as ex:
+        list(ex.map(lambda i: EditSession.open(photo).rate(None, note=str(i)), range(6)))
+    s = EditSession.open(photo)
+    assert sorted(f.rsplit(": ", 1)[1] for f in s.state.feedback) == [str(i) for i in range(6)]
+
+
+def test_lock_timeout_and_stale_lock(photo, monkeypatch):
+    import os
+    import time
+
+    from lumora.ai import session as sm
+
+    s = EditSession.open(photo)
+    s.tweak({"tone.contrast": 0.1})
+    lock = EditSession.dir_for(photo) / "session.lock"
+    lock.write_text("123")
+    monkeypatch.setattr(sm, "LOCK_TIMEOUT", 0.2)
+    with pytest.raises(sm.SessionBusy):
+        with sm._file_lock(lock, timeout=0.2):
+            pass
+    old = time.time() - sm.LOCK_STALE - 5
+    os.utime(lock, (old, old))  # left over from a crashed process
+    s.tweak({"tone.contrast": 0.2})
+    assert not lock.exists()
+
+
+def test_a_new_merge_starts_a_new_tree(photo):
+    s = EditSession.open(photo)
+    s.tweak({"tone.contrast": 0.3})
+    m = s.add_node("merge", by="merge_hdr", extra={"tool": "merge_hdr"})
+    assert m.parent is None and m.params == EditParams() and s.root.id == m.id
+    assert len(s.roots()) == 2 and s.tree_text().count("\n") == 2

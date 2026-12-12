@@ -21,7 +21,12 @@ See docs/ai-contract.md.
 
 from __future__ import annotations
 
+import functools
 import json
+import os
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -127,13 +132,97 @@ def _side_by_side(images: list[np.ndarray], gap: int = 8) -> np.ndarray:
     return np.concatenate(parts, axis=1)
 
 
+LOCK_TIMEOUT = 30.0  # seconds to wait for another process
+LOCK_STALE = 120.0  # a lock file older than this is left over from a crashed process
+
+
+class SessionBusy(RuntimeError):
+    """Another process kept the session locked for too long."""
+
+
+@contextmanager
+def _file_lock(path: Path, timeout: float = LOCK_TIMEOUT) -> Iterator[None]:
+    """Cross-platform exclusive lock: an O_EXCL lock file next to the session."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - path.stat().st_mtime > LOCK_STALE:
+                    path.unlink(missing_ok=True)
+                    continue
+            except FileNotFoundError:
+                continue
+            if time.monotonic() > deadline:
+                raise SessionBusy(f"{path.parent} is locked by another process") from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _read_state(p: Path) -> SessionState:
+    for attempt in range(20):  # Windows: the file may be mid-replace for a moment
+        try:
+            return SessionState.model_validate_json(p.read_text(encoding="utf-8"))
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
+    raise AssertionError("unreachable")
+
+
+def _mutation(fn):
+    """Run a state change under the session lock, on the latest state from disk."""
+
+    @functools.wraps(fn)
+    def wrapper(self: EditSession, *args, **kwargs):
+        with self.transaction():
+            return fn(self, *args, **kwargs)
+
+    return wrapper
+
+
 class EditSession:
-    """A person and an AI editing one photo together. See the module docstring."""
+    """A person and an AI editing one photo together. See the module docstring.
+
+    Every change runs under a lock file and starts from the state on disk, so several
+    processes (an agent, a UI, a batch job) can work on the same photo without losing states.
+    """
 
     def __init__(self, image: Path, state: SessionState):
         self.image = image
         self.state = state
         self._frame = None
+        self._depth = 0
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Lock the session, reload it from disk, and save it at the end (re-entrant)."""
+        if self._depth:
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+            return
+        d = self.dir_for(self.image)
+        with _file_lock(d / "session.lock"):
+            p = d / "session.json"
+            if p.exists():
+                self.state = _read_state(p)
+            self._depth = 1
+            try:
+                yield
+                self._write_state()
+            finally:
+                self._depth = 0
 
     # ---- storage ----------------------------------------------------------------------
 
@@ -147,17 +236,31 @@ class EditSession:
         image = Path(image).resolve()
         p = cls.dir_for(image) / "session.json"
         if p.exists():
-            return cls(image, SessionState.model_validate_json(p.read_text(encoding="utf-8")))
+            return cls(image, _read_state(p))
         s = cls(image, SessionState(image=str(image)))
         s._migrate_v1()
         return s
 
     def save(self) -> Path:
+        """Write the state (inside a transaction this happens when it ends)."""
+        if self._depth:
+            return self.dir_for(self.image) / "session.json"
+        with _file_lock(self.dir_for(self.image) / "session.lock"):
+            return self._write_state()
+
+    def _write_state(self) -> Path:
         p = self.dir_for(self.image) / "session.json"
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
+        tmp = p.with_suffix(f".{os.getpid()}.tmp")
         tmp.write_text(self.state.model_dump_json(indent=2), encoding="utf-8")
-        tmp.replace(p)
+        for attempt in range(20):  # Windows refuses to replace a file a reader has open
+            try:
+                tmp.replace(p)
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
         return p
 
     def _migrate_v1(self) -> None:
@@ -166,7 +269,12 @@ class EditSession:
         legacy = EditHistory.path_for(self.image)
         if not legacy.exists():
             return
-        h = EditHistory.open(self.image)
+        with self.transaction():
+            if self.state.nodes:  # another process migrated it meanwhile
+                return
+            self._migrate_steps(EditHistory.open(self.image))
+
+    def _migrate_steps(self, h) -> None:
         parent = self._add(Node(id="", kind="root", by="migrated", at=datetime.now(),
                                 params=EditParams(), label="v1 history start"))
         for step in h.steps:
@@ -176,7 +284,6 @@ class EditSession:
                 plan=step.plan, base=parent.id, warnings=step.warnings,
                 turn=self._next_turn()))
         self.state.head = parent.id
-        self.save()
 
     # ---- tree -------------------------------------------------------------------------
 
@@ -190,7 +297,13 @@ class EditSession:
 
     @property
     def root(self) -> Node | None:
+        """The root of HEAD's tree (a re-run merge starts a new tree in the same session)."""
+        if self.state.head in self.state.nodes:
+            return self.path()[0]
         return next((n for n in self.state.nodes.values() if n.parent is None), None)
+
+    def roots(self) -> list[Node]:
+        return [n for n in self.state.nodes.values() if n.parent is None]
 
     def current(self) -> EditParams:
         """Parameters of the head state (identity for a photo that was never edited)."""
@@ -224,11 +337,14 @@ class EditSession:
             return self.root
         from lumora.single.grading import auto_tone, merge_auto_tone
 
-        params = merge_auto_tone(EditParams(), auto_tone(self.frame().data))
-        root = self._add(Node(id="", kind="root", by="rule", at=datetime.now(), params=params,
-                              label="neutral start with per-image auto exposure"))
-        self.state.head = root.id
-        self.save()
+        params = merge_auto_tone(EditParams(), auto_tone(self.frame().data))  # outside the lock
+        with self.transaction():
+            if self.root is not None:
+                return self.root
+            root = self._add(Node(id="", kind="root", by="rule", at=datetime.now(),
+                                  params=params,
+                                  label="neutral start with per-image auto exposure"))
+            self.state.head = root.id
         return root
 
     # ---- images -----------------------------------------------------------------------
@@ -356,8 +472,9 @@ class EditSession:
             raise TaskError(f"{request_dir} belongs to {ctx['image']}, not {self.image}")
         base = ctx.get("node") or self._ensure_root().id
         prompt = req.prompt if req.mode == "prompt" and req.prompt != IMPROVE_PROMPT else None
-        return self._apply_answer(ans, base, by, prompt, strength, previews,
-                                  branched=self.state.head != base)
+        res = self._apply_answer(ans, base, by, prompt, strength, extra={"request": str(
+            Path(request_dir).name)})
+        return self._with_previews(res, previews)
 
     def run(self, prompt: str | None = None, kind: Literal["edit", "variants"] = "edit",
             providers=None, allow_remote: bool = True, from_node: str | None = None,
@@ -369,20 +486,25 @@ class EditSession:
         node = self.node(from_node)
         req = self._request(node, prompt, kind, 3, None, 1024)
         r = run_task(EDIT, req, build_chain(providers, allow_remote))
-        res = self._apply_answer(r.output, node.id, r.provider, prompt, strength, previews,
-                                 branched=False)
-        res["attempts"] = [a.__dict__ for a in r.attempts]
-        return res
+        attempts = [a.__dict__ for a in r.attempts]
+        res = self._apply_answer(r.output, node.id, r.provider, prompt, strength,
+                                 extra={"attempts": attempts})
+        res["attempts"] = attempts
+        return self._with_previews(res, previews)
 
+    @_mutation
     def _apply_answer(self, ans: Answer, base_id: str, by: str, prompt: str | None,
-                      strength: float, previews: bool, branched: bool) -> dict[str, Any]:
+                      strength: float, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         base = self.node(base_id)
         res: dict[str, Any] = {"kind": ans.kind, "message": ans.message,
-                               "suggestions": ans.suggestions, "branched": branched,
-                               "nodes": [], "images": []}
+                               "suggestions": ans.suggestions,
+                               "branched": self.state.head != base_id, "nodes": [],
+                               "images": []}
+        extra = dict(extra or {})
+        if strength != 1.0:
+            extra["strength"] = strength
         if ans.kind == "clarify":
             self.state.pending_clarify = {**ans.clarify.model_dump(), "node": base_id}
-            self.save()
             res["clarify"] = ans.clarify.model_dump()
             res["head"] = self.state.head
             return res
@@ -403,31 +525,38 @@ class EditSession:
                     label=label if (label and last) else (name or label),
                     message=ans.message if last else "",
                     suggestions=ans.suggestions if last else [], warnings=warnings,
-                    extra={"strength": strength} if strength != 1.0 else {}))
+                    extra=extra if last else {}))
                 new.append(node)
                 parent = node
         finals = [n for n in new if n.kind in ("ai", "variant")]
         self.state.head = finals[0].id
-        self.save()
         res["nodes"] = [n.summary() for n in new]
         res["head"] = self.state.head
         res["warnings"] = [w for n in new for w in n.warnings]
-        if previews:
-            if ans.kind == "variants":
-                res["images"] = [str(self.contact_sheet([n.id for n in finals]))]
+        res["_previews"] = (ans.kind, [n.id for n in new], [n.id for n in finals], base.id)
+        return res
+
+    def _with_previews(self, res: dict[str, Any], previews: bool) -> dict[str, Any]:
+        """Render previews after the state is saved (outside the lock)."""
+        info = res.pop("_previews", None)
+        if previews and info:
+            kind, new, finals, base = info
+            if kind == "variants":
+                res["images"] = [str(self.contact_sheet(finals))]
             else:
-                res["images"] = [str(self.preview(n.id)) for n in new]
-                res["compare"] = str(self.compare(finals[0].id, base.id))
+                res["images"] = [str(self.preview(n)) for n in new]
+                res["compare"] = str(self.compare(finals[0], base))
         return res
 
     # ---- the person's actions ---------------------------------------------------------
 
+    @_mutation
     def checkout(self, node_id: str) -> Node:
         n = self.node(node_id)
         self.state.head = n.id
-        self.save()
         return n
 
+    @_mutation
     def select(self, node_id: str) -> Node:
         """Pick one of several variants; the others are remembered as not chosen."""
         n = self.checkout(node_id)
@@ -436,17 +565,19 @@ class EditSession:
         if others:
             self.state.feedback.append(
                 f'picked "{n.label}" over ' + ", ".join(f'"{o.label}"' for o in others))
-            self.save()
         return n
 
+    @_mutation
     def undo(self) -> Node:
         n = self.node()
         return self.checkout(n.parent) if n.parent else n
 
+    @_mutation
     def redo(self) -> Node:
         kids = sorted(self.children(self.node().id), key=lambda k: int(k.id[1:]))
         return self.checkout(kids[-1].id) if kids else self.node()
 
+    @_mutation
     def tweak(self, changes: dict[str, Any], by: str = "user", lock: bool = True,
               note: str = "") -> Node:
         """A person's own change ('tone.exposure_ev': '+0.3' is relative). Auto-locks it."""
@@ -463,26 +594,25 @@ class EditSession:
                               params=params, label=note or ", ".join(
                                   f"{k}={v}" for k, v in changes.items())))
         if lock:
-            self.lock(*changes, save=False)
+            self.lock(*changes)
         self.state.head = node.id
-        self.save()
         return node
 
-    def lock(self, *paths: str, save: bool = True) -> list[str]:
+    @_mutation
+    def lock(self, *paths: str) -> list[str]:
         for p in paths:
             if not is_locked(p, self.state.locks):
                 self.state.locks = [lk for lk in self.state.locks
                                     if not lk.startswith(p + ".")] + [p]
-        if save:
-            self.save()
         return self.state.locks
 
+    @_mutation
     def unlock(self, *paths: str) -> list[str]:
         self.state.locks = [lk for lk in self.state.locks
                             if not any(lk == p or lk.startswith(p + ".") for p in paths)]
-        self.save()
         return self.state.locks
 
+    @_mutation
     def strength(self, node_id: str, value: float) -> Node:
         """Re-apply the plan that made `node_id` at another strength, as a sibling state."""
         n = self.node(node_id)
@@ -496,30 +626,37 @@ class EditSession:
                               label=f"{n.id} at strength {value:g}",
                               extra={"of": n.id, "strength": value}))
         self.state.head = node.id
-        self.save()
         return node
 
+    @_mutation
     def rate(self, node_id: str | None, good: bool | None = None, note: str = "") -> Node:
         n = self.node(node_id)
         n.rating = Rating(good=good, note=note)
         verdict = {True: "liked", False: "disliked", None: "commented on"}[good]
         desc = n.label or (n.plan.intent if n.plan else n.kind)
         self.state.feedback.append(f"{verdict} {n.id} ({desc})" + (f": {note}" if note else ""))
-        self.save()
         return n
 
+    @_mutation
     def add_node(self, kind: NodeKind, params: EditParams | None = None, by: str = "tool",
                  plan: EditPlan | None = None, label: str = "",
                  extra: dict[str, Any] | None = None, parent: str | None = None) -> Node:
-        """Record a state made by a tool (e.g. a multi-image merge, kind 'merge')."""
-        parent_id = parent if parent is not None else self.state.head
+        """Record a state made by a tool.
+
+        A `merge` (new pixels from a multi-image tool) starts a new tree with identity
+        parameters, because earlier edits were made for other pixels; other kinds become a
+        child of `parent` (default HEAD) and inherit its parameters.
+        """
+        if kind == "merge":
+            parent_id = parent
+        else:
+            parent_id = parent if parent is not None else self.state.head
         node = self._add(Node(id="", parent=parent_id, kind=kind, by=by, at=datetime.now(),
                               params=params or (self.node(parent_id).params if parent_id
                                                 else EditParams()),
                               plan=plan, label=label, extra=extra or {},
                               turn=self._next_turn()))
         self.state.head = node.id
-        self.save()
         return node
 
     # ---- overview ---------------------------------------------------------------------
@@ -543,8 +680,8 @@ class EditSession:
             for c in sorted(self.children(n.id), key=lambda k: int(k.id[1:])):
                 walk(c, depth + 1)
 
-        if self.root:
-            walk(self.root, 0)
+        for r in sorted(self.roots(), key=lambda k: int(k.id[1:])):
+            walk(r, 0)
         return "\n".join(lines)
 
 
