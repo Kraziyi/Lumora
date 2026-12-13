@@ -58,8 +58,13 @@ class Tool:
         return {**self.schema(), "category": self.category, "destructive": self.destructive,
                 "ai_decision": asdict(self.decision) if self.decision else None}
 
+    def validate(self, raw: dict[str, Any]) -> BaseModel:
+        """The tool's input model, or a one-line ValueError naming every missing, unknown or
+        invalid argument by its dotted path (agents fix their call from it)."""
+        return validate_args(self.name, self.input_model, raw)
+
     def __call__(self, raw: dict[str, Any]) -> Any:
-        return self.fn(self.input_model.model_validate(raw))
+        return self.fn(self.validate(raw))
 
 
 REGISTRY: dict[str, Tool] = {}
@@ -88,11 +93,60 @@ def run_tool(name: str, args: dict[str, Any]) -> Any:
     """Validate `args` against the tool's input model and run it."""
     if name not in REGISTRY:
         raise KeyError(f"unknown tool {name!r}; see `lumora tool list`")
+    return REGISTRY[name](args)
+
+
+def _models(annotation: Any) -> list[type[BaseModel]]:
+    """Pydantic models reachable from a field annotation (Optional[M], list[M], M | None)."""
+    import typing
+
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [m for a in typing.get_args(annotation) for m in _models(a)]
+
+
+def unknown_fields(model: type[BaseModel], raw: Any, prefix: str = "") -> list[str]:
+    """Messages for keys in RAW that MODEL (or its nested models) does not have."""
+    import difflib
+
+    if not isinstance(raw, dict):
+        return []
+    fields = model.model_fields
+    names = set(fields) | {f.alias for f in fields.values() if f.alias}
+    out = []
+    for key, value in raw.items():
+        path = f"{prefix}{key}"
+        if key not in names:
+            close = difflib.get_close_matches(key, sorted(names), n=1, cutoff=0.6)
+            hint = f" (did you mean '{prefix}{close[0]}'?)" if close else ""
+            out.append(f"unknown argument '{path}'{hint}")
+            continue
+        field = fields.get(key) or next(f for f in fields.values() if f.alias == key)
+        for sub in _models(field.annotation)[:1]:
+            items = value if isinstance(value, list) else [value]
+            for i, item in enumerate(items):
+                idx = f"{path}[{i}]." if isinstance(value, list) else f"{path}."
+                out += unknown_fields(sub, item, idx)
+    return out
+
+
+def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{name}: arguments must be a JSON object")
+    problems = unknown_fields(model, raw)
     try:
-        inp = REGISTRY[name].input_model.model_validate(args)
+        inp = model.model_validate(raw)
     except ValidationError as e:
-        raise ValueError(f"invalid arguments for {name}: {e}") from e
-    return REGISTRY[name].fn(inp)
+        for err in e.errors():
+            loc = ".".join(str(x) for x in err["loc"] if not str(x).startswith("function-"))
+            if err["type"] == "missing":
+                problems.append(f"missing argument '{loc}'")
+            else:
+                problems.append(f"'{loc}': {' '.join(err['msg'].split())}")
+        inp = None
+    if problems:
+        raise ValueError(f"{name}: " + "; ".join(dict.fromkeys(problems)))
+    return inp
 
 
 # ---- built-in tools -------------------------------------------------------------------

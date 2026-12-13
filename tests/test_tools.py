@@ -129,6 +129,6 @@ def test_out_of_range_value_names_the_field():
 
 
 def test_every_registered_tool_rejects_unknown_arguments():
-    for name, t in REGISTRY.items():
+    for t in REGISTRY.values():
         with pytest.raises(ValueError, match="unknown argument 'zz_not_a_field'"):
             t({"zz_not_a_field": 1})
