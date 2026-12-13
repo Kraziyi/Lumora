@@ -17,6 +17,13 @@ linear light until the display-space steps):
  12. sharpening
  13. geometry                  straighten, crop, flip
  14. effects                   post-crop vignette, grain
+
+Large photos are rendered in tiles (`tile`, default 1024 px) so memory stays a small
+multiple of the image: steps 1-12 run per tile on the tile plus a halo wide enough for
+every spatial filter in the edit; whole-image quantities (dehaze airlight/transmission) come
+from one analysis pass on a ~1 MP copy; gradients, vignettes and grain use whole-image
+coordinates. Steps 13-14 then fill the output tile by tile. The result does not depend on
+the tile size (tests/test_tiled_render.py).
 """
 
 from __future__ import annotations
@@ -30,10 +37,10 @@ from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import rasterize
 from lumora.single.base import apply_base
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
-from lumora.single.detail import apply_presence, reduce_noise, sharpen
+from lumora.single.detail import apply_presence, dehaze, reduce_noise, sharpen
 from lumora.single.effects import apply_effects
-from lumora.single.filters import gaussian
-from lumora.single.lens import apply_geometry, apply_lens, warp_mask_for_lens
+from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
+from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
 from lumora.single.tone import apply_curve, apply_tone
 
 __all__ = ["render", "render_global_color", "apply_tone", "apply_color"]
@@ -53,8 +60,8 @@ def _resolve_mask(adj: LocalAdjustment, base: np.ndarray,
     return np.clip(m * adj.amount, 0, 1)
 
 
-def _apply_local(img: np.ndarray, adj: LocalAdjustment) -> np.ndarray:
-    out = apply_presence(img, adj.presence)
+def _apply_local(img: np.ndarray, adj: LocalAdjustment, key: str = "local") -> np.ndarray:
+    out = apply_presence(img, adj.presence, key)
     out = apply_tone(out, adj.tone)
     out = apply_curve(out, adj.curve)
     out = apply_color(out, adj.color)
@@ -82,25 +89,79 @@ def render_global_color(img: np.ndarray, params: EditParams,
     return np.maximum(out, 0).astype(np.float32, copy=False)
 
 
-def render(img: np.ndarray, params: EditParams,
-           masks: dict[str, np.ndarray] | None = None,
-           meta: dict[str, Any] | None = None, seed: int = 0) -> np.ndarray:
-    """Render `params` onto linear float32 `img`.
+DEFAULT_TILE = 1024
+ANALYSIS_PIXELS = 1.0e6
 
-    masks: named masks (e.g. from AI models) computed on the uncorrected source frame.
-    meta:  Frame.exif; supplies the as-shot white balance for RAW files.
-    """
-    img = np.asarray(img, np.float32)
-    p = params
-    out = apply_lens(img, p.lens)
-    if masks and p.lens != type(p.lens)():
-        masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}
-    out = apply_white_balance(out, p.white_balance, meta)
+
+def _presence_halo(pr, diag: float) -> float:
+    h = 0.0
+    if pr.clarity:
+        h += 2 * max(2, int(0.015 * diag)) + 2
+    if pr.texture:
+        sc = max(2.0, 0.008 * diag)
+        h += 3 * sc + 2 * (sc // 4) + 2
+    return h
+
+
+def _ceil(px: float) -> int:
+    return int(np.ceil(px)) + (2 if px else 0)
+
+
+def _noise_halo(p: EditParams) -> int:
+    px = 0.0
+    if p.detail.noise_luminance:
+        px += 2 * (1 + round(3 * p.detail.noise_luminance)) + 2
+    if p.detail.noise_color:
+        px += 2 * (2 * (2 + round(6 * p.detail.noise_color)) + 6)
+    return _ceil(px)
+
+
+def _late_halo(p: EditParams, h: int, w: int) -> int:
+    """Context needed by local adjustments, film and sharpening (after global presence)."""
+    diag = float(np.hypot(h, w))
+    px = 0.0
+    for adj in p.local:
+        px += 3 * adj.feather_px + _presence_halo(adj.presence, diag)
+        for comp in getattr(adj.mask, "components", []):
+            for st in getattr(comp.shape, "strokes", []) or []:
+                sigma = st.feather * max(1.0, st.size * w) * 0.5
+                px += 3 * sigma + 2 * (sigma // 4) + 2
+    if p.film.stock and p.film.halation > 0:
+        px += 3 * 12 + 8
+    if p.detail.sharpen_amount:
+        px += 3 * p.detail.sharpen_radius + 2 + (6 if p.detail.sharpen_masking else 0)
+    return _ceil(px)
+
+
+def _needs_analysis(p: EditParams) -> bool:
+    return bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
+
+
+def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.ndarray:
+    """Steps 2-5a: white balance, exposure, base look, noise reduction, dehaze."""
+    out = apply_white_balance(img, p.white_balance, meta)
     out = out * np.float32(2.0 ** p.tone.exposure_ev)
     out = apply_base(out, p.base, meta)
     if p.detail.noise_luminance or p.detail.noise_color:
         out = reduce_noise(out, p.detail.noise_luminance, p.detail.noise_color)
-    out = apply_presence(out, p.presence)
+    if p.presence.dehaze:
+        out = dehaze(out, p.presence.dehaze)
+    return out
+
+
+def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
+          meta: dict[str, Any] | None, seed: int,
+          trim: tuple[int, int, int, int] = (0, 0, 0, 0)) -> np.ndarray:
+    """Steps 5b-12: clarity/texture, tone ... sharpening. TRIM: context no longer needed
+    after clarity/texture, cut away before the cheaper steps run (tiles only)."""
+    out = apply_presence(img, p.presence.model_copy(update={"dehaze": 0.0}))
+    top, bottom, left, right = trim
+    if any(trim):
+        out = out[top:out.shape[0] - bottom, left:out.shape[1] - right]
+        reg = _REGION.get()
+        if reg is not None:
+            _REGION.set(Region(reg.full_h, reg.full_w, reg.y0 + top, reg.x0 + left,
+                               reg.fields, reg.analysis, reg.wanted))
     out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}))
     out = apply_curve(out, p.curve)
     out = apply_color(out, p.color)
@@ -108,11 +169,11 @@ def render(img: np.ndarray, params: EditParams,
     out = apply_grading(out, p.grading)
 
     base = out
-    for adj in p.local:
+    for i, adj in enumerate(p.local):
         m = _resolve_mask(adj, base, masks)
         if m is None:
             continue
-        local = _apply_local(out, adj)
+        local = _apply_local(out, adj, f"local{i}")
         out = out + (local - out) * m[..., None]
 
     if p.film.stock or p.film.lut:
@@ -122,6 +183,163 @@ def render(img: np.ndarray, params: EditParams,
     if p.detail.sharpen_amount:
         out = sharpen(out, p.detail.sharpen_amount, p.detail.sharpen_radius,
                       p.detail.sharpen_masking)
-    out = apply_geometry(out, p.geometry)
-    out = apply_effects(out, p.effects, seed=seed)
     return np.maximum(out, 0).astype(np.float32, copy=False)
+
+
+def _steps(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
+           meta: dict[str, Any] | None, seed: int) -> np.ndarray:
+    """Steps 2-12 on a whole lens-corrected image."""
+    return _late(_early(img, p, meta), p, masks, meta, seed)
+
+
+def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int) -> None:
+    """dst = fn over src, tile by tile; fn(src, (y0, y1, x0, x1), (ty, ty1, tx, tx1))
+    renders the rect (tile plus halo) and returns (result, row, col) where the result's
+    origin is at (row, col) of the whole image; the tile's part is kept. dst may be src:
+    a tile row is written back only once the next row has read its halo, so every tile
+    sees unprocessed input."""
+    h, w = src.shape[:2]
+    inplace = dst is src
+    pending: list = []
+    for ty in range(0, h, size):
+        row = []
+        ty1 = min(h, ty + size)
+        for tx in range(0, w, size):
+            tx1 = min(w, tx + size)
+            ry0, rx0 = max(0, ty - pad), max(0, tx - pad)
+            ry1, rx1 = min(h, ty1 + pad), min(w, tx1 + pad)
+            res, oy, ox = fn(src, (ry0, ry1, rx0, rx1), (ty, ty1, tx, tx1))
+            core = res[ty - oy:ty1 - oy, tx - ox:tx1 - ox]
+            if inplace:
+                row.append((ty, ty1, tx, tx1, np.array(core)))
+            else:
+                dst[ty:ty1, tx:tx1] = core
+            del res, core
+        for y0, y1, x0, x1, core in pending:
+            dst[y0:y1, x0:x1] = core
+        pending = row
+    for y0, y1, x0, x1, core in pending:
+        dst[y0:y1, x0:x1] = core
+
+
+def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[str, Any]:
+    """Whole-image quantities from one pass over a ~1 MP copy."""
+    import cv2
+
+    h, w = img.shape[:2]
+    s = min(1.0, float(np.sqrt(ANALYSIS_PIXELS / (h * w))))
+    small = cv2.resize(img, (max(1, round(w * s)), max(1, round(h * s))),
+                       interpolation=cv2.INTER_AREA) if s < 1 else img
+    small = apply_lens(small, p.lens)
+    wanted = {"dehaze:global"} if p.presence.dehaze else set()
+    wanted |= {f"dehaze:local{i}" for i, a in enumerate(p.local) if a.presence.dehaze}
+    reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted))
+    try:
+        with region(reg):
+            _steps(small, p, masks, meta, seed)
+    except AnalysisDone:
+        pass
+    return reg.fields
+
+
+def _geometry_plan(p, h: int, w: int):
+    """Output size and, per output pixel, where it comes from in the pre-geometry image:
+    (out_h, out_w, affine A with src = A @ [x, y, 1] or None, crop offset, flip)."""
+    import cv2
+
+    g = p.geometry
+    m_inv = None
+    if g.rotate_deg:
+        t = np.radians(abs(g.rotate_deg))
+        zoom = np.cos(t) + max(w / h, h / w) * np.sin(t)
+        m = cv2.getRotationMatrix2D(((w - 1) / 2.0, (h - 1) / 2.0), g.rotate_deg, zoom)
+        m_inv = cv2.invertAffineTransform(m)
+    cy0, cx0, ch, cw = 0, 0, h, w
+    if g.crop is not None:
+        x, y, cwf, chf = g.crop
+        x0, y0 = int(round(np.clip(x, 0, 1) * w)), int(round(np.clip(y, 0, 1) * h))
+        x1 = int(round(np.clip(x + cwf, 0, 1) * w))
+        y1 = int(round(np.clip(y + chf, 0, 1) * h))
+        if x1 - x0 >= 1 and y1 - y0 >= 1:
+            cy0, cx0, ch, cw = y0, x0, y1 - y0, x1 - x0
+    return ch, cw, m_inv, (cy0, cx0), g.flip_h
+
+
+def _geometry_rect(pre: np.ndarray, plan, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
+    import cv2
+
+    ch, cw, m_inv, (cy0, cx0), flip = plan
+    if m_inv is None:
+        rows = pre[cy0 + y0:cy0 + y1]
+        if flip:
+            return rows[:, cx0 + cw - x1:cx0 + cw - x0][:, ::-1]
+        return rows[:, cx0 + x0:cx0 + x1]
+    # output (x, y) -> rotated-frame (xr, yr) -> pre-geometry source via m_inv
+    sx = -1.0 if flip else 1.0
+    bx = cx0 + (cw - 1 - x0 if flip else x0)
+    t = np.array([[sx, 0.0, bx], [0.0, 1.0, cy0 + y0], [0.0, 0.0, 1.0]])
+    a = m_inv @ t
+    return cv2.warpAffine(pre, a, (x1 - x0, y1 - y0),
+                          flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                          borderMode=cv2.BORDER_REFLECT)
+
+
+def render(img: np.ndarray, params: EditParams,
+           masks: dict[str, np.ndarray] | None = None,
+           meta: dict[str, Any] | None = None, seed: int = 0,
+           tile: int | None = None) -> np.ndarray:
+    """Render `params` onto linear float32 `img`.
+
+    masks: named masks (e.g. from AI models) computed on the uncorrected source frame, at
+           any resolution.
+    meta:  Frame.exif; supplies the as-shot white balance for RAW files.
+    tile:  tile size in pixels (default DEFAULT_TILE; 0 = the whole image as one tile).
+    """
+    img = np.asarray(img, np.float32)
+    p = params
+    if masks and p.lens != type(p.lens)():
+        masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}
+    h, w = img.shape[:2]
+    size = DEFAULT_TILE if tile is None else tile
+    size = max(h, w) if size <= 0 else size
+    fields = _analysis_fields(img, p, masks, meta, seed) if _needs_analysis(p) else {}
+    pad1 = _noise_halo(p)
+    late_pad = _late_halo(p, h, w)
+    pad2 = _ceil(_presence_halo(p.presence, float(np.hypot(h, w)))) + late_pad
+    size = max(size, pad1, pad2)  # a tile at least as large as its halo
+
+    def early(src, rect, _core):
+        y0, y1, x0, x1 = rect
+        sub = lens_rect(src, p.lens, y0, y1, x0, x1)
+        with region(Region(h, w, y0, x0, fields)):
+            return _early(sub, p, meta), y0, x0
+
+    def late(src, rect, core):
+        # after clarity/texture keep only the context the later steps still need
+        y0, y1, x0, x1 = rect
+        ty, ty1, tx, tx1 = core
+        trim = (max(0, ty - y0 - late_pad), max(0, y1 - ty1 - late_pad),
+                max(0, tx - x0 - late_pad), max(0, x1 - tx1 - late_pad))
+        with region(Region(h, w, y0, x0, fields)):
+            out = _late(src[y0:y1, x0:x1], p, masks, meta, seed, trim=trim)
+        return out, y0 + trim[0], x0 + trim[2]
+
+    pre = np.empty((h, w, 3), np.float32)
+    _tiled(img, pre, early, pad1, size)
+    _tiled(pre, pre, late, pad2, size)
+
+    g, e = p.geometry, p.effects
+    if not (g.rotate_deg or g.crop is not None or g.flip_h or e.vignette or e.grain):
+        return pre
+    plan = _geometry_plan(p, h, w)
+    oh, ow = plan[0], plan[1]
+    identity_geo = not (g.rotate_deg or g.crop is not None or g.flip_h)
+    out = pre if identity_geo else np.empty((oh, ow, 3), np.float32)
+    for ty in range(0, oh, size):
+        for tx in range(0, ow, size):
+            ty1, tx1 = min(oh, ty + size), min(ow, tx + size)
+            part = pre[ty:ty1, tx:tx1] if identity_geo else _geometry_rect(
+                pre, plan, ty, ty1, tx, tx1)
+            with region(Region(oh, ow, ty, tx)):
+                out[ty:ty1, tx:tx1] = apply_effects(part, e, seed=seed)
+    return out

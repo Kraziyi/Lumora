@@ -146,6 +146,8 @@ upright by their EXIF orientation, and JPEG/TIFF/PNG inputs with an embedded col
 assumed sRGB. HEIC/HEIF/HIF (phones, Canon HIF) are read with the `heif` extra: 10-bit
 pixels, their profile or colour box, EXIF and rotation (HDR PQ/HLG files are not supported
 yet). Previews sent to an AI carry no metadata at all.
+Large photos are rendered and exported tile by tile: a typical edit of a 24 MP photo peaks
+under 1 GB of memory, and a 100 MP file needs a small multiple of its own size.
 
 ## Layout
 

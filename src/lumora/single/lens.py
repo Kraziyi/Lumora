@@ -72,6 +72,50 @@ def warp_mask_for_lens(mask: np.ndarray, p: LensParams) -> np.ndarray:
     return _remap(mask.astype(np.float32, copy=False), dx, dy, scales[1])
 
 
+def lens_rect(src: np.ndarray, p: LensParams, y0: int, y1: int, x0: int,
+              x1: int) -> np.ndarray:
+    """Rows y0:y1, columns x0:x1 of `apply_lens(src, p)`, computed from the source pixels
+    that rect needs (a tile of a tiled render). Same sampling as the whole-image call."""
+    h, w = src.shape[:2]
+    maps = None
+    if p.distortion or p.ca_red or p.ca_blue:
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32, copy=False)
+        cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
+        dx, dy, half_diag = xx - cx, yy - cy, float(np.hypot(w / 2.0, h / 2.0))
+        r2 = (dx * dx + dy * dy) / (half_diag * half_diag)
+        k1 = -_DISTORTION_K * p.distortion
+        zoom = 1.0 / (1.0 + k1) if k1 > 0 else 1.0
+        base = (1.0 + k1 * r2 * zoom * zoom) * zoom
+        scales = [base * (1.0 + _CA_SCALE * p.ca_red), base, base * (1.0 + _CA_SCALE * p.ca_blue)]
+        if p.ca_red > 0 or p.ca_blue > 0:
+            grow = 1.0 + _CA_SCALE * max(p.ca_red, p.ca_blue, 0.0)
+            scales = [sc / grow for sc in scales]
+        maps = [((dx * sc + cx).astype(np.float32), (dy * sc + cy).astype(np.float32))
+                for sc in (scales if (p.ca_red or p.ca_blue) else [scales[1]])]
+        lo_x = min(float(m[0].min()) for m in maps)
+        hi_x = max(float(m[0].max()) for m in maps)
+        lo_y = min(float(m[1].min()) for m in maps)
+        hi_y = max(float(m[1].max()) for m in maps)
+        sy0, sy1 = max(0, int(np.floor(lo_y)) - 2), min(h, int(np.ceil(hi_y)) + 3)
+        sx0, sx1 = max(0, int(np.floor(lo_x)) - 2), min(w, int(np.ceil(hi_x)) + 3)
+        # samples outside the image reach its border, where reflection is the same as
+        # for the whole image
+    else:
+        sy0, sy1, sx0, sx1 = y0, y1, x0, x1
+    sub = src[sy0:sy1, sx0:sx1].astype(np.float32)
+    if p.vignetting:
+        yy, xx = np.mgrid[sy0:sy1, sx0:sx1].astype(np.float32, copy=False)
+        ddx, ddy = xx - (w - 1) / 2.0, yy - (h - 1) / 2.0
+        r2v = (ddx * ddx + ddy * ddy) / float(np.hypot(w / 2.0, h / 2.0)) ** 2
+        sub *= np.power(2.0, p.vignetting * r2v)[..., None].astype(np.float32, copy=False)
+    if maps is None:
+        return sub
+    out = [cv2.remap(np.ascontiguousarray(sub if len(maps) == 1 else sub[..., c]),
+                     mx - sx0, my - sy0, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+           for c, (mx, my) in enumerate(maps)]
+    return out[0] if len(out) == 1 else np.dstack(out).astype(np.float32, copy=False)
+
+
 def apply_geometry(img: np.ndarray, p: GeometryParams) -> np.ndarray:
     out = img
     if p.rotate_deg:

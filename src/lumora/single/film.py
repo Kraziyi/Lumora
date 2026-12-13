@@ -52,8 +52,9 @@ def apply_film(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
         glow = gaussian(bright, 12) * np.array([1.0, 0.35, 0.15], np.float32)
         look = look + p.halation * glow
     if p.grain > 0:
-        rng = np.random.default_rng(seed)
+        from lumora.single.filters import coord_noise
+
         y = look.mean(axis=2, keepdims=True)
-        noise = rng.standard_normal(y.shape).astype(np.float32)
+        noise = coord_noise(*y.shape[:2], seed, salt=2)[..., None]
         look = look + p.grain * 0.04 * noise * np.sqrt(y)
     return (img + (look - img) * p.strength).astype(np.float32, copy=False)
