@@ -77,7 +77,12 @@ def read_gps(path: Path | str | None) -> dict[int, Any]:
     try:
         import exifread
 
-        with open(path, "rb") as fh:
+        from lumora.core.exif import exif_stream
+
+        fh = exif_stream(Path(path))
+        if fh is None:
+            return {}
+        with fh:
             tags = exifread.process_file(fh, details=False)
     except Exception:  # noqa: BLE001 - unreadable metadata must not break an export
         return {}
