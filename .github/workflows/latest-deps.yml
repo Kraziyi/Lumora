@@ -17,7 +17,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: |
           uv venv
-          uv pip install --upgrade -e ".[dev,raw,astro,psd,agent,claude,openai]"
+          uv pip install --upgrade -e ".[dev,raw,astro,psd,heif,agent,claude,openai]"
           uv pip list
       - run: uv run --no-sync pytest -q
         env:

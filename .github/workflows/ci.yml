@@ -5,7 +5,7 @@ on:
   pull_request:
 env:
   # Everything a user can install except the heavy `ml` extra (torch).
-  EXTRAS: --extra dev --extra raw --extra astro --extra psd --extra agent --extra claude --extra openai
+  EXTRAS: --extra dev --extra raw --extra astro --extra psd --extra heif --extra agent --extra claude --extra openai
 jobs:
   test:
     strategy:

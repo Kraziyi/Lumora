@@ -21,6 +21,12 @@ def read_image(path: Path) -> Frame:
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(path)
+    from lumora.core.heif import is_heif
+
+    with open(path, "rb") as fh:
+        head = fh.read(16)
+    if is_heif(path, head):
+        return _read_heif(path)
     if path.suffix.lower() in (".tif", ".tiff"):
         linear = _read_linear_tiff(path)
         if linear is not None:
@@ -47,6 +53,33 @@ def read_image(path: Path) -> Frame:
         data = profile.decode(encoded)
     else:
         data = srgb_to_work(srgb_to_linear(encoded).astype(np.float32))
+    return Frame(data=data, path=path, exif=exif)
+
+
+def _read_heif(path: Path) -> Frame:
+    from lumora.core.exif import read_exif
+    from lumora.core.heif import nclx_profile, read_heif
+    from lumora.core.icc import UnsupportedProfile, parse_profile
+
+    h = read_heif(path)
+    exif = read_exif(path)
+    profile = None
+    if h.icc:
+        try:
+            profile = parse_profile(h.icc)
+        except (UnsupportedProfile, struct.error, IndexError) as e:
+            import warnings
+
+            warnings.warn(f"{path.name}: colour profile not supported ({e}); reading it as "
+                          "sRGB", UserWarning, stacklevel=3)
+    if profile is None and not h.icc:
+        profile = nclx_profile(h.nclx, path.name)
+    if profile is not None:
+        exif["color_profile"] = profile.description
+    if profile is not None and not profile.is_srgb:
+        data = profile.decode(h.encoded)
+    else:
+        data = srgb_to_work(srgb_to_linear(h.encoded).astype(np.float32))
     return Frame(data=data, path=path, exif=exif)
 
 

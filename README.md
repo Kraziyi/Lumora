@@ -90,7 +90,7 @@ One codebase with identical behaviour on macOS, Windows and Linux. The default p
 ```bash
 # install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
-uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, claude, openai as needed
+uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, heif (HEIC), claude, openai as needed
 uv run pytest                            # unit tests + end-to-end journeys on synthetic data, no photos needed
 source .venv/bin/activate                # or prefix commands with `uv run`
 lumora doctor                            # check accelerators and external tools
@@ -141,7 +141,9 @@ carry an sRGB ICC profile and the source's EXIF (camera, lens, exposure, capture
 GPS; `--strip-gps` leaves the position out); TIFFs are deflate-compressed. Inputs are read
 upright by their EXIF orientation, and JPEG/TIFF/PNG inputs with an embedded colour profile
 (Adobe RGB, Display P3, ProPhoto, gray) are converted from that profile instead of being
-assumed sRGB. Previews sent to an AI carry no metadata at all.
+assumed sRGB. HEIC/HEIF/HIF (phones, Canon HIF) are read with the `heif` extra: 10-bit
+pixels, their profile or colour box, EXIF and rotation (HDR PQ/HLG files are not supported
+yet). Previews sent to an AI carry no metadata at all.
 
 ## Layout
 
