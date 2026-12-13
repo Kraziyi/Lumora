@@ -94,7 +94,7 @@ uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, c
 uv run pytest                            # unit tests + end-to-end journeys on synthetic data, no photos needed
 source .venv/bin/activate                # or prefix commands with `uv run`
 lumora doctor                            # check accelerators and external tools
-lumora cull ~/Pictures/some-night --write-xmp
+lumora cull ~/Pictures/some-night --write-xmp   # merges into existing LR sidecars; keeps your ratings
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
 

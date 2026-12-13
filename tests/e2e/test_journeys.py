@@ -181,12 +181,14 @@ def test_j9_cull_keeps_lightroom_sidecar(cli, photo):
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
         'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
         'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
-        'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmp:Rating="5" '
+        'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmp:Rating="-1" '
         'crs:Exposure2012="+0.35"/></rdf:RDF></x:xmpmeta>', encoding="utf-8")
     r = cli("cull", photo.parent, "--write-xmp")
     assert "photo.dng" in r.out and "kept" in r.err
     text = side.read_text(encoding="utf-8")
-    assert 'crs:Exposure2012="+0.35"' in text and 'xmp:Rating="5"' in text
-    cli("cull", photo.parent, "--write-xmp", "--overwrite-ratings")
-    assert 'xmp:Rating="5"' not in side.read_text(encoding="utf-8")
+    assert 'crs:Exposure2012="+0.35"' in text and 'xmp:Rating="-1"' in text
+    r = cli("cull", photo.parent, "--write-xmp", "--overwrite-ratings")
+    score = float(r.out.split()[0])
+    assert f'xmp:Rating="{max(1, round(score * 5))}"' in side.read_text(encoding="utf-8")
+    assert "kept" not in r.err
     assert 'crs:Exposure2012="+0.35"' in side.read_text(encoding="utf-8")
