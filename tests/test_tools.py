@@ -102,3 +102,33 @@ def test_write_output_picks_format_by_suffix(tmp_path, scene):
     assert read_image(disp).data.max() <= 1.0 + 1e-6
     jpg = write_output(scene, tmp_path / "a.jpg")
     assert jpg.suffix == ".jpg" and read_image(jpg).data.shape == scene.shape
+
+
+# --- argument errors: one line an agent can act on ---------------------------------------
+
+def test_unknown_and_missing_arguments_are_named():
+    with pytest.raises(ValueError) as e:
+        run_tool("render_image", {"image_path": "x.dng", "output_path": "o.jpg", "params": {}})
+    msg = str(e.value)
+    assert "\n" not in msg
+    assert "unknown argument 'image_path'" in msg and "did you mean 'input_path'" in msg
+    assert "missing argument 'input_path'" in msg
+
+
+def test_unknown_nested_parameter_is_rejected():
+    with pytest.raises(ValueError, match=r"params\.tone\.exposur.*exposure_ev"):
+        run_tool("render_image", {"input_path": "x.dng", "output_path": "o.jpg",
+                                  "params": {"tone": {"exposur": 1}}})
+
+
+def test_out_of_range_value_names_the_field():
+    with pytest.raises(ValueError) as e:
+        run_tool("render_image", {"input_path": "x.dng", "output_path": "o.jpg",
+                                  "params": {"tone": {"exposure_ev": 9}}})
+    assert "params.tone.exposure_ev" in str(e.value) and "\n" not in str(e.value)
+
+
+def test_every_registered_tool_rejects_unknown_arguments():
+    for name, t in REGISTRY.items():
+        with pytest.raises(ValueError, match="unknown argument 'zz_not_a_field'"):
+            t({"zz_not_a_field": 1})
