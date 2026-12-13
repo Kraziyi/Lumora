@@ -93,7 +93,7 @@ uv sync --frozen --extra dev --extra raw --extra agent   # 按需再加 astro、
 uv run pytest                            # 单测 + 端到端旅程，全部用合成数据，不需要照片
 source .venv/bin/activate                # 或者在命令前加 `uv run`
 lumora doctor                            # 查看加速器与外部工具是否可用
-lumora cull ~/Pictures/某晚 --write-xmp
+lumora cull ~/Pictures/某晚 --write-xmp       # 合并进 LR 已有的侧车文件，不覆盖你已打的星级
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
 

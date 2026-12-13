@@ -62,26 +62,43 @@ def doctor() -> None:
 
 
 @app.command()
-def cull(folder: Path, write_xmp: bool = False) -> None:
+def cull(folder: Path, write_xmp: Annotated[bool, typer.Option(
+            help="Write ratings to XMP sidecars; an existing sidecar is merged into, never "
+                 "replaced (develop settings, keywords and labels are kept)")] = False,
+         overwrite_ratings: Annotated[bool, typer.Option(
+             help="With --write-xmp: replace ratings already in the sidecars")] = False) -> None:
     """Score every image in FOLDER and print a ranking (optionally write XMP ratings)."""
     from lumora.core.raw import load
     from lumora.cull.scoring import tech_score
-    from lumora.cull.xmp import write_rating
+    from lumora.cull.xmp import update_sidecar
 
-    files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
+    if not folder.is_dir():
+        raise FileNotFoundError(2, "not a folder", str(folder))
+    files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")
+                   and p.suffix.lower() != ".xmp")
     rows = []
     for p in files:
         try:
             s = tech_score(load(p, half_size=True))
         except Exception as e:  # noqa: BLE001
-            typer.echo(f"skip {p.name}: {e}", err=True)
+            typer.echo(f"skip {p.name}: {_one_line(e)}", err=True)
             continue
         rows.append((s.overall(), p))
     rows.sort(reverse=True)
+    kept = 0
     for score, p in rows:
         typer.echo(f"{score:.3f}  {p.name}")
         if write_xmp:
-            write_rating(p, rating=max(1, round(score * 5)))
+            try:
+                _, old = update_sidecar(p, rating=max(1, round(score * 5)),
+                                        overwrite_rating=overwrite_ratings)
+            except ValueError as e:
+                typer.echo(f"skip sidecar: {_one_line(e)}", err=True)
+                continue
+            kept += old is not None
+    if kept:
+        typer.echo(f"kept the existing rating in {kept} sidecar(s); "
+                   "--overwrite-ratings replaces them", err=True)
 
 
 @app.command()

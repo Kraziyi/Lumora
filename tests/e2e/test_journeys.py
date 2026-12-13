@@ -206,6 +206,25 @@ def test_j8_state_dir_keeps_photo_folder_clean(cli, photo, answer, tmp_path):
     assert (tmp_path / "state").is_dir()
 
 
+def test_j9_cull_keeps_lightroom_sidecar(cli, photo):
+    side = photo.with_suffix(".xmp")
+    side.write_text(
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+        'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+        'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmp:Rating="-1" '
+        'crs:Exposure2012="+0.35"/></rdf:RDF></x:xmpmeta>', encoding="utf-8")
+    r = cli("cull", photo.parent, "--write-xmp")
+    assert "photo.dng" in r.out and "kept" in r.err
+    text = side.read_text(encoding="utf-8")
+    assert 'crs:Exposure2012="+0.35"' in text and 'xmp:Rating="-1"' in text
+    r = cli("cull", photo.parent, "--write-xmp", "--overwrite-ratings")
+    score = float(r.out.split()[0])
+    assert f'xmp:Rating="{max(1, round(score * 5))}"' in side.read_text(encoding="utf-8")
+    assert "kept" not in r.err
+    assert 'crs:Exposure2012="+0.35"' in side.read_text(encoding="utf-8")
+
+
 def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     d = tmp_path / "night"
     d.mkdir()
