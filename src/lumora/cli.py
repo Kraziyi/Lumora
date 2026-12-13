@@ -558,16 +558,13 @@ def tool_run(
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        typer.echo(f"arguments are not valid JSON: {e}", err=True)
+        typer.echo(f"error: arguments are not valid JSON: {e}", err=True)
         raise typer.Exit(2) from e
     try:
         result = run_tool(name, data)
     except KeyError as e:
-        typer.echo(e.args[0], err=True)
+        typer.echo(f"error: {e.args[0]}", err=True)
         raise typer.Exit(2) from e
-    except ValueError as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
     _echo_json(result)
 
 

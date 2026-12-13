@@ -172,7 +172,8 @@ def test_j6_merge_then_grade(cli, tmp_path):
     assert capture.get("camera") == "Synthetic"
 
 
-@pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request"])
+@pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request",
+                                  "bad_tool_args"])
 def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
     if case == "missing":
         r = cli("ai", "prepare", tmp_path / "nope.dng", check=False)
@@ -185,8 +186,13 @@ def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
         bad = tmp_path / "a.json"
         bad.write_text("{not json", encoding="utf-8")
         r = cli("ai", "submit", req, bad, check=False)
-    else:
+    elif case == "bad_request":
         r = cli("ai", "submit", tmp_path / "no-such-request", tmp_path / "a.json", check=False)
+    else:
+        r = cli("tool", "run", "render_image",
+                json.dumps({"image_path": str(photo), "output_path": "o.jpg", "params": {}}),
+                check=False)
+        assert "did you mean 'input_path'" in r.err
     assert r.code != 0
     assert r.err.startswith("error:") and len(r.err.strip().splitlines()) == 1, r.err
     assert "Traceback" not in r.err

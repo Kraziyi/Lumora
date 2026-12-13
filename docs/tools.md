@@ -14,6 +14,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 - 新能力一律注册成工具，带上 `category` 和（如果有）`decision`。`tests/test_tools.py` 检查每个工具都写进了这份文档。
 - 多图合成的结果默认写成 **线性 32 位浮点 TIFF**（`write_output`，带 `lumora:linear-working-space` 标记），保留高光余量，后续调色（`prepare_edit` / `render_image`）无损读回。要给 Photoshop/Lightroom 用，传 `"linear": false` 得到 16 位 sRGB TIFF；`.jpg/.png` 是预览。
 - 不覆盖原图；不读写 GPS；输入路径只读。
+- 参数错误一行说清：缺的参数、不认识的参数（含嵌套路径，如 `params.tone.exposur`，并提示最接近的名字）、越界的值。不认识的参数一律报错，不再悄悄忽略。
 
 ## 多图工具的统一模式
 
