@@ -99,20 +99,6 @@ def run_tool(name: str, args: dict[str, Any]) -> Any:
 from lumora.core.params import EditParams  # noqa: E402
 
 
-class AdjustInput(BaseModel):
-    group_id: str
-    params: EditParams
-    reason: str
-
-
-@tool("adjust_group", "Replace the edit parameters of a group (undoable). "
-      "Use for any tonal, color, local-mask or film-look change.", AdjustInput,
-      category="project",
-      decision=Decision("The edit parameters of the group.", "grading", "auto_tone"))
-def adjust_group(inp: AdjustInput) -> dict[str, Any]:
-    raise NotImplementedError("phase 3: load project, push EditStep, re-render preview")
-
-
 class ListInput(BaseModel):
     project_root: str
 

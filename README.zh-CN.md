@@ -47,6 +47,10 @@ lumora tool run render_image @args.json   # 用 JSON 参数调用任意工具
 lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code
 ```
 
+在 Claude Code 里使用（需要 `agent` extra）：`claude mcp add lumora -- lumora mcp`（`lumora` 不在
+`PATH` 上时写完整路径）。Claude Desktop 在配置里加
+`{"mcpServers": {"lumora": {"command": "/path/to/lumora", "args": ["mcp"]}}}`。
+
 ### AI 任务
 
 | 任务 | AI 决定什么 | 状态 |

@@ -13,14 +13,26 @@ pytestmark = pytest.mark.e2e
 mcp = pytest.importorskip("mcp")
 
 
-async def _session_calls(env, cwd, fn):
+async def _session_calls(env, cwd, fn, timeout: float = 60):
+    """Run fn(session) against `lumora mcp`; fail (with the server's stderr) instead of
+    hanging if the server stops answering."""
+    from datetime import timedelta
+
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    params = StdioServerParameters(command=lumora_exe(), args=["mcp"], env=env, cwd=str(cwd))
-    async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
-        await s.initialize()
-        return await fn(s)
+    params = StdioServerParameters(command=lumora_exe(), args=["mcp"], cwd=str(cwd),
+                                    env={**env, "LUMORA_MCP_TRACE_AFTER": str(timeout / 2)})
+    log = cwd / "mcp_server_stderr.txt"
+    try:
+        with open(log, "w", encoding="utf-8") as errlog, anyio.fail_after(timeout):
+            async with stdio_client(params, errlog=errlog) as (r, w), ClientSession(
+                    r, w, read_timeout_seconds=timedelta(seconds=timeout)) as s:
+                await s.initialize()
+                return await fn(s)
+    except BaseException:
+        print("---- lumora mcp stderr ----\n" + log.read_text(encoding="utf-8")[:20000])
+        raise
 
 
 def _text(res) -> dict:
@@ -28,7 +40,6 @@ def _text(res) -> dict:
     return json.loads(res.content[0].text)
 
 
-@pytest.mark.xfail(strict=True, reason="tool arguments are exposed as one `kwargs` string")
 def test_j2_mcp_round_trip(cli, photo, tmp_path):
     from lumora.agent.tools import REGISTRY
     from tests.e2e.conftest import plan_answer
@@ -37,6 +48,7 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
 
     async def journey(s):
         tools = {t.name: t for t in (await s.list_tools()).tools}
+        print("J2: listed tools")
         assert set(tools) == set(REGISTRY)
         for name, t in tools.items():  # every tool advertises its real arguments
             want = set(REGISTRY[name].input_model.model_json_schema().get("properties", {}))
@@ -44,14 +56,17 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
 
         prep = await s.call_tool("prepare_edit", {"input_path": str(photo)})
         req = _text(prep)["request"]
+        print("J2: prepared")
         assert any(c.type == "image" for c in prep.content)  # the agent sees the preview
         sub = _text(await s.call_tool("submit_edit", {
             "request": req, "plan": plan_answer({"tone": {"contrast": 0.3}}),
             "decided_by": "claude-code"}))
         assert sub["head"] == "n1"
+        print("J2: submitted")
         exp = _text(await s.call_tool("edit_render", {"input_path": str(photo),
                                                       "output_path": str(out)}))
-        assert exp["output_path"] == str(out)
+        assert exp["output"] == str(out)
+        print("J2: exported, closing")
 
     anyio.run(_session_calls, cli.env, tmp_path, journey)
     assert out.is_file()
