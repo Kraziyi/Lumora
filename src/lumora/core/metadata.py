@@ -237,34 +237,13 @@ def _xyz(x: float, y: float, z: float) -> bytes:
 def srgb_icc() -> bytes:
     """A standard ICC v2 sRGB display profile (D50 PCS, Bradford-adapted primaries, the sRGB
     tone curve as a 1024-entry table)."""
-    desc_text = b"sRGB IEC61966-2.1 (Lumora)\0"
-    desc = (b"desc\0\0\0\0" + struct.pack(">I", len(desc_text)) + desc_text
-            + struct.pack(">II", 0, 0) + struct.pack(">HB", 0, 0) + b"\0" * 67)
-    cprt = b"text\0\0\0\0" + b"No copyright, use freely\0"
+    from lumora.core.icc import curv_table, rgb_profile
+
     x = np.linspace(0, 1, 1024)
-    trc_vals = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
-    trc = (b"curv\0\0\0\0" + struct.pack(">I", 1024)
-           + (np.round(trc_vals * 65535).astype(">u2")).tobytes())
-    tags = [(b"desc", desc), (b"cprt", cprt), (b"wtpt", _xyz(0.9642, 1.0, 0.8249)),
-            (b"rXYZ", _xyz(0.4361, 0.2225, 0.0139)), (b"gXYZ", _xyz(0.3851, 0.7169, 0.0971)),
-            (b"bXYZ", _xyz(0.1431, 0.0606, 0.7141)),
-            (b"rTRC", trc), (b"gTRC", trc), (b"bTRC", trc)]
-    table_len = 4 + 12 * len(tags)
-    offset = 128 + table_len
-    table, data, placed = struct.pack(">I", len(tags)), b"", {}
-    for sig, body in tags:
-        if body not in placed:
-            placed[body] = offset + len(data)
-            data += body + b"\0" * (-len(body) % 4)
-        table += sig + struct.pack(">II", placed[body], len(body))
-    size = 128 + table_len + len(data)
-    header = (struct.pack(">I", size) + b"\0\0\0\0" + struct.pack(">I", 0x02100000)
-              + b"mntrRGB XYZ " + struct.pack(">6H", 2026, 1, 1, 0, 0, 0) + b"acsp"
-              + b"\0" * 4 + struct.pack(">I", 0) + b"\0" * 8 + b"\0" * 8
-              + struct.pack(">I", 0) + _s15(0.9642) + _s15(1.0) + _s15(0.8249) + b"\0" * 4
-              + b"\0" * 16 + b"\0" * 28)
-    assert len(header) == 128, len(header)
-    return header + table + data
+    trc = curv_table(np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4))
+    cols = np.array([[0.4361, 0.3851, 0.1431], [0.2225, 0.7169, 0.0606],
+                     [0.0139, 0.0971, 0.7141]])
+    return rgb_profile("sRGB IEC61966-2.1 (Lumora)", np.eye(3), trc, colorants_d50=cols)
 
 
 # ---- orientation of inputs ------------------------------------------------------------------

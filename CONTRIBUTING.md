@@ -74,7 +74,7 @@ Journeys (keep this list in sync with `tests/e2e/`):
 - **J1** scenario 1 over the CLI: prepare, answer, submit with `--out`, a prompt turn, render.
 - **J2** MCP: an MCP client lists the tools (every tool advertises its real arguments),
   prepares, submits and exports.
-- **J3** exported files: EXIF, ICC profile, TIFF compression, input orientation.
+- **J3** exported files: EXIF, ICC profile, TIFF compression, input orientation and input colour profile.
 - **J4** a stale request: the photographer changed things after `prepare`.
 - **J5** headless `ai auto` with a provider that cannot run.
 - **J6** merge (HDR) then grade the result.
