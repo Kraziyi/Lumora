@@ -42,6 +42,8 @@ lumora ai prepare photo.ARW --prompt "three directions" --kind variants; lumora 
 lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # by hand; locked for later AI turns
 lumora ai compare photo.ARW n5       # before | after image (also: preview, strength, rate, lock)
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
+lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # sync settings (framing, lens, masks stay per photo)
+lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # export many; also: ai auto *.ARW --out-dir out
 lumora ai config --init              # choose built-in models once (chain, options, allow_remote)
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # keep sessions/notes off the photo folder (or LUMORA_HOME)
 lumora ai taste photos/ --add "skies never purple"   # taste notes every AI turn in the folder sees
