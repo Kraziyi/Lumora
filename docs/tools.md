@@ -14,6 +14,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 - 新能力一律注册成工具，带上 `category` 和（如果有）`decision`。`tests/test_tools.py` 检查每个工具都写进了这份文档。
 - 多图合成的结果默认写成 **线性 32 位浮点 TIFF**（`write_output`，带 `lumora:linear-working-space` 标记），保留高光余量，后续调色（`prepare_edit` / `render_image`）无损读回。要给 Photoshop/Lightroom 用，传 `"linear": false` 得到 16 位 sRGB TIFF；`.jpg/.png` 是预览。
 - 不覆盖原图；不读写 GPS；输入路径只读。
+- 参数错误一行说清：缺的参数、不认识的参数（含嵌套路径，如 `params.tone.exposur`，并提示最接近的名字）、越界的值。不认识的参数一律报错，不再悄悄忽略。
 
 ## 多图工具的统一模式
 
@@ -53,9 +54,11 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | ai | `edit_strength` | 把某个状态的计划按 0–1 强度重新应用，生成兄弟状态 | 人决定 |
 | ai | `edit_rate` | 给状态打分或写评语，后续轮次作为反馈 | 人决定 |
 | ai | `edit_compare` | 两个状态并排对比图（默认 HEAD 与父状态） | — |
+| ai | `edit_sync` | 同步设置：把一张照片当前的调色（按区块）复制到其他照片，各自新增一个 `sync` 状态；构图、镜头、局部蒙版默认不同步，目标上锁定的字段保留 | — |
 | ai | `edit_preview` | 某个状态（默认 HEAD）的预览图 | — |
 | ai | `taste_notes` | 读取或添加文件夹的口味笔记；评价会自动写入，之后每轮 AI 都能看到 | 人决定 |
 | export | `edit_render` | 把某个状态（默认 HEAD）渲染成全尺寸 16 位 TIFF 或 JPG/PNG | — |
+| export | `edit_export_many` | 批量导出多张照片的当前编辑到一个文件夹（`<文件名>.<格式>`），单张失败不影响其他 | — |
 | single | `measure_level` | 从地平线和竖线测倾斜：拉直角度（`rotate_deg` 的约定）、依据（地平线/竖线）、置信度、地平线高度；只测量 | — |
 | ai | `prepare_framing` | 准备构图决定：测得的倾斜、当前几何、用户锁定的字段，画出检测线的原图 + 按测量拉直后带三分线的图 | 拉直角度、裁切（比例和框）/ `framing`，兜底：测量可信且在 10° 内就拉直，不裁切 |
 | ai | `submit_framing` | 提交构图计划：校验锁定字段、裁切在画面内、比例和像素一致，作为编辑树里的一个状态记录（编辑已变化则成为分支），可渲染 | — |

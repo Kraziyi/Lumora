@@ -74,13 +74,14 @@ Journeys (keep this list in sync with `tests/e2e/`):
 - **J1** scenario 1 over the CLI: prepare, answer, submit with `--out`, a prompt turn, render.
 - **J2** MCP: an MCP client lists the tools (every tool advertises its real arguments),
   prepares, submits and exports.
-- **J3** exported files: EXIF, ICC profile, TIFF compression, input orientation.
+- **J3** exported files: EXIF, ICC profile, TIFF compression, input orientation and input colour profile.
 - **J4** a stale request: the photographer changed things after `prepare`.
 - **J5** headless `ai auto` with a provider that cannot run.
 - **J6** merge (HDR) then grade the result.
 - **J7** common errors print one line, no traceback.
 - **J8** `LUMORA_HOME` keeps the photo folder clean.
 - **J9** `cull --write-xmp` merges into an existing Lightroom sidecar.
+- **J10** batch: sync one photo's look to others, export many, `ai auto` on several photos.
 
 Keep journeys light: synthetic inputs of a few hundred pixels, one test per journey, extend
 an existing journey before adding a new one. A known bug is written as a failing journey

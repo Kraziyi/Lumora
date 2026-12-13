@@ -39,6 +39,8 @@ lumora ai prepare photo.ARW --prompt "给三个方向" --kind variants; lumora a
 lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # 手动修改，之后的 AI 轮次不能改
 lumora ai compare photo.ARW n5       # 前后对比图（还有 preview、strength、rate、lock）
 lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
+lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # 同步设置（构图、镜头、局部蒙版各张保留）
+lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # 批量导出；也可 ai auto *.ARW --out-dir out
 lumora ai config --init              # 一次性选好内置模型（模型链、选项、allow_remote）
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # 会话和笔记不写在照片文件夹里（或设 LUMORA_HOME）
 lumora ai taste photos/ --add "天空不要发紫"   # 口味笔记，这个文件夹里每轮 AI 都能看到
@@ -87,7 +89,7 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 ```bash
 # 按系统安装 uv 和 ffmpeg（macOS 用 brew，Windows 用 winget/scoop，Linux 用 apt/dnf）
 git clone <this repo> && cd lumora
-uv sync --frozen --extra dev --extra raw --extra agent   # 按需再加 astro、ml、psd、claude、openai
+uv sync --frozen --extra dev --extra raw --extra agent   # 按需再加 astro、ml、psd、heif（HEIC）、claude、openai
 uv run pytest                            # 单测 + 端到端旅程，全部用合成数据，不需要照片
 source .venv/bin/activate                # 或者在命令前加 `uv run`
 lumora doctor                            # 查看加速器与外部工具是否可用
@@ -120,7 +122,7 @@ lumora bake-lut look.json --out look.cube              # 把色彩部分导出�
 
 处理顺序：镜头校正、白平衡、曝光、RAW 基础影调、降噪、去朦胧/清晰度/纹理、影调、曲线、色彩、HSL、色彩分级、局部调整、胶片/LUT、锐化、裁剪拉直、暗角与颗粒。纯 NumPy + OpenCV 实现，各系统结果一致。
 
-色彩：RAW 解码不截断，进入线性 Rec.2020 工作空间（按文件默认裁切，记录拍摄白平衡），并默认套用类似相机配置文件的基础影调曲线（`base.profile`，默认 `auto`）：中间灰保持不变，只柔化高光，不统一提亮。亮度由 `--auto` 或 `auto_tone` 工具按每张图的直方图单独决定曝光、高光和阴影。导出时转成 sRGB 并做色域映射，饱和度很高的天空也不会变色。导出的 JPEG/TIFF 带 sRGB ICC 配置文件和原片的 EXIF（相机、镜头、曝光、拍摄时间和 GPS；`--strip-gps` 去掉位置），TIFF 用 deflate 压缩。输入按 EXIF 方向转正。发给 AI 的预览不带任何元数据。
+色彩：RAW 解码不截断，进入线性 Rec.2020 工作空间（按文件默认裁切，记录拍摄白平衡），并默认套用类似相机配置文件的基础影调曲线（`base.profile`，默认 `auto`）：中间灰保持不变，只柔化高光，不统一提亮。亮度由 `--auto` 或 `auto_tone` 工具按每张图的直方图单独决定曝光、高光和阴影。导出时转成 sRGB 并做色域映射，饱和度很高的天空也不会变色。导出的 JPEG/TIFF 带 sRGB ICC 配置文件和原片的 EXIF（相机、镜头、曝光、拍摄时间和 GPS；`--strip-gps` 去掉位置），TIFF 用 deflate 压缩。输入按 EXIF 方向转正；JPEG/TIFF/PNG 自带色彩配置文件（Adobe RGB、Display P3、ProPhoto、灰度）时按它转换，不再一律当 sRGB。HEIC/HEIF/HIF（手机、佳能 HIF）装上 `heif` 扩展即可读取：保留 10 位精度、配置文件或色彩信息、EXIF 和旋转（HDR 的 PQ/HLG 暂不支持）。发给 AI 的预览不带任何元数据。
 
 ## 开发规范
 
