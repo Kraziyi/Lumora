@@ -31,7 +31,7 @@ async def _session_calls(env, cwd, fn, timeout: float = 60):
                 await s.initialize()
                 return await fn(s)
     except BaseException:
-        print("---- lumora mcp stderr ----\n" + log.read_text(encoding="utf-8")[-4000:])
+        print("---- lumora mcp stderr ----\n" + log.read_text(encoding="utf-8")[:20000])
         raise
 
 

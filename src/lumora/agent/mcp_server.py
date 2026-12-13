@@ -80,12 +80,28 @@ def build_server() -> Any:
     return server
 
 
+def _preload() -> None:
+    """Import the heavy modules before the stdio loop starts. On Windows, numpy's first
+    import inside a tool call hung while the server's stdin reader thread was blocked on
+    the pipe (J2 in CI); importing up front avoids that."""
+    import importlib
+
+    for name in ("numpy", "cv2", "tifffile", "lumora.ai", "lumora.ai.session",
+                 "lumora.ai.edit", "lumora.core.raw", "lumora.single.pipeline",
+                 "rawpy", "exifread"):
+        try:
+            importlib.import_module(name)
+        except ImportError:  # optional extras
+            pass
+
+
 def serve() -> None:
     import os
 
     import anyio
     from mcp.server.stdio import stdio_server
 
+    _preload()
     server = build_server()
     trace_after = os.environ.get("LUMORA_MCP_TRACE_AFTER")
     if trace_after:  # debugging a stuck server: dump every thread's stack to stderr
