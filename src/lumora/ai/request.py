@@ -18,7 +18,7 @@ Mode = Literal["auto", "prompt", "refine"]
 RequestKind = Literal["edit", "variants"]
 PREVIEW_MAX_SIDE = 1024
 EXIF_KEYS = ("make", "camera", "lens", "focal_length", "f_number", "exposure_time", "iso",
-             "captured_at", "raw", "as_shot_temperature_k", "as_shot_tint")
+             "captured_at", "raw", "as_shot_temperature_k", "as_shot_tint", "color_profile")
 
 
 @dataclass

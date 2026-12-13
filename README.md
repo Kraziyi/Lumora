@@ -139,7 +139,9 @@ tool chooses exposure, highlights and shadows for each image from its histogram.
 saturated skies keep their hue. Exported JPEG/TIFF files
 carry an sRGB ICC profile and the source's EXIF (camera, lens, exposure, capture time and
 GPS; `--strip-gps` leaves the position out); TIFFs are deflate-compressed. Inputs are read
-upright by their EXIF orientation. Previews sent to an AI carry no metadata at all.
+upright by their EXIF orientation, and JPEG/TIFF/PNG inputs with an embedded colour profile
+(Adobe RGB, Display P3, ProPhoto, gray) are converted from that profile instead of being
+assumed sRGB. Previews sent to an AI carry no metadata at all.
 
 ## Layout
 

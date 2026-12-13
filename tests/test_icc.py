@@ -42,7 +42,7 @@ def p3_icc() -> bytes:
 
 
 # mid-saturation colours inside both gamuts
-PATCHES = np.array([[[200, 60, 40], [40, 160, 70], [50, 80, 190], [128, 128, 128],
+PATCHES = np.array([[[200, 60, 40], [120, 170, 110], [50, 80, 190], [128, 128, 128],
                      [235, 200, 120], [20, 20, 20]]], dtype=np.uint8)
 
 
@@ -77,7 +77,6 @@ def _centres(data: np.ndarray, k: int = 16) -> np.ndarray:
 
 def test_srgb_profile_reads_as_srgb():
     from lumora.core.icc import parse_profile
-
     from lumora.core.metadata import srgb_icc
 
     prof = parse_profile(srgb_icc())
