@@ -120,17 +120,22 @@ def focus(files: list[Path], out: Path = Path("focus.tif"),
 
 @app.command()
 def edit(image: Path, params: Path, out: Path = Path("edit.tif"),
-         max_side: int | None = None, auto: bool = False) -> None:
+         max_side: int | None = None, auto: bool = False,
+         quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
+         strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+         ) -> None:
     """Render the EditParams JSON file PARAMS onto IMAGE.
 
-    OUT: .tif writes 16-bit, .jpg/.png an 8-bit preview. MAX_SIDE downscales first.
-    AUTO fills exposure/highlights/shadows per image where PARAMS leaves them at 0.
+    OUT: .tif writes 16-bit, .jpg/.png 8-bit; both get an sRGB profile and IMAGE's EXIF.
+    MAX_SIDE downscales first. AUTO fills exposure/highlights/shadows per image where PARAMS
+    leaves them at 0.
     """
     from lumora.core.params import EditParams
     from lumora.single.pipeline import render_file
 
     p = EditParams.model_validate_json(params.read_text(encoding="utf-8"))
-    typer.echo(render_file(image, p, out, max_side=max_side, auto=auto))
+    typer.echo(render_file(image, p, out, max_side=max_side, auto=auto, quality=quality,
+                           strip_gps=strip_gps))
 
 
 ai_app = typer.Typer(help="Let an AI edit photos: prepare a task, the AI decides, submit.",
@@ -423,9 +428,13 @@ def ai_compare(image: Path, a: str, b: Annotated[str | None, typer.Argument(
 
 @ai_app.command("render")
 def ai_render(image: Path, out: Path, node: Annotated[str | None, typer.Option(
-        help="State to render (default HEAD)")] = None, max_side: int | None = None) -> None:
-    """Render a state of IMAGE (16-bit .tif or .jpg/.png preview)."""
-    typer.echo(_session(image).render(out, node, max_side))
+        help="State to render (default HEAD)")] = None, max_side: int | None = None,
+        quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
+        strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+        ) -> None:
+    """Export a state of IMAGE: 16-bit .tif or .jpg/.png, with an sRGB profile and IMAGE's
+    EXIF (GPS unless --strip-gps)."""
+    typer.echo(_session(image).render(out, node, max_side, quality, strip_gps))
 
 
 tool_app = typer.Typer(help="Call any Lumora tool with JSON arguments (same tools as MCP).",

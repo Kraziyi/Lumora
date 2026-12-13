@@ -435,11 +435,13 @@ class EditSession:
         return p
 
     def render(self, out: Path | str, node_id: str | None = None,
-               max_side: int | None = None) -> Path:
+               max_side: int | None = None, quality: int = 95,
+               strip_gps: bool = False) -> Path:
         from lumora.single.pipeline import render_file
 
         return render_file(self.image, self.node(node_id).params if (
-            node_id or self.state.head) else EditParams(), out, max_side=max_side)
+            node_id or self.state.head) else EditParams(), out, max_side=max_side,
+            quality=quality, strip_gps=strip_gps)
 
     # ---- what the AI sees -------------------------------------------------------------
 

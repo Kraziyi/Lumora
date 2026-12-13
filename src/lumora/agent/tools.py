@@ -134,14 +134,18 @@ class RenderInput(BaseModel):
     params: EditParams
     output_path: str
     max_side: int | None = None
+    quality: int = Field(95, ge=1, le=100, description="JPEG quality")
+    strip_gps: bool = Field(False, description="Leave the GPS position out of the file")
 
 
 @tool("render_image", "Render edit parameters onto a RAW/TIFF/JPEG and write a new file "
-      "(.tif = 16-bit, .jpg/.png = 8-bit preview). Never overwrites the source.", RenderInput)
+      "(.tif = 16-bit, .jpg/.png = 8-bit; sRGB profile and the source's EXIF, GPS unless "
+      "strip_gps). Never overwrites the source.", RenderInput)
 def render_image(inp: RenderInput) -> dict[str, Any]:
     from lumora.single.pipeline import render_file
 
-    out = render_file(inp.input_path, inp.params, inp.output_path, max_side=inp.max_side)
+    out = render_file(inp.input_path, inp.params, inp.output_path, max_side=inp.max_side,
+                      quality=inp.quality, strip_gps=inp.strip_gps)
     return {"output_path": str(out)}
 
 
@@ -315,16 +319,20 @@ class RenderEditInput(BaseModel):
     output_path: str
     node: str | None = Field(None, description="State to render (default HEAD)")
     max_side: int | None = None
+    quality: int = Field(95, ge=1, le=100, description="JPEG quality")
+    strip_gps: bool = Field(False, description="Leave the GPS position out of the file")
 
 
-@tool("edit_render", "Render a state of a photo's edit (default HEAD) at full size: 16-bit "
-      ".tif, or .jpg/.png.", RenderEditInput, category="export")
+@tool("edit_render", "Export a state of a photo's edit (default HEAD) at full size: 16-bit "
+      ".tif, or .jpg/.png, with an sRGB profile and the source's EXIF (GPS unless "
+      "strip_gps).", RenderEditInput, category="export")
 def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
     try:
-        return {"output": str(s.render(inp.output_path, inp.node, inp.max_side))}
+        return {"output": str(s.render(inp.output_path, inp.node, inp.max_side,
+                                       inp.quality, inp.strip_gps))}
     except (KeyError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
 
@@ -798,7 +806,7 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
     out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
-    path = write_output(out, Path(inp.output_path), linear=inp.linear)
+    path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
     return _with_preview(result, "merge_hdr", out, path, inp.preview,
                          {"files": [str(f.path) for f in frames], "exposures": exposures},
@@ -867,7 +875,7 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
     out = execute_focus([f.data for f in frames], plan, align=inp.align)
-    path = write_output(out, Path(inp.output_path), linear=inp.linear)
+    path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
     return _with_preview(result, "stack_focus", out, path, inp.preview,
                          {"files": [str(f.path) for f in frames]}, {"align": inp.align})
@@ -933,12 +941,15 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     layers = execute_astro([f.data for f in frames], plan)
     out = Path(inp.output_path)
-    result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear)),
+    src = frames[0].path
+    result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
+                                              source=src)),
               "decided_by": by, "plan": plan.model_dump()}
     if inp.save_layers:
         for name in ("sky", "ground"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
-            result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear))
+            result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
+                                                      source=src))
     return _with_preview(result, "stack_astro", layers["composite"], out, inp.preview,
                          {"files": [str(f.path) for f in frames]},
                          {"save_layers": inp.save_layers}, stretch_default=True)
@@ -1023,7 +1034,8 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     out = Path(inp.output_path)
     result: dict[str, Any] = {
-        "output_path": str(write_output(res["panorama"], out, linear=inp.linear)),
+        "output_path": str(write_output(res["panorama"], out, linear=inp.linear,
+                                        source=files[0])),
         "decided_by": by, "plan": plan.model_dump(), "kept": res["kept"],
         "crop": res["crop"], "gains": res["gains"],
         "size": list(res["panorama"].shape[:2])}
@@ -1105,12 +1117,13 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     layers = execute_milky_way(img, plan)
     out = Path(inp.output_path)
     result: dict[str, Any] = {
-        "output_path": str(write_output(layers["result"], out, linear=inp.linear)),
+        "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),
         "decided_by": by, "plan": plan.model_dump()}
     if inp.save_layers:
         for name in ("background", "stars"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
-            result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear))
+            result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
+                                                      source=src))
     result = _with_preview(result, "process_milky_way", layers["result"], out, inp.preview,
                            {"input_path": str(src)}, {"save_layers": inp.save_layers},
                            stretch_default=True)
@@ -1204,12 +1217,14 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
         fmt = inp.sequence_format
 
         def on_frame(i, img):
-            write_output(img, seq_dir / f"{i:05d}.{fmt}", linear=fmt == "tif")
+            write_output(img, seq_dir / f"{i:05d}.{fmt}", linear=fmt == "tif",
+                         source=files[i] if i < len(files) else None)
 
     layers = execute_star_trails(StreamFrames(files), plan, small=small, on_frame=on_frame)
     out = Path(inp.output_path)
     result: dict[str, Any] = {
-        "output_path": str(write_output(layers["composite"], out, linear=inp.linear)),
+        "output_path": str(write_output(layers["composite"], out, linear=inp.linear,
+                                        source=files[0])),
         "decided_by": by, "plan": plan.model_dump()}
     if seq_dir is not None:
         result["sequence_dir"] = str(seq_dir)
@@ -1355,7 +1370,7 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
     mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
     out = composite_meteors(base, frames, streaks, mask, include=plan.include,
                             blend=plan.blend, brightness=plan.brightness)
-    path = write_output(out, Path(inp.output_path), linear=inp.linear)
+    path = write_output(out, Path(inp.output_path), linear=inp.linear, source=base_path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
               "included": list(plan.include)}
     return _with_preview(result, "composite_meteors", out, path, inp.preview,
@@ -1523,7 +1538,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
         p = p.model_copy(update={"tone": p.tone.model_copy(
             update={"exposure_ev": p.tone.exposure_ev + float(gains[i])})})
         rendered = render(img, p, meta=fr.exif)
-        write_output(rendered, out_dir / f"{i:05d}.{inp.format}", linear=False)
+        write_output(rendered, out_dir / f"{i:05d}.{inp.format}", linear=False, source=f)
         if inp.preview is not None and i in keys:
             key_views.append(downscale(rendered, inp.preview.max_side))
     result: dict[str, Any] = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
