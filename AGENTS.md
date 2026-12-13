@@ -57,6 +57,22 @@ language switch link at the top; keep both in sync whenever either changes.
   come later and must match the CPU output within a tested tolerance.
 - CI runs on macOS, Windows and Linux; keep all three green.
 
+## Git workflow (owner decision, 2026-12-13)
+- `main` is protected: no direct pushes, force pushes or deletion. Every change lands
+  through a PR, and the required checks (`test` on macOS, Windows and Linux,
+  `install-smoke` on macOS and Linux) must pass before it merges.
+- One branch per PR, cut from the latest `main` and targeting `main`. Before merging, merge
+  or rebase the current `main` in and resolve conflicts on the branch, not on `main`.
+- Link the issue in the PR description with `Closes #N` (one line per issue) so merging
+  closes it. If a PR finishes only part of an issue, write `Part of #N` and comment on the
+  issue with what is left.
+- When work is done without a closing keyword, close the issue yourself with a comment
+  linking the PR. Keep open issues current: anything still open should still need work.
+- Branches are deleted automatically on merge. Delete any branch whose PR was closed
+  without merging. The only long-lived branch is `main`.
+- Before starting, check open PRs and issues (`gh api repos/Kraziyi/Lumora/pulls`,
+  `.../issues?state=open`) so you do not duplicate or collide with work in progress.
+
 ## Testing rules (see CONTRIBUTING.md)
 - Think design and tests first (owner decision, 2026-12-12). Before code, write down the
   contract of what changes for users (CLI, MCP tools, output files, session states), then

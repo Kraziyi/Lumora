@@ -1,3 +1,5 @@
+<!-- Closes #N (one line per issue this PR finishes), or Part of #N. -->
+
 ## Contract
 
 <!-- What changes for users: CLI commands, MCP tools, output files, session states; inputs and outputs. -->

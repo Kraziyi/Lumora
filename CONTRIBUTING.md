@@ -114,6 +114,14 @@ CI enforces the rest:
 Never delete, skip or loosen a test to make CI green. `pragma: no cover` is for
 platform-specific code only, never for an entry point.
 
+## Branches, PRs and issues
+
+`main` is protected: changes land only through PRs whose required CI checks pass (tests on
+all three platforms and `install-smoke`). Write `Closes #N` in the PR description for every
+issue it finishes (`Part of #N` otherwise), so merging closes it. Head branches are deleted
+on merge; delete a branch yourself if its PR is closed without merging. See `AGENTS.md`
+("Git workflow") for the full rules.
+
 ## Cross-platform
 Every feature must work and give the same result on macOS, Windows and Linux via the CPU
 path. Accelerated backends (CUDA, MPS, DirectML, later MLX/Core ML/TensorRT) must pass the same
