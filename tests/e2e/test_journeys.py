@@ -198,3 +198,23 @@ def test_j8_state_dir_keeps_photo_folder_clean(cli, photo, answer, tmp_path):
     cli("ai", "submit", req, answer({"tone": {"contrast": 0.2}}), extra_env=env)
     assert not (photo.parent / ".lumora").exists()
     assert (tmp_path / "state").is_dir()
+
+
+def test_j10_batch_sync_and_export(cli, tmp_path, answer):
+    d = tmp_path / "night"
+    d.mkdir()
+    files = [write_dng(d / f"f{i}.dng", scene_rgb(seed=i)) for i in range(3)]
+    req = cli("ai", "prepare", files[0]).json()["request"]
+    cli("ai", "submit", req, answer({"tone": {"contrast": 0.25}}))
+    synced = cli("ai", "sync", files[0], *files[1:], "--only", "tone").json()
+    assert len(synced) == 2 and all(s["node"] for s in synced)
+    hist = cli("ai", "history", files[2]).out
+    assert "sync" in hist
+    out = tmp_path / "export"
+    r = cli("ai", "export", *files, "--out-dir", out, "--format", "jpg", "--max-side", "64")
+    assert sorted(p.name for p in out.iterdir()) == ["f0.jpg", "f1.jpg", "f2.jpg"]
+    assert len(r.json()) == 3
+    # headless grading of several photos at once, rule fallback, one file each
+    auto_out = tmp_path / "auto"
+    cli("ai", "auto", *files[1:], "--out-dir", auto_out, "--local-only")
+    assert sorted(p.name for p in auto_out.iterdir()) == ["f1.tif", "f2.tif"]

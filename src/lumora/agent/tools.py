@@ -323,6 +323,48 @@ def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
 
 
+class SyncInput(BaseModel):
+    source: str = Field(description="Photo whose current edit (HEAD) is copied")
+    targets: list[str] = Field(description="Photos that receive it")
+    only: list[str] | None = Field(
+        None, description="Sections to copy (default: all but geometry, lens and local)")
+    exclude: list[str] | None = Field(None, description="Sections to leave out")
+
+
+@tool("edit_sync", "Sync settings: copy sections of one photo's current edit (tone, colour, "
+      "white balance, ...) onto other photos as a new state on each. Framing, lens and local "
+      "masks stay per photo unless listed in only; fields locked on a target are kept. The "
+      "photographer's choice, no AI judgement.", SyncInput, category="ai")
+def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
+    from lumora.ai.batch import sync
+
+    try:
+        return {"synced": sync(inp.source, inp.targets, inp.only, inp.exclude)}
+    except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class ExportManyInput(BaseModel):
+    images: list[str]
+    out_dir: str
+    format: Literal["jpg", "png", "tif"] = Field("jpg", description="tif = 16-bit")
+    max_side: int | None = None
+    quality: int = Field(95, ge=1, le=100, description="JPEG quality")
+    strip_gps: bool = Field(False, description="Leave the GPS position out of the files")
+
+
+@tool("edit_export_many", "Export the current edit (HEAD) of many photos into one folder as "
+      "<name>.<format>, with an sRGB profile and each source's EXIF; a file that fails is "
+      "reported and the rest still export.", ExportManyInput, category="export")
+def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
+    from lumora.ai.batch import export
+
+    res = export(inp.images, inp.out_dir, inp.format, inp.max_side, inp.quality,
+                 inp.strip_gps)
+    return {"exported": [r for r in res if "output" in r],
+            "failed": [r for r in res if "error" in r]}
+
+
 @tool("ai_config", "Which built-in models Lumora would ask (in order), whether previews may "
       "leave this machine, and which config files set that. Calls no model.", FolderInput,
       category="meta")
