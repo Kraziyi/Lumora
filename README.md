@@ -42,6 +42,8 @@ lumora ai prepare photo.ARW --prompt "three directions" --kind variants; lumora 
 lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # by hand; locked for later AI turns
 lumora ai compare photo.ARW n5       # before | after image (also: preview, strength, rate, lock)
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
+lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # sync settings (framing, lens, masks stay per photo)
+lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # export many; also: ai auto *.ARW --out-dir out
 lumora ai config --init              # choose built-in models once (chain, options, allow_remote)
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # keep sessions/notes off the photo folder (or LUMORA_HOME)
 lumora ai taste photos/ --add "skies never purple"   # taste notes every AI turn in the folder sees
@@ -90,7 +92,7 @@ One codebase with identical behaviour on macOS, Windows and Linux. The default p
 ```bash
 # install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
-uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, claude, openai as needed
+uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, heif (HEIC), claude, openai as needed
 uv run pytest                            # unit tests + end-to-end journeys on synthetic data, no photos needed
 source .venv/bin/activate                # or prefix commands with `uv run`
 lumora doctor                            # check accelerators and external tools
@@ -139,7 +141,11 @@ tool chooses exposure, highlights and shadows for each image from its histogram.
 saturated skies keep their hue. Exported JPEG/TIFF files
 carry an sRGB ICC profile and the source's EXIF (camera, lens, exposure, capture time and
 GPS; `--strip-gps` leaves the position out); TIFFs are deflate-compressed. Inputs are read
-upright by their EXIF orientation. Previews sent to an AI carry no metadata at all.
+upright by their EXIF orientation, and JPEG/TIFF/PNG inputs with an embedded colour profile
+(Adobe RGB, Display P3, ProPhoto, gray) are converted from that profile instead of being
+assumed sRGB. HEIC/HEIF/HIF (phones, Canon HIF) are read with the `heif` extra: 10-bit
+pixels, their profile or colour box, EXIF and rotation (HDR PQ/HLG files are not supported
+yet). Previews sent to an AI carry no metadata at all.
 Large photos are rendered and exported tile by tile: a typical edit of a 24 MP photo peaks
 under 1 GB of memory, and a 100 MP file needs a small multiple of its own size.
 

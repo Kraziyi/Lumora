@@ -1,6 +1,6 @@
 # 第三方许可证清单
 
-数据截至 2026-12-11。工程判断，不是法律意见；发布前请律师确认。
+数据截至 2026-12-13。工程判断，不是法律意见；发布前请律师确认。
 
 | 组件 | 用途 | 许可证 | 商用闭源产品 |
 | --- | --- | --- | --- |
@@ -11,6 +11,7 @@
 | astroalign | 星点配准 | MIT | 可以 |
 | sep | 源提取 | LGPL-3 + BSD | 可以（动态链接） |
 | psd-tools | PSD | MIT | 可以 |
+| pillow-heif / libheif / libde265 / x265（可选 `heif`） | 读 HEIC/HEIF/HIF | BSD-3 / LGPL-3 / LGPL-3 / GPL-2（x265 仅编码，Lumora 只解码） | 可以（动态链接；分发二进制时注意 x265 编码器是 GPL，需要时可换不带编码器的构建） |
 | anthropic（Python SDK，可选） | Claude 调色 provider | MIT | 可以（模型调用受 Anthropic 服务条款约束） |
 | openai（Python SDK，可选） | OpenAI / OpenAI 兼容调色 provider（GPT、Gemini 兼容端点、Ollama、LM Studio、vLLM） | Apache-2.0 | 可以（所接模型各自的许可证/条款另算，本地开源视觉模型需逐个核对） |
 | BiRefNet | 抠图 | MIT | 可以 |

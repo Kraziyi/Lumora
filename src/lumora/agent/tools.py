@@ -58,8 +58,13 @@ class Tool:
         return {**self.schema(), "category": self.category, "destructive": self.destructive,
                 "ai_decision": asdict(self.decision) if self.decision else None}
 
+    def validate(self, raw: dict[str, Any]) -> BaseModel:
+        """The tool's input model, or a one-line ValueError naming every missing, unknown or
+        invalid argument by its dotted path (agents fix their call from it)."""
+        return validate_args(self.name, self.input_model, raw)
+
     def __call__(self, raw: dict[str, Any]) -> Any:
-        return self.fn(self.input_model.model_validate(raw))
+        return self.fn(self.validate(raw))
 
 
 REGISTRY: dict[str, Tool] = {}
@@ -88,11 +93,60 @@ def run_tool(name: str, args: dict[str, Any]) -> Any:
     """Validate `args` against the tool's input model and run it."""
     if name not in REGISTRY:
         raise KeyError(f"unknown tool {name!r}; see `lumora tool list`")
+    return REGISTRY[name](args)
+
+
+def _models(annotation: Any) -> list[type[BaseModel]]:
+    """Pydantic models reachable from a field annotation (Optional[M], list[M], M | None)."""
+    import typing
+
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+    return [m for a in typing.get_args(annotation) for m in _models(a)]
+
+
+def unknown_fields(model: type[BaseModel], raw: Any, prefix: str = "") -> list[str]:
+    """Messages for keys in RAW that MODEL (or its nested models) does not have."""
+    import difflib
+
+    if not isinstance(raw, dict):
+        return []
+    fields = model.model_fields
+    names = set(fields) | {f.alias for f in fields.values() if f.alias}
+    out = []
+    for key, value in raw.items():
+        path = f"{prefix}{key}"
+        if key not in names:
+            close = difflib.get_close_matches(key, sorted(names), n=1, cutoff=0.6)
+            hint = f" (did you mean '{prefix}{close[0]}'?)" if close else ""
+            out.append(f"unknown argument '{path}'{hint}")
+            continue
+        field = fields.get(key) or next(f for f in fields.values() if f.alias == key)
+        for sub in _models(field.annotation)[:1]:
+            items = value if isinstance(value, list) else [value]
+            for i, item in enumerate(items):
+                idx = f"{path}[{i}]." if isinstance(value, list) else f"{path}."
+                out += unknown_fields(sub, item, idx)
+    return out
+
+
+def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{name}: arguments must be a JSON object")
+    problems = unknown_fields(model, raw)
     try:
-        inp = REGISTRY[name].input_model.model_validate(args)
+        inp = model.model_validate(raw)
     except ValidationError as e:
-        raise ValueError(f"invalid arguments for {name}: {e}") from e
-    return REGISTRY[name].fn(inp)
+        for err in e.errors():
+            loc = ".".join(str(x) for x in err["loc"] if not str(x).startswith("function-"))
+            if err["type"] == "missing":
+                problems.append(f"missing argument '{loc}'")
+            else:
+                problems.append(f"'{loc}': {' '.join(err['msg'].split())}")
+        inp = None
+    if problems:
+        raise ValueError(f"{name}: " + "; ".join(dict.fromkeys(problems)))
+    return inp
 
 
 # ---- built-in tools -------------------------------------------------------------------
@@ -321,6 +375,48 @@ def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
                                        inp.quality, inp.strip_gps))}
     except (KeyError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
+
+
+class SyncInput(BaseModel):
+    source: str = Field(description="Photo whose current edit (HEAD) is copied")
+    targets: list[str] = Field(description="Photos that receive it")
+    only: list[str] | None = Field(
+        None, description="Sections to copy (default: all but geometry, lens and local)")
+    exclude: list[str] | None = Field(None, description="Sections to leave out")
+
+
+@tool("edit_sync", "Sync settings: copy sections of one photo's current edit (tone, colour, "
+      "white balance, ...) onto other photos as a new state on each. Framing, lens and local "
+      "masks stay per photo unless listed in only; fields locked on a target are kept. The "
+      "photographer's choice, no AI judgement.", SyncInput, category="ai")
+def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
+    from lumora.ai.batch import sync
+
+    try:
+        return {"synced": sync(inp.source, inp.targets, inp.only, inp.exclude)}
+    except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class ExportManyInput(BaseModel):
+    images: list[str]
+    out_dir: str
+    format: Literal["jpg", "png", "tif"] = Field("jpg", description="tif = 16-bit")
+    max_side: int | None = None
+    quality: int = Field(95, ge=1, le=100, description="JPEG quality")
+    strip_gps: bool = Field(False, description="Leave the GPS position out of the files")
+
+
+@tool("edit_export_many", "Export the current edit (HEAD) of many photos into one folder as "
+      "<name>.<format>, with an sRGB profile and each source's EXIF; a file that fails is "
+      "reported and the rest still export.", ExportManyInput, category="export")
+def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
+    from lumora.ai.batch import export
+
+    res = export(inp.images, inp.out_dir, inp.format, inp.max_side, inp.quality,
+                 inp.strip_gps)
+    return {"exported": [r for r in res if "output" in r],
+            "failed": [r for r in res if "error" in r]}
 
 
 @tool("ai_config", "Which built-in models Lumora would ask (in order), whether previews may "

@@ -108,6 +108,27 @@ def _normalise(make, model, exposure, f_number, iso, focal, lens, when, baseline
     return {k: v for k, v in out.items() if v not in (None, "")}
 
 
+def exif_stream(path: Path):
+    """A binary file object exifread can parse for PATH: the file itself, or for HEIC/HEIF
+    its EXIF block (pillow-heif) as an in-memory TIFF. None when there is nothing to read."""
+    import io
+
+    from lumora.core.heif import is_heif
+
+    path = Path(path)
+    with open(path, "rb") as fh:
+        head = fh.read(16)
+    if is_heif(path, head):
+        try:
+            from lumora.core.heif import read_heif_exif
+
+            tiff = read_heif_exif(path)
+        except Exception:  # noqa: BLE001 - metadata must not break decoding
+            return None
+        return io.BytesIO(tiff) if tiff else None
+    return open(path, "rb")  # noqa: SIM115 - the caller closes it
+
+
 def read_exif(path: Path) -> dict[str, Any]:
     """Return capture time, exposure, ISO, aperture, focal length, make, camera, lens and
     (DNG) baseline exposure. Missing fields are left out."""
@@ -122,7 +143,10 @@ def read_exif(path: Path) -> dict[str, Any]:
     except ImportError:
         return {}
     try:
-        with open(path, "rb") as fh:
+        fh = exif_stream(path)
+        if fh is None:
+            return {}
+        with fh:
             tags = exifread.process_file(fh, details=False)
     except Exception:  # noqa: BLE001 - unreadable metadata must not break decoding
         return {}

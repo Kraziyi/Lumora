@@ -95,6 +95,31 @@ def test_j3_export_files(cli, photo, tmp_path):
         assert ("GPS GPSLatitude" in tags) is has_gps
         assert str(tags.get("Image Make")) == "Phone"
 
+    # an Adobe RGB JPEG is read with its profile: identity edit -> same colours as LittleCMS
+    from lumora.core.metadata import jpeg_add as _add
+    from tests.test_icc import PATCHES, _lcms_to_srgb, adobe_icc
+
+    ok, enc = cv2.imencode(".jpg", cv2.cvtColor(np.repeat(np.repeat(PATCHES, 16, 0), 16, 1),
+                                                cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 100])
+    adobe = tmp_path / "adobe.jpg"
+    adobe.write_bytes(_add(enc.tobytes(), None, adobe_icc()))
+    ident = tmp_path / "ident.json"
+    ident.write_text("{}", encoding="utf-8")
+    out16 = tmp_path / "adobe_out.tif"
+    cli("edit", adobe, ident, "--out", out16)
+    got = tifffile.imread(out16)[8, 8::16].astype(np.float64) / 257
+    assert np.abs(got - _lcms_to_srgb(PATCHES, adobe_icc())[0]).max() <= 3.0
+
+    # an iPhone HEIC: read with its profile, exported with its EXIF
+    from tests.test_heic import _big, _exif, _heic
+    from tests.test_icc import p3_icc
+
+    heic = _heic(tmp_path / "IMG_0001.HEIC", _big(PATCHES), icc=p3_icc(), exif=_exif())
+    heic_out = tmp_path / "heic_out.jpg"
+    cli("edit", heic, params, "--out", heic_out)
+    with open(heic_out, "rb") as fh:
+        assert str(exifread.process_file(fh, details=False).get("Image Make")) == "Apple"
+
     # the embedded profile is a valid sRGB profile
     import io
 
@@ -147,7 +172,8 @@ def test_j6_merge_then_grade(cli, tmp_path):
     assert capture.get("camera") == "Synthetic"
 
 
-@pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request"])
+@pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request",
+                                  "bad_tool_args"])
 def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
     if case == "missing":
         r = cli("ai", "prepare", tmp_path / "nope.dng", check=False)
@@ -160,8 +186,13 @@ def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
         bad = tmp_path / "a.json"
         bad.write_text("{not json", encoding="utf-8")
         r = cli("ai", "submit", req, bad, check=False)
-    else:
+    elif case == "bad_request":
         r = cli("ai", "submit", tmp_path / "no-such-request", tmp_path / "a.json", check=False)
+    else:
+        r = cli("tool", "run", "render_image",
+                json.dumps({"image_path": str(photo), "output_path": "o.jpg", "params": {}}),
+                check=False)
+        assert "did you mean 'input_path'" in r.err
     assert r.code != 0
     assert r.err.startswith("error:") and len(r.err.strip().splitlines()) == 1, r.err
     assert "Traceback" not in r.err
@@ -173,3 +204,23 @@ def test_j8_state_dir_keeps_photo_folder_clean(cli, photo, answer, tmp_path):
     cli("ai", "submit", req, answer({"tone": {"contrast": 0.2}}), extra_env=env)
     assert not (photo.parent / ".lumora").exists()
     assert (tmp_path / "state").is_dir()
+
+
+def test_j10_batch_sync_and_export(cli, tmp_path, answer):
+    d = tmp_path / "night"
+    d.mkdir()
+    files = [write_dng(d / f"f{i}.dng", scene_rgb(seed=i)) for i in range(3)]
+    req = cli("ai", "prepare", files[0]).json()["request"]
+    cli("ai", "submit", req, answer({"tone": {"contrast": 0.25}}))
+    synced = cli("ai", "sync", files[0], *files[1:], "--only", "tone").json()
+    assert len(synced) == 2 and all(s["node"] for s in synced)
+    hist = cli("ai", "history", files[2]).out
+    assert "sync" in hist
+    out = tmp_path / "export"
+    r = cli("ai", "export", *files, "--out-dir", out, "--format", "jpg", "--max-side", "64")
+    assert sorted(p.name for p in out.iterdir()) == ["f0.jpg", "f1.jpg", "f2.jpg"]
+    assert len(r.json()) == 3
+    # headless grading of several photos at once, rule fallback, one file each
+    auto_out = tmp_path / "auto"
+    cli("ai", "auto", *files[1:], "--out-dir", auto_out, "--local-only")
+    assert sorted(p.name for p in auto_out.iterdir()) == ["f1.tif", "f2.tif"]

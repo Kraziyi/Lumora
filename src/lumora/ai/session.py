@@ -53,7 +53,7 @@ SESSION_VERSION = "lumora.session/1"
 PREVIEW_SIDE = 1024
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
-NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge"]
+NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync"]
 
 
 class Rating(BaseModel):

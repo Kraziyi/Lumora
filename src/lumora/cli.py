@@ -234,24 +234,91 @@ def ai_submit(
 
 @ai_app.command("auto")
 def ai_auto(
-    image: Path,
+    images: Annotated[list[Path], typer.Argument(help="One or more photos")],
     prompt: Annotated[str | None, typer.Option(help="The photographer's request")] = None,
     provider: Annotated[str | None, typer.Option(
         help="Built-in model chain, e.g. 'claude' or 'openai-compat:qwen2.5vl@"
              "http://localhost:11434/v1'. Defaults to $LUMORA_GRADER; rules as fallback.")] = None,
-    out: Annotated[Path | None, typer.Option(help="Render the result here")] = None,
+    out: Annotated[Path | None, typer.Option(help="Render the result here (one photo)")] = None,
+    out_dir: Annotated[Path | None, typer.Option(
+        help="Render each result here as <name>.<format>")] = None,
+    format: Annotated[str, typer.Option(help="With --out-dir: tif (16-bit), jpg or png")]
+    = "tif",
     local_only: Annotated[bool, typer.Option(help="Never send the preview off this machine")]
     = False,
     strength: float = 1.0,
 ) -> None:
-    """Headless: let a built-in model provider decide (rule-based grade as fallback)."""
+    """Headless: let a built-in model provider decide (rule-based grade as fallback). With
+    several photos each gets its own turn; a photo that fails is reported and the rest go on."""
     from lumora.ai.edit import edit_with_providers
 
-    res = edit_with_providers(image, prompt, provider, out, strength,
-                              allow_remote=False if local_only else None)
-    for w in res.get("warnings", []):
-        typer.echo(f"warning: {w}", err=True)
+    if out and len(images) > 1:
+        raise ValueError("--out takes one photo; use --out-dir for several")
+    if format not in ("tif", "jpg", "png"):
+        raise ValueError(f"unknown format '{format}' (tif, jpg or png)")
+    results, failed = [], 0
+    for image in images:
+        dst = out or (out_dir / f"{image.stem}.{format}" if out_dir else None)
+        try:
+            res = edit_with_providers(image, prompt, provider, dst, strength,
+                                      allow_remote=False if local_only else None)
+        except Exception as e:  # noqa: BLE001
+            if len(images) == 1:
+                raise
+            failed += 1
+            typer.echo(f"error: {image.name}: {_one_line(e)}", err=True)
+            results.append({"image": str(image), "error": _one_line(e)})
+            continue
+        for w in res.get("warnings", []):
+            typer.echo(f"warning: {w}", err=True)
+        results.append(res)
+    _echo_json(results[0] if len(images) == 1 else results)
+    if failed:
+        raise typer.Exit(1)
+
+
+@ai_app.command("sync")
+def ai_sync(
+    source: Path, targets: list[Path],
+    only: Annotated[str | None, typer.Option(
+        help="Comma-separated sections to copy (default: all but geometry, lens, local)")]
+    = None,
+    exclude: Annotated[str | None, typer.Option(help="Comma-separated sections to skip")]
+    = None,
+) -> None:
+    """Sync settings: copy SOURCE's current edit onto TARGETS as a new state on each.
+    Framing, lens and local masks stay per photo; fields locked on a target are kept."""
+    from lumora.ai.batch import sync
+
+    def split(v):
+        return [x.strip() for x in v.split(",") if x.strip()] if v else None
+
+    for p in (source, *targets):
+        if not p.exists():
+            raise FileNotFoundError(2, "file not found", str(p))
+    _echo_json(sync(source, targets, split(only), split(exclude)))
+
+
+@ai_app.command("export")
+def ai_export(
+    images: list[Path],
+    out_dir: Annotated[Path, typer.Option(help="Folder for the exports")],
+    format: Annotated[str, typer.Option(help="jpg, png or tif (16-bit)")] = "jpg",
+    max_side: int | None = None,
+    quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
+    strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+) -> None:
+    """Export the current edit of many photos into OUT_DIR as <name>.<format>. A photo that
+    fails is reported (exit 1) and the rest still export."""
+    from lumora.ai.batch import export
+
+    res = export(images, out_dir, format, max_side, quality, strip_gps)
+    for r in res:
+        if "error" in r:
+            typer.echo(f"error: {r['error']}", err=True)
     _echo_json(res)
+    if any("error" in r for r in res):
+        raise typer.Exit(1)
 
 
 @ai_app.command("config")
@@ -491,16 +558,13 @@ def tool_run(
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        typer.echo(f"arguments are not valid JSON: {e}", err=True)
+        typer.echo(f"error: arguments are not valid JSON: {e}", err=True)
         raise typer.Exit(2) from e
     try:
         result = run_tool(name, data)
     except KeyError as e:
-        typer.echo(e.args[0], err=True)
+        typer.echo(f"error: {e.args[0]}", err=True)
         raise typer.Exit(2) from e
-    except ValueError as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(1) from e
     _echo_json(result)
 
 
