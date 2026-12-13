@@ -110,6 +110,16 @@ def test_j3_export_files(cli, photo, tmp_path):
     got = tifffile.imread(out16)[8, 8::16].astype(np.float64) / 257
     assert np.abs(got - _lcms_to_srgb(PATCHES, adobe_icc())[0]).max() <= 3.0
 
+    # an iPhone HEIC: read with its profile, exported with its EXIF
+    from tests.test_heic import _big, _exif, _heic
+    from tests.test_icc import p3_icc
+
+    heic = _heic(tmp_path / "IMG_0001.HEIC", _big(PATCHES), icc=p3_icc(), exif=_exif())
+    heic_out = tmp_path / "heic_out.jpg"
+    cli("edit", heic, params, "--out", heic_out)
+    with open(heic_out, "rb") as fh:
+        assert str(exifread.process_file(fh, details=False).get("Image Make")) == "Apple"
+
     # the embedded profile is a valid sRGB profile
     import io
 
