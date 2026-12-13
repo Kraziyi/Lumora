@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -90,3 +91,4 @@ def serve() -> None:
             await server.run(read, write, server.create_initialization_options())
 
     anyio.run(main)
+    print("lumora mcp: client closed the connection, exiting", file=sys.stderr, flush=True)
