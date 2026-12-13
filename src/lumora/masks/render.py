@@ -16,16 +16,24 @@ from lumora.masks.spec import (
     NamedMask,
     RadialGradientMask,
 )
-from lumora.single.filters import gaussian, smoothstep
+from lumora.single.filters import (
+    current_region,
+    gaussian,
+    pixel_grid,
+    sample_resized,
+    smoothstep,
+)
 
 
-def _grid(h: int, w: int) -> tuple[np.ndarray, np.ndarray]:
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32, copy=False)
-    return xx, yy
+def _grid(h: int, w: int) -> tuple[np.ndarray, np.ndarray, int, int]:
+    """Whole-image pixel coordinates of this h x w part, and the whole image's size."""
+    xx, yy = pixel_grid(h, w)
+    r = current_region(h, w)
+    return xx, yy, r.full_h, r.full_w
 
 
 def linear_gradient(h: int, w: int, s: LinearGradientMask) -> np.ndarray:
-    xx, yy = _grid(h, w)
+    xx, yy, h, w = _grid(h, w)
     x0, y0, x1, y1 = s.x0 * w, s.y0 * h, s.x1 * w, s.y1 * h
     dx, dy = x1 - x0, y1 - y0
     n2 = max(dx * dx + dy * dy, 1e-6)
@@ -34,7 +42,7 @@ def linear_gradient(h: int, w: int, s: LinearGradientMask) -> np.ndarray:
 
 
 def radial_gradient(h: int, w: int, s: RadialGradientMask) -> np.ndarray:
-    xx, yy = _grid(h, w)
+    xx, yy, h, w = _grid(h, w)
     px, py = xx - s.cx * w, yy - s.cy * h
     a = np.radians(s.angle_deg)
     u = px * np.cos(a) + py * np.sin(a)
@@ -69,12 +77,15 @@ def color_range(img: np.ndarray, s: ColorRangeMask) -> np.ndarray:
 
 
 def brush(h: int, w: int, s: BrushMask) -> np.ndarray:
+    reg = current_region(h, w)
+    fh, fw = reg.full_h, reg.full_w
     canvas = np.zeros((h, w), np.float32)
     for st in s.strokes:
-        r = max(1.0, st.size * w)
+        r = max(1.0, st.size * fw)
         core = max(1, int(round(r * (1.0 - 0.5 * st.feather))))
         layer = np.zeros((h, w), np.float32)
-        pts = [(int(round(x * w)), int(round(y * h))) for x, y in st.points]
+        pts = [(int(round(x * fw)) - reg.x0, int(round(y * fh)) - reg.y0)
+               for x, y in st.points]
         for p in pts:
             cv2.circle(layer, p, core, 1.0, -1, cv2.LINE_AA)
         for p0, p1 in zip(pts, pts[1:], strict=False):
@@ -90,9 +101,9 @@ def _named(name: str, h: int, w: int, named: dict[str, np.ndarray] | None) -> np
     if not named or name not in named:
         raise KeyError(f"mask {name!r} was not provided")
     m = named[name].astype(np.float32, copy=False)
-    if m.shape[:2] != (h, w):
-        m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
-    return np.clip(m, 0, 1)
+    if m.ndim == 3:
+        m = m[..., 0]
+    return np.clip(sample_resized(m, h, w), 0, 1)
 
 
 def rasterize_shape(shape, img: np.ndarray,

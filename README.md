@@ -140,6 +140,8 @@ saturated skies keep their hue. Exported JPEG/TIFF files
 carry an sRGB ICC profile and the source's EXIF (camera, lens, exposure, capture time and
 GPS; `--strip-gps` leaves the position out); TIFFs are deflate-compressed. Inputs are read
 upright by their EXIF orientation. Previews sent to an AI carry no metadata at all.
+Large photos are rendered and exported tile by tile: a typical edit of a 24 MP photo peaks
+under 1 GB of memory, and a 100 MP file needs a small multiple of its own size.
 
 ## Layout
 

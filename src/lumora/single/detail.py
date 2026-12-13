@@ -12,7 +12,14 @@ import numpy as np
 from lumora.core.color import luminance
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.core.params import DetailParams, PresenceParams
-from lumora.single.filters import gaussian, guided_filter, image_scale, smoothstep
+from lumora.single.filters import (
+    _REGION,
+    gaussian,
+    guided_filter,
+    image_scale,
+    sample_resized,
+    smoothstep,
+)
 
 _LOG_MID = float(np.log2(0.18))
 
@@ -30,10 +37,11 @@ def _apply_log_luma_delta(img: np.ndarray, delta: np.ndarray) -> np.ndarray:
     return (img * gain).astype(np.float32, copy=False)
 
 
-def apply_presence(img: np.ndarray, p: PresenceParams) -> np.ndarray:
+def apply_presence(img: np.ndarray, p: PresenceParams, key: str = "global") -> np.ndarray:
+    """KEY names this use of dehaze in a tiled render (its global field is kept per key)."""
     out = img
     if p.dehaze:
-        out = dehaze(out, p.dehaze)
+        out = dehaze(out, p.dehaze, key)
     if p.clarity or p.texture:
         diag = image_scale(out)
         ly = np.log2(np.maximum(luminance(out), 1e-6)).astype(np.float32, copy=False)
@@ -51,32 +59,48 @@ def apply_presence(img: np.ndarray, p: PresenceParams) -> np.ndarray:
     return out
 
 
-def dehaze(img: np.ndarray, amount: float) -> np.ndarray:
-    """Dark-channel-prior dehaze (He et al. 2009) with guided-filter transmission.
-
-    Negative amounts blend towards the estimated airlight, adding haze.
-    """
-    excess = np.maximum(img - 1.0, 0)
-    disp = linear_to_srgb(img).astype(np.float32, copy=False)
-    # Airlight and transmission are smooth: estimate them on a ~1 MP copy.
+def dehaze_field(disp: np.ndarray, amount: float) -> tuple[np.ndarray, np.ndarray | None]:
+    """Airlight and transmission (at <= ~1 MP) of a display-encoded image."""
     h, w = disp.shape[:2]
     k = max(1, int(np.sqrt(h * w / 1.0e6)))
     small = cv2.resize(disp, (w // k, h // k), interpolation=cv2.INTER_AREA) if k > 1 else disp
-    diag = image_scale(small)
+    diag = float(np.hypot(*small.shape[:2]))
     patch = max(3, int(0.01 * diag)) | 1
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (patch, patch))
     dark = cv2.erode(_channel_min(small), kernel)
     n = max(1, dark.size // 1000)
     idx = np.argpartition(dark.ravel(), -n)[-n:]
     airlight = np.maximum(small.reshape(-1, 3)[idx].mean(axis=0), 0.05).astype(np.float32)
-    if amount > 0:
-        norm_dark = cv2.erode(_channel_min(small / airlight), kernel)
-        t = 1.0 - 0.95 * amount * norm_dark
-        gray = small @ np.full(3, 1 / 3, np.float32)
-        t = guided_filter(gray, t, radius=4 * patch, eps=1e-3)
-        if k > 1:
-            t = cv2.resize(t, (w, h), interpolation=cv2.INTER_LINEAR)
-        t = np.clip(t, 0.1, 1.0)[..., None]
+    if amount <= 0:
+        return airlight, None
+    norm_dark = cv2.erode(_channel_min(small / airlight), kernel)
+    t = 1.0 - 0.95 * amount * norm_dark
+    gray = small @ np.full(3, 1 / 3, np.float32)
+    return airlight, guided_filter(gray, t, radius=4 * patch, eps=1e-3).astype(np.float32)
+
+
+def dehaze(img: np.ndarray, amount: float, key: str = "global") -> np.ndarray:
+    """Dark-channel-prior dehaze (He et al. 2009) with guided-filter transmission.
+
+    Negative amounts blend towards the estimated airlight, adding haze. Airlight and
+    transmission are smooth, whole-image quantities: in a tiled render they come from the
+    region's fields (computed once on a downscaled copy) and are sampled per tile.
+    """
+    excess = np.maximum(img - 1.0, 0)
+    disp = linear_to_srgb(img).astype(np.float32, copy=False)
+    reg = _REGION.get()
+    field = reg.fields.get(f"dehaze:{key}") if reg is not None else None
+    if field is None:
+        field = dehaze_field(disp, amount)
+        if reg is not None and reg.analysis:
+            reg.fields[f"dehaze:{key}"] = field
+            if reg.wanted <= reg.fields.keys():
+                from lumora.single.filters import AnalysisDone
+
+                raise AnalysisDone
+    airlight, t = field
+    if t is not None:
+        t = np.clip(sample_resized(t, *disp.shape[:2]), 0.1, 1.0)[..., None]
         out = (disp - airlight) / t + airlight
     else:
         out = disp + (-amount) * 0.6 * (airlight - disp)
@@ -121,7 +145,11 @@ def _self_guided(x: np.ndarray, r: int, eps: float) -> np.ndarray:
 
 
 def reduce_noise(img: np.ndarray, luma: float, chroma: float) -> np.ndarray:
-    """Edge-aware luminance smoothing plus chroma blur, in display space."""
+    """Edge-aware luminance smoothing plus chroma blur, in display space. Skipped in the
+    analysis pass of a tiled render (it does not move the smooth whole-image fields)."""
+    reg = _REGION.get()
+    if reg is not None and reg.analysis:
+        return img
     disp, peak = _to_display(img)
     yd = luminance(disp)
     col = disp - yd[..., None]

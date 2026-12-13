@@ -46,6 +46,34 @@ def to_display(data: np.ndarray) -> np.ndarray:
     return linear_to_srgb(work_to_srgb(data))
 
 
+def encode_display(data: np.ndarray, dtype=np.uint16, rows: int | None = None,
+                   gamma: bool = True) -> np.ndarray:
+    """`(to_display(data) * max + 0.5).astype(dtype)`, computed in strips of rows so a large
+    export needs only the integer output plus one strip of float temporaries.
+    gamma=False: linear sRGB values instead (clipped, not gamut mapped)."""
+    from lumora.core.image import _LUT_MIN_SIZE
+
+    h, w = data.shape[:2]
+    scale = np.float32(np.iinfo(dtype).max)
+    out = np.empty((h, w, 3), dtype)
+    if rows is None:
+        rows = max(16, -(-_LUT_MIN_SIZE // max(3 * w, 1)) + 1)
+    y = 0
+    while y < h:
+        y1 = h if h - y < 2 * rows else y + rows  # the last strip takes the remainder
+        part = data[y:y1]
+        enc = to_display(part) if gamma else np.clip(work_to_srgb(part), 0, 1)
+        if part.size < _LUT_MIN_SIZE <= data.size and gamma:
+            from lumora.core.image import _lookup
+
+            enc = _lookup(work_to_srgb(part), "encode", sqrt_index=True)
+        enc *= scale
+        enc += np.float32(0.5)
+        out[y:y1] = enc
+        y = y1
+    return out
+
+
 def _source_meta(source: Path | str | None, strip_gps: bool) -> tuple[dict, dict]:
     """Capture metadata and GPS of the file an export was made from."""
     if source is None:
@@ -65,9 +93,9 @@ def write_tiff16(frame: Frame | np.ndarray, path: Path, gamma: bool = True,
     from lumora.core.metadata import srgb_icc, tiff_append_exif, tiff_extratags
 
     data = frame.data if isinstance(frame, Frame) else frame
-    out = to_display(data) if gamma else np.clip(work_to_srgb(data), 0, 1)
+    out = encode_display(data, np.uint16, gamma=gamma)
     meta, gps = _source_meta(source, strip_gps)
-    tifffile.imwrite(str(path), (out * 65535.0 + 0.5).astype(np.uint16), photometric="rgb",
+    tifffile.imwrite(str(path), out, photometric="rgb",
                      compression="zlib", predictor=True,
                      iccprofile=srgb_icc() if gamma else None,
                      software="Lumora", extratags=tiff_extratags(meta, bool(gps)),
@@ -144,10 +172,11 @@ def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048,
     s = min(1.0, max_side / max(h, w))
     if s < 1.0:
         data = cv2.resize(data, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
-    out = (to_display(data) * 255.0 + 0.5).astype(np.uint8)
+    out = encode_display(data, np.uint8)
     suffix = (Path(path).suffix or ".jpg").lower()
     params = [cv2.IMWRITE_JPEG_QUALITY, int(quality)] if suffix in (".jpg", ".jpeg") else []
-    ok, enc = cv2.imencode(suffix, cv2.cvtColor(out, cv2.COLOR_RGB2BGR), params)
+    cv2.cvtColor(out, cv2.COLOR_RGB2BGR, dst=out)
+    ok, enc = cv2.imencode(suffix, out, params)
     if not ok:
         raise ValueError(f"cannot encode {path}")
     if suffix in (".jpg", ".jpeg") and (source is not None or icc):
