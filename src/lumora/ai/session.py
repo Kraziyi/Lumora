@@ -43,6 +43,7 @@ from lumora.ai.plan import (
     changed_paths,
     flatten,
     is_locked,
+    lock_violations,
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
@@ -496,9 +497,17 @@ class EditSession:
                strength: float = 1.0, previews: bool = True) -> dict[str, Any]:
         """Validate an AI's answer for a request and add its states to the tree.
 
-        The new states are children of the node the request was prepared from, even if the
-        head moved meanwhile (then the result is a new branch and `branched` is true).
+        The new states are children of the node the request was prepared from. If the
+        photographer changed the edit after the request was prepared (HEAD moved), the
+        answer still lands there as a branch (`branched` true, with a warning), the locks as
+        they are now apply, and HEAD stays on the photographer's state. A request is answered
+        once: a second answer to the same request is refused (prepare a new one).
         """
+        name = Path(request_dir).name
+        done = [n.id for n in self.state.nodes.values() if n.extra.get("request") == name]
+        if done:
+            raise TaskError(f"request {name} was already answered (state {done[0]}); "
+                            "prepare a new request for another turn")
         task, req, ans, ctx = external.submit(Path(request_dir), answer)
         if task.name == "grading":  # a v1 request folder: bare plan
             ans = Answer(plan=ans)
@@ -508,8 +517,14 @@ class EditSession:
             raise TaskError(f"{request_dir} belongs to {ctx['image']}, not {self.image}")
         base = ctx.get("node") or self._ensure_root().id
         prompt = req.prompt if req.mode == "prompt" and req.prompt != IMPROVE_PROMPT else None
-        res = self._apply_answer(ans, base, by, prompt, strength, extra={"request": str(
-            Path(request_dir).name)})
+        stale = ctx.get("head") is not None and ctx["head"] != self.state.head
+        res = self._apply_answer(ans, base, by, prompt, strength, extra={"request": name},
+                                 keep_head=stale)
+        if stale and res["nodes"]:
+            res["warnings"].insert(0, (
+                f"the edit changed after this request was prepared (HEAD is now "
+                f"{self.state.head}); the answer was added as a branch from {base} and HEAD "
+                f"stays where it is. `checkout {res['nodes'][-1]['id']}` to switch to it."))
         return self._with_previews(res, previews)
 
     def run(self, prompt: str | None = None, kind: Literal["edit", "variants"] = "edit",
@@ -528,18 +543,24 @@ class EditSession:
         r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent))
         attempts = [a.__dict__ for a in r.attempts]
         res = self._apply_answer(r.output, node.id, r.provider, prompt, strength,
-                                 extra={"attempts": attempts})
+                                 extra={"attempts": attempts}, skip_noop=r.provider == "rule")
         res["attempts"] = attempts
+        res["warnings"] = [f"{a['provider']} failed ({a['error']}); used {r.provider}"
+                           for a in attempts if not a["ok"]] + res.get("warnings", [])
         return self._with_previews(res, previews)
 
     @_mutation
     def _apply_answer(self, ans: Answer, base_id: str, by: str, prompt: str | None,
-                      strength: float, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+                      strength: float, extra: dict[str, Any] | None = None,
+                      keep_head: bool = False, skip_noop: bool = False) -> dict[str, Any]:
+        """Add an answer's states under `base_id`. Refuses changes to fields locked now
+        (a request may predate a lock). keep_head leaves HEAD where it is (a stale request);
+        skip_noop adds no state for an answer that changes nothing (the rule fallback)."""
         base = self.node(base_id)
         res: dict[str, Any] = {"kind": ans.kind, "message": ans.message,
                                "suggestions": ans.suggestions,
                                "branched": self.state.head != base_id, "nodes": [],
-                               "images": []}
+                               "images": [], "warnings": []}
         extra = dict(extra or {})
         if strength != 1.0:
             extra["strength"] = strength
@@ -548,12 +569,26 @@ class EditSession:
             res["clarify"] = ans.clarify.model_dump()
             res["head"] = self.state.head
             return res
+        planned = [(label, plan, apply_stages(base.params, plan, None, strength))
+                   for label, plan in ans.plans()]
+        for _, _, stages in planned:
+            bad = lock_violations(base.params, stages[-1][1], self.state.locks)
+            if bad:
+                raise TaskError("the plan changes locked fields " + ", ".join(bad) + "; the "
+                                "photographer locked " + ", ".join(self.state.locks) + ". "
+                                "Leave them as they are.")
+        self.state.pending_clarify = None
+        if skip_noop and all(not changed_paths(base.params, st[-1][1])
+                             for _, _, st in planned):
+            res["head"] = self.state.head
+            res["warnings"] = ["the answer changes nothing; no new state was added"] + [
+                w for _, _, st in planned for _, _, ws in st for w in ws]
+            return res
         self.state.pending_clarify = None
         turn = self._next_turn()
         new: list[Node] = []
-        for label, plan in ans.plans():
+        for label, plan, stages in planned:
             parent = base
-            stages = apply_stages(base.params, plan, None, strength)
             staged = len(stages) > 1
             for i, (name, params, warnings) in enumerate(stages):
                 last = i == len(stages) - 1
@@ -569,7 +604,8 @@ class EditSession:
                 new.append(node)
                 parent = node
         finals = [n for n in new if n.kind in ("ai", "variant")]
-        self.state.head = finals[0].id
+        if not keep_head:
+            self.state.head = finals[0].id
         res["nodes"] = [n.summary() for n in new]
         res["head"] = self.state.head
         res["warnings"] = [w for n in new for w in n.warnings]

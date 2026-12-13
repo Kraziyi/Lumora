@@ -1,0 +1,33 @@
+name: latest-deps
+# Daily: install the newest release of every dependency that pyproject.toml allows (ignoring
+# uv.lock) and run the tests, so a breaking upstream release shows up as an issue before a
+# new user meets it. Does not block merges. Lifting an upper bound is a separate PR.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: |
+          uv venv
+          uv pip install --upgrade -e ".[dev,raw,astro,psd,agent,claude,openai]"
+          uv pip list
+      - run: uv run --no-sync pytest -q
+        env:
+          LUMORA_STRICT_SKIPS: "1"
+      - name: Open an issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Tests fail with the latest dependency releases"
+          if ! gh issue list --state open --search "$title in:title" --json number -q '.[0].number' | grep -q .; then
+            gh issue create --title "$title" --body "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi

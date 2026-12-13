@@ -55,6 +55,63 @@ stays on the contributor's machine. Run the speed benchmark for any change to a 
 run the quality benchmark for changes to decoding, tone or colour. See
 [benchmarks/README.md](benchmarks/README.md).
 
+## Test layers
+
+Unit, property and golden tests prove that functions are right. They do not prove that a
+user can install Lumora and use it: the MCP server, export metadata and session timing all
+broke while those tests stayed green (findings of 2026-12-12). So every user-facing entry
+point also has an **end-to-end journey** in `tests/e2e/` (marker `e2e`).
+
+| Layer | What it checks | Where | Budget |
+| --- | --- | --- | --- |
+| Unit, property, golden | algorithms, parameters, validation | `tests/` | the whole suite stays under a minute |
+| End-to-end journeys | a real way of using Lumora, start to finish: the installed `lumora` command or an MCP client as a subprocess, synthetic DNG/JPEG input, assertions on exit codes, JSON output, the edit tree and the files on disk | `tests/e2e/` | a few seconds per journey |
+| Install smoke | a wheel installed with pip into a clean venv runs `lumora`, `lumora mcp` and journeys J1/J2 | CI job `install-smoke` | |
+| Real RAWs | quality and speed on real photos | `benchmarks/` (local) | |
+
+Journeys (keep this list in sync with `tests/e2e/`):
+
+- **J1** scenario 1 over the CLI: prepare, answer, submit with `--out`, a prompt turn, render.
+- **J2** MCP: an MCP client lists the tools (every tool advertises its real arguments),
+  prepares, submits and exports.
+- **J3** exported files: EXIF, ICC profile, TIFF compression, input orientation.
+- **J4** a stale request: the photographer changed things after `prepare`.
+- **J5** headless `ai auto` with a provider that cannot run.
+- **J6** merge (HDR) then grade the result.
+- **J7** common errors print one line, no traceback.
+- **J8** `LUMORA_HOME` keeps the photo folder clean.
+
+Keep journeys light: synthetic inputs of a few hundred pixels, one test per journey, extend
+an existing journey before adding a new one. A known bug is written as a failing journey
+marked `@pytest.mark.xfail(strict=True, reason=...)`; the fix removes the marker (strict
+means the test fails once the bug is fixed and the marker is still there).
+
+## Definition of done
+
+1. **Design first.** The PR description states the contract: which CLI commands, MCP tools,
+   output files or session states are added or changed, with their inputs and outputs.
+2. **Tests first.** A new entry point gets a journey (or a step in one); a bug fix starts
+   with a test that fails without the fix. Commit the test before the code.
+3. **Implement** until the tests pass.
+4. **Docs.** README (both languages) and `docs/tools.md` updated; a documented command is
+   run by a journey.
+
+CI enforces the rest:
+
+- Every extra except `ml` is installed, and `LUMORA_STRICT_SKIPS=1` turns a test skipped for
+  a missing dependency into a failure (allowed: the `ml` extra and MLX, see
+  `tests/conftest.py`).
+- Dependencies have an upper bound below the next major version in `pyproject.toml` and are
+  locked in `uv.lock`; CI installs with `uv sync --frozen`. Change a dependency with
+  `uv lock` in the same PR; lift an upper bound in its own PR.
+- `install-smoke` installs the built wheel with pip, without the lock file, as a new user
+  would.
+- `latest-deps` runs daily with the newest allowed releases and opens an issue when they
+  break the tests.
+
+Never delete, skip or loosen a test to make CI green. `pragma: no cover` is for
+platform-specific code only, never for an entry point.
+
 ## Cross-platform
 Every feature must work and give the same result on macOS, Windows and Linux via the CPU
 path. Accelerated backends (CUDA, MPS, DirectML, later MLX/Core ML/TensorRT) must pass the same
@@ -62,10 +119,11 @@ golden tests within tolerance. CI runs all three operating systems.
 
 ## Commands
 ```bash
-uv pip install -e ".[dev]"
-pytest -q                      # all tests
-pytest -q --update-golden -k X # regenerate goldens matching X, then review and commit
-ruff check .
+uv sync --frozen --extra dev --extra raw --extra agent   # add astro, psd, claude, openai as needed
+uv run pytest -q               # all tests
+uv run pytest -q -m e2e        # only the end-to-end journeys
+uv run pytest -q --update-golden -k X # regenerate goldens matching X, then review and commit
+uv run ruff check .
 ```
 
 ## Never commit

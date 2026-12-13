@@ -58,6 +58,16 @@ language switch link at the top; keep both in sync whenever either changes.
 - CI runs on macOS, Windows and Linux; keep all three green.
 
 ## Testing rules (see CONTRIBUTING.md)
+- Think design and tests first (owner decision, 2026-12-12). Before code, write down the
+  contract of what changes for users (CLI, MCP tools, output files, session states), then
+  the failing test, then the implementation.
+- Every user-facing entry point has an end-to-end journey in `tests/e2e/` (installed
+  `lumora` command or MCP client as a subprocess, synthetic input, checks on disk). New
+  commands and tools extend a journey; bugs start as a failing test (`xfail(strict=True)`
+  until fixed). Keep journeys light.
+- Never delete, skip or loosen a test to get CI green. No `pragma: no cover` on entry points.
+- Dependencies keep an upper bound below the next major and are locked in `uv.lock`
+  (`uv lock` after any change). CI installs every extra except `ml` and fails on skips.
 - Deterministic algorithms are developed test-first: write failing property tests on
   synthetic inputs from `tests/synthetic.py`, then implement.
 - Once behaviour is correct, add a golden-image regression test with
@@ -72,7 +82,7 @@ language switch link at the top; keep both in sync whenever either changes.
 
 ## Commands
 ```bash
-uv pip install -e ".[dev]" && pytest -q && ruff check .
+uv sync --frozen --extra dev --extra raw --extra agent && uv run pytest -q && uv run ruff check .
 ```
 
 ## Reprocessing a night (phase 0 workflow)
