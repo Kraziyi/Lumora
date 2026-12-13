@@ -95,6 +95,21 @@ def test_j3_export_files(cli, photo, tmp_path):
         assert ("GPS GPSLatitude" in tags) is has_gps
         assert str(tags.get("Image Make")) == "Phone"
 
+    # an Adobe RGB JPEG is read with its profile: identity edit -> same colours as LittleCMS
+    from lumora.core.metadata import jpeg_add as _add
+    from tests.test_icc import PATCHES, _lcms_to_srgb, adobe_icc
+
+    ok, enc = cv2.imencode(".jpg", cv2.cvtColor(np.repeat(np.repeat(PATCHES, 16, 0), 16, 1),
+                                                cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 100])
+    adobe = tmp_path / "adobe.jpg"
+    adobe.write_bytes(_add(enc.tobytes(), None, adobe_icc()))
+    ident = tmp_path / "ident.json"
+    ident.write_text("{}", encoding="utf-8")
+    out16 = tmp_path / "adobe_out.tif"
+    cli("edit", adobe, ident, "--out", out16)
+    got = tifffile.imread(out16)[8, 8::16].astype(np.float64) / 257
+    assert np.abs(got - _lcms_to_srgb(PATCHES, adobe_icc())[0]).max() <= 3.0
+
     # the embedded profile is a valid sRGB profile
     import io
 
