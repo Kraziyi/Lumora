@@ -9,8 +9,36 @@ from typing import Annotated
 import typer
 
 app = typer.Typer(
-    help="Lumora: AI landscape / astro / timelapse post-processing", no_args_is_help=True
+    help="Lumora: AI landscape / astro / timelapse post-processing", no_args_is_help=True,
+    pretty_exceptions_enable=False,
 )
+
+
+def _one_line(e: BaseException) -> str:
+    if isinstance(e, FileNotFoundError):
+        return f"file not found: {e.filename or e}"
+    if isinstance(e, json.JSONDecodeError):
+        return f"invalid JSON: {e}"
+    msg = " ".join(str(e).split()) or type(e).__name__
+    return msg if len(msg) <= 400 else msg[:397] + "..."
+
+
+def main() -> None:
+    """Console entry point: errors print one line (`error: ...`) and exit 1; set
+    LUMORA_DEBUG=1 for the traceback."""
+    import os
+    import sys
+
+    try:
+        app()
+    except KeyboardInterrupt:
+        typer.echo("interrupted", err=True)
+        sys.exit(130)
+    except Exception as e:  # noqa: BLE001 - the one place that turns errors into messages
+        if os.environ.get("LUMORA_DEBUG"):
+            raise
+        typer.echo(f"error: {_one_line(e)}", err=True)
+        sys.exit(1)
 
 
 @app.callback()
@@ -92,17 +120,22 @@ def focus(files: list[Path], out: Path = Path("focus.tif"),
 
 @app.command()
 def edit(image: Path, params: Path, out: Path = Path("edit.tif"),
-         max_side: int | None = None, auto: bool = False) -> None:
+         max_side: int | None = None, auto: bool = False,
+         quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
+         strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+         ) -> None:
     """Render the EditParams JSON file PARAMS onto IMAGE.
 
-    OUT: .tif writes 16-bit, .jpg/.png an 8-bit preview. MAX_SIDE downscales first.
-    AUTO fills exposure/highlights/shadows per image where PARAMS leaves them at 0.
+    OUT: .tif writes 16-bit, .jpg/.png 8-bit; both get an sRGB profile and IMAGE's EXIF.
+    MAX_SIDE downscales first. AUTO fills exposure/highlights/shadows per image where PARAMS
+    leaves them at 0.
     """
     from lumora.core.params import EditParams
     from lumora.single.pipeline import render_file
 
     p = EditParams.model_validate_json(params.read_text(encoding="utf-8"))
-    typer.echo(render_file(image, p, out, max_side=max_side, auto=auto))
+    typer.echo(render_file(image, p, out, max_side=max_side, auto=auto, quality=quality,
+                           strip_gps=strip_gps))
 
 
 ai_app = typer.Typer(help="Let an AI edit photos: prepare a task, the AI decides, submit.",
@@ -138,7 +171,7 @@ def _session(image: Path):
 
 
 def _fail(e: Exception) -> None:
-    typer.echo(f"error: {e}", err=True)
+    typer.echo(f"error: {_one_line(e)}", err=True)
     raise typer.Exit(1) from e
 
 
@@ -195,7 +228,7 @@ def ai_submit(
     try:
         _echo_json(submit_edit(request, text, by, out, strength, max_side))
     except TaskError as e:
-        typer.echo(f"answer rejected: {e}", err=True)
+        typer.echo(f"error: answer rejected: {_one_line(e)}", err=True)
         raise typer.Exit(1) from e
 
 
@@ -214,8 +247,11 @@ def ai_auto(
     """Headless: let a built-in model provider decide (rule-based grade as fallback)."""
     from lumora.ai.edit import edit_with_providers
 
-    _echo_json(edit_with_providers(image, prompt, provider, out, strength,
-                                   allow_remote=False if local_only else None))
+    res = edit_with_providers(image, prompt, provider, out, strength,
+                              allow_remote=False if local_only else None)
+    for w in res.get("warnings", []):
+        typer.echo(f"warning: {w}", err=True)
+    _echo_json(res)
 
 
 @ai_app.command("config")
@@ -392,9 +428,13 @@ def ai_compare(image: Path, a: str, b: Annotated[str | None, typer.Argument(
 
 @ai_app.command("render")
 def ai_render(image: Path, out: Path, node: Annotated[str | None, typer.Option(
-        help="State to render (default HEAD)")] = None, max_side: int | None = None) -> None:
-    """Render a state of IMAGE (16-bit .tif or .jpg/.png preview)."""
-    typer.echo(_session(image).render(out, node, max_side))
+        help="State to render (default HEAD)")] = None, max_side: int | None = None,
+        quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
+        strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+        ) -> None:
+    """Export a state of IMAGE: 16-bit .tif or .jpg/.png, with an sRGB profile and IMAGE's
+    EXIF (GPS unless --strip-gps)."""
+    typer.echo(_session(image).render(out, node, max_side, quality, strip_gps))
 
 
 tool_app = typer.Typer(help="Call any Lumora tool with JSON arguments (same tools as MCP).",

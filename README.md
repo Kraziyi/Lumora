@@ -136,7 +136,10 @@ crop applied, as-shot white balance recorded), and get a camera-profile-like bas
 (`base.profile`, `auto` by default) that keeps middle grey where it is and only rolls off
 highlights. Brightness is never pushed by a blanket default: `--auto` / the `auto_tone`
 tool chooses exposure, highlights and shadows for each image from its histogram. Export converts to sRGB with gamut mapping, so very
-saturated skies keep their hue.
+saturated skies keep their hue. Exported JPEG/TIFF files
+carry an sRGB ICC profile and the source's EXIF (camera, lens, exposure, capture time and
+GPS; `--strip-gps` leaves the position out); TIFFs are deflate-compressed. Inputs are read
+upright by their EXIF orientation. Previews sent to an AI carry no metadata at all.
 
 ## Layout
 

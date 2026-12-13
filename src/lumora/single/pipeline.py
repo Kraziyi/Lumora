@@ -16,9 +16,11 @@ from lumora.single.render import render, render_global_color
 
 def render_file(src: Path | str, params: EditParams, dst: Path | str,
                 masks: dict[str, np.ndarray] | None = None,
-                max_side: int | None = None, auto: bool = False) -> Path:
-    """Load, render and write. auto=True fills tone fields the params leave at 0 with
-    per-image values from `auto_tone`."""
+                max_side: int | None = None, auto: bool = False, quality: int = 95,
+                strip_gps: bool = False) -> Path:
+    """Load, render and write an export: .tif = 16-bit, .jpg/.png = 8-bit, both with an sRGB
+    profile and the source's capture metadata (GPS too unless strip_gps). auto=True fills
+    tone fields the params leave at 0 with per-image values from `auto_tone`."""
     src, dst = Path(src), Path(dst)
     if src.resolve() == dst.resolve():
         raise ValueError("refusing to overwrite the source image")
@@ -36,8 +38,9 @@ def render_file(src: Path | str, params: EditParams, dst: Path | str,
     out = render(img, params, masks=masks, meta=frame.exif)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.suffix.lower() in (".tif", ".tiff"):
-        return write_tiff16(out, dst)
-    return write_preview(out, dst, max_side=max(out.shape[:2]))
+        return write_tiff16(out, dst, source=src, strip_gps=strip_gps)
+    return write_preview(out, dst, max_side=max(out.shape[:2]), source=src, quality=quality,
+                         icc=True, strip_gps=strip_gps)
 
 
 def bake_look(params: EditParams, dst: Path | str, size: int = 33) -> Path:
