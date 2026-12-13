@@ -80,6 +80,7 @@ Journeys (keep this list in sync with `tests/e2e/`):
 - **J6** merge (HDR) then grade the result.
 - **J7** common errors print one line, no traceback.
 - **J8** `LUMORA_HOME` keeps the photo folder clean.
+- **J9** `cull --write-xmp` merges into an existing Lightroom sidecar.
 
 Keep journeys light: synthetic inputs of a few hundred pixels, one test per journey, extend
 an existing journey before adding a new one. A known bug is written as a failing journey

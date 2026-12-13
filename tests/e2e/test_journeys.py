@@ -173,3 +173,20 @@ def test_j8_state_dir_keeps_photo_folder_clean(cli, photo, answer, tmp_path):
     cli("ai", "submit", req, answer({"tone": {"contrast": 0.2}}), extra_env=env)
     assert not (photo.parent / ".lumora").exists()
     assert (tmp_path / "state").is_dir()
+
+
+def test_j9_cull_keeps_lightroom_sidecar(cli, photo):
+    side = photo.with_suffix(".xmp")
+    side.write_text(
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+        'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" '
+        'xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+        'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" xmp:Rating="5" '
+        'crs:Exposure2012="+0.35"/></rdf:RDF></x:xmpmeta>', encoding="utf-8")
+    r = cli("cull", photo.parent, "--write-xmp")
+    assert "photo.dng" in r.out and "kept" in r.err
+    text = side.read_text(encoding="utf-8")
+    assert 'crs:Exposure2012="+0.35"' in text and 'xmp:Rating="5"' in text
+    cli("cull", photo.parent, "--write-xmp", "--overwrite-ratings")
+    assert 'xmp:Rating="5"' not in side.read_text(encoding="utf-8")
+    assert 'crs:Exposure2012="+0.35"' in side.read_text(encoding="utf-8")
