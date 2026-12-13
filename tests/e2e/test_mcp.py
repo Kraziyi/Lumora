@@ -21,7 +21,8 @@ async def _session_calls(env, cwd, fn, timeout: float = 60):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    params = StdioServerParameters(command=lumora_exe(), args=["mcp"], env=env, cwd=str(cwd))
+    params = StdioServerParameters(command=lumora_exe(), args=["mcp"], cwd=str(cwd),
+                                    env={**env, "LUMORA_MCP_TRACE_AFTER": str(timeout / 2)})
     log = cwd / "mcp_server_stderr.txt"
     try:
         with open(log, "w", encoding="utf-8") as errlog, anyio.fail_after(timeout):

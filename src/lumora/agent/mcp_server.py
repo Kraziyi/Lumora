@@ -84,7 +84,14 @@ def serve() -> None:
     import anyio
     from mcp.server.stdio import stdio_server
 
+    import os
+
     server = build_server()
+    trace_after = os.environ.get("LUMORA_MCP_TRACE_AFTER")
+    if trace_after:  # debugging a stuck server: dump every thread's stack to stderr
+        import faulthandler
+
+        faulthandler.dump_traceback_later(float(trace_after), repeat=True, file=sys.stderr)
 
     async def main() -> None:
         async with stdio_server() as (read, write):
