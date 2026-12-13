@@ -81,10 +81,10 @@ def build_server() -> Any:
 
 
 def serve() -> None:
+    import os
+
     import anyio
     from mcp.server.stdio import stdio_server
-
-    import os
 
     server = build_server()
     trace_after = os.environ.get("LUMORA_MCP_TRACE_AFTER")
