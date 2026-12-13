@@ -688,6 +688,11 @@ def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
         result["images"] = [pv]
     result["state"] = _state(tool_name, inputs, params, result.get("decided_by", "rule"),
                              result.get("plan"), outputs)
+    # The output image starts its own edit session with this merge as the root: grading
+    # turns on it continue from here, and the log shows how its pixels were made.
+    from lumora.ai.session import record_tool_result
+
+    result["session_node"] = record_tool_result(out, result["state"]).id
     return result
 
 

@@ -210,3 +210,19 @@ def test_merge_hdr_returns_preview_and_state(bracket_files, tmp_path):
     none = run_tool("merge_hdr", {"files": bracket_files, "output_path": str(out),
                                   "exposures": T, "align": False, "preview": None})
     assert "preview_path" not in none and none["state"]["tool"] == "merge_hdr"
+
+
+def test_executing_tools_record_a_merge_node_in_the_output_session(bracket_files, tmp_path):
+    from lumora.agent.tools import run_tool
+    from lumora.ai.session import EditSession
+
+    out = tmp_path / "hdr.tif"
+    res = run_tool("merge_hdr", {"files": bracket_files, "output_path": str(out),
+                                 "exposures": T, "align": False})
+    s = EditSession.open(out)
+    node = s.node(res["session_node"])
+    assert node.kind == "merge" and node.label == "merge_hdr" and node.by == "rule"
+    assert s.state.head == node.id
+    again = run_tool("merge_hdr", {"files": bracket_files, "output_path": str(out),
+                                   "exposures": T, "align": False})
+    assert EditSession.open(out).state.head == again["session_node"]
