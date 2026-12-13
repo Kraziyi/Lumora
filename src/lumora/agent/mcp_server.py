@@ -62,7 +62,6 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
 
 
 def build_server() -> Any:
-    import anyio
     from mcp.server.lowlevel import Server
 
     server = Server("lumora")
@@ -73,9 +72,9 @@ def build_server() -> Any:
 
     @server.call_tool()
     async def _call_tool(name: str, arguments: dict[str, Any]):
-        # tools are synchronous and can take seconds (full-size renders): keep the event
-        # loop free for the protocol
-        return await anyio.to_thread.run_sync(call, name, arguments)
+        # Run in the event loop like FastMCP does: with anyio worker threads the server
+        # did not exit when the client closed stdin on Windows (J2 hung in CI).
+        return call(name, arguments)
 
     return server
 
