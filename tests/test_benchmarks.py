@@ -29,7 +29,7 @@ def test_synthetic_frame_is_deterministic_and_linear():
 def test_every_op_is_valid_edit_params():
     from lumora.core.params import EditParams
 
-    for name, p in speed.OPS.items():
+    for name, p in speed.OPS.items():  # render ops only; stack ops are separate
         EditParams.model_validate(p)
         assert name == "identity" or EditParams.model_validate(p) != EditParams()
 
@@ -40,6 +40,24 @@ def test_run_reports_every_op(monkeypatch):
     assert [r.op for r in res] == ["identity", "tone", "mask_linear"]
     assert all(r.median_s > 0 and r.peak_mb >= 0 for r in res)
     assert res[0].delta_s is None and res[1].delta_s is not None
+
+
+def test_run_reports_stack_ops_only_on_stack_sizes(monkeypatch):
+    monkeypatch.setitem(speed.SIZES, "tiny", (48, 32))
+    monkeypatch.setitem(speed.SIZES, "small", (64, 48))
+    ops = ["tone", *speed.STACK_OPS]
+    res = speed.run(["tiny", "small"], ops, {"tiny": 1, "small": 1},
+                    stack_sizes=["tiny"], stack_frames=4)
+    tiny = [r.op for r in res if r.size == "tiny"]
+    small = [r.op for r in res if r.size == "small"]
+    assert tiny == ["identity", "tone", *speed.STACK_OPS]
+    assert small == ["identity", "tone"]
+    stack = [r for r in res if r.op in speed.STACK_OPS]
+    assert all(r.median_s > 0 and r.peak_mb > 0 and r.delta_s is None for r in stack)
+
+
+def test_stack_ops_are_not_edit_params():
+    assert not set(speed.STACK_OPS) & set(speed.OPS)
 
 
 def _rep(**times):
