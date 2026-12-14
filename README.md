@@ -171,4 +171,4 @@ benchmarks/   speed benchmark, real-RAW quality benchmark (photos stay local)
 
 ## Licence
 
-No licence has been chosen yet (open vs. closed source depends on the commercial decision, see the roadmap). Third-party licences and **non-commercial models to avoid in shipped builds** are listed in [docs/licenses.md](docs/licenses.md).
+Lumora is licensed under the [Apache License 2.0](LICENSE) (see also [NOTICE](NOTICE)). Contributions are accepted under the same licence (Apache-2.0 section 5). The licence may change for future versions; releases already published under Apache-2.0 stay available under it. Third-party licences and **non-commercial models to avoid in shipped builds** are listed in [docs/licenses.md](docs/licenses.md).

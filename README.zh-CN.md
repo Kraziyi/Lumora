@@ -150,4 +150,4 @@ benchmarks/   速度基准、真实 RAW 画质基准（照片只留在本地）
 
 ## 许可证
 
-本项目暂未选定许可证（是否开源取决于商业化决定，见路线图）。第三方组件许可证及**禁止商用的模型**见 [docs/licenses.md](docs/licenses.md)。
+Lumora 采用 [Apache License 2.0](LICENSE) 许可证（另见 [NOTICE](NOTICE)）。贡献的代码按同一许可证提交（Apache-2.0 第 5 条）。未来版本可能更换许可证；已按 Apache-2.0 发布的版本仍可继续按该许可证使用。第三方组件许可证及**禁止商用的模型**见 [docs/licenses.md](docs/licenses.md)。

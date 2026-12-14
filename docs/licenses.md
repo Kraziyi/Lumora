@@ -2,6 +2,8 @@
 
 数据截至 2026-12-13。工程判断，不是法律意见；发布前请律师确认。
 
+Lumora 本身采用 Apache-2.0（见仓库根目录 LICENSE 与 NOTICE）。下表是它用到的第三方组件。GPL 代码不能并入 Apache-2.0 项目（GPL-2.0 与 Apache-2.0 不兼容），所以 GPL 引擎继续只作独立进程调用。
+
 | 组件 | 用途 | 许可证 | 商用闭源产品 |
 | --- | --- | --- | --- |
 | numpy, OpenCV, tifffile, pydantic, typer | 基础 | BSD / Apache / MIT | 可以 |
