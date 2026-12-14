@@ -140,21 +140,45 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
     return streaks
 
 
-def _frames_present(s: Streak, res: list[np.ndarray], noises: list[float]) -> int:
-    """1 + consecutive neighbouring frames with something on the same (extended) line."""
-    xs, ys = _samples(s.x0, s.y0, s.x1, s.y1, 96, extend=1.0)
+def _frames_present(s: Streak, res: list[np.ndarray], noises: list[float],
+                    n: int = 96, min_fill: float = 0.6) -> int:
+    """1 + consecutive neighbouring frames with something on the same (extended) line.
+
+    A neighbour counts only if a streak-length stretch of the extended line is mostly
+    above that frame's own sky background, measured on parallel lines beside the track.
+    A fixed noise multiple is not enough: real skies (stars, heavy-tailed noise) light up
+    15-40% of any line, which made single-frame meteors look like planes.
+    """
+    x0, y0, x1, y1 = s.x0, s.y0, s.x1, s.y1
+    xs, ys = _samples(x0, y0, x1, y1, n, extend=1.0)
+    length = max(float(np.hypot(x1 - x0, y1 - y0)), 1e-9)
+    nx, ny = -(y1 - y0) / length, (x1 - x0) / length
+    step = max(6.0, 2.0 * s.width_px)
+    offsets = [k * step for k in (-3, -2, -1, 1, 2, 3)]
+    win = max(1, round(n / 3))  # the extended line is three streak lengths long
 
     def on_line(j: int) -> bool:
         v = _line_values(res[j], xs, ys, 2)
-        v = v[np.isfinite(v)]
-        return v.size > 0 and float((v > 4 * noises[j]).mean()) >= 0.15
+        bg = np.concatenate([_line_values(res[j], xs + o * nx, ys + o * ny, 2)
+                             for o in offsets])
+        bg = bg[np.isfinite(bg)]
+        thr = 4 * noises[j]
+        if bg.size:
+            thr = max(thr, float(np.quantile(bg, 0.9)))
+        valid = np.isfinite(v)
+        hit = valid & (np.nan_to_num(v, nan=-np.inf) > thr)
+        kern = np.ones(win)
+        n_hit = np.convolve(hit.astype(float), kern, "valid")
+        n_valid = np.convolve(valid.astype(float), kern, "valid")
+        ok = n_valid >= win / 2
+        return bool(ok.any() and (n_hit[ok] / n_valid[ok]).max() >= min_fill)
 
     count = 1
-    for step in (-1, 1):
-        j = s.frame + step
+    for step_j in (-1, 1):
+        j = s.frame + step_j
         while 0 <= j < len(res) and on_line(j):
             count += 1
-            j += step
+            j += step_j
     return count
 
 

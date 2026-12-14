@@ -37,6 +37,32 @@ def test_detects_the_meteor_once_with_its_geometry():
     assert s.frames_present == 1 and s.straightness > 0.9
 
 
+def _heavy_tailed(frames, scale=0.002, seed=10):
+    """Laplace sensor noise: real night frames have far more >4 sigma pixels than a
+    Gaussian, so a fixed noise multiple sits inside the sky background."""
+    rng = np.random.default_rng(seed)
+    return [f + rng.laplace(0, scale, f.shape[:2]).astype(np.float32)[..., None]
+            for f in frames]
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_single_frame_meteor_on_heavy_tailed_sky_counts_one_frame(seed):
+    # regression: on real data the sky alone lit up 15-38% of the extended line in every
+    # frame, so a one-frame meteor counted as 16 frames and was labelled a plane
+    frames, mask = night_sequence(n=6, noise=0.0, seed=seed)
+    frames = _heavy_tailed(frames, seed=10 + seed)
+    frames[3] = add_streak(frames[3], *METEOR, peak=0.5)
+    met = _closest(detect_streaks(frames, mask), 3, *METEOR)
+    assert met.frames_present == 1
+
+
+def test_plane_spans_frames_on_heavy_tailed_sky():
+    frames, mask = _sequence()
+    frames = _heavy_tailed(frames)
+    plane = _closest(detect_streaks(frames, mask), 2, (60, 12), (100, 16))
+    assert plane.frames_present == 3
+
+
 def test_no_false_positives_on_stars_alone():
     frames, mask = night_sequence(n=6, noise=0.003)
     assert detect_streaks(frames, mask) == []
