@@ -264,6 +264,18 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
     np.testing.assert_array_equal(got[low], img[low])
     assert not np.array_equal(got[:100], img[:100])
 
+    # optional H-alpha step on the cleaned sky, with a guide image and the sky mask
+    guide = tmp_path / "guide.png"
+    from lumora.ai.frames import save_mask
+
+    save_mask(np.ones(img.shape[:2], np.float32), guide)
+    ha = cli("tool", "run", "enhance_emission_nebulae", json.dumps(
+        {"input_path": str(out), "output_path": str(tmp_path / "ha.tif"), "guide": "file",
+         "guide_path": str(guide), "mask_path": str(tmp_path / "clean_mask.png"),
+         "strength": 4.0})).json()
+    assert ha["decided_by"] == "user" and len(ha["clip_pct"]) == 3
+    np.testing.assert_array_equal(read_image(tmp_path / "ha.tif").data[low], img[low])
+
     flat = np.full((120, 160, 3), 0.02, np.float32)
     src2 = write_linear_tiff(flat, tmp_path / "flat.tif")
     res2 = cli("tool", "run", "process_milky_way", json.dumps(

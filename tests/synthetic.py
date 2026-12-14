@@ -419,3 +419,35 @@ def night_landscape(h: int = 240, w: int = 320, seed: int = 0, horizon: float = 
     s3 = sky[..., None]
     img = np.where(s3, stars + dome_l + band_l, np.clip(ground_l, 0, None))
     return img.astype(np.float32), sky, np.where(s3, dome_l, 0).astype(np.float32)
+
+
+def emission_scene(h: int = 240, w: int = 320, seed: int = 0, nebula: float = 0.004,
+                   noise: float = 0.002, cloud: float = 0.01, gradient: float = 0.01
+                   ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """All-sky night frame for H-alpha tests: stars, a faint red emission nebula (red only,
+    with inner structure), a warm star cloud and a warm light-pollution gradient whose
+    colours are ordinary continuum (R = 2G - B exactly, so a continuum fit maps them to 0),
+    plus noise. Returns (image, parts): 'nebula' (H x W red excess), 'guide' (0..1, a soft
+    map of where the emission is, like a reprojected survey), 'cloud' (bool, warm cloud
+    core), 'stars' (H x W x 3)."""
+    import cv2
+
+    rng = np.random.default_rng(seed + 11)
+    stars = star_field(h, w, n=max(60, h * w // 300), fwhm=2.5, sky=0.0, seed=seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    cx, cy, r = 0.3 * w, 0.4 * h, 0.12 * w
+    blob = np.exp(-(((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * r * r)))
+    tex = cv2.GaussianBlur(rng.uniform(0.3, 1.7, (h, w)).astype(np.float32), (0, 0), r / 6)
+    neb = (nebula * blob * tex).astype(np.float32)
+    guide = np.clip(np.exp(-(((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * (1.6 * r) ** 2)))
+                    * 1.6 - 0.25, 0, 1).astype(np.float32)
+    ccx, ccy, cr = 0.75 * w, 0.55 * h, 0.12 * w
+    cl = np.exp(-(((xx - ccx) ** 2 + (yy - ccy) ** 2) / (2 * cr * cr)))
+    warm = np.array([1.0, 0.8, 0.6], np.float32)  # R = 2G - B
+    lp = np.array([1.3, 1.0, 0.7], np.float32)  # R = 2G - B
+    sky = 0.02 + (cloud * cl)[..., None] * warm + (gradient * yy / h)[..., None] * lp
+    img = sky + stars
+    img[..., 0] += neb
+    img += rng.normal(0, noise, img.shape).astype(np.float32)
+    return np.clip(img, 0, None).astype(np.float32), {
+        "nebula": neb, "guide": guide, "cloud": cl > 0.6, "stars": stars}

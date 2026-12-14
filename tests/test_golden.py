@@ -222,6 +222,15 @@ def test_golden_panorama():
     assert_golden("panorama", out, Tolerance(max_abs=5e-2, mean_abs=2e-3, min_psnr_db=38))
 
 
+def test_golden_emission_enhancement():
+    from lumora.single.emission import enhance_emission
+    from tests.synthetic import emission_scene
+
+    img, parts = emission_scene(h=120, w=160)
+    out, _, _ = enhance_emission(img, 5.5, guide=parts["guide"])
+    assert_golden("emission_enhancement", out)
+
+
 def test_golden_horizon_glow_removal():
     from lumora.single.gradient import remove_horizon_glow
     from tests.synthetic import night_landscape
