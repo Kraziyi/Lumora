@@ -243,3 +243,22 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     auto_out = tmp_path / "auto"
     cli("ai", "auto", *files[1:], "--out-dir", auto_out, "--local-only")
     assert sorted(p.name for p in auto_out.iterdir()) == ["f1.tif", "f2.tif"]
+
+
+def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
+    """Meteor detection with the user's own plate solution (.wcs): the shower radiant is
+    placed and every candidate gets its radiant offset (#79)."""
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import shower_sequence
+    from tests.test_radiant import _gem_wcs_and_radiant
+
+    wcs, rxy = _gem_wcs_and_radiant()
+    frames, segs, member = shower_sequence(rxy, n_members=4, n_sporadic=1)
+    files = [str(write_linear_tiff(f, tmp_path / f"m{i}.tif")) for i, f in enumerate(frames)]
+    (tmp_path / "night.wcs").write_bytes(wcs.to_header())
+    info = cli("tool", "run", "detect_meteors", json.dumps(
+        {"files": files, "shower": "geminids", "wcs_path": str(tmp_path / "night.wcs"),
+         "capture_time": "2026-12-14T02:00:00"})).json()
+    assert info["radiant"]["source"] == "wcs_file" and info["radiant"]["shower"] == "GEM"
+    offsets = {c["frame"] - 1: c["radiant_offset_deg"] for c in info["candidates"]}
+    assert [offsets[k] <= 15 for k in range(len(segs))] == member

@@ -61,7 +61,7 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | Task | The AI decides | Status |
 | --- | --- | --- |
 | `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
-| `meteor_review` | meteor vs plane vs satellite vs noise, shower membership | done |
+| `meteor_review` | meteor vs plane vs satellite vs noise, shower membership (radiant offset measured from an optional plate solve with ASTAP or astrometry.net, or from where the streak lines meet) | done |
 | `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals) and crop box and aspect; fields you set by hand stay locked | done |

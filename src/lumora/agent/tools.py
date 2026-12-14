@@ -682,6 +682,7 @@ class MeteorCandidateInput(BaseModel):
     peak_brightness: float = 0.5
     brightness_profile: list[float] = []
     radiant_offset_deg: float | None = None
+    direction_ok: bool | None = None
 
 
 class ReviewMeteorsInput(BaseModel):
@@ -1322,9 +1323,20 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
 
 class DetectMeteorsInput(BaseModel):
     files: list[str]
-    shower: str | None = None
+    shower: str | None = Field(None, description="Shower name or IMO code (geminids, GEM); "
+                               "default: the one active at the capture time")
     max_side: int = 2400
     sensitivity: float = 5.0
+    plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
+                              "astrometry.net, installed by the user) to place the radiant "
+                              "and measure each streak's radiant_offset_deg")
+    solver: str | None = Field(None, description="astap or astrometry; default: the first "
+                               "installed")
+    wcs_path: str | None = Field(None, description="A .wcs file from your own plate solve "
+                                 "of this frame (instead of plate_solve)")
+    fov_deg: float | None = Field(None, gt=0, description="Field width hint for the solver")
+    capture_time: str | None = Field(None, description="UTC capture time (ISO 8601) when "
+                                     "EXIF has none; picks the shower and its radiant drift")
 
 
 @tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
@@ -1352,16 +1364,101 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))
     req = MeteorReviewRequest(candidates=to_candidates(streaks, small), shower=inp.shower)
+    radiant = None
+    if inp.plate_solve or inp.wcs_path:
+        radiant = _shower_radiant(inp, small, mask, streaks, scale)
+        for c, fit in zip(req.candidates, radiant.pop("fits"), strict=True):
+            if fit is not None:
+                c.radiant_offset_deg, c.direction_ok = fit.offset_deg, fit.direction_ok
+        req.shower = req.shower or radiant.get("shower")
     full_streaks = [s.scaled(1 / scale).to_dict() for s in streaks]
     d = external.prepare(METEOR_REVIEW, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "streaks": full_streaks,
         "sky_mask": "sky_mask.png"})
     save_mask(mask, d / "sky_mask.png")
     info = external.describe(d)
-    info["candidates"] = [{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
-                                             "straightness")} for s in full_streaks]
+    info["candidates"] = [{**{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
+                                                 "straightness")},
+                           "radiant_offset_deg": c.radiant_offset_deg,
+                           "direction_ok": c.direction_ok}
+                          for s, c in zip(full_streaks, req.candidates, strict=True)]
     info["detected"] = total
+    info["radiant"] = radiant
     return info
+
+
+def _shower_radiant(inp: DetectMeteorsInput, small, mask, streaks, scale: float
+                    ) -> dict[str, Any]:
+    """Place the shower radiant (plate solution or WCS file; else where the streak lines
+    meet) and measure each streak against it. Returns the report plus 'fits'."""
+    from datetime import datetime
+
+    import numpy as np
+
+    from lumora.core.exif import read_exif
+    from lumora.core.wcs import Wcs
+    from lumora.engines.platesolve import pick_solver, solve_image
+    from lumora.multi.radiant import (
+        active_showers,
+        find_shower,
+        line_radiant,
+        offset_px,
+        radiant_at,
+        radiant_offset,
+    )
+
+    warnings: list[str] = []
+    when = None
+    if inp.capture_time:
+        when = datetime.fromisoformat(inp.capture_time)
+    else:
+        when = read_exif(Path(inp.files[0])).get("captured_at")
+        if when is not None:
+            warnings.append("capture time from EXIF (camera clock, time zone unknown)")
+    shower = find_shower(inp.shower) if inp.shower else None
+    if shower is None and when is not None:
+        active = active_showers(when)
+        shower = active[0] if active else None
+    if shower is None:
+        warnings.append("no shower: give `shower` or a capture time inside a shower's "
+                        "activity")
+    sh, sw = small[0].shape[:2]
+    wcs, source = None, None
+    try:
+        if inp.wcs_path:
+            w = Wcs.read(inp.wcs_path)
+            wcs, source = w.scaled(sw / w.width), "wcs_file"
+        else:
+            solver = pick_solver(inp.solver)
+            wcs, err = solve_image(np.median(np.stack(small), axis=0), solver, mask,
+                                   inp.fov_deg)
+            source = "plate_solve" if wcs is not None else None
+            if err:
+                warnings.append(err)
+    except (OSError, ValueError) as e:
+        warnings.append(f"WCS unusable: {e}")
+    segs = [(s.x0, s.y0, s.x1, s.y1) for s in streaks]
+    out: dict[str, Any] = {"shower": shower.code if shower else None, "source": None,
+                           "warnings": warnings}
+    if wcs is not None and shower is not None:
+        ra, dec = radiant_at(shower, when)
+        x, y, front = wcs.world_to_pixel(ra, dec)
+        out.update(source=source, ra=round(ra, 3), dec=round(dec, 3),
+                   in_front=bool(front))
+        if front:
+            out.update(x=round(float(x) / scale, 1), y=round(float(y) / scale, 1))
+        out["fits"] = [radiant_offset(wcs, s, (ra, dec)) for s in segs]
+        return out
+    pt = line_radiant(segs)
+    if pt is None:
+        warnings.append("radiant unknown: fewer than 3 streaks point back to one place")
+        out["fits"] = [None] * len(segs)
+        return out
+    warnings.append("using the radiant where the streak lines meet (image plane, less "
+                    "exact than a plate solution)")
+    out.update(source="lines", x=round(pt[0] / scale, 1), y=round(pt[1] / scale, 1))
+    out["fits"] = [offset_px(s, pt) for s in segs]
+    return out
 
 
 def _review_and_streaks(review_request: str, review: dict[str, Any] | None):

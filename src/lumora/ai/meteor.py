@@ -16,6 +16,7 @@ from lumora.ai.task import AITask, TaskError, register_task
 
 Label = Literal["meteor", "plane", "satellite", "noise", "unsure"]
 MAX_PER_REQUEST = 24
+RADIANT_TOLERANCE_DEG = 15.0
 
 
 class MeteorCandidate(BaseModel):
@@ -33,6 +34,9 @@ class MeteorCandidate(BaseModel):
     radiant_offset_deg: float | None = Field(
         None, ge=0, le=180, description="Angle between the streak and the direction away "
                                         "from the shower radiant; small = shower member")
+    direction_ok: bool | None = Field(
+        None, description="The streak lies beyond its start as seen from the radiant (a "
+                          "shower meteor never crosses its radiant); null = unknown")
     color_note: str = ""
 
 
@@ -69,6 +73,9 @@ For each candidate decide what it is:
   Iridium-style flares brighten smoothly in the middle and are still satellites.
 - noise: hot pixels, cosmic-ray hits, star trail fragments, edges of clouds or terrain.
 - unsure: you cannot tell.
+radiant_offset_deg (when measured) is the angle between the streak and the direction away
+from the shower radiant; above about 15 degrees, or with direction_ok false, a meteor is a
+sporadic or another shower: set shower_member false.
 Use both the crops and the measured features. Answer with one JSON object only:
 {"verdicts": [{"id": str, "label": "meteor"|"plane"|"satellite"|"noise"|"unsure",
   "confidence": 0..1, "shower_member": bool|null, "reason": str}]}
@@ -137,7 +144,8 @@ class MeteorReviewTask(AITask[MeteorReviewRequest, MeteorReview]):
 
 
 def _rule_verdict(c: MeteorCandidate) -> MeteorVerdict:
-    member = None if c.radiant_offset_deg is None else c.radiant_offset_deg <= 15
+    member = None if c.radiant_offset_deg is None else \
+        c.radiant_offset_deg <= RADIANT_TOLERANCE_DEG and c.direction_ok is not False
     if c.length_px < 15 or c.straightness < 0.85:
         return MeteorVerdict(id=c.id, label="noise", confidence=0.6,
                              reason="too short or not straight")

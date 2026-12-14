@@ -76,7 +76,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | astro | `process_milky_way` | 地平线以上去除光污染/气辉梯度（多项式 + 鲁棒拟合），可选缩小星点；可另存背景/星点两层；返回 `next`：用计划里的 prompt 调 `prepare_edit` 调色 | 计划来源同上；规则：梯度 > 10 % 就去（二阶），星密度 > 400/MP 缩小 0.3，不给 prompt |
 | astro | `prepare_star_trails` | 准备星轨决定：编号联系表 + 整段直接 lighten 的效果（天空区域着色）、每帧天空背景/星数/划痕数、帧间星点移动 vs 单帧星弧长度（判断是否断点） | 剔除哪些帧、补间隔步数、是否平衡天空亮度、渐隐（彗星尾）、地景来源、地平线 / `star_trails_plan` |
 | astro | `stack_star_trails` | 天空 lighten 叠加：按星点测出的旋转补帧间空隙、逐帧扣掉天空亮度变化、可渐隐；地景用中值/lighten/指定一帧（光绘）；每帧只读一次；可输出逐渐变长的星轨序列做延时 | 计划来源同上；规则：天空明显偏亮的帧剔除，星弧接不上就补间隔，平衡亮度，不渐隐，地景用中值 |
-| astro | `detect_meteors` | 在序列里找划痕（每帧减去相邻帧中值，长而直的连通域），测长度/宽度/直线度/亮度曲线/出现帧数，写一个 `meteor_review` 请求（每个候选一张拉伸裁剪图） | 每条划痕是什么 / `meteor_review`，兜底长度/直线度/帧数/闪烁规则 |
+| astro | `detect_meteors` | 在序列里找划痕（每帧减去相邻帧中值，长而直的连通域），测长度/宽度/直线度/亮度曲线/出现帧数，写一个 `meteor_review` 请求（每个候选一张拉伸裁剪图）。可选辐射点（#79）：`plate_solve: true` 把缩小、只留天空、无元数据的叠加图（16 位 FITS）交给用户自己装的 ASTAP 或 astrometry.net `solve-field`（子进程），或用 `wcs_path` 给自己的解算结果；按流星雨目录（IMO 工作表的主要流星雨，`shower` 或按拍摄时间自动选，辐射点按日漂移）把辐射点放进画面，给每个候选算 `radiant_offset_deg`（天球上划痕与“背离辐射点方向”的夹角）和 `direction_ok`（没有越过辐射点）。解算失败就用划痕延长线的交点（至少 3 条一致），并在 `radiant.warnings` 里说明。结果里的 `radiant`：来源、流星雨、赤经赤纬、像素位置 | 每条划痕是什么 / `meteor_review`，兜底长度/直线度/帧数/闪烁规则；偏离辐射点 > 15° 或越过辐射点的流星标为非成员（偶发） |
 | astro | `review_meteors` | 用内置模型判断候选（不经请求文件夹） | 同上 |
 | astro | `prepare_meteor_composite` | 校验 AI 的审核结果（没有就用规则），在底图上画出编号的全部候选，准备合成决定 | 合成哪些流星、混合方式、亮度 / `meteor_composite_plan` |
 | astro | `composite_meteors` | 把选中的流星按星点配准到底图（通常是 `stack_astro` 的结果）上，只叠流星本身，不叠那一帧的天空和星点 | 规则：审核为流星且置信度 ≥ 0.5 的全部合成，lighten，亮度 1 |
