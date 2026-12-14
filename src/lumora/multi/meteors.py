@@ -84,49 +84,159 @@ def _line_values(r: np.ndarray, xs: np.ndarray, ys: np.ndarray, half: int = 2) -
     return out
 
 
+class _Luminance:
+    """Luminance of frames loaded on demand; only the last `keep` are held in memory."""
+
+    def __init__(self, frames: Sequence[np.ndarray], keep: int):
+        from collections import OrderedDict
+
+        self.frames, self.keep = frames, max(1, keep)
+        self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
+
+    def __call__(self, j: int) -> np.ndarray:
+        if j in self._cache:
+            self._cache.move_to_end(j)
+            return self._cache[j]
+        lum = luminance(self.frames[j]).astype(np.float32)
+        self._cache[j] = lum
+        while len(self._cache) > self.keep:
+            self._cache.popitem(last=False)
+        return lum
+
+
+class _Residuals:
+    """Residual (frame minus the neighbour median, or minus a background) of any frame or
+    crop, computed tile by tile so no stack of full frames is ever built."""
+
+    def __init__(self, frames: Sequence[np.ndarray], window: int,
+                 background: np.ndarray | None, tile: int):
+        self.n, self.window, self.tile = len(frames), window, max(16, int(tile))
+        self.lum = _Luminance(frames, 2 * window + 3)
+        self.bg = None if background is None else (
+            background if background.ndim == 2 else luminance(background)).astype(np.float32)
+
+    def crop(self, i: int, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
+        cur = self.lum(i)
+        h, w = cur.shape
+        y0, y1, x0, x1 = max(0, y0), min(h, y1), max(0, x0), min(w, x1)
+        out = np.empty((max(0, y1 - y0), max(0, x1 - x0)), np.float32)
+        nb = _neighbours(i, self.n, self.window)
+        for ty in range(y0, y1, self.tile):
+            ys = slice(ty, min(y1, ty + self.tile))
+            for tx in range(x0, x1, self.tile):
+                xs = slice(tx, min(x1, tx + self.tile))
+                if self.bg is not None:
+                    bg = self.bg[ys, xs]
+                elif len(nb) == 1:
+                    bg = self.lum(nb[0])[ys, xs]
+                else:
+                    bg = np.median(np.stack([self.lum(j)[ys, xs] for j in nb]), axis=0)
+                out[ys.start - y0:ys.stop - y0, xs.start - x0:xs.stop - x0] = \
+                    cur[ys, xs] - bg
+        return out
+
+    def full(self, i: int) -> np.ndarray:
+        h, w = self.lum(i).shape
+        return self.crop(i, 0, h, 0, w)
+
+
+def detection_margin(h: int, horizon_margin: float = 0.03) -> int:
+    """Pixels the sky mask is widened by for detection (a few % of the frame height)."""
+    return max(2, int(round(horizon_margin * h)))
+
+
+def _components(binary: np.ndarray, r: np.ndarray, sky: np.ndarray | None,
+                min_length: float, min_straightness: float,
+                exclude: np.ndarray | None) -> tuple[list, np.ndarray]:
+    """Long, straight connected components of `binary` (inside `sky`), skipping any that
+    touch `exclude`. Returns the measured components and a mask of their pixels."""
+    if sky is not None:
+        binary &= sky
+    binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n_lab, lab, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    found, kept = [], []
+    for c in range(1, n_lab):
+        if stats[c, cv2.CC_STAT_AREA] < min_length:
+            continue
+        bx, by = stats[c, cv2.CC_STAT_LEFT], stats[c, cv2.CC_STAT_TOP]
+        bw, bh = stats[c, cv2.CC_STAT_WIDTH], stats[c, cv2.CC_STAT_HEIGHT]
+        sel = lab[by:by + bh, bx:bx + bw] == c
+        if exclude is not None and exclude[by:by + bh, bx:bx + bw][sel].any():
+            continue
+        ys, xs = np.nonzero(sel)
+        ys, xs = ys + by, xs + bx
+        pts = np.stack([xs, ys], 1).astype(np.float64)
+        mean = pts.mean(0)
+        cov = np.cov((pts - mean).T)
+        evals, evecs = np.linalg.eigh(cov)
+        major, minor = np.sqrt(max(evals[1], 1e-9)), np.sqrt(max(evals[0], 0.0))
+        d, nrm = evecs[:, 1], evecs[:, 0]
+        proj = (pts - mean) @ d
+        length = float(proj.max() - proj.min())
+        if minor > 0.35 * major:  # a blob, not a line
+            continue
+        straight = _straightness(proj, (pts - mean) @ nrm, length)
+        if length < min_length or straight < min_straightness:
+            continue
+        p0, p1 = mean + d * proj.min(), mean + d * proj.max()
+        if (p1[0], p1[1]) < (p0[0], p0[1]):
+            p0, p1 = p1, p0
+        xs_s, ys_s = _samples(p0[0], p0[1], p1[0], p1[1], 32)
+        prof = np.nan_to_num(_line_values(r, xs_s, ys_s, 1))
+        found.append((p0, p1, length, float(len(xs) / max(length, 1)), straight,
+                      float(r[ys, xs].max()), prof))
+        kept.append(c)
+    return found, np.isin(lab, kept)
+
+
 def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = None,
                    k: float = 5.0, min_length: float = 15.0, min_straightness: float = 0.8,
-                   window: int = 2) -> list[Streak]:
-    """Find straight streaks that appear in one frame but not in its neighbours."""
-    if len(frames) < 3:
-        raise ValueError("meteor detection needs at least 3 frames")
-    lums = [luminance(f).astype(np.float32) for f in frames]
-    res = residuals(lums, window)
-    noises = [_noise(r) for r in res]
-    sky = None if sky_mask is None else cv2.dilate((sky_mask > 0.5).astype(np.uint8),
-                                                   np.ones((5, 5), np.uint8)).astype(bool)
+                   window: int = 2, background: np.ndarray | None = None,
+                   horizon_margin: float = 0.03, tile: int = 1024,
+                   report: dict | None = None) -> list[Streak]:
+    """Find straight streaks that appear in one frame but not in its neighbours.
+
+    Works at the frames' own resolution, tile by tile, holding only a few luminance frames
+    at once (`frames` may load lazily). Any sequence of 2+ frames uses its neighbours as
+    background; a single frame needs `background` (e.g. the stack). The sky mask is widened
+    by `horizon_margin` of the height for detection only, so a streak touching the horizon
+    is kept whole and the review decides. `report`, if given, receives the detection
+    resolution, the per-frame residual noise and the margin used."""
+    n = len(frames)
+    if n == 0:
+        raise ValueError("meteor detection needs at least one frame")
+    if n == 1 and background is None:
+        raise ValueError("a single frame needs a background (e.g. the stack) to detect "
+                         "meteors against")
+    res = _Residuals(frames, window, background, tile)
+    h, w = res.lum(0).shape
+    margin = detection_margin(h, horizon_margin)
+    sky = None
+    if sky_mask is not None:
+        m = sky_mask if sky_mask.shape == (h, w) else cv2.resize(
+            sky_mask.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+        sky = cv2.dilate((m > 0.5).astype(np.uint8),
+                         cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
+                                                   (2 * margin + 1, 2 * margin + 1)))
     streaks: list[Streak] = []
-    for i, r in enumerate(res):
-        binary = (r > k * noises[i]).astype(np.uint8)
-        if sky is not None:
-            binary &= sky
-        binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-        n_lab, lab, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
-        found = []
-        for c in range(1, n_lab):
-            if stats[c, cv2.CC_STAT_AREA] < min_length:
-                continue
-            ys, xs = np.nonzero(lab == c)
-            pts = np.stack([xs, ys], 1).astype(np.float64)
-            mean = pts.mean(0)
-            cov = np.cov((pts - mean).T)
-            evals, evecs = np.linalg.eigh(cov)
-            major, minor = np.sqrt(max(evals[1], 1e-9)), np.sqrt(max(evals[0], 0.0))
-            d, nrm = evecs[:, 1], evecs[:, 0]
-            proj = (pts - mean) @ d
-            length = float(proj.max() - proj.min())
-            if minor > 0.35 * major:  # a blob, not a line
-                continue
-            straight = _straightness(proj, (pts - mean) @ nrm, length)
-            if length < min_length or straight < min_straightness:
-                continue
-            p0, p1 = mean + d * proj.min(), mean + d * proj.max()
-            if (p1[0], p1[1]) < (p0[0], p0[1]):
-                p0, p1 = p1, p0
-            xs_s, ys_s = _samples(p0[0], p0[1], p1[0], p1[1], 32)
-            prof = np.nan_to_num(_line_values(r, xs_s, ys_s, 1))
-            found.append((p0, p1, length, float(len(xs) / max(length, 1)), straight,
-                          float(r[ys, xs].max()), prof))
+    noises: list[float] = []
+    passes = {"direct": 0, "matched": 0}
+    for i in range(n):
+        r = res.full(i)
+        noises.append(_noise(r))
+        direct = (r > k * noises[i]).astype(np.uint8)
+        # second pass, matched to thin lines: a faint streak only a few sigma above the
+        # noise in each pixel stands out once its neighbours are averaged in. It only adds
+        # streaks that do not touch anything the direct pass found.
+        rs = cv2.GaussianBlur(r, (0, 0), 1.0)
+        matched = ((rs > k * _noise(rs)) & (r > 0.5 * k * noises[i])).astype(np.uint8)
+        del rs
+        found, taken = _components(direct, r, sky, min_length, min_straightness, None)
+        extra, _ = _components(matched, r, sky, min_length, min_straightness, taken)
+        passes["direct"] += len(found)
+        passes["matched"] += len(extra)
+        found += extra
+        del r, direct, matched, taken
         found.sort(key=lambda f: (f[0][0], f[0][1]))
         for j, (p0, p1, length, width, straight, peak, prof) in enumerate(found):
             pk = max(float(prof.max()), 1e-9)
@@ -137,17 +247,23 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
                 profile=[round(float(v) / pk, 3) for v in prof]))
     for s in streaks:
         s.frames_present = _frames_present(s, res, noises)
+    if report is not None:
+        report.update(resolution=[w, h], frames=n, noise=[round(v, 7) for v in noises],
+                      horizon_margin_px=margin, tile=res.tile,
+                      background="stack" if background is not None else "neighbours",
+                      candidates=len(streaks), passes=passes)
     return streaks
 
 
-def _frames_present(s: Streak, res: list[np.ndarray], noises: list[float],
+def _frames_present(s: Streak, res: _Residuals, noises: list[float],
                     n: int = 96, min_fill: float = 0.6) -> int:
     """1 + consecutive neighbouring frames with something on the same (extended) line.
 
     A neighbour counts only if a streak-length stretch of the extended line is mostly
     above that frame's own sky background, measured on parallel lines beside the track.
     A fixed noise multiple is not enough: real skies (stars, heavy-tailed noise) light up
-    15-40% of any line, which made single-frame meteors look like planes.
+    15-40% of any line, which made single-frame meteors look like planes. Only the crop
+    around the extended line is computed for each neighbour.
     """
     x0, y0, x1, y1 = s.x0, s.y0, s.x1, s.y1
     xs, ys = _samples(x0, y0, x1, y1, n, extend=1.0)
@@ -156,10 +272,16 @@ def _frames_present(s: Streak, res: list[np.ndarray], noises: list[float],
     step = max(6.0, 2.0 * s.width_px)
     offsets = [k * step for k in (-3, -2, -1, 1, 2, 3)]
     win = max(1, round(n / 3))  # the extended line is three streak lengths long
+    pad = int(np.ceil(3 * step)) + 4
+    cx0, cx1 = int(np.floor(xs.min())) - pad, int(np.ceil(xs.max())) + pad + 1
+    cy0, cy1 = int(np.floor(ys.min())) - pad, int(np.ceil(ys.max())) + pad + 1
 
     def on_line(j: int) -> bool:
-        v = _line_values(res[j], xs, ys, 2)
-        bg = np.concatenate([_line_values(res[j], xs + o * nx, ys + o * ny, 2)
+        h, w = res.lum(j).shape
+        ox, oy = max(0, cx0), max(0, cy0)
+        r = res.crop(j, cy0, cy1, cx0, cx1)
+        v = _line_values(r, xs - ox, ys - oy, 2)
+        bg = np.concatenate([_line_values(r, xs + o * nx - ox, ys + o * ny - oy, 2)
                              for o in offsets])
         bg = bg[np.isfinite(bg)]
         thr = 4 * noises[j]
@@ -176,7 +298,7 @@ def _frames_present(s: Streak, res: list[np.ndarray], noises: list[float],
     count = 1
     for step_j in (-1, 1):
         j = s.frame + step_j
-        while 0 <= j < len(res) and on_line(j):
+        while 0 <= j < res.n and on_line(j):
             count += 1
             j += step_j
     return count
@@ -220,8 +342,13 @@ def to_candidates(streaks: Sequence[Streak], frames: Sequence[np.ndarray]):
     from lumora.ai.meteor import MeteorCandidate
     from lumora.core.image import linear_to_srgb
 
+    crops: dict[str, bytes] = {}
+    for i in sorted({s.frame for s in streaks}):  # each frame loaded once
+        frame = frames[i]
+        crops.update({s.id: crop_jpeg(frame, s) for s in streaks if s.frame == i})
+        del frame
     return [MeteorCandidate(
-        id=s.id, crop_jpeg=crop_jpeg(frames[s.frame], s), length_px=s.length_px,
+        id=s.id, crop_jpeg=crops[s.id], length_px=s.length_px,
         frames_present=s.frames_present, straightness=min(1.0, s.straightness),
         width_px=s.width_px, peak_brightness=round(float(linear_to_srgb(
             np.array([s.peak], np.float32))[0]), 3),
