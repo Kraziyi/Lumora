@@ -3,8 +3,10 @@
 After `meteor_review` has labelled each streak, the model sees an overview (the base image,
 auto-stretched, with every candidate outlined and numbered: green = reviewed as meteor,
 red = other) and the verdicts. It picks the meteors to include (dropping, e.g., faint ones
-that clutter the frame or ones crossing the foreground), the blend mode and the meteor
-brightness. The rule fallback includes every meteor reviewed with confidence >= 0.5,
+that clutter the frame or ones crossing the foreground), the blend mode and one global
+meteor brightness. Each meteor keeps the brightness it was captured with relative to the
+others; per-meteor gains are the photographer's alone (`composite_meteors(overrides=)`) and a
+plan cannot set them. The rule fallback includes every meteor reviewed with confidence >= 0.5,
 lighten blend, brightness 1.
 """
 
@@ -15,7 +17,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
 
@@ -39,11 +41,15 @@ class CompositeRequest(BaseModel):
 
 
 class CompositePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # no per-meteor gains from a model
+
     include: list[str] = Field([], description="Candidate ids to composite")
     blend: Literal["lighten", "screen", "add"] = Field(
         "lighten", description="lighten: classic, natural; screen: softer highlights; "
                                "add: strongest, may clip")
-    brightness: float = Field(1.0, ge=0.3, le=2.0)
+    brightness: float = Field(1.0, ge=0.3, le=2.0,
+                              description="One scale for every meteor; their captured "
+                                          "brightness ratios are kept")
     reason: str = ""
 
 
@@ -56,7 +62,8 @@ position. Decide:
   ones that cross the foreground, or very faint ones if they only add clutter. Include a
   non-meteor only if the photographer asks for it.
 - blend: "lighten" (classic, natural), "screen" (softer), "add" (strongest).
-- brightness: 0.3..2.0, 1 = as captured.
+- brightness: 0.3..2.0, 1 = as captured. One scale applied equally to every meteor, so
+  faint meteors stay fainter than bright ones; you cannot set per-meteor brightness.
 Answer with one JSON object only:
 {"include": [id], "blend": "lighten"|"screen"|"add", "brightness": float, "reason": str}"""
 
