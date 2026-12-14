@@ -111,7 +111,7 @@ class _Residuals:
     def __init__(self, frames: Sequence[np.ndarray], window: int,
                  background: np.ndarray | None, tile: int):
         self.n, self.window, self.tile = len(frames), window, max(16, int(tile))
-        self.lum = _Luminance(frames, 2 * window + 3)
+        self.lum = _Luminance(frames, 2 * window + 1)
         self.bg = None if background is None else (
             background if background.ndim == 2 else luminance(background)).astype(np.float32)
 
