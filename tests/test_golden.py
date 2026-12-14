@@ -220,3 +220,12 @@ def test_golden_panorama():
     out = render_panorama(frames, true_model(frames, f, [0.0, 30.0, 60.0]),
                           projection="cylindrical")["panorama"]
     assert_golden("panorama", out, Tolerance(max_abs=5e-2, mean_abs=2e-3, min_psnr_db=38))
+
+
+def test_golden_horizon_glow_removal():
+    from lumora.single.gradient import remove_horizon_glow
+    from tests.synthetic import night_landscape
+
+    img, sky, _ = night_landscape(h=120, w=160, step=0.05, band=0.03)
+    out, _ = remove_horizon_glow(img, sky.astype(np.float32), strength=0.7)
+    assert_golden("horizon_glow_removal", out)

@@ -243,3 +243,30 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     auto_out = tmp_path / "auto"
     cli("ai", "auto", *files[1:], "--out-dir", auto_out, "--local-only")
     assert sorted(p.name for p in auto_out.iterdir()) == ["f1.tif", "f2.tif"]
+
+
+def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
+    """A night landscape with a light-pollution dome: the CLI tool corrects the sky, leaves
+    the ground untouched, and reports where; a frame with no sky is left alone (#77)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import night_landscape
+
+    img, sky, _ = night_landscape()
+    src = write_linear_tiff(img, tmp_path / "night.tif")
+    out = tmp_path / "clean.tif"
+    res = cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src), "output_path": str(out), "save_layers": True})).json()
+    assert res["sky"]["source"] == "auto" and res["warnings"] == []
+    assert res["foreground"]["mean_change_pct"] < 1.0
+    assert (tmp_path / "clean_mask.png").is_file()
+    got = read_image(out).data
+    low = slice(int(0.8 * img.shape[0]), None)
+    np.testing.assert_array_equal(got[low], img[low])
+    assert not np.array_equal(got[:100], img[:100])
+
+    flat = np.full((120, 160, 3), 0.02, np.float32)
+    src2 = write_linear_tiff(flat, tmp_path / "flat.tif")
+    res2 = cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src2), "output_path": str(tmp_path / "flat_out.tif")})).json()
+    assert res2["sky"]["source"] == "none" and res2["warnings"]
+    np.testing.assert_array_equal(read_image(tmp_path / "flat_out.tif").data, flat)
