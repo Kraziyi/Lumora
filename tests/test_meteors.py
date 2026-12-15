@@ -203,6 +203,120 @@ def test_blink_rule_handles_plateau_peaks():
     assert _blinks(prof)
 
 
+# ---- #82: faint meteors: full resolution, short bursts, horizon margin ----------------------
+
+class _SyntheticFrames:
+    """Frames built on access and never kept (a long full-resolution sequence on disk)."""
+
+    def __init__(self, frames):
+        self._frames = frames
+
+    def __len__(self):
+        return len(self._frames)
+
+    def __getitem__(self, i):
+        return self._frames[i].copy()
+
+
+def _wide_sequence(n=5, h=500, w=6000, noise=0.004, seed=4):
+    frames, mask = night_sequence(n=n, h=h, w=w, n_stars=300, noise=noise, seed=seed,
+                                  horizon=False)
+    return frames, mask
+
+
+FAINT = [((800.0, 100.0), (818.0, 108.0)), ((3000.0, 300.0), (3016.0, 288.0)),
+         ((5200.0, 200.0), (5219.0, 205.0))]  # ~20 px long at full resolution
+
+
+def test_faint_short_streaks_found_at_full_resolution_and_lost_downscaled():
+    from lumora.ai.frames import downscale
+
+    frames, mask = _wide_sequence()
+    for p0, p1 in FAINT:  # SNR ~6 per pixel against the sensor noise
+        frames[2] = add_streak(frames[2], p0, p1, peak=0.024, taper=False)
+    report: dict = {}
+    full = detect_streaks(frames, mask, report=report)
+    for p0, p1 in FAINT:
+        s = _closest(full, 2, p0, p1)
+        assert np.hypot(s.center[0] - (p0[0] + p1[0]) / 2,
+                        s.center[1] - (p0[1] + p1[1]) / 2) < 5
+    assert report["resolution"] == [6000, 500] and len(report["noise"]) == 5
+    small = [downscale(f, 2400) for f in frames]
+    assert [s for s in detect_streaks(small, downscale(mask, 2400)) if s.frame == 2] == []
+
+
+@pytest.mark.parametrize("n", [4, 3, 2])
+def test_short_burst_meteor_is_detected(n):
+    frames, mask = night_sequence(n=n, noise=0.003)
+    frames[1] = add_streak(frames[1], *METEOR, peak=0.5)
+    s = _closest(detect_streaks(frames, mask), 1, *METEOR)
+    assert s.length_px == pytest.approx(np.hypot(60, 35), rel=0.15)
+
+
+def test_single_frame_uses_the_stack_as_background():
+    frames, mask = night_sequence(n=4, noise=0.003)
+    background = np.median(np.stack(frames), axis=0)
+    one = add_streak(frames[2], *METEOR, peak=0.5)
+    (s,) = detect_streaks([one], mask, background=background)
+    assert s.frame == 0 and s.length_px == pytest.approx(np.hypot(60, 35), rel=0.15)
+    with pytest.raises(ValueError, match="background"):
+        detect_streaks([one], mask)
+
+
+def test_meteor_just_above_the_horizon_is_kept_whole():
+    h, w = 400, 300
+    frames, true_mask = night_sequence(n=6, h=h, w=w, noise=0.003, seed=5)
+    hz = int(np.argmin(true_mask[:, 150]))  # first ground row in column 150
+    p0, p1 = (150.0, hz - 5.0), (110.0, hz - 45.0)  # starts 5 px above the horizon
+    frames[3] = add_streak(frames[3], p0, p1, peak=0.4, taper=False)
+    rough = np.zeros_like(true_mask)  # a rough mask whose edge sits 14 px too high
+    rough[:-14] = true_mask[14:]
+    s = _closest(detect_streaks(frames, rough), 3, p0, p1)
+    lo = max((s.x0, s.y0), (s.x1, s.y1), key=lambda p: p[1])  # the end nearest the ground
+    assert np.hypot(lo[0] - p0[0], lo[1] - p0[1]) < 3
+    assert s.length_px == pytest.approx(np.hypot(40, 40), rel=0.15)
+
+
+def test_tiled_detection_memory_does_not_grow_with_sequence_length():
+    import tracemalloc
+
+    def peak(n):
+        frames, mask = _wide_sequence(n=n, h=600, w=2400, noise=0.003)
+        seq = _SyntheticFrames(frames)
+        tracemalloc.start()
+        tracemalloc.reset_peak()
+        detect_streaks(seq, mask, tile=256)
+        p = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return p
+
+    lum = 600 * 2400 * 4
+    p6, p12 = peak(6), peak(12)
+    assert p12 < 1.25 * p6
+    assert p12 < 14 * lum  # a few luminance frames, not the sequence
+
+
+def test_detect_meteors_tool_reports_full_resolution(tmp_path):
+    from lumora.agent.tools import run_tool
+    from lumora.core.io import write_linear_tiff
+
+    frames, _ = _sequence(plane=False)
+    files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]
+    det = run_tool("detect_meteors", {"files": files[:4]})
+    info = det["detection"]
+    assert info["resolution"] == [160, 120] and info["scale"] == 1.0
+    assert len(info["noise"]) == 4 and info["horizon_margin_px"] > 0
+    assert any(c["frame"] == 3 for c in det["candidates"])
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_matched_pass_adds_no_false_positives_on_heavy_tailed_sky(seed):
+    frames, mask = night_sequence(n=6, noise=0.0, seed=seed)
+    report: dict = {}
+    assert detect_streaks(_heavy_tailed(frames, seed=20 + seed), mask, report=report) == []
+    assert report["passes"] == {"direct": 0, "matched": 0}
+
+
 # ---- #80: composite from each meteor's own pixels at measured brightness ratios -----------
 
 RATIO_METEORS = {2: ((20.0, 15.0), (70.0, 40.0)), 4: ((90.0, 10.0), (140.0, 35.0)),
