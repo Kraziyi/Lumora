@@ -1144,9 +1144,10 @@ class PrepareMilkyWayInput(BaseModel):
       "answer schema, the photo stretched and the sky background that gradient removal "
       "would subtract. Decide, then call process_milky_way with the request and plan.",
       PrepareMilkyWayInput, category="astro",
-      decision=Decision("Gradient removal (degree, strength), star reduction, horizon and "
-                        "the prompt for the grading step.", "milky_way_plan",
-                        "remove gradient above 10 %; reduce stars 0.3 when dense"))
+      decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
+                        "horizon and the prompt for the grading step.", "milky_way_plan",
+                        "remove gradient above 10 %; remove 70 % of a dome above 25 %; "
+                        "reduce stars 0.3 when dense; nothing without a sky"))
 def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.frames import load_frames, requests_root
@@ -1171,15 +1172,20 @@ class ProcessMilkyWayInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("process_milky_way", "Clean up a Milky Way / night-sky image: remove the sky gradient "
-      "(light pollution, airglow) above the horizon and optionally reduce stars. Plan from a "
-      "prepare_milky_way request, given directly, from a built-in provider, or the rule "
-      "fallback. Returns a stretched preview, the state record and `next`: the prepare_edit "
-      "call that grades the result with the plan's grading prompt. save_layers also writes "
-      "<out>_background and <out>_stars.",
+@tool("process_milky_way", "Clean up a Milky Way / night-sky image, sky only: remove a "
+      "light-pollution dome near the horizon and the sky gradient (light pollution, airglow) "
+      "and optionally reduce stars. The sky comes from the plan's horizon or is detected; "
+      "foreground outside the feathered mask is left bit-exact, and with no sky found nothing "
+      "is corrected and `warnings` says so. Plan from a prepare_milky_way request, given "
+      "directly, from a built-in provider, or the rule fallback. Returns `sky` (source, "
+      "sky_pct, corrected_pct), `foreground` (mean change %, chroma shift), `warnings`, a "
+      "stretched preview, the state record and `next`: the prepare_edit call that grades the "
+      "result with the plan's grading prompt. save_layers also writes <out>_background, "
+      "<out>_stars and <out>_mask.png.",
       ProcessMilkyWayInput, category="astro",
-      decision=Decision("Gradient removal (degree, strength), star reduction, horizon and "
-                        "the prompt for the grading step.", "milky_way_plan", "rule plan"))
+      decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
+                        "horizon and the prompt for the grading step.", "milky_way_plan",
+                        "rule plan"))
 def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     from lumora.ai.frames import load_frames
     from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request, execute_milky_way
@@ -1205,8 +1211,12 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     out = Path(inp.output_path)
     result: dict[str, Any] = {
         "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),
-        "decided_by": by, "plan": plan.model_dump()}
+        "decided_by": by, "plan": plan.model_dump(), **layers["report"]}
     if inp.save_layers:
+        from lumora.ai.frames import save_mask
+
+        result["mask_path"] = str(save_mask(layers["mask"], out.with_name(
+            f"{out.stem}_mask.png")))
         for name in ("background", "stars"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
