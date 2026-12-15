@@ -77,7 +77,7 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 技术打分、星点质量、AI 判断（规划中）、写回 XMP 星级 | `lumora/cull` |
-| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
+| 多图合成 | 包围曝光 HDR、景深合成（夜景可用蒙版只按地面对齐、匹配曝光、把人或天空整块取自一帧）、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
 | 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
 

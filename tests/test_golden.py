@@ -152,6 +152,19 @@ def test_golden_focus_pyramid():
                   stack_pyramid(focus_bracket(detail_scene(), n=3), align=False))
 
 
+def test_golden_focus_areas():
+    from lumora.multi.focus import FocusAreas, stack_areas
+    from tests.synthetic import night_focus_pair
+
+    frames, t = night_focus_pair(h=240, w=360, shift=(1.6, -1.1))
+    out, _ = stack_areas(frames, FocusAreas(t["ground"], t["shared"],
+                                            [(0, 1 - t["ground"]), (1, t["subject"])]))
+    # sky, person and both focus zones; the alignment is fitted, so allow small
+    # cross-platform differences
+    assert_golden("focus_areas", out[70:190, 90:250],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
 def test_golden_astro_stack():
     from lumora.multi.astro_stack import stack_sky_and_ground
     from tests.synthetic import night_sequence
