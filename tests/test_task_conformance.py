@@ -83,6 +83,14 @@ def _milky_way():
     return build_milky_way_request(milky_way_scene()[0])
 
 
+def _emission():
+    from lumora.ai.emission import build_emission_request
+    from tests.synthetic import emission_scene
+
+    img, parts = emission_scene()
+    return build_emission_request(img, parts["guide"], "file")
+
+
 def _star_trails():
     from lumora.ai.star_trails import build_star_trails_request
     from tests.synthetic import night_sequence
@@ -115,7 +123,8 @@ def _framing():
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
     "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "focus_stack": _focus,
-    "astro_stack": _astro, "milky_way_plan": _milky_way, "star_trails_plan": _star_trails,
+    "astro_stack": _astro, "milky_way_plan": _milky_way,
+    "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
 }
 

@@ -98,17 +98,38 @@ def fit_sky_background(img: np.ndarray, mask: np.ndarray | None = None, degree: 
     return bg
 
 
+def _feather_weight(img: np.ndarray, sky_bg: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """H x W x 1 weight of a sky correction: 1 in the sky, 0 outside the mask, and in the
+    feather the mask times the share of sky in the pixel, (pixel - foreground level) /
+    (sky background - foreground level). Glow seen through leaf edges is corrected; solid
+    foreground keeps its level, so there is no dark outline or bright rim."""
+    from lumora.core.color import luminance
+
+    y = luminance(img)
+    fg = mask <= 0
+    g = float(np.median(y[fg])) if fg.any() else 0.0
+    share = np.clip((y - g) / np.maximum(luminance(sky_bg) - g, 1e-7), 0, 1)
+    return np.where(mask >= 1, 1.0, mask * share).astype(np.float32)[..., None]
+
+
 def remove_sky_gradient(img: np.ndarray, mask: np.ndarray | None = None, strength: float = 1.0,
                         **kw) -> tuple[np.ndarray, np.ndarray]:
     """Subtract the fitted sky background, keeping its median level as a neutral pedestal.
-    Returns (result, background). With a sky mask only the sky is corrected."""
+    Returns (result, background).
+
+    With a sky mask only the sky is corrected: pixels where the mask is 0 come back
+    bit-exact, and in the feather (0 < mask < 1) the correction is scaled by how bright the
+    pixel is against the sky background, so dark foreground at the horizon gets no dark
+    outline or bright rim."""
     bg = fit_sky_background(img, mask, **kw)
     sel = (mask > 0.5) if mask is not None else np.ones(img.shape[:2], bool)
     pedestal = np.median(bg[sel], axis=0)
     corr = (bg - pedestal) * strength
-    if mask is not None:
-        corr = corr * mask[..., None]
-    return np.maximum(img - corr, 0).astype(np.float32), bg
+    if mask is None:
+        return np.maximum(img - corr, 0).astype(np.float32), bg
+    weight = _feather_weight(img, bg, mask)
+    out = np.where(mask[..., None] > 0, np.maximum(img - corr * weight, 0), img)
+    return out.astype(np.float32), bg
 
 
 def gradient_strength(img: np.ndarray, mask: np.ndarray | None = None) -> float:
@@ -119,3 +140,152 @@ def gradient_strength(img: np.ndarray, mask: np.ndarray | None = None) -> float:
     sel = (mask > 0.5) if mask is not None else np.ones(y.shape, bool)
     lo, hi, mid = np.percentile(y[sel], [2, 98, 50])
     return float((hi - lo) / max(mid, 1e-9) * 100)
+
+
+# ---- local light-pollution dome near the horizon (issue #77) ---------------------------------
+# Method from the owner's Geminids 2026-12-13 processing (v7). A global polynomial cannot
+# follow a dome that rises from one part of the horizon; this models the glow locally and
+# removes a share of its excess over the natural sky at the same height above the tree line.
+# Sizes are fractions of the image so the result does not depend on resolution.
+
+_PROXY_SIDE = 750  # starless proxy size (v7: 1/8 of a ~6000 px frame)
+
+
+def _sky_binary(mask: np.ndarray) -> np.ndarray:
+    return mask > 0.5
+
+
+def _tree_line(sky: np.ndarray) -> np.ndarray:
+    """Per column, the row where the sky ends (first non-sky row from the top), smoothed:
+    a running median ignores poles and obelisks, a Gaussian removes steps (taller trees)."""
+    import cv2
+
+    h, w = sky.shape
+    ground = ~sky
+    first = np.where(ground.any(axis=0), ground.argmax(axis=0), h).astype(np.float32)
+    win = max(3, int(round(w * 41 / _PROXY_SIDE)) | 1)
+    pad = np.pad(first, win // 2, mode="edge")
+    med = np.lib.stride_tricks.sliding_window_view(pad, win).astype(np.float32)
+    med = np.median(med, axis=1).astype(np.float32)
+    sigma = max(1.0, w * 15 / _PROXY_SIDE)
+    return cv2.GaussianBlur(med[None, :], (0, 0), sigmaX=sigma, sigmaY=0,
+                            borderType=cv2.BORDER_REPLICATE)[0]
+
+
+def _glow_model(img: np.ndarray, mask: np.ndarray) -> dict[str, np.ndarray]:
+    """Starless proxy, dome model, natural sky T(d) and the excess, at proxy scale."""
+    import cv2
+
+    h, w = img.shape[:2]
+    sc = min(1.0, _PROXY_SIDE / max(h, w))
+    size = (max(8, round(w * sc)), max(8, round(h * sc)))
+    small = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+    msk = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    k = np.ones((5, 5), np.uint8)
+    proxy = np.dstack([cv2.medianBlur(cv2.morphologyEx(small[..., c], cv2.MORPH_OPEN, k), 5)
+                       for c in range(3)])
+    sw, sh = size
+    strict = (msk > 0.99).astype(np.float32)
+    sx, sy = max(1.0, sw * 20 / _PROXY_SIDE), max(0.5, sw * 3 / _PROXY_SIDE)
+
+    def blur(a):
+        return cv2.GaussianBlur(a, (0, 0), sigmaX=sx, sigmaY=sy,
+                                borderType=cv2.BORDER_REPLICATE)
+
+    norm = blur(strict)
+    model = blur(proxy * strict[..., None]) / np.maximum(norm, 1e-6)[..., None]
+    valid = norm > 1e-3
+    tl = _tree_line(msk > 0.5)
+    rows = np.arange(sh, dtype=np.float32)[:, None]
+    d = np.clip(tl[None, :] - rows, 0, None)  # height above the tree line, proxy px
+    # natural sky per height: 15th percentile over columns, then a cubic in d for log T,
+    # smooth enough that a lit cloud band cannot leak into it
+    di = np.floor(d).astype(int)
+    sel = (strict > 0) & valid
+    dmax = int(di[sel].max()) if sel.any() else 0
+    hs, ts = [], []
+    if sel.any():
+        order = np.argsort(di[sel], kind="stable")
+        dv, mv = di[sel][order], model[sel][order]
+        bounds = np.searchsorted(dv, np.arange(dmax + 2))
+        min_n = max(3, sw // 20)
+        for j in range(dmax + 1):
+            a, b = bounds[j], bounds[j + 1]
+            if b - a >= min_n:
+                hs.append(j + 0.5)
+                ts.append(np.percentile(mv[a:b], 15, axis=0))
+    t = np.empty_like(model)
+    if len(hs) >= 4:
+        x = np.asarray(hs, np.float64) / max(dmax, 1)
+        lt = np.log(np.maximum(np.asarray(ts, np.float64), 1e-7))
+        xd = np.clip(d, 0, dmax) / max(dmax, 1)
+        for c in range(3):
+            coef = np.polyfit(x, lt[:, c], 3)
+            t[..., c] = np.exp(np.polyval(coef, xd))
+    else:  # not enough sky to model: no excess
+        t[:] = model
+    ex = np.clip(model - t, 0, None)
+    ex[~valid] = 0
+    return {"proxy": proxy, "model": model, "natural": t, "excess": ex, "d": d,
+            "height": float(sh), "mask": msk}
+
+
+def _height_weight(d: np.ndarray, height: float, full: float, fade: float) -> np.ndarray:
+    a, b = full * height, fade * height
+    x = np.clip((d - a) / max(b - a, 1e-6), 0, 1)
+    return 1 - x * x * (3 - 2 * x)
+
+
+def horizon_glow_pct(img: np.ndarray, mask: np.ndarray, full: float = 0.2) -> float:
+    """Peak light-pollution glow near the horizon, as % of the natural sky at the same
+    height (95th percentile over the sky up to `full` x image height above the tree line).
+    0 = no dome."""
+    from lumora.core.color import luminance
+
+    g = _glow_model(img, mask)
+    near = (g["mask"] > 0.99) & (g["d"] <= full * g["height"])
+    if not near.any():
+        return 0.0
+    ratio = luminance(g["excess"]) / np.maximum(luminance(g["natural"]), 1e-7)
+    return round(float(np.percentile(ratio[near], 95) * 100), 1)
+
+
+def remove_horizon_glow(img: np.ndarray, mask: np.ndarray, strength: float = 0.7,
+                        full: float = 0.2, fade: float = 0.6
+                        ) -> tuple[np.ndarray, np.ndarray]:
+    """Remove `strength` (0..1) of the light-pollution dome over the natural sky, in the
+    glow's own colour (no recolouring). Returns (result, removed layer).
+
+    Full strength up to `full` x image height above the (smoothed) tree line, fading to
+    nothing by `fade`: the overall gradient, vignetting and the Milky Way higher up are left
+    to `remove_sky_gradient`. The share removed is applied to the local star-free sky
+    background, so stars are untouched and dark canopy that the mask calls sky does not go
+    black. `mask` is the feathered sky mask: pixels where it is 0 are returned bit-exact.
+    """
+    import cv2
+
+    if strength <= 0:
+        return img, np.zeros_like(img)
+    h, w = img.shape[:2]
+    g = _glow_model(img, mask)
+    rem = strength * g["excess"] * _height_weight(g["d"], g["height"], full, fade)[..., None]
+    frac = np.clip(rem / np.maximum(g["model"], 1e-7), 0, 0.9).astype(np.float32)
+    frac = np.clip(cv2.resize(frac, (w, h), interpolation=cv2.INTER_CUBIC), 0, 0.9)
+    # mask-aware star-free background: foreground pixels take no part in the opening
+    sky = _sky_binary(mask)
+    r = max(1, round(max(h, w) / 3000))  # 5 x 5 at 6000 px
+    k = np.ones((2 * r + 1, 2 * r + 1), np.uint8)
+    big = np.float32(1e6)
+    bg = np.empty_like(img)
+    for c in range(3):
+        e = cv2.erode(np.where(sky, img[..., c], big), k)
+        bg[..., c] = cv2.dilate(np.where(sky, e, -big), k)
+    # foreground pixels in the feather take the nearby sky background
+    s = max(1.0, max(h, w) / 400)
+    wsum = cv2.GaussianBlur(sky.astype(np.float32), (0, 0), s)
+    near = cv2.GaussianBlur(np.where(sky[..., None], bg, 0), (0, 0), s) \
+        / np.maximum(wsum, 1e-6)[..., None]
+    base = np.where(sky[..., None], bg, near)
+    removed = frac * np.clip(np.minimum(img, base), 0, None) * _feather_weight(img, base, mask)
+    out = np.where(mask[..., None] > 0, img - removed, img)
+    return out.astype(np.float32), removed.astype(np.float32)
