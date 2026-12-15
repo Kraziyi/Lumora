@@ -222,6 +222,86 @@ def focus_bracket(scene: np.ndarray, n: int = 3, sigma: float = 3.0,
     return out
 
 
+def night_focus_pair(h: int = 480, w: int = 720, scale: float = 1.002,
+                     shift: tuple[float, float] = (3.3, -2.1), star_shift: float = 9.0,
+                     gain: float = 0.6, noise: float = 0.0006, seed: int = 0,
+                     parallax: float = 0.0) -> tuple[list[np.ndarray], dict]:
+    """Two night frames of one place, minutes apart: frame 0 focused far in ambient light,
+    frame 1 focused near with a lamp on the ground, a different exposure, moved stars and a
+    person in front of the skyline who is not in frame 0.
+
+    Frame 1 is magnified by `scale` about the centre (focus breathing) and shifted.
+    parallax: the left half of the ground moves this many px down and the right half up.
+    Returns the frames and the truth: `warp` (2x3, frame 0 -> frame 1 coordinates), `ground`
+    (static area, frame 0), `shared` (ground no lamp reaches, frame 0), `lamp` (its light on
+    frame 0's ground, >= 1), `far` / `near` (zones sharp in frame 0 / 1) and `subject` (the
+    person, in frame 1's own pixels)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    skyline = 0.38 * h + 14 * np.sin(xx / 70.0) + 5 * np.sin(xx / 13.0)
+    ground = yy > skyline
+    tex = np.zeros((h, w), np.float32)
+    for cell, amp in ((3, 1.0), (9, 0.8), (40, 0.6)):
+        grid = rng.uniform(-1, 1, (h // cell + 2, w // cell + 2)).astype(np.float32)
+        tex += amp * cv2.resize(grid, (w, h), interpolation=cv2.INTER_CUBIC)
+    albedo = (0.02 * np.exp(0.45 * tex))[..., None] * np.array([1.2, 1.0, 0.7], np.float32)
+    far, near = yy < 0.66 * h, yy >= 0.66 * h
+
+    def stars(dx: float) -> np.ndarray:
+        sky = np.full((h, w), 0.012, np.float32)
+        r = np.random.default_rng(seed + 1)
+        for _ in range(90):
+            x, y, a = r.uniform(0, w) + dx, r.uniform(0, 0.5 * h) + 0.4 * dx, r.uniform(0.05, 0.6)
+            sky += a * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.1**2))
+        return np.repeat(sky[..., None], 3, axis=2)
+
+    def soft(img: np.ndarray, sigma: float, where: np.ndarray) -> np.ndarray:
+        return np.where(where[..., None], cv2.GaussianBlur(img, (0, 0), sigma), img)
+
+    def add_noise(img: np.ndarray) -> np.ndarray:
+        return np.clip(img + rng.normal(0, noise, img.shape), 0, None).astype(np.float32)
+
+    g3 = ground[..., None]
+    frame0 = np.where(g3, soft(albedo, 2.5, near), stars(0.0))
+
+    lamp = 1 + 5 * np.exp(-((xx - 0.5 * w) / (0.16 * w)) ** 2 - ((yy - 0.75 * h) / (0.2 * h)) ** 2)
+    lit = albedo * lamp[..., None]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), 0, scale)
+    m[:, 2] += shift
+
+    def moved(img: np.ndarray) -> np.ndarray:
+        if not parallax:
+            return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC,
+                                  borderMode=cv2.BORDER_REFLECT)
+        halves = []
+        for d in (parallax, -parallax):
+            md = m.copy()
+            md[1, 2] += d
+            halves.append(cv2.warpAffine(img, md, (w, h), flags=cv2.INTER_CUBIC,
+                                         borderMode=cv2.BORDER_REFLECT))
+        left = xx < w / 2
+        return np.where(left[..., None] if img.ndim == 3 else left, *halves)
+
+    g1 = moved(ground.astype(np.float32))[..., None] > 0.5
+    frame1 = np.where(g1, moved(soft(lit, 2.5, far)), stars(star_shift))
+    # the person: dark body with a light hat, the head above the skyline
+    cx = 0.34 * w
+    body = (np.abs(xx - cx) < 0.045 * w) & (yy > 0.42 * h) & (yy < 0.86 * h)
+    head = np.hypot(xx - cx, yy - 0.37 * h) < 0.06 * h
+    hat = head & (yy < 0.36 * h)
+    cloth = (1 + 0.3 * np.sin(xx / 2.0) * np.sin(yy / 2.5))[..., None]
+    person = np.where(hat[..., None], 0.09, 0.006) * cloth * np.ones(3, np.float32)
+    subject = body | head
+    frame1 = np.where(subject[..., None], person, frame1) * gain
+    truth = {"warp": m.astype(np.float32), "ground": ground.astype(np.float32),
+             "shared": (ground & (lamp < 1.02)).astype(np.float32), "lamp": lamp,
+             "far": ground & far, "near": ground & near,
+             "subject": subject.astype(np.float32), "gain": gain}
+    return [add_noise(frame0), add_noise(frame1)], truth
+
+
 def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
                    fwhm: float = 2.5, rot_deg: float = 0.15, shift=(1.2, 0.6),
                    noise: float = 0.004, sky: float = 0.02, seed: int = 0,
