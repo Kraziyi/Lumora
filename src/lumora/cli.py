@@ -57,8 +57,10 @@ def doctor() -> None:
     """Show hardware acceleration and external tool availability."""
     from lumora.accel.device import describe
     from lumora.engines.base import status
+    from lumora.engines.platesolve import SOLVERS
 
-    typer.echo(json.dumps({"device": describe(), "tools": status()}, indent=2))
+    typer.echo(json.dumps({"device": describe(), "tools": status(), "plate_solvers": {
+        k: s.available() for k, s in SOLVERS.items()}}, indent=2))
 
 
 @app.command()
