@@ -1501,6 +1501,8 @@ class DetectMeteorsInput(BaseModel):
     horizon_margin: float = Field(0.03, ge=0.0, le=0.2,
                                   description="Widen the sky mask by this fraction of the "
                                               "height for detection only")
+    device: str | None = Field(None, description="auto / cpu / cuda / mps; default "
+                               "LUMORA_DEVICE, else the GPU when there is one")
     plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
                               "astrometry.net, installed by the user) to place the radiant "
                               "and measure each streak's radiant_offset_deg")
@@ -1527,6 +1529,7 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
 
     import numpy as np
 
+    from lumora.accel.device import compute_device
     from lumora.ai import external
     from lumora.ai.frames import StreamFrames, downscale, requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
@@ -1534,6 +1537,7 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
     from lumora.multi.astro_stack import sky_mask_from_motion
     from lumora.multi.meteors import detect_streaks, to_candidates
 
+    device = compute_device(inp.device)  # fail before reading any frame
     stream = StreamFrames(inp.files)
     thumbs, full_shape = [], None
     for f in stream:  # pass 1: small copies for the sky mask only
@@ -1560,7 +1564,8 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
         thumbs[0].shape[:2], np.float32)
     report: dict[str, Any] = {}
     streaks = detect_streaks(frames, mask, k=inp.sensitivity, background=background,
-                             horizon_margin=inp.horizon_margin, report=report)
+                             horizon_margin=inp.horizon_margin, report=report,
+                             device=device)
     total = len(streaks)
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))

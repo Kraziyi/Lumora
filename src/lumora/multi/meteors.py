@@ -62,11 +62,17 @@ def _neighbours(i: int, n: int, window: int) -> list[int]:
     return [j for j in range(max(0, i - window), min(n, i + window + 1)) if j != i]
 
 
-def sky_level(img: np.ndarray, sky_mask: np.ndarray | None = None) -> float:
-    """Median luminance of the sky (whole frame without a mask): the frame's exposure level."""
+def sky_level(img: np.ndarray, sky_mask: np.ndarray | None = None,
+              device: str = "cpu") -> float:
+    """Median luminance of the sky (whole frame without a mask): the frame's exposure level.
+    A GPU `device` computes the same median there."""
     lum = img if img.ndim == 2 else luminance(img)
     if sky_mask is not None and sky_mask.shape == lum.shape and (sky_mask > 0.5).any():
         lum = lum[sky_mask > 0.5]
+    if device != "cpu":
+        from lumora.accel.stack import median_exact
+
+        return median_exact(np.asarray(lum, np.float32), device)
     return float(np.median(lum))
 
 
@@ -83,13 +89,48 @@ def residuals(lums: Sequence[np.ndarray], window: int = 2,
     exposure, so a sequence with changing exposure does not leave the whole sky behind."""
     n = len(lums)
     lv = list(levels) if levels is not None else [1.0] * n
-    return [lums[i] - np.median(np.stack([lums[j] * _ratio(lv[i], lv[j])
-                                          for j in _neighbours(i, n, window)]), axis=0)
+    return [lums[i] - _median_of([lums[j] * _ratio(lv[i], lv[j])
+                                  for j in _neighbours(i, n, window)])
             for i in range(n)]
 
 
-def _noise(r: np.ndarray) -> float:
-    return max(1.4826 * float(np.median(np.abs(r - np.median(r)))), 1e-7)
+def _median_of(arrays: Sequence[np.ndarray]) -> np.ndarray:
+    """np.median(np.stack(arrays), axis=0), bit for bit, without building the stack.
+
+    Up to four arrays (the usual neighbour window) use a min/max network to pick the middle
+    value(s) and average the two middle ones in the arrays' dtype as NumPy does; that is
+    several times faster than a sort. More arrays fall back to np.median."""
+    n = len(arrays)
+    if n == 1:
+        return arrays[0].copy()
+    if n == 2:
+        a, b = arrays
+        return (a + b) / a.dtype.type(2)
+    if n == 3:
+        a, b, c = arrays
+        lo, hi = np.minimum(a, b), np.maximum(a, b)
+        return np.maximum(lo, np.minimum(hi, c))
+    if n == 4:
+        a, b, c, d = arrays
+        lo = np.maximum(np.minimum(a, b), np.minimum(c, d))
+        hi = np.minimum(np.maximum(a, b), np.maximum(c, d))
+        return (lo + hi) / a.dtype.type(2)
+    return np.median(np.stack(arrays), axis=0)
+
+
+def _noise(r: np.ndarray, device: str = "cpu") -> float:
+    """Robust sigma (1.4826 x MAD) of r; works on one scratch copy, r is not modified.
+    On a GPU `device` the two full-frame medians (most of detection's time on the CPU) run
+    there by selection, with the same result."""
+    if device != "cpu":
+        from lumora.accel.stack import mad_sigma
+
+        return max(mad_sigma(r, device), 1e-7)
+    d = r.ravel().copy()
+    med = np.median(d, overwrite_input=True)
+    np.subtract(r.ravel(), med, out=d)
+    np.abs(d, out=d)
+    return max(1.4826 * float(np.median(d, overwrite_input=True)), 1e-7)
 
 
 def _samples(x0, y0, x1, y1, n: int, extend: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
@@ -133,8 +174,9 @@ class _Residuals:
     crop, computed tile by tile so no stack of full frames is ever built."""
 
     def __init__(self, frames: Sequence[np.ndarray], window: int,
-                 background: np.ndarray | None, tile: int):
+                 background: np.ndarray | None, tile: int, device: str = "cpu"):
         self.n, self.window, self.tile = len(frames), window, max(16, int(tile))
+        self.device = device
         self.lum = _Luminance(frames, 2 * window + 1)
         self.bg = None if background is None else (
             background if background.ndim == 2 else luminance(background)).astype(np.float32)
@@ -144,7 +186,8 @@ class _Residuals:
     def level(self, j: int | None) -> float:
         """Sky level of frame j (None: the background), to match exposures."""
         if j not in self._levels:
-            self._levels[j] = sky_level(self.bg if j is None else self.lum(j), self.mask)
+            self._levels[j] = sky_level(self.bg if j is None else self.lum(j), self.mask,
+                                        self.device)
         return self._levels[j]
 
     def crop(self, i: int, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
@@ -163,8 +206,8 @@ class _Residuals:
                 elif len(nb) == 1:
                     bg = self.lum(nb[0])[ys, xs] * _ratio(lv, self.level(nb[0]))
                 else:  # neighbours scaled to this frame's exposure first
-                    bg = np.median(np.stack([self.lum(j)[ys, xs] * _ratio(lv, self.level(j))
-                                             for j in nb]), axis=0)
+                    bg = _median_of([self.lum(j)[ys, xs] * _ratio(lv, self.level(j))
+                                     for j in nb])
                 out[ys.start - y0:ys.stop - y0, xs.start - x0:xs.stop - x0] = \
                     cur[ys, xs] - bg
         return out
@@ -227,7 +270,7 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
                    k: float = 5.0, min_length: float = 15.0, min_straightness: float = 0.8,
                    window: int = 2, background: np.ndarray | None = None,
                    horizon_margin: float = 0.03, tile: int = 1024,
-                   report: dict | None = None) -> list[Streak]:
+                   report: dict | None = None, device: str | None = None) -> list[Streak]:
     """Find straight streaks that appear in one frame but not in its neighbours.
 
     Works at the frames' own resolution, tile by tile, holding only a few luminance frames
@@ -235,14 +278,19 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
     background; a single frame needs `background` (e.g. the stack). The sky mask is widened
     by `horizon_margin` of the height for detection only, so a streak touching the horizon
     is kept whole and the review decides. `report`, if given, receives the detection
-    resolution, the per-frame residual noise and the margin used."""
+    resolution, the per-frame residual noise and the margin used. `device` (see
+    `lumora.accel.device.compute_device`): a GPU computes the full-frame medians (noise and
+    sky levels) with identical results."""
+    from lumora.accel.device import compute_device
+
+    dev = compute_device(device)
     n = len(frames)
     if n == 0:
         raise ValueError("meteor detection needs at least one frame")
     if n == 1 and background is None:
         raise ValueError("a single frame needs a background (e.g. the stack) to detect "
                          "meteors against")
-    res = _Residuals(frames, window, background, tile)
+    res = _Residuals(frames, window, background, tile, dev)
     h, w = res.lum(0).shape
     margin = detection_margin(h, horizon_margin)
     sky = None
@@ -258,13 +306,13 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
     passes = {"direct": 0, "matched": 0}
     for i in range(n):
         r = res.full(i)
-        noises.append(_noise(r))
+        noises.append(_noise(r, dev))
         direct = (r > k * noises[i]).astype(np.uint8)
         # second pass, matched to thin lines: a faint streak only a few sigma above the
         # noise in each pixel stands out once its neighbours are averaged in. It only adds
         # streaks that do not touch anything the direct pass found.
         rs = cv2.GaussianBlur(r, (0, 0), 1.0)
-        matched = ((rs > k * _noise(rs)) & (r > 0.5 * k * noises[i])).astype(np.uint8)
+        matched = ((rs > k * _noise(rs, dev)) & (r > 0.5 * k * noises[i])).astype(np.uint8)
         del rs
         found, taken = _components(direct, r, sky, min_length, min_straightness, None)
         extra, _ = _components(matched, r, sky, min_length, min_straightness, taken)
@@ -286,7 +334,7 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
         report.update(resolution=[w, h], frames=n, noise=[round(v, 7) for v in noises],
                       horizon_margin_px=margin, tile=res.tile,
                       background="stack" if background is not None else "neighbours",
-                      candidates=len(streaks), passes=passes)
+                      candidates=len(streaks), passes=passes, device=dev)
     return streaks
 
 

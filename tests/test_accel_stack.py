@@ -73,7 +73,7 @@ def test_gpu_benchmark_reports_every_op(monkeypatch):
 
     monkeypatch.setitem(speed.SIZES, "tiny", (40, 30))
     rep = gpu_stack.run("tiny", 4, "cpu", repeats=1)
-    assert [r["op"] for r in rep["results"]] == [*gpu_stack.METHODS, "sky_ground"]
+    assert [r["op"] for r in rep["results"]] == [*gpu_stack.METHODS, "sky_ground", "meteors"]
     assert all(r["cpu_s"] >= 0 and r["max_abs_diff"] == 0 for r in rep["results"])
 
 
@@ -175,3 +175,28 @@ def test_register_sky_with_a_device_downscale_matches_opencv():
                        max_side=200,
                        downscale=lambda im, size: downscale_area(im, size, "torch-cpu"))
     assert np.abs(got - exp).max() < 0.05
+
+
+@pytest.mark.parametrize("n", [1, 2, 1001, 1000])
+def test_median_and_mad_on_the_device_are_exact(n):
+    from lumora.accel.stack import mad_sigma, median_exact
+    from lumora.multi.meteors import _noise
+
+    a = np.random.default_rng(n).normal(0, 1, n).astype(np.float32)
+    assert median_exact(a, "torch-cpu") == float(np.median(a))
+    r = a.reshape(1, -1)
+    assert max(mad_sigma(r, "torch-cpu"), 1e-7) == _noise(r)
+    assert _noise(r, "torch-cpu") == _noise(r)
+
+
+def test_meteor_detection_on_the_device_is_identical():
+    from lumora.multi.meteors import detect_streaks
+    from tests.synthetic import add_streak, night_sequence
+
+    frames, mask = night_sequence(n=5, noise=0.003)
+    frames[2] = add_streak(frames[2], (30, 20), (90, 55), peak=0.3)
+    rep_cpu, rep_dev = {}, {}
+    cpu = detect_streaks(frames, mask, report=rep_cpu, device="cpu")
+    dev = detect_streaks(frames, mask, report=rep_dev, device="torch-cpu")
+    assert [s.to_dict() for s in dev] == [s.to_dict() for s in cpu] and cpu
+    assert rep_dev["noise"] == rep_cpu["noise"] and rep_dev["device"] == "torch-cpu"

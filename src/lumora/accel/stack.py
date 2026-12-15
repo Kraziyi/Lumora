@@ -95,6 +95,37 @@ def downscale_area(img: np.ndarray, size: tuple[int, int], device: str) -> np.nd
     return out.to("cpu").numpy().astype(np.float32, copy=False)
 
 
+def median_exact(a: np.ndarray, device: str) -> float:
+    """np.median(a) of a float32 array, computed on `device`, bit for bit: the k-th
+    smallest value(s) by selection, the two middle ones averaged in float32 as NumPy does."""
+    import torch
+
+    x = to_device(a.ravel(), device)
+    n = x.numel()
+    with torch.no_grad():
+        hi = torch.kthvalue(x, n // 2 + 1).values
+        if n % 2:
+            return float(hi)
+        lo = torch.kthvalue(x, n // 2).values
+        return float((lo + hi) / 2)
+
+
+def mad_sigma(a: np.ndarray, device: str) -> float:
+    """1.4826 x median(|a - median(a)|) on `device`, matching the NumPy computation."""
+    import torch
+
+    x = to_device(a.ravel(), device)
+    n = x.numel()
+
+    def med(t: Any) -> Any:
+        hi = torch.kthvalue(t, n // 2 + 1).values
+        return hi if n % 2 else (torch.kthvalue(t, n // 2).values + hi) / 2
+
+    with torch.no_grad():
+        m = med(x)
+        return 1.4826 * float(med((x - m).abs_()))
+
+
 def _median(x: Any) -> Any:
     """NumPy's median along dim 0: the mean of the two middle values for even N."""
     import torch
