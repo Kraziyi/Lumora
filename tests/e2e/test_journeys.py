@@ -264,6 +264,16 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
     np.testing.assert_array_equal(got[low], img[low])
     assert not np.array_equal(got[:100], img[:100])
 
+    # fade the faint stars only: the brightest stay as they are, and so does the ground
+    faded = cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src), "output_path": str(tmp_path / "faded.tif"), "plan": {
+            "remove_gradient": False, "star_reduction": 0.7, "keep_bright_stars": 0.05}})).json()
+    stars = faded["star_reduction"]
+    assert 0 < stars["kept"] < stars["stars"] and 0 < stars["footprint_pct"] < 60
+    got = read_image(tmp_path / "faded.tif").data
+    np.testing.assert_array_equal(got[low], img[low])
+    assert (got <= img).all() and not np.array_equal(got, img)
+
     # optional H-alpha step on the cleaned sky, with a guide image and the sky mask
     guide = tmp_path / "guide.png"
     from lumora.ai.frames import save_mask

@@ -199,6 +199,17 @@ def test_golden_milky_way():
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
 
 
+def test_golden_milky_way_keep_bright_stars():
+    from lumora.ai.milky_way import MilkyWayPlan, execute_milky_way
+    from tests.synthetic import power_law_sky
+
+    img, _, _ = power_law_sky(160, 240, n=150)
+    plan = MilkyWayPlan(remove_gradient=False, star_reduction=0.7, keep_bright_stars=0.03,
+                        horizon=[[0, 0.85], [1, 0.8]])
+    assert_golden("milky_way_keep_bright", execute_milky_way(img, plan)["result"],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
 def test_golden_star_trails():
     from lumora.multi.startrail import star_trails
     from tests.synthetic import night_sequence
