@@ -344,7 +344,9 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
     del ref32
 
     def fetch(y0: int, y1: int, dtype: type) -> np.ndarray:
-        out = np.empty((len(frames), y1 - y0, *ref.shape[1:]), dtype)
+        # Warped strips are always float32: casting them back to float16 for the GPU copy
+        # would round every sample a second time (measured: 4x the CPU/GPU difference).
+        out = np.empty((len(frames), y1 - y0, *ref.shape[1:]), np.float32)
         for i, (f, warp) in enumerate(zip(frames, warps, strict=True)):
             if warp is None:
                 out[i] = f[y0:y1]
