@@ -1175,7 +1175,9 @@ class ProcessMilkyWayInput(BaseModel):
 
 @tool("process_milky_way", "Clean up a Milky Way / night-sky image, sky only: remove a "
       "light-pollution dome near the horizon and the sky gradient (light pollution, airglow) "
-      "and optionally reduce stars. The sky comes from the plan's horizon or is detected; "
+      "and optionally reduce stars: all alike, or only the faint ones with the plan's "
+      "keep_bright_stars (then `star_reduction` reports star size and counts). "
+      "The sky comes from the plan's horizon or is detected; "
       "foreground outside the feathered mask is left bit-exact, and with no sky found nothing "
       "is corrected and `warnings` says so. Plan from a prepare_milky_way request, given "
       "directly, from a built-in provider, or the rule fallback. Returns `sky` (source, "

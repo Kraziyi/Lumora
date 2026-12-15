@@ -118,6 +118,15 @@ def test_no_dark_holes_or_rings_around_faded_stars():
     assert (out - local)[touched].mean() > -0.2 * noise
 
 
+def test_noise_is_measured_locally():
+    """A stack has noisier corners; their noise must not be taken for faint stars."""
+    img, _, stars = power_law_sky(h=480, w=640, n=200, grid=True, texture=0.0)
+    xx = np.linspace(0, 1, 640, dtype=np.float32)[None, :, None]
+    noise = np.random.default_rng(3).normal(0, 1, img.shape).astype(np.float32)
+    _, info = faint_star_layer(np.clip(img + noise * 0.004 * xx**4, 0, None), 3.0, 0.02)
+    assert info["stars"] <= 1.02 * len(stars)
+
+
 def test_result_scales_with_star_size():
     """The same scene at twice the resolution, with its own fwhm, is treated the same."""
     shares = []
@@ -152,6 +161,20 @@ def test_a_faint_star_next_to_a_bright_one_does_not_dim_it():
     out = reduce_stars(img, 0.7, keep_bright=0.03)
     core = np.hypot(xx - 160, yy - 120) < 3
     np.testing.assert_allclose(out[core].sum(axis=0), img[core].sum(axis=0), rtol=0.01)
+
+
+def test_the_wing_of_a_bright_star_is_not_taken_for_its_faint_neighbour():
+    """Real stars have wider wings than a Gaussian; fading a star that sits in one must not
+    cut a notch into the bright star's light."""
+    base, _, _ = power_law_sky(n=100, grid=True, max_amp=0.3)
+    yy, xx = np.mgrid[0:240, 0:320]
+    beta, alpha = 2.5, 1.5 / np.sqrt(2 ** (1 / 2.5) - 1)  # Moffat profile, fwhm 3
+    bright = 1.2 * (1 + ((xx - 160) ** 2 + (yy - 120) ** 2) / alpha**2) ** -beta
+    faint = 0.04 * np.exp(-((xx - 167) ** 2 + (yy - 120) ** 2) / (2 * 1.274**2))
+    img = (base + (bright + faint)[..., None]).astype(np.float32)
+    removed = (img - reduce_stars(img, 0.7, keep_bright=0.03)).mean(axis=2)
+    around = np.hypot(xx - 167, yy - 120) < 3.5
+    assert 0.4 * faint.sum() < removed[around].sum() < faint.sum()
 
 
 def test_only_stars_in_the_sky_are_ranked_and_faded():

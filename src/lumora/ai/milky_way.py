@@ -56,6 +56,11 @@ class MilkyWayPlan(BaseModel):
         0.0, ge=0.0, le=1.0, description="Share of the light-pollution dome near the horizon "
                                          "to remove (0 = off; 0.7 typical)")
     star_reduction: float = Field(0.0, ge=0.0, le=0.9)
+    keep_bright_stars: float = Field(
+        0.0, ge=0.0, le=0.2, description="Share of the detected stars, brightest first, that "
+                                         "star_reduction leaves as they are; it fades to full "
+                                         "reduction over the next ones (0 = reduce every star "
+                                         "alike; 0.01 typical)")
     horizon: list[list[float]] | None = Field(
         None, description="Horizon polyline [[x, y], ...] in 0..1; foreground below it is "
                           "left untouched. null = detect the sky automatically; "
@@ -82,6 +87,10 @@ Decide:
 - glow_strength: 0..1 share of a dome rising from part of the horizon to remove, in its own
   colour (0.7 typical, 0 when glow_pct is small or the glow is wanted).
 - star_reduction: 0..0.9; 0.2-0.5 when dense or bloated stars hide the Milky Way.
+- keep_bright_stars: 0..0.2 share of the stars, brightest first, that star_reduction leaves
+  as they are. 0 reduces all stars alike (bloated stars); about 0.01 fades only the faint
+  ones, so constellations stay and the sky between stars is untouched. With it
+  star_reduction can go higher (0.4-0.7).
 - horizon: polyline of [x, y] in 0..1 if the red tint in image 0 misses the horizon, or
   sky_source is none and there is sky; [[0, 1], [1, 1]] when the whole frame is sky; else
   null to keep the detected sky.
@@ -89,8 +98,8 @@ Decide:
   keep the foreground dark"), or null for a base grade.
 Answer with one JSON object only:
 {"remove_gradient": bool, "gradient_degree": 1|2|3, "gradient_strength": float,
- "glow_strength": float, "star_reduction": float, "horizon": [[x, y], ...] | null,
- "grading_prompt": str | null, "reason": str}"""
+ "glow_strength": float, "star_reduction": float, "keep_bright_stars": float,
+ "horizon": [[x, y], ...] | null, "grading_prompt": str | null, "reason": str}"""
 
 
 class MilkyWayTask(AITask[MilkyWayRequest, MilkyWayPlan]):
@@ -200,11 +209,13 @@ def _foreground_stats(before: np.ndarray, after: np.ndarray, fg: np.ndarray
 def execute_milky_way(img: np.ndarray, plan: MilkyWayPlan) -> dict[str, Any]:
     """Returns {'result', 'background', 'stars'} (layers are what was subtracted) and
     'report': the sky mask used and its source, the share of the frame corrected, a
-    before/after foreground statistic and warnings. 'mask' is the feathered mask."""
+    before/after foreground statistic and warnings; with `keep_bright_stars` also
+    `star_reduction`: the measured star size and how many stars were kept and faded. 'mask'
+    is the feathered mask."""
     from lumora.ai.astro import horizon_to_mask
-    from lumora.multi.astro_stack import sky_mask_from_image
+    from lumora.multi.astro_stack import sky_mask_from_image, star_quality
     from lumora.single.gradient import remove_horizon_glow, remove_sky_gradient
-    from lumora.single.stars import reduce_stars
+    from lumora.single.stars import faint_star_layer, reduce_stars
 
     h, w = img.shape[:2]
     warnings: list[str] = []
@@ -232,7 +243,16 @@ def execute_milky_way(img: np.ndarray, plan: MilkyWayPlan) -> dict[str, Any]:
                                      degree=plan.gradient_degree)
     bg = np.clip(img - out, 0, None)
     before = out
-    if plan.star_reduction > 0:
+    star_info: dict[str, Any] = {}
+    if plan.star_reduction > 0 and plan.keep_bright_stars > 0:
+        fwhm = float(np.clip(star_quality(out, mask)["fwhm_px"] or 3.0, 1.5, 12.0))
+        layer, info = faint_star_layer(out, fwhm, plan.keep_bright_stars, mask)
+        out = np.clip(out - plan.star_reduction * layer, 0, None)
+        star_info = {"star_reduction": {
+            "fwhm_px": round(fwhm, 2), "stars": info["stars"], "kept": info["kept"],
+            "faded": info["faded"],
+            "footprint_pct": round(float(info["footprint"][mask > 0.5].mean() * 100), 1)}}
+    elif plan.star_reduction > 0:
         out = np.where(m3 > 0, reduce_stars(out, plan.star_reduction) * m3
                        + before * (1 - m3), before)
     out = np.where(m3 > 0, out, img).astype(np.float32)  # foreground: bit-exact
@@ -245,7 +265,7 @@ def execute_milky_way(img: np.ndarray, plan: MilkyWayPlan) -> dict[str, Any]:
                       "sky_pct": round(float((mask > 0.5).mean() * 100), 1),
                       "corrected_pct": round(float((np.abs(out - img).max(axis=2) > 0)
                                                    .mean() * 100), 1)},
-              "foreground": fstats, "warnings": warnings}
+              "foreground": fstats, **star_info, "warnings": warnings}
     return {"result": out, "background": bg.astype(np.float32),
             "stars": np.clip(before - out, 0, None).astype(np.float32), "mask": mask,
             "report": report}
