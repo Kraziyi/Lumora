@@ -56,8 +56,8 @@ def test_unknown_method_is_rejected():
 
 
 def test_resolve_device():
-    assert resolve_device(None) == "cpu"
-    assert resolve_device("cuda") == "cuda"
+    assert resolve_device(None) == "cpu"  # tests pin LUMORA_DEVICE=cpu
+    assert resolve_device("torch-cpu") == "torch-cpu"
     assert resolve_device("auto") in {"cpu", "cuda", "mps"}
 
 
@@ -79,7 +79,7 @@ def test_gpu_benchmark_reports_every_op(monkeypatch):
 
 def test_mean_stays_on_the_cpu_path_for_any_device():
     s = _stack(5)
-    np.testing.assert_array_equal(combine(s, "mean", device="no-such-device"), _cpu(s, "mean"))
+    np.testing.assert_array_equal(combine(s, "mean", device="torch-cpu"), _cpu(s, "mean"))
 
 
 @pytest.mark.parametrize("method", ["sigma_clip", "median"])

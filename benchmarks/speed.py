@@ -150,11 +150,15 @@ def _stack_fn(name: str, frames: list[np.ndarray], mask: np.ndarray) -> Callable
     from lumora.multi import astro_stack
 
     method = STACK_OPS[name]
+    # The CPU baseline: newer commits would use a GPU by default (benchmarks/gpu_stack.py
+    # compares the two).
+    kw = ({"device": "cpu"} if "device" in inspect.signature(astro_stack.combine).parameters
+          else {})
     if name == "stack_sky_ground":
-        return lambda: astro_stack.stack_sky_and_ground(frames, mask, 0, method)
+        return lambda: astro_stack.stack_sky_and_ground(frames, mask, 0, method, **kw)
     # Older commits (the base of a PR) only combine a stacked N x H x W x C array.
     if "strip_mb" in inspect.signature(astro_stack.combine).parameters:
-        return lambda: astro_stack.combine(frames, method)
+        return lambda: astro_stack.combine(frames, method, **kw)
     return lambda: astro_stack.combine(np.stack(frames), method)
 
 

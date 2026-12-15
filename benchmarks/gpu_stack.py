@@ -66,7 +66,7 @@ def run(size: str, frames: int, device: str, repeats: int = 2,
         (m, lambda d, m=m: combine(fs, m, device=d)) for m in METHODS]
     jobs.append(("sky_ground", lambda d: stack_sky_and_ground(fs, mask, 0, device=d)["composite"]))
     for name, fn in jobs:
-        cpu_s, cpu_out = _time(lambda fn=fn: fn(None), repeats)
+        cpu_s, cpu_out = _time(lambda fn=fn: fn("cpu"), repeats)
         gpu_s, gpu_out = _time(lambda fn=fn: fn(dev), repeats)
         diff = np.abs(gpu_out - cpu_out)
         row = {"op": name, "cpu_s": round(cpu_s, 4), "gpu_s": round(gpu_s, 4),

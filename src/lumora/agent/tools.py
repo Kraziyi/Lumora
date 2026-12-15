@@ -998,21 +998,26 @@ class StackAstroInput(BaseModel):
     save_layers: bool = False
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
+    # None: LUMORA_DEVICE, else the GPU when there is one ("auto"); "cpu" = exact CPU path
+    device: str | None = None
 
 
 @tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
       "outliers (planes, satellites, noise), stack the foreground separately and blend. "
       "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
-      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground.",
+      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground. Runs on the "
+      "GPU when there is one (device: auto/cpu/cuda/mps, default LUMORA_DEVICE or auto).",
       StackAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
                         "horizon.", "astro_stack", "rule plan"))
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
+    from lumora.accel.device import compute_device
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
     from lumora.ai.frames import load_compact
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
 
+    device = compute_device(inp.device)  # fail before loading any frame
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
@@ -1027,12 +1032,12 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_astro(frames, plan)
+    layers = execute_astro(frames, plan, device=device)
     out = Path(inp.output_path)
     src = paths[0]
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                               source=src)),
-              "decided_by": by, "plan": plan.model_dump()}
+              "decided_by": by, "plan": plan.model_dump(), "device": device}
     if inp.save_layers:
         for name in ("sky", "ground"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")

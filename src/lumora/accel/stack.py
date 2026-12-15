@@ -29,15 +29,11 @@ import numpy as np
 
 
 def resolve_device(device: str | None) -> str:
-    """'auto' -> the best available torch device ('cuda', 'mps' or 'cpu'); None -> 'cpu'
-    meaning the NumPy path. Explicit names are returned unchanged."""
-    if device is None:
-        return "cpu"
-    if device == "auto":
-        from lumora.accel.device import torch_device
+    """The device to stack on: see `lumora.accel.device.compute_device` (None -> the
+    LUMORA_DEVICE / "auto" default)."""
+    from lumora.accel import device as dv
 
-        return torch_device()
-    return device
+    return dv.compute_device(device)
 
 
 def torch_name(device: str) -> str:

@@ -88,6 +88,8 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 
 One codebase with identical behaviour on macOS, Windows and Linux. The default path is pure Python + NumPy/OpenCV on CPU, and AI models run through PyTorch / ONNX Runtime on whatever accelerator is present (CUDA, Apple MPS, DirectML, or CPU). Platform-specific acceleration (MLX / Core ML on Apple Silicon, TensorRT on NVIDIA, etc.) comes later as optional backends that must produce the same results as the CPU path.
 
+GPU acceleration: with the `ml` extra (PyTorch built for your GPU: CUDA on NVIDIA, ROCm on AMD, MPS on Apple Silicon), accelerated steps (astro stacking today) run on the GPU by default; results match the CPU path within tested tolerances. Set `LUMORA_DEVICE=cpu` for the exact CPU path, or `cuda` / `mps` to require a GPU; `lumora doctor` shows the default. On a 24 MP, 16-frame sky/ground stack an RTX 3080 Ti is about 3.6x faster than a 12-core CPU, sigma clipping alone about 12x.
+
 ## Quick start
 
 ```bash

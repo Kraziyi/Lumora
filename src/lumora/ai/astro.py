@@ -177,7 +177,9 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
                         thumbnails=[sheet, overlay])
 
 
-def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan) -> dict[str, np.ndarray]:
+def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
+                  device: str | None = None) -> dict[str, np.ndarray]:
+    """Stack `frames` as `plan` says. `device`: see `lumora.accel.device.compute_device`."""
     from lumora.multi.astro_stack import sky_mask_from_motion, stack_sky_and_ground
 
     keep = [i for i in range(len(frames)) if i not in set(plan.exclude)]
@@ -189,4 +191,5 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan) -> dict[str, np
         mask = horizon_to_mask(plan.horizon, h, w, feather_px=max(1.0, max(h, w) / 400))
     else:
         mask = sky_mask_from_motion(fs)
-    return stack_sky_and_ground(fs, mask, keep.index(plan.reference), plan.method, plan.kappa)
+    return stack_sky_and_ground(fs, mask, keep.index(plan.reference), plan.method, plan.kappa,
+                                device=device)
