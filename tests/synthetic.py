@@ -451,3 +451,37 @@ def emission_scene(h: int = 240, w: int = 320, seed: int = 0, nebula: float = 0.
     img += rng.normal(0, noise, img.shape).astype(np.float32)
     return np.clip(img, 0, None).astype(np.float32), {
         "nebula": neb, "guide": guide, "cloud": cl > 0.6, "stars": stars}
+
+
+def shower_sequence(radiant_xy: tuple[float, float], n_members: int = 10,
+                    n_sporadic: int = 3, h: int = 240, w: int = 320, seed: int = 0
+                    ) -> tuple[list[np.ndarray], list[tuple[float, float, float, float]],
+                               list[bool]]:
+    """Night sequence (no foreground) with meteors from a radiant at `radiant_xy` (pixels,
+    may lie outside the frame) and sporadic meteors crossing that direction. Each meteor
+    gets its own frame. Returns (frames, segments (x0, y0, x1, y1), is_member)."""
+    rng = np.random.default_rng(seed + 5)
+    n = n_members + n_sporadic
+    frames, _ = night_sequence(n=n + 2, h=h, w=w, n_stars=160, horizon=False, seed=seed,
+                               rot_deg=0.05, shift=(0.3, 0.2))
+    rx, ry = radiant_xy
+    segs, member = [], []
+    order = rng.permutation(n)
+    for k, idx in enumerate(order):
+        is_m = idx < n_members
+        for _ in range(200):  # a streak fully inside the frame
+            cx, cy = rng.uniform(40, w - 40), rng.uniform(40, h - 40)
+            away = np.arctan2(cy - ry, cx - rx)
+            ang = away if is_m else away + np.radians(rng.choice([-1, 1]) * rng.uniform(55, 90))
+            L = rng.uniform(45, 70)
+            dx, dy = np.cos(ang) * L / 2, np.sin(ang) * L / 2
+            p0, p1 = (cx - dx, cy - dy), (cx + dx, cy + dy)
+            if all(5 < x < w - 5 for x in (p0[0], p1[0])) and \
+                    all(5 < y < h - 5 for y in (p0[1], p1[1])) and \
+                    np.hypot(cx - rx, cy - ry) > L:
+                break
+        f = k + 1
+        frames[f] = add_streak(frames[f], p0, p1, peak=0.4)
+        segs.append((p0[0], p0[1], p1[0], p1[1]))
+        member.append(bool(is_m))
+    return frames, segs, member
