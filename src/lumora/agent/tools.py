@@ -1485,8 +1485,16 @@ class DetectMeteorsInput(BaseModel):
     files: list[str]
     shower: str | None = Field(None, description="Shower name or IMO code (geminids, GEM); "
                                "default: the one active at the capture time")
-    max_side: int = 2400
+    max_side: int | None = Field(
+        None, description="Detect on frames downscaled to this size; default (null) is full "
+                          "resolution, which finds faint, short meteors a downscale loses")
     sensitivity: float = 5.0
+    background_path: str | None = Field(
+        None, description="Background image (e.g. the stack) to detect against; needed for "
+                          "a single frame, optional otherwise")
+    horizon_margin: float = Field(0.03, ge=0.0, le=0.2,
+                                  description="Widen the sky mask by this fraction of the "
+                                              "height for detection only")
     plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
                               "astrometry.net, installed by the user) to place the radiant "
                               "and measure each streak's radiant_offset_deg")
@@ -1500,33 +1508,60 @@ class DetectMeteorsInput(BaseModel):
 
 
 @tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
-      "sequence and prepare a review: returns the candidates with their measurements, "
-      "instructions, the answer schema and one stretched crop per candidate. Label each "
+      "sequence of any length (a single frame needs background_path) and prepare a review: "
+      "returns the candidates with their measurements, instructions, the answer schema and "
+      "one stretched crop per candidate, plus `detection` (resolution, per-frame noise, "
+      "candidates per pass). Detection runs at full resolution, tile by tile. Label each "
       "candidate, then call prepare_meteor_composite (or composite_meteors) with this "
       "request and your review.", DetectMeteorsInput, category="astro",
       decision=Decision("What each streak is: meteor, plane, satellite or noise.",
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
+    from collections.abc import Sequence
+
+    import numpy as np
+
     from lumora.ai import external
-    from lumora.ai.frames import downscale, load_frames, requests_root, save_mask
+    from lumora.ai.frames import StreamFrames, downscale, requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
+    from lumora.core.raw import load
     from lumora.multi.astro_stack import sky_mask_from_motion
     from lumora.multi.meteors import detect_streaks, to_candidates
 
-    small, scale = [], 1.0
-    for f in inp.files:
-        full = load_frames([f])[0].data
-        scale = min(1.0, inp.max_side / max(full.shape[:2]))
-        small.append(downscale(full, inp.max_side))
-    mask = sky_mask_from_motion(small)
-    streaks = detect_streaks(small, mask, k=inp.sensitivity)
+    stream = StreamFrames(inp.files)
+    thumbs, full_shape = [], None
+    for f in stream:  # pass 1: small copies for the sky mask only
+        full_shape = f.shape[:2]
+        thumbs.append(downscale(f, 1024))
+    h, w = full_shape
+    scale = 1.0 if inp.max_side is None else min(1.0, inp.max_side / max(h, w))
+
+    class _Frames(Sequence):  # pass 2: frames at the detection size, loaded on demand
+        def __len__(self):
+            return len(stream)
+
+        def __getitem__(self, i):
+            img = stream[i]
+            return img if scale >= 1.0 else downscale(img, inp.max_side)
+
+    frames = _Frames()
+    background = None
+    if inp.background_path:
+        background = load(Path(inp.background_path)).data
+        if scale < 1.0:
+            background = downscale(background, inp.max_side)
+    mask = sky_mask_from_motion(thumbs) if len(thumbs) >= 2 else np.ones(
+        thumbs[0].shape[:2], np.float32)
+    report: dict[str, Any] = {}
+    streaks = detect_streaks(frames, mask, k=inp.sensitivity, background=background,
+                             horizon_margin=inp.horizon_margin, report=report)
     total = len(streaks)
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))
-    req = MeteorReviewRequest(candidates=to_candidates(streaks, small), shower=inp.shower)
+    req = MeteorReviewRequest(candidates=to_candidates(streaks, frames), shower=inp.shower)
     radiant = None
     if inp.plate_solve or inp.wcs_path:
-        radiant = _shower_radiant(inp, small, mask, streaks, scale)
+        radiant = _shower_radiant(inp, thumbs, mask, streaks, scale, (h, w))
         for c, fit in zip(req.candidates, radiant.pop("fits"), strict=True):
             if fit is not None:
                 c.radiant_offset_deg, c.direction_ok = fit.offset_deg, fit.direction_ok
@@ -1543,12 +1578,13 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
                            "direction_ok": c.direction_ok}
                           for s, c in zip(full_streaks, req.candidates, strict=True)]
     info["detected"] = total
+    info["detection"] = {**report, "scale": round(scale, 5)}
     info["radiant"] = radiant
     return info
 
 
-def _shower_radiant(inp: DetectMeteorsInput, small, mask, streaks, scale: float
-                    ) -> dict[str, Any]:
+def _shower_radiant(inp: DetectMeteorsInput, thumbs, mask, streaks, scale: float,
+                    full_shape: tuple[int, int]) -> dict[str, Any]:
     """Place the shower radiant (plate solution or WCS file; else where the streak lines
     meet) and measure each streak against it. Returns the report plus 'fits'."""
     from datetime import datetime
@@ -1582,17 +1618,18 @@ def _shower_radiant(inp: DetectMeteorsInput, small, mask, streaks, scale: float
     if shower is None:
         warnings.append("no shower: give `shower` or a capture time inside a shower's "
                         "activity")
-    sh, sw = small[0].shape[:2]
+    dw = round(full_shape[1] * scale)  # detection width: streaks are in these pixels
     wcs, source = None, None
     try:
         if inp.wcs_path:
             w = Wcs.read(inp.wcs_path)
-            wcs, source = w.scaled(sw / w.width), "wcs_file"
+            wcs, source = w.scaled(dw / w.width), "wcs_file"
         else:
             solver = pick_solver(inp.solver)
-            wcs, err = solve_image(np.median(np.stack(small), axis=0), solver, mask,
+            wcs, err = solve_image(np.median(np.stack(thumbs), axis=0), solver, mask,
                                    inp.fov_deg)
-            source = "plate_solve" if wcs is not None else None
+            if wcs is not None:
+                wcs, source = wcs.scaled(dw / wcs.width), "plate_solve"
             if err:
                 warnings.append(err)
     except (OSError, ValueError) as e:
