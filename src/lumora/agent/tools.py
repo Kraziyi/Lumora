@@ -1043,6 +1043,81 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
                          {"save_layers": inp.save_layers}, stretch_default=True)
 
 
+# ---- sky alignment across cameras --------------------------------------------------------
+
+class SkyFrameSpec(BaseModel):
+    path: str
+    projection: Literal["rectilinear", "equidistant", "equisolid", "stereographic"] | None = \
+        Field(None, description="Lens projection; default: equidistant when the EXIF lens "
+                                "name says fisheye, else rectilinear")
+    focal_mm: float | None = Field(None, gt=0, description="Default: EXIF focal length")
+    sensor_width_mm: float = Field(36.0, gt=0, description="Sensor size along the long "
+                                   "side of the image (36 for full frame)")
+    k1: float = Field(0.0, description="Starting lens distortion, e.g. the k1 an earlier "
+                      "align_sky run measured for this lens (a lens profile, as in PTGui)")
+    image_circle_deg: float | None = Field(None, gt=0, le=180, description="Circular "
+                                           "fisheye: largest off-axis angle with image "
+                                           "(90 for a 180 degree circle)")
+
+
+class AlignSkyInput(BaseModel):
+    frames: list[SkyFrameSpec] = Field(min_length=1)
+    output_path: str = Field(description="JSON file to write the alignment to")
+    reference: int | None = Field(None, description="Index of the reference frame; "
+                                  "default: the widest lens")
+    fit_k1: bool = True
+    max_side: int = Field(2400, ge=400, description="Stars are found on a copy this size")
+
+
+@tool("align_sky", "Align night-sky frames from different cameras and lenses (rectilinear "
+      "or fisheye, tracked or not) onto one shared sky by matching star patterns. Writes "
+      "a JSON alignment: per frame the refined lens (projection, focal length in pixels, "
+      "distortion) and the rotation into the reference frame's camera, with matched star "
+      "counts and residuals. Frames that share no stars with the rest are reported "
+      "unsolved. Measurement only: the lens projection and focal length are inputs.",
+      AlignSkyInput, category="astro")
+def align_sky_tool(inp: AlignSkyInput) -> dict[str, Any]:
+    import json
+
+    import cv2
+
+    from lumora.core.raw import load
+    from lumora.multi.skymap import Lens, align_sky, find_stars
+
+    stars, lenses, files = [], [], []
+    for spec in inp.frames:
+        frame = load(Path(spec.path))
+        h, w = frame.shape
+        focal = spec.focal_mm or frame.exif.get("focal_length")
+        if not focal:
+            raise ValueError(f"{spec.path}: no focal length in EXIF; give focal_mm")
+        projection = spec.projection or (
+            "equidistant" if "fish" in str(frame.exif.get("lens", "")).lower()
+            else "rectilinear")
+        lens = Lens.from_focal_mm(float(focal), w, h, projection, spec.sensor_width_mm
+                                  ).with_(k1=spec.k1, max_angle_deg=spec.image_circle_deg)
+        s = min(1.0, inp.max_side / max(h, w))
+        img = frame.data if s == 1.0 else cv2.resize(
+            frame.data, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+        xy = find_stars(img)
+        xy[:, :2] = (xy[:, :2] + 0.5) / s - 0.5  # back to full-size pixel centres
+        stars.append(xy)
+        lenses.append(lens)
+        files.append(str(Path(spec.path).resolve()))
+    al = align_sky(stars, lenses, inp.reference, fit_k1=inp.fit_k1)
+    doc = {"files": files, **al.to_json()}
+    out = Path(inp.output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=2))
+    return {"output_path": str(out), "reference": al.reference,
+            "solved": sum(f.solved for f in al.frames), "frames": [
+                {"file": files[f.index], "solved": f.solved,
+                 "solved_against": f.solved_against, "matched_stars": f.matched_stars,
+                 "rms_px": None if f.rms_px is None else round(f.rms_px, 3),
+                 "focal_px": round(f.lens.focal_px, 2), "k1": round(f.lens.k1, 5),
+                 "pointing": f.pointing(), "note": f.note} for f in al.frames]}
+
+
 # ---- panorama ----------------------------------------------------------------------------
 
 @tool("prepare_panorama", "Start an AI decision on how to stitch a panorama. Estimates the "
