@@ -103,6 +103,7 @@ def test_process_milky_way_rule_path_with_preview_and_layers(mw_file, tmp_path):
     assert res["decided_by"] == "rule" and res["plan"]["remove_gradient"]
     assert (tmp_path / "mw_out_background.tif").exists()
     assert (tmp_path / "mw_out_stars.tif").exists()
+    assert (tmp_path / "mw_out_mask.png").exists() and res["sky"]["source"] == "all_sky"
     assert res["images"] == [res["preview_path"]] and (tmp_path / "mw_out_preview.jpg").exists()
     assert read_image(out).data.shape == read_image(mw_file).data.shape
     assert res["next"]["tool"] == "prepare_edit" and res["next"]["input_path"] == str(out)

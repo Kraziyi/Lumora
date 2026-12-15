@@ -16,6 +16,7 @@ Lumora 本身采用 Apache-2.0（见仓库根目录 LICENSE 与 NOTICE）。下�
 | IMO 流星雨日历（2023 版工作表） | 流星雨极大、活动期、辐射点及漂移（`lumora.multi.radiant`，只用数值） | 事实数据，注明出处 | 可以 |
 | sep | 源提取 | LGPL-3 + BSD | 可以（动态链接） |
 | psd-tools | PSD | MIT | 可以 |
+| Finkbeiner (2003) 全天 Hα 图（NASA LAMBDA `lambda_halpha_fwhm06_0512.fits`，可选） | `enhance_emission_nebulae` 的引导（只作“哪里有 Hα”的权重，不写进像素） | 公开科研数据（NASA LAMBDA 免费提供，要求引用 Finkbeiner 2003, ApJS 146, 407） | 可以；不随仓库分发，由用户下载 |
 | pillow-heif / libheif / libde265 / x265（可选 `heif`） | 读 HEIC/HEIF/HIF | BSD-3 / LGPL-3 / LGPL-3 / GPL-2（x265 仅编码，Lumora 只解码） | 可以（动态链接；分发二进制时注意 x265 编码器是 GPL，需要时可换不带编码器的构建） |
 | anthropic（Python SDK，可选） | Claude 调色 provider | MIT | 可以（模型调用受 Anthropic 服务条款约束） |
 | openai（Python SDK，可选） | OpenAI / OpenAI 兼容调色 provider（GPT、Gemini 兼容端点、Ollama、LM Studio、vLLM） | Apache-2.0 | 可以（所接模型各自的许可证/条款另算，本地开源视觉模型需逐个核对） |

@@ -201,3 +201,172 @@ def test_blink_rule_handles_plateau_peaks():
     for p in (2, 7, 12, 17, 22, 27):
         prof[p] = prof[p + 1] = 1.0  # each strobe spans two samples
     assert _blinks(prof)
+
+
+# ---- #80: composite from each meteor's own pixels at measured brightness ratios -----------
+
+RATIO_METEORS = {2: ((20.0, 15.0), (70.0, 40.0)), 4: ((90.0, 10.0), (140.0, 35.0)),
+                 6: ((40.0, 45.0), (90.0, 70.0))}  # frame -> streak, all ~56 px long
+RATIO_PEAKS = {2: 0.1, 4: 0.2, 6: 0.4}  # true brightness 1:2:4
+EXPOSURES = [1.0, 1.0, 1.5, 1.0, 0.6, 1.0, 1.3, 1.0]  # relative exposure per frame
+
+
+def _ratio_sequence():
+    """Meteors with true flux 1:2:4 in frames shot at different exposures (everything in a
+    frame, sky and meteor, scales with its exposure)."""
+    frames, mask = night_sequence(n=8, noise=0.002, seed=3, n_stars=40)
+    for i, (p0, p1) in RATIO_METEORS.items():
+        frames[i] = add_streak(frames[i], p0, p1, peak=RATIO_PEAKS[i])
+    return [f * e for f, e in zip(frames, EXPOSURES, strict=True)], mask
+
+
+def _ratio_setup():
+    from lumora.multi.astro_stack import stack_sky_and_ground
+
+    frames, mask = _ratio_sequence()
+    base = stack_sky_and_ground([frames[i] for i in (0, 1, 3, 5, 7)], mask, 0,
+                                "sigma_clip")["composite"]
+    streaks = [_closest(detect_streaks(frames, mask), i, *RATIO_METEORS[i])
+               for i in RATIO_METEORS]
+    return base, frames, mask, streaks
+
+
+def test_detection_survives_mixed_exposures():
+    frames, mask = _ratio_sequence()
+    streaks = detect_streaks(frames, mask)
+    for i, (p0, p1) in RATIO_METEORS.items():
+        s = _closest(streaks, i, p0, p1)
+        assert s.length_px == pytest.approx(np.hypot(p1[0] - p0[0], p1[1] - p0[1]), rel=0.25)
+
+
+@pytest.mark.parametrize("blend", ["add", "lighten", "screen"])
+def test_composite_keeps_measured_flux_ratios_across_exposures(blend):
+    from lumora.multi.meteors import composite_meteors_report
+
+    base, frames, mask, streaks = _ratio_setup()
+    out, report = composite_meteors_report(base, frames, streaks, mask, blend=blend)
+    by_frame = {m.frame: m for m in report}
+    norm = [by_frame[i].flux_normalized for i in (2, 4, 6)]
+    assert norm[1] / norm[0] == pytest.approx(2.0, rel=0.05)
+    assert norm[2] / norm[0] == pytest.approx(4.0, rel=0.05)
+    got = [by_frame[i].output_flux for i in (2, 4, 6)]
+    # lighten hides meteor light behind brighter stack pixels (stars), by definition; the
+    # report says so per meteor instead of the composite silently changing the ratios
+    tol = 0.1 if blend == "lighten" else 0.05
+    assert got[1] / got[0] == pytest.approx(2.0, rel=tol)
+    assert got[2] / got[0] == pytest.approx(4.0, rel=tol)
+    for m in report:
+        assert not m.overridden and m.scale == 1.0
+        assert m.ratio_kept == (abs(m.output_flux / m.flux_normalized - 1) <= 0.05)
+    if blend != "lighten":
+        assert all(m.ratio_kept for m in report)
+    # measured in the pixels too: the light each meteor adds to the base
+    if blend == "add":
+        from lumora.core.color import luminance
+
+        sums = []
+        for s in streaks:  # one meteor at a time, so overlapping boxes do not mix
+            alone = composite_meteors_report(base, frames, [s], mask, blend="add")[0]
+            sums.append(float(luminance(alone - base).sum()))
+        assert sum(sums) == pytest.approx(float(luminance(out - base).sum()), rel=1e-4)
+        assert sums[1] / sums[0] == pytest.approx(2.0, rel=0.05)
+        assert sums[2] / sums[0] == pytest.approx(4.0, rel=0.05)
+
+
+def test_global_brightness_scales_every_meteor_equally():
+    from lumora.multi.meteors import composite_meteors_report
+
+    base, frames, mask, streaks = _ratio_setup()
+    _, one = composite_meteors_report(base, frames, streaks, mask, blend="add")
+    _, two = composite_meteors_report(base, frames, streaks, mask, blend="add",
+                                      brightness=1.5)
+    for a, b in zip(one, two, strict=True):
+        assert b.output_flux / a.output_flux == pytest.approx(1.5, rel=1e-3)
+        assert b.ratio_kept and b.scale == 1.5
+
+
+def test_composite_adds_only_the_source_frame_pixels_inside_the_streak():
+    import cv2
+
+    from lumora.multi.astro_stack import register_sky
+    from lumora.multi.meteors import _neighbours, composite_meteors_report, streak_mask
+
+    base, frames, mask, streaks = _ratio_setup()
+    s = next(st for st in streaks if st.frame == 4)
+    out, report = composite_meteors_report(base, frames, [s], mask, blend="add")
+    (m,) = report
+    h, w = base.shape[:2]
+    from lumora.core.color import luminance
+
+    lv = {j: float(np.median(luminance(frames[j])[mask > 0.5])) for j in range(len(frames))}
+    src = frames[4]
+    bg = np.median(np.stack([frames[j] * (lv[4] / lv[j]) for j in _neighbours(4, 8, 2)]), 0)
+    meteor = np.clip(src - bg, 0, None) * streak_mask(s, (h, w))[..., None]
+    warp = register_sky(base, src, mask)
+    expected = cv2.warpAffine(meteor * m.gain * m.scale, warp, (w, h),
+                              flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+    np.testing.assert_allclose(out - base, expected, atol=2e-3)
+    support = cv2.warpAffine(streak_mask(s, (h, w)), warp, (w, h),
+                             flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) > 0
+    assert np.abs(out - base)[~support].max() == 0.0
+
+
+def test_user_override_sets_one_meteor_and_ignores_the_global_scale():
+    from lumora.multi.meteors import composite_meteors_report
+
+    base, frames, mask, streaks = _ratio_setup()
+    s4 = next(s for s in streaks if s.frame == 4).id
+    _, plain = composite_meteors_report(base, frames, streaks, mask, blend="add")
+    _, rep = composite_meteors_report(base, frames, streaks, mask, blend="add",
+                                      brightness=1.5, overrides={s4: 0.5})
+    a = {m.id: m for m in plain}
+    for m in rep:
+        if m.id == s4:
+            assert m.overridden and m.scale == 0.5 and not m.ratio_kept
+            assert m.output_flux / a[m.id].output_flux == pytest.approx(0.5, rel=1e-3)
+        else:
+            assert not m.overridden and m.scale == 1.5 and m.ratio_kept
+
+
+def test_unknown_override_id_is_an_error():
+    from lumora.multi.meteors import composite_meteors_report
+
+    base, frames, mask, streaks = _ratio_setup()
+    with pytest.raises(ValueError, match="unknown"):
+        composite_meteors_report(base, frames, streaks, mask, overrides={"zzz": 2.0})
+
+
+def test_plan_cannot_set_per_meteor_gains():
+    from lumora.ai.meteor_composite import COMPOSITE_TASK
+    from lumora.ai.task import TaskError
+
+    req, streaks = _plan_req()
+    met = _closest(streaks, 3, *METEOR)
+    for bad in ({"include": [met.id], "gains": {met.id: 3.0}},
+                {"include": [met.id], "overrides": {met.id: 3.0}}):
+        with pytest.raises(TaskError):
+            COMPOSITE_TASK.parse(req, json.dumps(bad))
+
+
+def test_composite_tool_reports_per_meteor_flux_and_locks_user_gains(night, tmp_path):
+    from lumora.agent.tools import run_tool
+
+    files, base = night
+    det = run_tool("detect_meteors", {"files": files})
+    met = next(c for c in det["candidates"] if c["frame"] == 3
+               and abs(c["length_px"] - 69) < 12)
+    verdicts = [{"id": c["id"], "label": "meteor" if c["id"] == met["id"] else "plane",
+                 "confidence": 0.9} for c in det["candidates"]]
+    prep = run_tool("prepare_meteor_composite", {"review_request": det["request"],
+                                                 "review": {"verdicts": verdicts},
+                                                 "base_path": base})
+    res = run_tool("composite_meteors", {
+        "request": prep["request"], "plan": {"include": [met["id"]], "brightness": 1.8},
+        "meteor_gains": {met["id"]: 0.7}, "output_path": str(tmp_path / "m.tif")})
+    (m,) = res["meteors"]
+    assert m["id"] == met["id"] and m["overridden"] and m["scale"] == 0.7
+    assert m["flux"] > 0 and m["output_flux"] > 0 and m["ratio_kept"] is False
+    bad = run_tool("composite_meteors", {
+        "request": prep["request"], "plan": {"include": [met["id"]]},
+        "meteor_gains": {"zzz": 1.0}, "output_path": str(tmp_path / "x.tif")})
+    assert bad["rejected"] and "zzz" in bad["reason"]
