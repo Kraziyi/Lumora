@@ -77,10 +77,10 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
 | Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
 | Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
-| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
+| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Technical scores, star quality, AI judgement (planned), XMP ratings | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking (at night: masks to align on the ground only, match exposure and take a person or the sky whole from one frame), separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 
