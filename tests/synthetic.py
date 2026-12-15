@@ -225,13 +225,15 @@ def focus_bracket(scene: np.ndarray, n: int = 3, sigma: float = 3.0,
 def night_focus_pair(h: int = 480, w: int = 720, scale: float = 1.002,
                      shift: tuple[float, float] = (3.3, -2.1), star_shift: float = 9.0,
                      gain: float = 0.6, noise: float = 0.0006, seed: int = 0,
-                     parallax: float = 0.0) -> tuple[list[np.ndarray], dict]:
+                     parallax: float = 0.0, person: bool = True
+                     ) -> tuple[list[np.ndarray], dict]:
     """Two night frames of one place, minutes apart: frame 0 focused far in ambient light,
     frame 1 focused near with a lamp on the ground, a different exposure, moved stars and a
     person in front of the skyline who is not in frame 0.
 
     Frame 1 is magnified by `scale` about the centre (focus breathing) and shifted.
     parallax: the left half of the ground moves this many px down and the right half up.
+    person=False: the same pair with nobody in it (`subject` is still returned).
     Returns the frames and the truth: `warp` (2x3, frame 0 -> frame 1 coordinates), `ground`
     (static area, frame 0), `shared` (ground no lamp reaches, frame 0), `lamp` (its light on
     frame 0's ground, >= 1), `far` / `near` (zones sharp in frame 0 / 1) and `subject` (the
@@ -292,9 +294,9 @@ def night_focus_pair(h: int = 480, w: int = 720, scale: float = 1.002,
     head = np.hypot(xx - cx, yy - 0.37 * h) < 0.06 * h
     hat = head & (yy < 0.36 * h)
     cloth = (1 + 0.3 * np.sin(xx / 2.0) * np.sin(yy / 2.5))[..., None]
-    person = np.where(hat[..., None], 0.09, 0.006) * cloth * np.ones(3, np.float32)
+    figure = np.where(hat[..., None], 0.09, 0.006) * cloth * np.ones(3, np.float32)
     subject = body | head
-    frame1 = np.where(subject[..., None], person, frame1) * gain
+    frame1 = np.where(subject[..., None] & person, figure, frame1) * gain
     truth = {"warp": m.astype(np.float32), "ground": ground.astype(np.float32),
              "shared": (ground & (lamp < 1.02)).astype(np.float32), "lamp": lamp,
              "far": ground & far, "near": ground & near,

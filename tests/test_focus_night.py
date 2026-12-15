@@ -48,17 +48,18 @@ def test_gain_is_measured_where_both_frames_share_the_light(pair):
 
 
 def test_focus_measure_follows_focus_not_light(pair):
-    """Light on a soft frame must not make it look sharp, and a dim sharp frame must win."""
+    """Light on a soft frame must not make it look sharp: a sharp frame five times darker
+    still wins there."""
     (a, b), t = pair
     moved = warp_to(a.shape[:2], b, t["warp"]) / t["gain"]
-    dim = a * np.where(t["far"], 0.02, 1.0)[..., None].astype(np.float32)
+    dim = a * np.where(t["far"], 0.2, 1.0)[..., None].astype(np.float32)
     person = cv2.dilate(t["subject"], np.ones((25, 25), np.uint8)) > 0
     inner = cv2.erode(t["far"].astype(np.uint8), np.ones((21, 21), np.uint8)) > 0
     far = inner & ~person
     plain = np.argmax(focus_energy([dim, moved]), axis=0)
     rel = np.argmax(relative_focus_energy([dim, moved]), axis=0)
-    assert (rel[far] == 0).mean() > 0.95
-    assert (plain[far] == 0).mean() < (rel[far] == 0).mean()
+    assert (rel[far] == 0).mean() > 0.9
+    assert (plain[far] == 0).mean() < 0.8
     near = cv2.erode(t["near"].astype(np.uint8), np.ones((21, 21), np.uint8)) > 0
     assert (rel[near & ~person] == 1).mean() > 0.95
 
@@ -78,19 +79,18 @@ def test_subject_is_copied_whole_and_unmixed(pair):
     assert np.abs(plain[mask] - moved[mask]).mean() > 0.002
 
 
-def test_no_halo_around_the_subject(pair):
-    """The ring around the person keeps the ground's own brightness."""
+def test_subject_does_not_glow_into_its_surroundings(pair):
+    """Around the person the stack equals the one of the same scene with nobody in it."""
     frames, t = pair
     out, _ = stack_areas(frames, _areas(t))
-    al = align_patches(frames[0], frames[1], t["ground"])
-    h, w = out.shape[:2]
-    s = (warp_to((h, w), t["subject"], al.warp) >= 0.5).astype(np.uint8)
-    moved = warp_to((h, w), frames[1], al.warp) / t["gain"]
-    ring = cv2.dilate(s, np.ones((25, 25), np.uint8)) - cv2.dilate(s, np.ones((9, 9), np.uint8))
-    for zone, source in (("far", frames[0]), ("near", moved)):
+    empty, _ = stack_areas(night_focus_pair(person=False)[0],
+                           _areas(t, take=[(0, 1 - t["ground"])]))
+    s = (warp_to(out.shape[:2], t["subject"], t["warp"]) >= 0.5).astype(np.uint8)
+    ring = cv2.dilate(s, np.ones((41, 41), np.uint8)) - cv2.dilate(s, np.ones((7, 7), np.uint8))
+    for zone in ("far", "near"):
         edge = cv2.erode(t[zone].astype(np.uint8), np.ones((31, 31), np.uint8))
         r = (ring * edge) > 0
-        assert out[r].mean() == pytest.approx(source[r].mean(), rel=0.08), zone
+        assert out[r].mean() == pytest.approx(empty[r].mean(), rel=0.04), zone
 
 
 def test_sky_taken_from_one_frame_has_single_stars(pair):

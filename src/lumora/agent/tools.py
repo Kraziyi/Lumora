@@ -906,22 +906,62 @@ class PrepareFramesInput(BaseModel):
     prompt: str | None = None
 
 
+class AreaMask(BaseModel):
+    path: str = Field(..., description="Mask image, white = the area, shaped like the photos")
+    invert: bool = Field(False, description="Use the black part (a sky mask as a ground mask)")
+
+
+class TakeArea(AreaMask):
+    frame: int = Field(..., ge=0, description="Frame (index in files) to take the area from; "
+                                              "the mask is drawn on that frame")
+
+
+class FocusAreasInput(BaseModel):
+    align: AreaMask | None = Field(None, description="Measure alignment only here: what stands "
+                                                     "still in every frame, e.g. the ground")
+    exposure: AreaMask | None = Field(None, description="Match exposure here: lit the same in "
+                                                        "every frame (no lamp light)")
+    take: list[TakeArea] = Field([], description="Areas copied whole from one frame, e.g. a "
+                                                 "person, or the sky; later ones win")
+
+    def resolved(self) -> dict[str, Any]:
+        """JSON with absolute paths, for request folders and state records."""
+        out = self.model_dump()
+        for m in (out["align"], out["exposure"], *out["take"]):
+            if m:
+                m["path"] = str(Path(m["path"]).resolve())
+        return out
+
+
+class PrepareFocusInput(PrepareFramesInput):
+    areas: FocusAreasInput | None = None
+
+
 @tool("prepare_focus", "Start an AI decision on how to focus-stack frames shot at different "
       "focus distances. Returns instructions, per-frame coverage/sharpness/magnification/"
       "alignment, the answer schema and thumbnails (frames plus a focus map). Decide, then "
-      "call stack_focus with the request and plan.", PrepareFramesInput, category="multi",
+      "call stack_focus with the request and plan (it keeps the areas given here).",
+      PrepareFocusInput, category="multi",
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
                         "drop frames soft everywhere or misaligned; most magnified frame "
                         "as reference"))
-def prepare_focus_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.focus import FOCUS_TASK, build_focus_request
+    from lumora.ai.focus import FOCUS_TASK, build_focus_request, load_areas
     from lumora.ai.frames import load_frames, requests_root
+    from lumora.multi.focus import FocusAreaError
 
     frames = load_frames(inp.files, half_size=True)
-    req = build_focus_request([f.data for f in frames], inp.prompt)
-    d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context={
-        "files": [str(Path(f).resolve()) for f in inp.files]})
+    context: dict[str, Any] = {"files": [str(Path(f).resolve()) for f in inp.files]}
+    areas = None
+    try:
+        if inp.areas:
+            context["areas"] = inp.areas.resolved()
+            areas = load_areas(context["areas"], frames[0].shape, len(frames))
+        req = build_focus_request([f.data for f in frames], inp.prompt, areas=areas)
+    except FocusAreaError as e:
+        return {"rejected": True, "reason": str(e)}
+    d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context=context)
     return external.describe(d)
 
 
@@ -933,6 +973,7 @@ class StackFocusInput(BaseModel):
     provider: str | None = None
     decided_by: str = "external-agent"
     align: bool = True
+    areas: FocusAreasInput | None = None
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -940,33 +981,55 @@ class StackFocusInput(BaseModel):
 @tool("stack_focus", "Focus-stack frames into one image sharp front to back (affine "
       "alignment for focus breathing, pyramid blending). Plan from a prepare_focus request, "
       "given directly, from a built-in provider, or the rule fallback. align=false skips "
-      "alignment regardless of the plan.", StackFocusInput, category="multi",
+      "alignment regardless of the plan. areas (masks) is for frames whose sky, light or "
+      "subject differ, e.g. at night: align on the ground only, match exposure, take a person "
+      "or the sky whole from one frame. A poor fit on the align area is rejected.",
+      StackFocusInput, category="multi",
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
                         "rule plan"))
 def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
-    from lumora.ai.focus import FOCUS_TASK, build_focus_request, execute_focus
+    from lumora.ai.focus import (
+        FOCUS_TASK,
+        build_focus_request,
+        execute_focus,
+        execute_focus_areas,
+        load_areas,
+    )
     from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
+    from lumora.multi.focus import FocusAreaError
 
+    spec = inp.areas.resolved() if inp.areas else None
+    areas, report = None, None
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
             frames = load_frames(inp.files or ctx["files"])
+            spec = spec or ctx.get("areas")
+            areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
             frames = load_frames(inp.files)
-            req = build_focus_request([f.data for f in frames])
+            areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
+            req = build_focus_request([f.data for f in frames], areas=areas)
             plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
-    except TaskError as e:
+        if areas:
+            out, report = execute_focus_areas([f.data for f in frames], plan, areas, inp.align)
+        else:
+            out = execute_focus([f.data for f in frames], plan, align=inp.align)
+    except (TaskError, FocusAreaError) as e:
         return {"rejected": True, "reason": str(e)}
-    out = execute_focus([f.data for f in frames], plan, align=inp.align)
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+    params: dict[str, Any] = {"align": inp.align}
+    if report:
+        result |= {"alignment": report["frames"], "warnings": report["warnings"]}
+        params["areas"] = spec
     return _with_preview(result, "stack_focus", out, path, inp.preview,
-                         {"files": [str(f.path) for f in frames]}, {"align": inp.align})
+                         {"files": [str(f.path) for f in frames]}, params)
 
 
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
