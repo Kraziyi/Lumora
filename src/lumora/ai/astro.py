@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import asdict
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
+from lumora.multi.skymap import Lens
+from lumora.multi.skywarp import RegistrationMeasure
 
 MAX_FRAMES = 400
 
@@ -36,6 +39,9 @@ class AstroRequest(BaseModel):
     sky_pct: float = Field(..., description="Share of the frame detected as sky")
     shown: list[int] = Field([], description="Frame indices on the contact sheet")
     reference_shown: int = 0
+    registration: RegistrationMeasure | None = Field(
+        None, description="Star offsets in full-size pixels on the frames that moved most: "
+                          "`rigid` for the rigid warp, `final` for the wide-angle one")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -51,6 +57,9 @@ class AstroPlan(BaseModel):
         None, description="Horizon polyline [[x, y], ...] in 0..1 image coordinates "
                           "(x left->right, y top->bottom), at least 2 points; sky is above. "
                           "null = keep the automatic sky mask")
+    registration: Literal["rigid", "wide"] = Field(
+        "rigid", description="Sky registration: one rotation and shift, or through the lens "
+                             "with a local correction field (wide-angle frames)")
     reason: str = ""
 
 
@@ -72,9 +81,13 @@ Decide:
   want the sky only.
 - horizon: only if the red sky area in image 1 is wrong, give the horizon as a polyline of
   [x, y] points in 0..1 (sky above it); otherwise null.
+- registration: "rigid" when the measured rigid offsets stay under 1 px in the corners
+  (normal and long lenses, short sequences); "wide" when they do not and the final offsets
+  are smaller (wide and fisheye lenses, where the corners drift).
 Answer with one JSON object only:
 {"reference": int, "exclude": [int], "method": "sigma_clip"|"median"|"mean",
- "kappa": float, "separate_ground": bool, "horizon": [[x, y], ...] | null, "reason": str}"""
+ "kappa": float, "separate_ground": bool, "horizon": [[x, y], ...] | null,
+ "registration": "rigid"|"wide", "reason": str}"""
 
 
 class AstroStackTask(AITask[AstroRequest, AstroPlan]):
@@ -88,6 +101,8 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
         lines = [f"{len(req.frames)} frames; sky detected on {req.sky_pct:.0f}% of the frame; "
                  f"contact sheet shows frames {req.shown}; image 1 is frame "
                  f"{req.reference_shown}."]
+        if req.registration:
+            lines.append("Sky registration: " + json.dumps(asdict(req.registration)))
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         lines += [json.dumps(f.model_dump()) for f in req.frames]
@@ -131,8 +146,11 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
         method = "sigma_clip" if n >= 5 else "median" if n >= 3 else "mean"
         sep = 5.0 < req.sky_pct < 97.0
         why = f", rejected {exclude} (outlier stars/FWHM/trailing/background)" if exclude else ""
+        wide = req.registration is not None and req.registration.needs_wide
+        if wide:
+            why += "; wide-angle registration (the rigid warp misses the corners)"
         return AstroPlan(reference=ref.index, exclude=exclude, method=method,
-                         separate_ground=sep,
+                         separate_ground=sep, registration="wide" if wide else "rigid",
                          reason=f"rule: {method}, sharpest frame as reference{why}")
 
     def dump(self, req: AstroRequest) -> tuple[dict[str, Any], list[bytes]]:
@@ -159,10 +177,15 @@ def horizon_to_mask(points: Sequence[Sequence[float]], h: int, w: int,
 
 
 def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
-                        max_side: int = 1024) -> AstroRequest:
-    """Measure downscaled frames and package them for a model."""
+                        max_side: int = 1024, lens: Lens | None = None,
+                        px_scale: float = 1.0) -> AstroRequest:
+    """Measure downscaled frames and package them for a model.
+
+    lens: the frames' lens at their size, if known (for wide-angle registration).
+    px_scale: full-size pixels per pixel of `frames` (2 for half-size RAW decodes)."""
     from lumora.ai.frames import contact_sheet, downscale, overlay_jpeg, stretch
     from lumora.multi.astro_stack import sky_mask_from_motion, star_quality
+    from lumora.multi.skywarp import measure_registration
 
     if not 2 <= len(frames) <= MAX_FRAMES:
         raise ValueError(f"an astro stack needs 2..{MAX_FRAMES} frames")
@@ -174,11 +197,16 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
     overlay = overlay_jpeg(stretch(small[ref]), mask, max_side=768)
     return AstroRequest(frames=infos, sky_pct=round(float(mask.mean() * 100), 1),
                         shown=shown, reference_shown=ref, prompt=prompt,
+                        registration=measure_registration(frames, ref, mask, lens, px_scale),
                         thumbnails=[sheet, overlay])
 
 
-def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan) -> dict[str, np.ndarray]:
+def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan, lens: Lens | None = None,
+                  report: list[dict[str, Any]] | None = None) -> dict[str, np.ndarray]:
+    """Stack as planned. With registration "wide", `report` receives one row per registered
+    frame (index into `frames`, offsets in the centre, edges and corners)."""
     from lumora.multi.astro_stack import sky_mask_from_motion, stack_sky_and_ground
+    from lumora.multi.skywarp import stack_sky_wide
 
     keep = [i for i in range(len(frames)) if i not in set(plan.exclude)]
     fs = [frames[i] for i in keep]
@@ -189,4 +217,11 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan) -> dict[str, np
         mask = horizon_to_mask(plan.horizon, h, w, feather_px=max(1.0, max(h, w) / 400))
     else:
         mask = sky_mask_from_motion(fs)
+    if plan.registration == "wide":
+        rows: list[dict[str, Any]] = []
+        layers = stack_sky_wide(fs, mask, keep.index(plan.reference), plan.method, plan.kappa,
+                                lens, rows)
+        if report is not None:
+            report.extend({**r, "frame": keep[r["frame"]]} for r in rows)
+        return layers
     return stack_sky_and_ground(fs, mask, keep.index(plan.reference), plan.method, plan.kappa)

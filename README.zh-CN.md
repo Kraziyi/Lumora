@@ -60,7 +60,7 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | `grading` | 场景、问题、全局与局部调整、按 prompt 风格化 | 已实现 |
 | `meteor_review` | 流星、飞机、卫星还是噪点，是否属于该流星雨（偏离辐射点的角度来自可选的 ASTAP / astrometry.net 底片解算，或划痕延长线的交点） | 已实现 |
 | `hdr_merge`、`focus_stack` | 合成方式、参考帧、去鬼影、剔除哪些帧、是否对齐 | 已实现 |
-| `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
+| `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、刚性或广角天空配准、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
 | `framing` | 拉直角度（参考测得的地平线/竖线）、裁切框和比例；你手动设过的值锁住不改 | 已实现 |
 | `emission_nebulae` | 可选的 Hα 星云增强强度（0 = 不做）；只增强照片自己的红色信号，巡天图只指出位置 | 已实现 |
 | `milky_way_plan` | 只在天空去光污染（地平线光罩和梯度，地景不动）、星点缩小、下一步调色的 prompt | 已实现 |
@@ -77,7 +77,7 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 技术打分、星点质量、AI 判断（规划中）、写回 XMP 星级 | `lumora/cull` |
-| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
+| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、广角与多机位星空对齐、全景、星轨 | `lumora/multi` |
 | 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
 

@@ -969,23 +969,68 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
                          {"files": [str(f.path) for f in frames]}, {"align": inp.align})
 
 
+class LensInput(BaseModel):
+    """A lens as the photographer knows it; anything left out comes from EXIF."""
+
+    projection: Literal["rectilinear", "equidistant", "equisolid", "stereographic"] | None = \
+        Field(None, description="Lens projection; default: equidistant when the EXIF lens "
+                                "name says fisheye, else rectilinear")
+    focal_mm: float | None = Field(None, gt=0, description="Default: EXIF focal length")
+    sensor_width_mm: float = Field(36.0, gt=0, description="Sensor size along the long "
+                                   "side of the image (36 for full frame)")
+    k1: float = Field(0.0, description="Starting lens distortion, e.g. the k1 an earlier "
+                      "align_sky run measured for this lens (a lens profile, as in PTGui)")
+    image_circle_deg: float | None = Field(None, gt=0, le=180, description="Circular "
+                                           "fisheye: largest off-axis angle with image "
+                                           "(90 for a 180 degree circle)")
+
+
+def _lens(spec: LensInput | None, exif: dict[str, Any], shape: tuple[int, int]):
+    """skymap.Lens for an image of `shape` from the given values, then EXIF; None when the
+    focal length is unknown."""
+    from lumora.multi.skymap import Lens
+
+    spec = spec or LensInput()
+    focal = spec.focal_mm or exif.get("focal_length")
+    if not focal:
+        return None
+    projection = spec.projection or (
+        "equidistant" if "fish" in str(exif.get("lens", "")).lower() else "rectilinear")
+    h, w = shape
+    return Lens.from_focal_mm(float(focal), w, h, projection, spec.sensor_width_mm
+                              ).with_(k1=spec.k1, max_angle_deg=spec.image_circle_deg)
+
+
+LENS_FIELD = "The frames' lens, for wide-angle sky registration (default: from EXIF)"
+
+
+class PrepareAstroInput(PrepareFramesInput):
+    lens: LensInput | None = Field(None, description=LENS_FIELD)
+
+
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
-      "Returns instructions, per-frame star count/FWHM/elongation/background, the answer "
+      "Returns instructions, per-frame star count/FWHM/elongation/background, how far a rigid "
+      "sky registration misses in the centre, edges and corners, the answer "
       "schema, a contact sheet of stretched frames and the reference frame with the detected "
       "sky tinted. Decide, then call stack_astro with the request and plan.",
-      PrepareFramesInput, category="astro",
-      decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
-                        "horizon.", "astro_stack",
-                        "reject outlier frames; sigma clip; automatic sky mask"))
-def prepare_astro_stack_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+      PrepareAstroInput, category="astro",
+      decision=Decision("Frames to reject, reference, rejection method, sky/ground split, "
+                        "horizon and sky registration.", "astro_stack",
+                        "reject outlier frames; sigma clip; automatic sky mask; wide-angle "
+                        "registration when the rigid one misses the corners by 1 px"))
+def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.astro import ASTRO_TASK, build_astro_request
     from lumora.ai.frames import load_frames, requests_root
+    from lumora.core.raw import is_raw
 
     frames = load_frames(inp.files, half_size=True)
-    req = build_astro_request([f.data for f in frames], inp.prompt)
+    req = build_astro_request([f.data for f in frames], inp.prompt,
+                              lens=_lens(inp.lens, frames[0].exif, frames[0].shape),
+                              px_scale=2.0 if is_raw(inp.files[0]) else 1.0)
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
-        "files": [str(Path(f).resolve()) for f in inp.files]})
+        "files": [str(Path(f).resolve()) for f in inp.files],
+        "lens": inp.lens.model_dump() if inp.lens else None})
     return external.describe(d)
 
 
@@ -996,6 +1041,7 @@ class StackAstroInput(BaseModel):
     plan: dict[str, Any] | None = None
     provider: str | None = None
     decided_by: str = "external-agent"
+    lens: LensInput | None = Field(None, description=LENS_FIELD)
     save_layers: bool = False
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
@@ -1004,10 +1050,13 @@ class StackAstroInput(BaseModel):
 @tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
       "outliers (planes, satellites, noise), stack the foreground separately and blend. "
       "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
-      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground.",
+      "or the rule fallback. Wide-angle frames, whose corners one rotation and shift cannot "
+      "align, are registered through the lens plus a local correction field when the plan "
+      "says registration wide; `registration` returns the star offsets per frame in the "
+      "centre, edges and corners. save_layers also writes <out>_sky and <out>_ground.",
       StackAstroInput, category="astro",
-      decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
-                        "horizon.", "astro_stack", "rule plan"))
+      decision=Decision("Frames to reject, reference, rejection method, sky/ground split, "
+                        "horizon and sky registration.", "astro_stack", "rule plan"))
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
     from lumora.ai.frames import load_frames
@@ -1019,20 +1068,25 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
             frames = load_frames(inp.files or ctx["files"])
+            spec = inp.lens or (LensInput(**ctx["lens"]) if ctx.get("lens") else None)
+            lens = _lens(spec, frames[0].exif, frames[0].shape)
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
             frames = load_frames(inp.files)
-            req = build_astro_request([f.data for f in frames])
+            lens = _lens(inp.lens, frames[0].exif, frames[0].shape)
+            req = build_astro_request([f.data for f in frames], lens=lens)
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_astro([f.data for f in frames], plan)
+    rows: list[dict[str, Any]] = []
+    layers = execute_astro([f.data for f in frames], plan, lens, rows)
     out = Path(inp.output_path)
     src = frames[0].path
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                               source=src)),
-              "decided_by": by, "plan": plan.model_dump()}
+              "decided_by": by, "plan": plan.model_dump(),
+              "registration": {"model": plan.registration, "frames": rows}}
     if inp.save_layers:
         for name in ("sky", "ground"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
@@ -1045,19 +1099,8 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
 
 # ---- sky alignment across cameras --------------------------------------------------------
 
-class SkyFrameSpec(BaseModel):
+class SkyFrameSpec(LensInput):
     path: str
-    projection: Literal["rectilinear", "equidistant", "equisolid", "stereographic"] | None = \
-        Field(None, description="Lens projection; default: equidistant when the EXIF lens "
-                                "name says fisheye, else rectilinear")
-    focal_mm: float | None = Field(None, gt=0, description="Default: EXIF focal length")
-    sensor_width_mm: float = Field(36.0, gt=0, description="Sensor size along the long "
-                                   "side of the image (36 for full frame)")
-    k1: float = Field(0.0, description="Starting lens distortion, e.g. the k1 an earlier "
-                      "align_sky run measured for this lens (a lens profile, as in PTGui)")
-    image_circle_deg: float | None = Field(None, gt=0, le=180, description="Circular "
-                                           "fisheye: largest off-axis angle with image "
-                                           "(90 for a 180 degree circle)")
 
 
 class AlignSkyInput(BaseModel):
@@ -1082,20 +1125,15 @@ def align_sky_tool(inp: AlignSkyInput) -> dict[str, Any]:
     import cv2
 
     from lumora.core.raw import load
-    from lumora.multi.skymap import Lens, align_sky, find_stars
+    from lumora.multi.skymap import align_sky, find_stars
 
     stars, lenses, files = [], [], []
     for spec in inp.frames:
         frame = load(Path(spec.path))
         h, w = frame.shape
-        focal = spec.focal_mm or frame.exif.get("focal_length")
-        if not focal:
+        lens = _lens(spec, frame.exif, frame.shape)
+        if lens is None:
             raise ValueError(f"{spec.path}: no focal length in EXIF; give focal_mm")
-        projection = spec.projection or (
-            "equidistant" if "fish" in str(frame.exif.get("lens", "")).lower()
-            else "rectilinear")
-        lens = Lens.from_focal_mm(float(focal), w, h, projection, spec.sensor_width_mm
-                                  ).with_(k1=spec.k1, max_angle_deg=spec.image_circle_deg)
         s = min(1.0, inp.max_side / max(h, w))
         img = frame.data if s == 1.0 else cv2.resize(
             frame.data, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
@@ -1753,6 +1791,7 @@ class PrepareCompositeInput(BaseModel):
     review: dict[str, Any] | None = None
     base_path: str
     prompt: str | None = None
+    lens: LensInput | None = Field(None, description=LENS_FIELD)
 
 
 @tool("prepare_meteor_composite", "After reviewing a detect_meteors request: validate the "
@@ -1760,9 +1799,12 @@ class PrepareCompositeInput(BaseModel):
       "candidates and an overview of the base image with every streak numbered. Decide, "
       "then call composite_meteors with this request and plan.", PrepareCompositeInput,
       category="astro",
-      decision=Decision("Which meteors to composite, blend mode and brightness.",
+      decision=Decision("Which meteors to composite, blend mode, brightness and sky "
+                        "registration.",
                         "meteor_composite_plan", "all meteors reviewed with confidence >= "
-                                                 "0.5, lighten, brightness 1"))
+                                                 "0.5, lighten, brightness 1; wide-angle "
+                                                 "registration when the rigid one misses "
+                                                 "the corners by 1 px"))
 def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request
@@ -1770,11 +1812,25 @@ def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
 
     verdicts, by, streaks, ctx = _review_and_streaks(inp.review_request, inp.review)
     base = load(Path(inp.base_path)).data
-    req = build_composite_request(base, streaks, verdicts, inp.prompt)
+    req = build_composite_request(base, streaks, verdicts, inp.prompt,
+                                  **_composite_sky(inp.review_request, ctx, base, inp.lens))
     d = external.prepare(COMPOSITE_TASK, req, Path(inp.review_request).parent, context={
         "review_request": str(Path(inp.review_request).resolve()),
-        "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external"})
+        "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external",
+        "lens": inp.lens.model_dump() if inp.lens else None})
     return external.describe(d)
+
+
+def _composite_sky(review_request: str, det: dict[str, Any], base, spec: LensInput | None
+                   ) -> dict[str, Any]:
+    """What registering meteor frames to the base needs: the frames (loaded on demand), the
+    sky mask and the lens."""
+    from lumora.ai.frames import LazyFrames, read_mask
+    from lumora.core.exif import read_exif
+
+    return {"frames": LazyFrames(det["files"]),
+            "sky_mask": read_mask(Path(review_request) / det["sky_mask"], base.shape[:2]),
+            "lens": _lens(spec, read_exif(Path(det["files"][0])), base.shape[:2])}
 
 
 class CompositeMeteorsInput(BaseModel):
@@ -1790,6 +1846,7 @@ class CompositeMeteorsInput(BaseModel):
         None, description="Per-meteor brightness the photographer set by hand (id -> gain, "
                           "0..4, 1 = as captured). Only from the user, never from a plan; "
                           "it replaces the plan's global brightness for that meteor.")
+    lens: LensInput | None = Field(None, description=LENS_FIELD)
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -1801,12 +1858,12 @@ class CompositeMeteorsInput(BaseModel):
       "prepare_meteor_composite request, or from review_request (+ review, else rules) and "
       "base_path with a direct plan, a built-in provider or the rule fallback. Returns "
       "per-meteor photometry: measured flux, flux in the output and whether the ratio "
-      "between meteors was kept.",
+      "between meteors was kept; `registration` gives the star offsets per frame when the "
+      "plan registers through the lens (wide).",
       CompositeMeteorsInput, category="astro",
-      decision=Decision("Which meteors to composite, blend mode and brightness.",
-                        "meteor_composite_plan", "rule plan"))
+      decision=Decision("Which meteors to composite, blend mode, brightness and sky "
+                        "registration.", "meteor_composite_plan", "rule plan"))
 def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
-    from lumora.ai.frames import LazyFrames, read_mask
     from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
@@ -1820,28 +1877,32 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
             review_request, base_path = ctx["review_request"], ctx["base_path"]
             _, _, streaks, det = _review_and_streaks(review_request, None)
             base = load(Path(base_path)).data
+            spec = inp.lens or (LensInput(**ctx["lens"]) if ctx.get("lens") else None)
+            sky = _composite_sky(review_request, det, base, spec)
         else:
             if not (inp.review_request and inp.base_path):
                 raise ValueError("give a prepared request, or review_request and base_path")
             review_request, base_path = inp.review_request, inp.base_path
             verdicts, _, streaks, det = _review_and_streaks(review_request, inp.review)
             base = load(Path(base_path)).data
-            req = build_composite_request(base, streaks, verdicts)
+            sky = _composite_sky(review_request, det, base, inp.lens)
+            req = build_composite_request(base, streaks, verdicts, **sky)
             plan, by = _decide(COMPOSITE_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    frames = LazyFrames(det["files"])
-    mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
+    rows: list[dict[str, Any]] = []
     try:
         out, report = composite_meteors_report(
-            base, frames, streaks, mask, include=plan.include, blend=plan.blend,
-            brightness=plan.brightness, overrides=inp.meteor_gains)
+            base, sky["frames"], streaks, sky["sky_mask"], include=plan.include,
+            blend=plan.blend, brightness=plan.brightness, overrides=inp.meteor_gains,
+            registration=plan.registration, lens=sky["lens"], registered=rows)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=base_path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
               "included": list(plan.include), "meteor_gains": dict(inp.meteor_gains or {}),
-              "meteors": [m.to_dict() for m in report]}
+              "meteors": [m.to_dict() for m in report],
+              "registration": {"model": plan.registration, "frames": rows}}
     return _with_preview(result, "composite_meteors", out, path, inp.preview,
                          {"review_request": str(review_request),
                           "base_path": str(base_path)},

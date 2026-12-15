@@ -20,12 +20,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import cv2
 import numpy as np
 
 from lumora.core.color import luminance
+
+if TYPE_CHECKING:
+    from lumora.multi.skymap import Lens
 
 Blend = Literal["lighten", "screen", "add"]
 
@@ -424,13 +427,24 @@ def composite_meteors_report(base: np.ndarray, frames: Sequence[np.ndarray],
                              include: Sequence[str] | None = None, blend: Blend = "lighten",
                              brightness: float = 1.0, window: int = 2,
                              overrides: Mapping[str, float] | None = None,
+                             registration: Literal["rigid", "wide"] = "rigid",
+                             lens: Lens | None = None,
+                             registered: list[dict] | None = None,
                              ) -> tuple[np.ndarray, list[MeteorPhotometry]]:
     """Blend the chosen meteors onto `base` and report each meteor's photometry.
 
     `brightness` scales every meteor equally (the only knob a plan has). `overrides` maps
-    streak id -> gain set by the user; it replaces the global scale for that meteor."""
-    from lumora.multi.astro_stack import register_sky
+    streak id -> gain set by the user; it replaces the global scale for that meteor.
 
+    registration "wide" maps each frame to the base through `lens` with a local correction
+    field (lumora.multi.skywarp) instead of one rotation and shift; `registered`, if given,
+    then receives one row of star offsets per frame. The mapping stretches a wide frame
+    unevenly, so meteor light is scaled by the local change of area: its total is kept."""
+    from lumora.multi.astro_stack import register_sky
+    from lumora.multi.skywarp import SkyWarp, apply_maps, register_sky_wide
+
+    if registration not in ("rigid", "wide"):
+        raise ValueError(f"unknown registration {registration!r}")
     if blend not in ("lighten", "screen", "add"):
         raise ValueError(f"unknown blend {blend!r}")
     overrides = dict(overrides or {})
@@ -452,6 +466,16 @@ def composite_meteors_report(base: np.ndarray, frames: Sequence[np.ndarray],
             levels[j] = sky_level(frames[j], sky_mask)
         return levels[j]
 
+    warps: dict[int, SkyWarp] = {}
+
+    def wide(j: int) -> tuple:  # dense maps are as big as a frame: rebuilt, not kept
+        if j not in warps:
+            warps[j], rep = register_sky_wide(base, frames[j], sky_mask, lens)
+            if registered is not None:
+                registered.append({"frame": j, **rep.to_dict()})
+        maps = warps[j].maps()
+        return maps, SkyWarp.area_scale(maps)[..., None]
+
     report = []
     for s in keep:
         src = frames[s.frame]
@@ -465,14 +489,22 @@ def composite_meteors_report(base: np.ndarray, frames: Sequence[np.ndarray],
         scale = float(overrides[s.id]) if overridden else float(brightness)
         lum_m = luminance(meteor)
         flux, peak = float(lum_m.sum()), float(lum_m.max())
-        warp = register_sky(base, src, sky_mask)
+        if registration == "wide":
+            maps, area = wide(s.frame)
 
-        def to_base(img, _warp=warp):
-            return cv2.warpAffine(img, _warp, (w, h), flags=cv2.INTER_LINEAR
-                                  | cv2.WARP_INVERSE_MAP,
-                                  borderMode=cv2.BORDER_CONSTANT)
+            def to_base(img, _maps=maps):
+                return apply_maps(img, _maps)
+        else:
+            warp, area = register_sky(base, src, sky_mask), None
+
+            def to_base(img, _warp=warp):
+                return cv2.warpAffine(img, _warp, (w, h), flags=cv2.INTER_LINEAR
+                                      | cv2.WARP_INVERSE_MAP,
+                                      borderMode=cv2.BORDER_CONSTANT)
 
         layer = to_base(meteor * (gain * scale))
+        if area is not None:
+            layer *= area
         m = to_base(smask)[..., None]
         before = out
         if blend == "add":  # meteor light on top of the stack's sky
@@ -499,7 +531,9 @@ def composite_meteors(base: np.ndarray, frames: Sequence[np.ndarray],
                       streaks: Sequence[Streak], sky_mask: np.ndarray | None = None,
                       include: Sequence[str] | None = None, blend: Blend = "lighten",
                       brightness: float = 1.0, window: int = 2,
-                      overrides: Mapping[str, float] | None = None) -> np.ndarray:
+                      overrides: Mapping[str, float] | None = None,
+                      registration: Literal["rigid", "wide"] = "rigid",
+                      lens: Lens | None = None) -> np.ndarray:
     """Blend the chosen meteors onto `base`, each registered to it on the stars."""
     return composite_meteors_report(base, frames, streaks, sky_mask, include, blend,
-                                    brightness, window, overrides)[0]
+                                    brightness, window, overrides, registration, lens)[0]

@@ -64,21 +64,23 @@ def wide_pair():
 
 # ---- registration ------------------------------------------------------------------------
 
-def test_corners_align_below_a_pixel_where_rigid_does_not(wide_pair):
-    cams, (ref, mov) = wide_pair
+@pytest.mark.parametrize("deg", [1.5, 5])
+def test_corners_align_below_a_pixel_where_rigid_does_not(deg):
+    cams = [camera_after(0), camera_after(deg)]
+    ref, mov = (render_sky(W14, c, CAT, seed=i) for i, c in enumerate(cams))
     e, r = errors(rigid_points(register_sky(ref, mov)), W14, *cams)
-    assert np.median(e[r > 0.75]) > 2.0
+    assert np.median(e[r > 0.75]) > 1.0
     warp, report = register_sky_wide(ref, mov, lens=W14)
     e, r = errors(warp.points, W14, *cams)
     assert warp.model == "lens"
     assert e[r > 0.75].max() < 1.0 and np.median(e) < 0.2
     # what is reported agrees with the truth: the rigid warp is off, the result is not
-    assert report.rigid.corner > 2.0
-    assert report.final.corner is None or report.final.corner < 1.0
+    assert report.rigid.corner > 1.0 > report.final.corner
 
 
 def test_field_removes_distortion_the_lens_model_does_not_know():
-    true = W14.with_(k1=-0.03)
+    pytest.importorskip("scipy")
+    true = W14.with_(k1=-0.06)
     cams = [camera_after(0), camera_after(5)]
     ref, mov = (render_sky(true, c, CAT, seed=i) for i, c in enumerate(cams))
     plain, _ = register_sky_wide(ref, mov, lens=W14, field=False)
@@ -101,6 +103,7 @@ def test_fisheye_frames_align():
 
 
 def test_without_a_lens_the_field_improves_the_rigid_warp():
+    pytest.importorskip("scipy")
     cams = [camera_after(0), camera_after(1.5)]
     ref, mov = (render_sky(W14, c, CAT, seed=i) for i, c in enumerate(cams))
     rigid, _ = errors(rigid_points(register_sky(ref, mov)), W14, *cams)
@@ -110,10 +113,19 @@ def test_without_a_lens_the_field_improves_the_rigid_warp():
     assert np.percentile(e, 95) < 0.5 * np.percentile(rigid, 95)
 
 
-def test_wrong_lens_falls_back_and_says_so(wide_pair):
-    _, (ref, mov) = wide_pair
-    warp, report = register_sky_wide(ref, mov, lens=Lens.from_focal_mm(85, W, H))
-    assert warp.model == "rigid" and "star pattern" in report.note
+def test_unrelated_skies_fall_back_and_say_so(wide_pair):
+    """No common stars: no lens match, and no field fitted to chance tile matches."""
+    _, (ref, _) = wide_pair
+    other = render_sky(W14, rotation_ypr(200, 20), CAT, seed=9)
+    warp, report = register_sky_wide(ref, other, lens=W14)
+    assert warp.model == "rigid" and warp.field is None
+    assert "star pattern" in report.note
+
+
+def test_a_hopeless_rigid_start_is_reported_not_fitted(wide_pair):
+    _, (ref, mov) = wide_pair  # 5 degrees of turn: too far for the rigid starting guess
+    warp, report = register_sky_wide(ref, mov, lens=None)
+    assert warp.field is None and "focal length" in report.note
 
 
 def test_ground_is_ignored(wide_pair):
@@ -194,6 +206,26 @@ def test_measurement_tells_wide_from_narrow(wide_pair):
     frames, mask = night_sequence(n=4, h=240, w=320, n_stars=300, noise=0.002)
     narrow = measure_registration(frames, 1, mask, None)
     assert not narrow.needs_wide
+
+
+def test_wide_needs_evidence_that_it_is_better():
+    """No star pairs after the wide warp: nothing shows it is better, so stay rigid."""
+    from lumora.multi.skywarp import RegistrationMeasure
+
+    none = ZoneResidual(None, None, None)
+    assert not RegistrationMeasure(ZoneResidual(1.0, 3.0, 9.0), none, [1]).needs_wide
+    assert not RegistrationMeasure(none, none, []).needs_wide
+    assert RegistrationMeasure(ZoneResidual(1.0, 3.0, 9.0), ZoneResidual(0.1, 0.1, None),
+                               [1]).needs_wide
+
+
+def test_frames_of_another_size_are_not_measured(wide_pair):
+    """E.g. a cropped base for a meteor composite: reported, not a crash."""
+    from lumora.multi.skywarp import measure_against
+
+    _, (ref, mov) = wide_pair
+    m = measure_against(ref[:400], [mov], [0], None, W14)
+    assert not m.needs_wide and "size" in m.note
 
 
 def test_px_scale_reports_full_size_pixels(wide_pair):
