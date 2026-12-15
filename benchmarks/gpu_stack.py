@@ -8,6 +8,7 @@ for NVIDIA). Nothing here reads photos.
 
     python -m benchmarks.gpu_stack                          # 16 x 24 MP on the best device
     python -m benchmarks.gpu_stack --frames 32 --size preview --device cuda --out gpu.json
+    python -m benchmarks.gpu_stack --half        # frames held as float16 (load_compact)
 """
 
 from __future__ import annotations
@@ -51,13 +52,15 @@ def environment(device: str) -> dict:
 
 
 def run(size: str, frames: int, device: str, repeats: int = 2,
-        progress: Callable[[str], None] | None = None) -> dict:
+        progress: Callable[[str], None] | None = None, half: bool = False) -> dict:
     from lumora.accel.stack import resolve_device
     from lumora.multi.astro_stack import combine, stack_sky_and_ground
 
     dev = resolve_device(device)
     w, h = SIZES[size]
     fs, mask = stack_inputs(w, h, frames)
+    if half:  # as stack_astro holds them: float16 in memory, float32 math
+        fs = [f.astype(np.float16) for f in fs]
     rows = []
     jobs: list[tuple[str, Callable[[str | None], np.ndarray]]] = [
         (m, lambda d, m=m: combine(fs, m, device=d)) for m in METHODS]
@@ -74,6 +77,7 @@ def run(size: str, frames: int, device: str, repeats: int = 2,
             progress(f"{name:<11} cpu {cpu_s:8.3f} s  {dev} {gpu_s:8.3f} s  "
                      f"x{row['speedup']:<6} max|diff| {row['max_abs_diff']:.2e}")
     return {"size": size, "megapixels": round(w * h / 1e6, 2), "frames": frames,
+            "frame_dtype": "float16" if half else "float32",
             "env": environment(dev), "results": rows}
 
 
@@ -83,9 +87,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--frames", type=int, default=16)
     ap.add_argument("--device", default="auto", help="cuda, mps, auto, ...")
     ap.add_argument("--repeats", type=int, default=2)
+    ap.add_argument("--half", action="store_true", help="hold frames as float16")
     ap.add_argument("--out", type=Path, default=None, help="write results JSON here")
     a = ap.parse_args(argv)
-    rep = run(a.size, a.frames, a.device, a.repeats, progress=lambda s: print(s, flush=True))
+    rep = run(a.size, a.frames, a.device, a.repeats, progress=lambda s: print(s, flush=True),
+              half=a.half)
     text = json.dumps(rep, indent=1)
     if a.out:
         a.out.write_text(text, encoding="utf-8")
