@@ -91,7 +91,9 @@ def _combine_rows(fetch: Callable[[int, int], np.ndarray], n: int, shape: tuple[
     from lumora.accel.stack import resolve_device
 
     dev = resolve_device(device)
-    gpu = dev != "cpu"
+    # A mean is one pass over the data: copying it to the GPU costs more than it saves
+    # (measured 0.55x on an RTX 3080 Ti), so it always stays on the CPU.
+    gpu = dev != "cpu" and method != "mean"
     if gpu:
         from lumora.accel.stack import combine_block as torch_block
     out = np.empty(shape, np.float32)

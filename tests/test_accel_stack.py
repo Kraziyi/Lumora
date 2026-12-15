@@ -75,3 +75,8 @@ def test_gpu_benchmark_reports_every_op(monkeypatch):
     rep = gpu_stack.run("tiny", 4, "cpu", repeats=1)
     assert [r["op"] for r in rep["results"]] == [*gpu_stack.METHODS, "sky_ground"]
     assert all(r["cpu_s"] >= 0 and r["max_abs_diff"] == 0 for r in rep["results"])
+
+
+def test_mean_stays_on_the_cpu_path_for_any_device():
+    s = _stack(5)
+    np.testing.assert_array_equal(combine(s, "mean", device="no-such-device"), _cpu(s, "mean"))
