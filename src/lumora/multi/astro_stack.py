@@ -270,12 +270,22 @@ def sky_mask_from_motion(frames: Sequence[np.ndarray], max_side: int = 800,
     sigma = max(size) / 60
     motion = cv2.GaussianBlur(np.std(np.stack(res), axis=0), (0, 0), sigma)
     bright = cv2.GaussianBlur(np.median(np.stack(bgs), axis=0), (0, 0), sigma)
+    mask = _split_sky(0.5 * _norm(motion) + 0.5 * _norm(bright), h, w, min_contrast)
+    return np.ones((h, w), np.float32) if mask is None else mask
 
-    def norm(a):
-        lo, hi = np.percentile(a, [2, 98])
-        return np.clip((a - lo) / max(hi - lo, 1e-9), 0, 1)
 
-    score = 0.5 * norm(motion) + 0.5 * norm(bright)
+def _norm(a: np.ndarray) -> np.ndarray:
+    lo, hi = np.percentile(a, [2, 98])
+    return np.clip((a - lo) / max(hi - lo, 1e-9), 0, 1)
+
+
+def _split_sky(score: np.ndarray, h: int, w: int, min_contrast: float,
+               edge: np.ndarray | None = None, min_step: float = 0.0
+               ) -> np.ndarray | None:
+    """Per column, the row that best separates a high-scoring sky (top) from a low-scoring
+    foreground (bottom); a feathered H x W mask, or None when there is no clear split.
+    With `edge` (a sharp, star-free brightness image at the score's size) each column's
+    split is moved to the strongest brightness step near it."""
     hh = score.shape[0]
     csum = np.cumsum(score, axis=0)
     total = csum[-1]
@@ -289,11 +299,13 @@ def sky_mask_from_motion(frames: Sequence[np.ndarray], max_side: int = 800,
     split = np.argmax(between, axis=0) + 1
     best = contrast[split - 1, np.arange(score.shape[1])]
     if float(np.median(best)) < min_contrast:
-        return np.ones((h, w), np.float32)
+        return None
     # Columns without a clear split (e.g. no stars passed there) take their neighbours'.
     cols = np.arange(score.shape[1])
     good = best >= 0.6 * float(np.median(best))
     split = np.interp(cols, cols[good], split[good]) if good.any() else split
+    if edge is not None:
+        split = _refine_split(edge, split, min_step=min_step)
     win = max(3, (score.shape[1] // 10) | 1)
     pad = win // 2
     padded = np.pad(split.astype(np.float32), pad, mode="edge")
@@ -302,6 +314,80 @@ def sky_mask_from_motion(frames: Sequence[np.ndarray], max_side: int = 800,
     rows = (np.arange(h, dtype=np.float32)[:, None] + 0.5) / h
     mask = (rows < horizon[None, :]).astype(np.float32)
     return cv2.GaussianBlur(mask, (0, 0), max(1.0, max(h, w) / 400))
+
+
+def _refine_split(edge: np.ndarray, split: np.ndarray, band: int = 4,
+                  min_step: float = 0.0) -> np.ndarray:
+    """Move each column's split to the largest brightness step (mean of `band` rows above
+    minus `band` rows below, same sign as overall) within a window around it: the lowest
+    strong step, since a lit cloud band above the horizon makes a step too."""
+    hh, ww = edge.shape
+    e = cv2.blur(edge, (5, 1))  # average a few columns against noise
+    c = np.vstack([np.zeros((1, ww), np.float32), np.cumsum(e, axis=0, dtype=np.float64)])
+    r = max(band + 1, hh // 5)
+    out = split.astype(np.float32).copy()
+    for j in range(ww):
+        s0 = int(round(split[j]))
+        lo, hi = max(band, s0 - r), min(hh - band, s0 + r)
+        if hi <= lo:
+            continue
+        ks = np.arange(lo, hi + 1)
+        up = (c[ks, j] - c[ks - band, j]) / band
+        dn = (c[ks + band, j] - c[ks, j]) / band
+        step = up - dn
+        sign = 1.0 if (c[s0, j] / max(s0, 1)) >= (c[hh, j] - c[s0, j]) / max(hh - s0, 1) \
+            else -1.0
+        st = sign * step
+        peak = np.r_[st[:-1] >= st[1:], True] & np.r_[True, st[1:] > st[:-1]]
+        strong = np.nonzero(peak & (st >= 0.25 * st.max()) & (st > min_step))[0]
+        out[j] = ks[strong[-1]] if st.max() > 0 and len(strong) else ks[int(np.argmax(st))]
+    return out
+
+
+def sky_mask_from_image(img: np.ndarray, max_side: int = 800, min_contrast: float = 0.15,
+                        min_stars: int = 20) -> tuple[np.ndarray | None, str]:
+    """Sky mask (H x W, 0..1) of a single night image and where it came from.
+
+    Per column, the split that best separates the starry, brighter sky from the starless
+    foreground. Returns (mask, "auto") when there is a clear split, (all ones, "all_sky")
+    when stars fill the frame down to the bottom edge, and (None, "none") when there is no
+    evidence of sky at all: callers must not correct the whole frame then.
+    """
+    h, w = img.shape[:2]
+    sc = min(1.0, max_side / max(h, w))
+    size = (max(1, round(w * sc)), max(1, round(h * sc)))
+    y = luminance(cv2.resize(img, size, interpolation=cv2.INTER_AREA)).astype(np.float32)
+    r, bg, noise = _residual(y)
+    sm = cv2.GaussianBlur(r, (0, 0), 1.0)
+    peaks = ((sm == cv2.dilate(sm, np.ones((5, 5), np.uint8))) & (r > 5 * noise))
+    peaks[:4], peaks[-4:], peaks[:, :4], peaks[:, -4:] = False, False, False, False
+    if int(peaks.sum()) < min_stars:
+        return None, "none"
+    # stars are sparse: average them along the horizon, keep the vertical edge sharp
+    sx, sy = max(size) / 25, max(size) / 120
+    density = cv2.GaussianBlur(peaks.astype(np.float32), (0, 0), sigmaX=sx, sigmaY=sy)
+    # log: a bright dome must not make the rest of the sky look like ground
+    bright = cv2.GaussianBlur(np.log(np.clip(bg, 0, None) + max(noise, 1e-6)), (0, 0),
+                              sigmaX=sx, sigmaY=sy)
+    # stars removed, the horizon kept sharp
+    edge = cv2.medianBlur(cv2.morphologyEx(y, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)), 5)
+    mask = _split_sky(0.6 * _norm(density) + 0.4 * _norm(bright), h, w, min_contrast, edge,
+                      min_step=3 * noise)
+    if mask is not None:
+        # a foreground has (almost) no stars; a split with stars below it is sky structure
+        # such as the Milky Way or a gradient
+        ms = cv2.resize(mask, size, interpolation=cv2.INTER_AREA) > 0.5
+        above = peaks[ms].mean() if ms.any() else 0.0
+        below = peaks[~ms].mean() if (~ms).any() else 0.0
+        if below < 0.25 * above:
+            return mask, "auto"
+    # No foreground: stars all the way down means the frame is all sky.
+    rows = peaks.sum(axis=1).astype(np.float32)
+    q = max(1, len(rows) // 4)
+    top, bottom = rows[:q].sum(), rows[-q:].sum()
+    if bottom >= 0.4 * max(top, 1.0):
+        return np.ones((h, w), np.float32), "all_sky"
+    return None, "none"
 
 
 def _strip_warp(warp: np.ndarray, y0: int) -> np.ndarray:
