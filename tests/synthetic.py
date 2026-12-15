@@ -485,3 +485,81 @@ def shower_sequence(radiant_xy: tuple[float, float], n_members: int = 10,
         segs.append((p0[0], p0[1], p1[0], p1[1]))
         member.append(bool(is_m))
     return frames, segs, member
+
+
+# ---- multi-camera sky (lumora.multi.skymap) --------------------------------------------------
+
+def sky_catalog(n: int = 6000, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Stars uniform on the sphere: (N x 3 unit vectors in the world frame, N fluxes).
+
+    Fluxes follow a steep power law like real star counts (few bright, many faint)."""
+    rng = np.random.default_rng(seed)
+    v = rng.normal(size=(n, 3))
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    flux = 0.6 * rng.uniform(0.0, 1.0, n) ** 3.0 + 0.004
+    return v, flux
+
+
+def rotation_ypr(yaw_deg: float, pitch_deg: float, roll_deg: float = 0.0) -> np.ndarray:
+    """Camera-from-world rotation for a camera whose optical axis (z) points at the given
+    yaw (about world y, the up/down axis with y down) and pitch (positive = up), then rolled
+    about its own axis."""
+    y, p, r = np.radians([yaw_deg, pitch_deg, roll_deg])
+    ry = np.array([[np.cos(y), 0, np.sin(y)], [0, 1, 0], [-np.sin(y), 0, np.cos(y)]])
+    rx = np.array([[1, 0, 0], [0, np.cos(p), np.sin(p)], [0, -np.sin(p), np.cos(p)]])
+    rz = np.array([[np.cos(r), -np.sin(r), 0], [np.sin(r), np.cos(r), 0], [0, 0, 1]])
+    world_from_cam = ry @ rx @ rz
+    return world_from_cam.T
+
+
+def pixel_solid_angle(lens, xy: np.ndarray) -> np.ndarray:
+    """Solid angle (steradians) one pixel of `lens` covers at each of N x 2 positions."""
+    xy = np.asarray(xy, np.float64).reshape(-1, 2)
+    dx, dy = np.array([0.5, 0.0]), np.array([0.0, 0.5])
+    ex = lens.to_rays(xy + dx) - lens.to_rays(xy - dx)
+    ey = lens.to_rays(xy + dy) - lens.to_rays(xy - dy)
+    return np.linalg.norm(np.cross(ex, ey), axis=1)
+
+
+def render_sky(lens, cam_from_world: np.ndarray, catalog: tuple[np.ndarray, np.ndarray],
+               fwhm: float = 2.2, gain: float = 1.0, sky: float = 0.02, noise: float = 0.002,
+               seed: int = 0, diffuse=None, diffuse_gain: float = 1.0, offset: float = 0.0
+               ) -> np.ndarray:
+    """Render the catalog through `lens` (anything with width, height, to_pixels(rays) and,
+    for `diffuse` or an image circle, to_rays(xy)) pointed by `cam_from_world`.
+
+    gain scales star amplitudes (a bigger aperture shows more); the diffuse sky (constant
+    `sky` plus `diffuse(world rays)`) is scaled by diffuse_gain; `offset` is added
+    everywhere (light pollution). Pixels outside a circular fisheye's image circle
+    (lens.max_angle_deg) are black."""
+    rng = np.random.default_rng(seed)
+    h, w = lens.height, lens.width
+    img = np.full((h, w), sky * diffuse_gain + offset, np.float32)
+    circle = getattr(lens, "max_angle_deg", None)
+    if diffuse is not None or circle is not None:
+        gx, gy = np.meshgrid(np.arange(w, dtype=np.float64), np.arange(h, dtype=np.float64))
+        cam = lens.to_rays(np.stack([gx.ravel(), gy.ravel()], 1))
+        if diffuse is not None:
+            img += (diffuse_gain * diffuse(cam @ np.asarray(cam_from_world))
+                    ).reshape(h, w).astype(np.float32)
+    vec, flux = catalog
+    xy, ok = lens.to_pixels(vec @ np.asarray(cam_from_world).T)
+    xy, flux = xy[ok], flux[ok] * gain
+    if hasattr(lens, "to_rays") and len(xy):
+        # flat-fielded frames: a star's flux per unit of sky is the same anywhere in the
+        # frame, so its peak in pixels scales with the sky each pixel covers there
+        flux = flux * pixel_solid_angle(lens, np.array([[lens.cx, lens.cy]])) \
+            / pixel_solid_angle(lens, xy)
+    sigma = fwhm / 2.355
+    half = int(np.ceil(3 * sigma))
+    for (x, y), f in zip(xy, flux, strict=True):
+        x0, y0 = int(round(x)), int(round(y))
+        ys = slice(max(y0 - half, 0), min(y0 + half + 1, h))
+        xs = slice(max(x0 - half, 0), min(x0 + half + 1, w))
+        yy, xx = np.mgrid[ys, xs].astype(np.float32)
+        img[ys, xs] += f * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sigma**2))
+    img += rng.normal(0, noise, img.shape).astype(np.float32)
+    if circle is not None:
+        theta = np.degrees(np.arccos(np.clip(cam[:, 2], -1, 1))).reshape(h, w)
+        img[theta > circle] = 0.0
+    return np.repeat(np.clip(img, 0, None)[..., None], 3, axis=2).astype(np.float32)
