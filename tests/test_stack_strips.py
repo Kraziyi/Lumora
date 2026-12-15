@@ -122,7 +122,7 @@ def test_stack_sky_and_ground_matches_whole_frame_warping(method):
 def test_stack_sky_and_ground_memory_does_not_grow_with_frame_count():
     frames, mask = night_sequence(n=30, h=160, w=200)
     sequence = len(frames) * frames[0].nbytes
-    peak = _peak_bytes(lambda: stack_sky_and_ground(frames, mask, 0, strip_mb=0.05))
+    peak = _peak_bytes(lambda: stack_sky_and_ground(frames, mask, 0, strip_mb=0.05, workers=2))
     # sky, ground and composite plus registration scratch; the old path held the
     # registered copies and several stacked copies of all 30 frames
     assert peak < 0.35 * sequence
