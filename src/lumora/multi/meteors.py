@@ -9,11 +9,16 @@ go into the final image are decisions (lumora.ai.meteor, lumora.ai.meteor_compos
 
 Compositing registers each meteor's frame to the base image (usually the sky stack) on the
 stars and blends only the meteor, so stars and sky from the meteor frame do not double up.
+The meteor is always the frame's own pixels (frame minus the neighbour median, inside the
+measured streak), never a drawn line. Each frame is brought to the base's exposure by the
+ratio of their sky levels, so meteors keep the brightness ratios they were captured with;
+the only brightness change is one global scale for every meteor, plus per-meteor gains the
+user sets by hand.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
@@ -57,10 +62,29 @@ def _neighbours(i: int, n: int, window: int) -> list[int]:
     return [j for j in range(max(0, i - window), min(n, i + window + 1)) if j != i]
 
 
-def residuals(lums: Sequence[np.ndarray], window: int = 2) -> list[np.ndarray]:
-    """Each frame minus the per-pixel median of its neighbours (what is new in that frame)."""
+def sky_level(img: np.ndarray, sky_mask: np.ndarray | None = None) -> float:
+    """Median luminance of the sky (whole frame without a mask): the frame's exposure level."""
+    lum = img if img.ndim == 2 else luminance(img)
+    if sky_mask is not None and sky_mask.shape == lum.shape and (sky_mask > 0.5).any():
+        lum = lum[sky_mask > 0.5]
+    return float(np.median(lum))
+
+
+def _ratio(num: float, den: float) -> float:
+    """num / den, or 1 when either level is too dark to compare."""
+    return num / den if num > 1e-6 and den > 1e-6 else 1.0
+
+
+def residuals(lums: Sequence[np.ndarray], window: int = 2,
+              levels: Sequence[float] | None = None) -> list[np.ndarray]:
+    """Each frame minus the per-pixel median of its neighbours (what is new in that frame).
+
+    With `levels` (sky level per frame) the neighbours are first scaled to the frame's
+    exposure, so a sequence with changing exposure does not leave the whole sky behind."""
     n = len(lums)
-    return [lums[i] - np.median(np.stack([lums[j] for j in _neighbours(i, n, window)]), axis=0)
+    lv = list(levels) if levels is not None else [1.0] * n
+    return [lums[i] - np.median(np.stack([lums[j] * _ratio(lv[i], lv[j])
+                                          for j in _neighbours(i, n, window)]), axis=0)
             for i in range(n)]
 
 
@@ -91,7 +115,7 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
     if len(frames) < 3:
         raise ValueError("meteor detection needs at least 3 frames")
     lums = [luminance(f).astype(np.float32) for f in frames]
-    res = residuals(lums, window)
+    res = residuals(lums, window, [sky_level(lum, sky_mask) for lum in lums])
     noises = [_noise(r) for r in res]
     sky = None if sky_mask is None else cv2.dilate((sky_mask > 0.5).astype(np.uint8),
                                                    np.ones((5, 5), np.uint8)).astype(bool)
@@ -228,21 +252,81 @@ def to_candidates(streaks: Sequence[Streak], frames: Sequence[np.ndarray]):
         brightness_profile=s.profile) for s in streaks]
 
 
-def composite_meteors(base: np.ndarray, frames: Sequence[np.ndarray],
-                      streaks: Sequence[Streak], sky_mask: np.ndarray | None = None,
-                      include: Sequence[str] | None = None, blend: Blend = "lighten",
-                      brightness: float = 1.0, window: int = 2) -> np.ndarray:
-    """Blend the chosen meteors onto `base`, each registered to it on the stars."""
+@dataclass
+class MeteorPhotometry:
+    """What one meteor measured in its own frame and what it became in the composite.
+
+    flux: integrated luminance above the frame's own sky (neighbour median) inside the
+    streak, in that frame's units. gain: frame -> base exposure (sky level ratio).
+    flux_normalized = flux * gain: comparable between meteors. scale: the global brightness,
+    or the user's per-meteor gain when overridden. output_flux: light the meteor added to
+    the composite. ratio_kept: output_flux / flux_normalized equals the global scale (5 %),
+    i.e. this meteor keeps its captured brightness relative to the others."""
+
+    id: str
+    frame: int
+    gain: float
+    flux: float
+    peak: float
+    flux_normalized: float
+    scale: float
+    output_flux: float
+    overridden: bool
+    ratio_kept: bool
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+RATIO_TOLERANCE = 0.05
+
+
+def composite_meteors_report(base: np.ndarray, frames: Sequence[np.ndarray],
+                             streaks: Sequence[Streak], sky_mask: np.ndarray | None = None,
+                             include: Sequence[str] | None = None, blend: Blend = "lighten",
+                             brightness: float = 1.0, window: int = 2,
+                             overrides: Mapping[str, float] | None = None,
+                             ) -> tuple[np.ndarray, list[MeteorPhotometry]]:
+    """Blend the chosen meteors onto `base` and report each meteor's photometry.
+
+    `brightness` scales every meteor equally (the only knob a plan has). `overrides` maps
+    streak id -> gain set by the user; it replaces the global scale for that meteor."""
     from lumora.multi.astro_stack import register_sky
 
+    if blend not in ("lighten", "screen", "add"):
+        raise ValueError(f"unknown blend {blend!r}")
+    overrides = dict(overrides or {})
+    unknown = sorted(set(overrides) - {s.id for s in streaks})
+    if unknown:
+        raise ValueError(f"unknown meteor ids in overrides: {unknown}")
+    bad = {k: v for k, v in overrides.items() if not 0.0 <= v <= 4.0}
+    if bad:
+        raise ValueError(f"meteor gains must be within 0..4: {bad}")
     keep = [s for s in streaks if include is None or s.id in set(include)]
     out = base.astype(np.float32).copy()
     h, w = base.shape[:2]
     n = len(frames)
+    base_level = sky_level(base, sky_mask)
+    levels: dict[int, float] = {}
+
+    def level(j: int) -> float:
+        if j not in levels:
+            levels[j] = sky_level(frames[j], sky_mask)
+        return levels[j]
+
+    report = []
     for s in keep:
         src = frames[s.frame]
-        bg = np.median(np.stack([frames[j] for j in _neighbours(s.frame, n, window)]), axis=0)
-        meteor = np.clip(src - bg, 0, None) * streak_mask(s, src.shape[:2])[..., None]
+        lv = level(s.frame)
+        bg = np.median(np.stack([frames[j] * _ratio(lv, level(j))
+                                 for j in _neighbours(s.frame, n, window)]), axis=0)
+        smask = streak_mask(s, src.shape[:2])
+        meteor = np.clip(src - bg, 0, None) * smask[..., None]
+        gain = _ratio(base_level, lv)
+        overridden = s.id in overrides
+        scale = float(overrides[s.id]) if overridden else float(brightness)
+        lum_m = luminance(meteor)
+        flux, peak = float(lum_m.sum()), float(lum_m.max())
         warp = register_sky(base, src, sky_mask)
 
         def to_base(img, _warp=warp):
@@ -250,16 +334,34 @@ def composite_meteors(base: np.ndarray, frames: Sequence[np.ndarray],
                                   | cv2.WARP_INVERSE_MAP,
                                   borderMode=cv2.BORDER_CONSTANT)
 
-        layer = to_base(meteor * brightness)
-        m = to_base(streak_mask(s, src.shape[:2]))[..., None]
+        layer = to_base(meteor * (gain * scale))
+        m = to_base(smask)[..., None]
+        before = out
         if blend == "add":  # meteor light on top of the stack's sky
             out = out + layer
         elif blend == "screen":
             b = np.clip(out, 0, 1)
             out = out + m * ((1 - (1 - b) * (1 - np.clip(layer, 0, 1))) - b)
-        elif blend == "lighten":  # classic: the brighter of stack and meteor frame
-            lit = to_base(bg + meteor * brightness)
+        else:  # lighten, classic: the brighter of stack and meteor frame (at base exposure)
+            lit = to_base(bg * gain) + layer
             out = out * (1 - m) + np.maximum(out, lit) * m
-        else:
-            raise ValueError(f"unknown blend {blend!r}")
-    return out.astype(np.float32)
+        out_flux = float(luminance(out - before).sum())
+        norm = flux * gain
+        kept = (not overridden and norm > 0
+                and abs(out_flux / (norm * scale) - 1) <= RATIO_TOLERANCE) if scale > 0 \
+            else False
+        report.append(MeteorPhotometry(
+            id=s.id, frame=s.frame, gain=round(gain, 5), flux=round(flux, 6),
+            peak=round(peak, 6), flux_normalized=round(norm, 6), scale=scale,
+            output_flux=round(out_flux, 6), overridden=overridden, ratio_kept=bool(kept)))
+    return out.astype(np.float32), report
+
+
+def composite_meteors(base: np.ndarray, frames: Sequence[np.ndarray],
+                      streaks: Sequence[Streak], sky_mask: np.ndarray | None = None,
+                      include: Sequence[str] | None = None, blend: Blend = "lighten",
+                      brightness: float = 1.0, window: int = 2,
+                      overrides: Mapping[str, float] | None = None) -> np.ndarray:
+    """Blend the chosen meteors onto `base`, each registered to it on the stars."""
+    return composite_meteors_report(base, frames, streaks, sky_mask, include, blend,
+                                    brightness, window, overrides)[0]

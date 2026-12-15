@@ -81,7 +81,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | astro | `detect_meteors` | 在序列里找划痕（每帧减去相邻帧中值，长而直的连通域），测长度/宽度/直线度/亮度曲线/出现帧数，写一个 `meteor_review` 请求（每个候选一张拉伸裁剪图） | 每条划痕是什么 / `meteor_review`，兜底长度/直线度/帧数/闪烁规则 |
 | astro | `review_meteors` | 用内置模型判断候选（不经请求文件夹） | 同上 |
 | astro | `prepare_meteor_composite` | 校验 AI 的审核结果（没有就用规则），在底图上画出编号的全部候选，准备合成决定 | 合成哪些流星、混合方式、亮度 / `meteor_composite_plan` |
-| astro | `composite_meteors` | 把选中的流星按星点配准到底图（通常是 `stack_astro` 的结果）上，只叠流星本身，不叠那一帧的天空和星点 | 规则：审核为流星且置信度 ≥ 0.5 的全部合成，lighten，亮度 1 |
+| astro | `composite_meteors` | 把选中的流星按星点配准到底图（通常是 `stack_astro` 的结果）上，只叠流星本身（那一帧减相邻帧中值、在测得的划痕范围内的原始像素，不画线），不叠那一帧的天空和星点。每帧按天空亮度比换算到底图曝光，流星之间保持拍到的亮度比例；方案只能给一个全局亮度，单颗流星的增益 `meteor_gains` 只能由用户手动设，且不受方案亮度影响。返回每颗流星的 `meteors`：测得流量、输出流量、比例是否保持 | 规则：审核为流星且置信度 ≥ 0.5 的全部合成，lighten，亮度 1 |
 | timelapse | `prepare_timelapse` | 准备延时决定：抽样联系表 + 亮度/曝光曲线图，曝光跳档数、EV 范围、机位抖动 | 关键帧和区段 prompt、保留多少昼夜亮度变化、去闪烁窗口、是否稳定 / `timelapse_plan` |
 | timelapse | `plan_timelapse` | 校验并保存计划，返回关键帧文件和各自的调色 prompt（再用 `prepare_edit`/`submit_edit` 调关键帧） | — |
 | timelapse | `render_timelapse` | 关键帧调色插值到每一帧 + 曝光平滑（去闪烁/圣杯）+ 稳定，输出编号帧，可选 ffmpeg 编码 | 规则：均匀 3–9 个关键帧，圣杯保留一半亮度变化，否则纯去闪烁，有抖动就稳定 |

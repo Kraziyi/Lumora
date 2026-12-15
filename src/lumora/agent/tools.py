@@ -1577,14 +1577,22 @@ class CompositeMeteorsInput(BaseModel):
     base_path: str | None = None
     provider: str | None = None
     decided_by: str = "external-agent"
+    meteor_gains: dict[str, float] | None = Field(
+        None, description="Per-meteor brightness the photographer set by hand (id -> gain, "
+                          "0..4, 1 = as captured). Only from the user, never from a plan; "
+                          "it replaces the plan's global brightness for that meteor.")
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
 
 @tool("composite_meteors", "Blend the chosen meteors onto a base image (usually the "
-      "stack_astro result), each registered to it on the stars. Plan from a "
+      "stack_astro result), each registered to it on the stars, from its own frame's "
+      "pixels at the brightness it was captured with (frames normalised to the base "
+      "exposure). Plan from a "
       "prepare_meteor_composite request, or from review_request (+ review, else rules) and "
-      "base_path with a direct plan, a built-in provider or the rule fallback.",
+      "base_path with a direct plan, a built-in provider or the rule fallback. Returns "
+      "per-meteor photometry: measured flux, flux in the output and whether the ratio "
+      "between meteors was kept.",
       CompositeMeteorsInput, category="astro",
       decision=Decision("Which meteors to composite, blend mode and brightness.",
                         "meteor_composite_plan", "rule plan"))
@@ -1594,7 +1602,7 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
     from lumora.core.raw import load
-    from lumora.multi.meteors import composite_meteors
+    from lumora.multi.meteors import composite_meteors_report
 
     try:
         if inp.request:
@@ -1615,14 +1623,20 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     frames = LazyFrames(det["files"])
     mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
-    out = composite_meteors(base, frames, streaks, mask, include=plan.include,
-                            blend=plan.blend, brightness=plan.brightness)
+    try:
+        out, report = composite_meteors_report(
+            base, frames, streaks, mask, include=plan.include, blend=plan.blend,
+            brightness=plan.brightness, overrides=inp.meteor_gains)
+    except ValueError as e:
+        return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=base_path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
-              "included": list(plan.include)}
+              "included": list(plan.include), "meteor_gains": dict(inp.meteor_gains or {}),
+              "meteors": [m.to_dict() for m in report]}
     return _with_preview(result, "composite_meteors", out, path, inp.preview,
                          {"review_request": str(review_request),
-                          "base_path": str(base_path)}, {},
+                          "base_path": str(base_path)},
+                         {"meteor_gains": dict(inp.meteor_gains or {})},
                          stretch_default=True)
 
 
