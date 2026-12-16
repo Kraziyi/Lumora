@@ -73,7 +73,7 @@ def sky_level(img: np.ndarray, sky_mask: np.ndarray | None = None,
         from lumora.accel.stack import median_exact
 
         return median_exact(np.asarray(lum, np.float32), device)
-    return float(np.median(lum))
+    return float(fast_median(lum))
 
 
 def _ratio(num: float, den: float) -> float:
@@ -118,6 +118,28 @@ def _median_of(arrays: Sequence[np.ndarray]) -> np.ndarray:
     return np.median(np.stack(arrays), axis=0)
 
 
+def fast_median(a: np.ndarray, sample: int = 200_000):
+    """np.median(a), bit for bit, about four times faster on large arrays.
+
+    A strided sample gives a narrow bracket around the median; counting the values below
+    it and selecting only inside it replaces a selection over the whole array. When the
+    bracket misses (or there are NaNs) it falls back to np.median. `a` is not modified."""
+    a = np.asarray(a)
+    n = a.size
+    if n < 4 * sample:
+        return np.median(a)
+    flat = a.ravel()
+    lo, hi = np.quantile(flat[:: n // sample], [0.495, 0.505]).astype(a.dtype)
+    below = np.count_nonzero(flat < lo)
+    inside = flat[(flat >= lo) & (flat <= hi)]
+    ks = [(n - 1) // 2 - below, n // 2 - below]
+    if ks[0] < 0 or ks[1] >= inside.size or below + inside.size + np.count_nonzero(
+            flat > hi) != n:  # bracket missed, or NaNs (they compare false to all)
+        return np.median(a)
+    part = np.partition(inside, ks)
+    return np.mean(part[ks]) if ks[0] != ks[1] else part[ks[0]]
+
+
 def _noise(r: np.ndarray, device: str = "cpu") -> float:
     """Robust sigma (1.4826 x MAD) of r; works on one scratch copy, r is not modified.
     On a GPU `device` the two full-frame medians (most of detection's time on the CPU) run
@@ -126,11 +148,10 @@ def _noise(r: np.ndarray, device: str = "cpu") -> float:
         from lumora.accel.stack import mad_sigma
 
         return max(mad_sigma(r, device), 1e-7)
-    d = r.ravel().copy()
-    med = np.median(d, overwrite_input=True)
-    np.subtract(r.ravel(), med, out=d)
+    med = fast_median(r)
+    d = np.subtract(r.ravel(), med)
     np.abs(d, out=d)
-    return max(1.4826 * float(np.median(d, overwrite_input=True)), 1e-7)
+    return max(1.4826 * float(fast_median(d)), 1e-7)
 
 
 def _samples(x0, y0, x1, y1, n: int, extend: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
@@ -149,23 +170,51 @@ def _line_values(r: np.ndarray, xs: np.ndarray, ys: np.ndarray, half: int = 2) -
     return out
 
 
+def frame_luminance(img: np.ndarray, band: int = 256) -> np.ndarray:
+    """luminance() of a float32 or float16 frame, in float32, the same values bit for bit.
+
+    float16 frames are widened first so the result does not depend on the storage type.
+    Row bands are converted in parallel threads (NumPy releases the GIL), and no float32
+    copy of the whole colour frame is made."""
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    img = np.asarray(img)
+    if img.ndim == 2:
+        return np.asarray(img, np.float32)
+    h = img.shape[0]
+    out = np.empty(img.shape[:2], np.float32)
+
+    def one(y0: int) -> None:
+        out[y0:y0 + band] = luminance(np.asarray(img[y0:y0 + band], np.float32))
+
+    starts = range(0, h, band)
+    workers = min(8, os.cpu_count() or 1, len(starts))
+    if workers <= 1:
+        for y0 in starts:
+            one(y0)
+    else:
+        with ThreadPoolExecutor(workers) as ex:
+            list(ex.map(one, starts))
+    return out
+
+
 class _Luminance:
-    """Luminance of frames loaded on demand; only the last `keep` are held in memory."""
+    """Luminance of frames loaded on demand; only `keep` frames are held in memory. When
+    full, the frame farthest from the one requested is dropped, so passes that move through
+    the sequence one frame at a time, forward or backward, read each frame once."""
 
     def __init__(self, frames: Sequence[np.ndarray], keep: int):
-        from collections import OrderedDict
-
         self.frames, self.keep = frames, max(1, keep)
-        self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self._cache: dict[int, np.ndarray] = {}
 
     def __call__(self, j: int) -> np.ndarray:
         if j in self._cache:
-            self._cache.move_to_end(j)
             return self._cache[j]
-        lum = luminance(np.asarray(self.frames[j], np.float32))  # float16 frames: widen first
+        lum = frame_luminance(self.frames[j])
         self._cache[j] = lum
         while len(self._cache) > self.keep:
-            self._cache.popitem(last=False)
+            del self._cache[max(self._cache, key=lambda k: abs(k - j))]
         return lum
 
 
@@ -328,8 +377,8 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
                 y1=float(p1[1]), length_px=round(length, 1), width_px=round(width, 2),
                 straightness=round(straight, 3), peak=round(peak, 5),
                 profile=[round(float(v) / pk, 3) for v in prof]))
-    for s in streaks:
-        s.frames_present = _frames_present(s, res, noises)
+    for s, c in zip(streaks, _frames_present_all(streaks, res, noises), strict=True):
+        s.frames_present = c
     if report is not None:
         report.update(resolution=[w, h], frames=n, noise=[round(v, 7) for v in noises],
                       horizon_margin_px=margin, tile=res.tile,
@@ -338,9 +387,35 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
     return streaks
 
 
-def _frames_present(s: Streak, res: _Residuals, noises: list[float],
-                    n: int = 96, min_fill: float = 0.6) -> int:
-    """1 + consecutive neighbouring frames with something on the same (extended) line.
+def _frames_present_all(streaks: Sequence[Streak], res: _Residuals,
+                        noises: list[float]) -> list[int]:
+    """frames_present of every streak: 1 + consecutive neighbouring frames with something on
+    the same (extended) line (see `_LineCheck`).
+
+    The walks run through the sequence in frame order, once forward and once backward,
+    checking every candidate that has reached frame j while its neighbours are loaded, so
+    each frame is read at most once per direction however many candidates there are (a
+    walk per candidate re-read up to seven whole frames each, a RAW decode apiece when the
+    frames are streamed). Each check is the same as walking one candidate at a time."""
+    checks = [_LineCheck(s) for s in streaks]
+    counts = [1] * len(streaks)
+    for step in (-1, 1):
+        due: dict[int, list[int]] = {}
+        for k, s in enumerate(streaks):
+            if 0 <= s.frame + step < res.n:
+                due.setdefault(s.frame + step, []).append(k)
+        order = range(res.n - 1, -1, -1) if step < 0 else range(res.n)
+        for j in order:
+            for k in due.pop(j, []):
+                if checks[k](res, noises, j):
+                    counts[k] += 1
+                    if 0 <= j + step < res.n:
+                        due.setdefault(j + step, []).append(k)
+    return counts
+
+
+class _LineCheck:
+    """Whether frame j has something on a streak's extended line.
 
     A neighbour counts only if a streak-length stretch of the extended line is mostly
     above that frame's own sky background, measured on parallel lines beside the track.
@@ -348,43 +423,39 @@ def _frames_present(s: Streak, res: _Residuals, noises: list[float],
     15-40% of any line, which made single-frame meteors look like planes. Only the crop
     around the extended line is computed for each neighbour.
     """
-    x0, y0, x1, y1 = s.x0, s.y0, s.x1, s.y1
-    xs, ys = _samples(x0, y0, x1, y1, n, extend=1.0)
-    length = max(float(np.hypot(x1 - x0, y1 - y0)), 1e-9)
-    nx, ny = -(y1 - y0) / length, (x1 - x0) / length
-    step = max(6.0, 2.0 * s.width_px)
-    offsets = [k * step for k in (-3, -2, -1, 1, 2, 3)]
-    win = max(1, round(n / 3))  # the extended line is three streak lengths long
-    pad = int(np.ceil(3 * step)) + 4
-    cx0, cx1 = int(np.floor(xs.min())) - pad, int(np.ceil(xs.max())) + pad + 1
-    cy0, cy1 = int(np.floor(ys.min())) - pad, int(np.ceil(ys.max())) + pad + 1
 
-    def on_line(j: int) -> bool:
-        h, w = res.lum(j).shape
+    def __init__(self, s: Streak, n: int = 96, min_fill: float = 0.6):
+        x0, y0, x1, y1 = s.x0, s.y0, s.x1, s.y1
+        self.xs, self.ys = _samples(x0, y0, x1, y1, n, extend=1.0)
+        length = max(float(np.hypot(x1 - x0, y1 - y0)), 1e-9)
+        self.nx, self.ny = -(y1 - y0) / length, (x1 - x0) / length
+        step = max(6.0, 2.0 * s.width_px)
+        self.offsets = [k * step for k in (-3, -2, -1, 1, 2, 3)]
+        self.win = max(1, round(n / 3))  # the extended line is three streak lengths long
+        self.min_fill = min_fill
+        pad = int(np.ceil(3 * step)) + 4
+        self.box = (int(np.floor(self.ys.min())) - pad, int(np.ceil(self.ys.max())) + pad + 1,
+                    int(np.floor(self.xs.min())) - pad, int(np.ceil(self.xs.max())) + pad + 1)
+
+    def __call__(self, res: _Residuals, noises: list[float], j: int) -> bool:
+        cy0, cy1, cx0, cx1 = self.box
+        xs, ys = self.xs, self.ys
         ox, oy = max(0, cx0), max(0, cy0)
         r = res.crop(j, cy0, cy1, cx0, cx1)
         v = _line_values(r, xs - ox, ys - oy, 2)
-        bg = np.concatenate([_line_values(r, xs + o * nx - ox, ys + o * ny - oy, 2)
-                             for o in offsets])
+        bg = np.concatenate([_line_values(r, xs + o * self.nx - ox, ys + o * self.ny - oy, 2)
+                             for o in self.offsets])
         bg = bg[np.isfinite(bg)]
         thr = 4 * noises[j]
         if bg.size:
             thr = max(thr, float(np.quantile(bg, 0.9)))
         valid = np.isfinite(v)
         hit = valid & (np.nan_to_num(v, nan=-np.inf) > thr)
-        kern = np.ones(win)
+        kern = np.ones(self.win)
         n_hit = np.convolve(hit.astype(float), kern, "valid")
         n_valid = np.convolve(valid.astype(float), kern, "valid")
-        ok = n_valid >= win / 2
-        return bool(ok.any() and (n_hit[ok] / n_valid[ok]).max() >= min_fill)
-
-    count = 1
-    for step_j in (-1, 1):
-        j = s.frame + step_j
-        while 0 <= j < res.n and on_line(j):
-            count += 1
-            j += step_j
-    return count
+        ok = n_valid >= self.win / 2
+        return bool(ok.any() and (n_hit[ok] / n_valid[ok]).max() >= self.min_fill)
 
 
 def _straightness(along: np.ndarray, across: np.ndarray, length: float) -> float:
