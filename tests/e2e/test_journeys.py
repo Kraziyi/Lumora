@@ -188,6 +188,38 @@ def test_j6_merge_then_grade(cli, tmp_path):
     assert capture.get("camera") == "Synthetic"
 
 
+def test_j6_night_focus_stack_then_grade(cli, tmp_path):
+    """A night pair (moved stars, a lamp and a person in one frame) focus-stacked with masks
+    through a prepared request, refused when the frames do not line up, then graded."""
+    from lumora.ai.frames import save_mask
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import night_focus_pair
+
+    frames, t = night_focus_pair()
+    files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]
+    ground, shared, person = (str(save_mask(t[k], tmp_path / f"{k}.png"))
+                              for k in ("ground", "shared", "subject"))
+    areas = {"align": {"path": ground}, "exposure": {"path": shared},
+             "take": [{"frame": 0, "path": ground, "invert": True},
+                      {"frame": 1, "path": person}]}
+    req = cli("tool", "run", "prepare_focus", json.dumps(
+        {"files": files, "areas": areas})).json()["request"]
+    out = tmp_path / "night.tif"
+    res = cli("tool", "run", "stack_focus", json.dumps(
+        {"request": req, "plan": {"reference": 1}, "output_path": str(out)})).json()
+    assert res["warnings"] == [] and res["alignment"][0]["residual_px"] < 1
+    mask = t["subject"] > 0.5  # frame 1 is the reference: its person is untouched
+    np.testing.assert_array_equal(read_image(out).data[mask], frames[1][mask])
+    assert cli("ai", "prepare", out).json()["request"]
+
+    other = write_linear_tiff(night_focus_pair(parallax=4.0)[0][1], tmp_path / "moved.tif")
+    bad = tmp_path / "bad.tif"
+    res = cli("tool", "run", "stack_focus", json.dumps(
+        {"files": [files[0], str(other)], "areas": areas, "output_path": str(bad)}),
+        check=False).json()
+    assert res["rejected"] and "does not align" in res["reason"] and not bad.exists()
+
+
 @pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request",
                                   "bad_tool_args"])
 
@@ -313,7 +345,7 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
         {"input_path": str(out), "output_path": str(tmp_path / "starless.tif")})).json()
     starless = read_image(sep["output_path"]).data
     stars = read_image(sep["stars_path"]).data
-    np.testing.assert_allclose(starless + stars, got, atol=1e-4)
+    np.testing.assert_allclose(starless + stars, read_image(out).data, atol=1e-4)
     assert 0 < sep["star_flux_pct"] < 50
     # a stack with a dome in one corner: remove_background flattens the sky only (#64)
     from tests.synthetic import background_scene
