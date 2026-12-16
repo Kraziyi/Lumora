@@ -105,7 +105,6 @@ def test_prepare_edit_text_is_small(big_photo):
     assert m.calls[0].text_tokens <= 1_500, m.report()
 
 
-@pytest.mark.xfail(strict=True, reason="#72: prepare resends the preview submit just returned")
 def test_no_image_is_sent_twice(big_photo):
     m = grade_three_turns(big_photo)
     seen: set[bytes] = set()
@@ -115,7 +114,6 @@ def test_no_image_is_sent_twice(big_photo):
             seen.add(b)
 
 
-@pytest.mark.xfail(strict=True, reason="#72: navigation returns a preview every call")
 def test_navigation_sends_no_image(big_photo):
     m = grade_three_turns(big_photo)
     m("edit_checkout", {"input_path": str(big_photo), "node": "n1"})
@@ -127,3 +125,37 @@ def test_navigation_sends_no_image(big_photo):
 def test_grade_three_turns_budget(big_photo):
     m = grade_three_turns(big_photo)
     assert m.total <= 8_000, m.report()
+
+
+# ---- image budget (#72) -----------------------------------------------------------------
+
+def test_grade_three_turns_image_budget(big_photo):
+    m = grade_three_turns(big_photo)
+    assert sum(c.image_tokens for c in m.calls) <= 2_000, m.report()
+    # the first prepare shows the photo; later prepares show nothing new
+    assert len(m.calls[0].images) == 1 and not m.calls[2].images and not m.calls[4].images
+
+
+def test_images_all_returns_everything(big_photo):
+    m = Meter()
+    req = m("prepare_edit", {"input_path": str(big_photo), "images": "all"})["request"]
+    res = m("submit_edit", {"request": req, "images": "all",
+                            "plan": plan_answer({"tone": {"contrast": 0.2}})})
+    req2 = m("prepare_edit", {"input_path": str(big_photo), "images": "all"})
+    assert len(m.calls[1].images) == len(res["nodes"]) and len(req2["images"]) == 2
+    assert len(m.calls[2].images) == 2  # current state and starting point, as before
+    none = m("prepare_edit", {"input_path": str(big_photo), "images": "none"})
+    assert none["images"] == [] and not m.calls[-1].images
+
+
+def test_crop_preview(big_photo):
+    from PIL import Image
+
+    m = Meter()
+    m("prepare_edit", {"input_path": str(big_photo)})
+    m("edit_preview", {"input_path": str(big_photo), "crop": [0.5, 0.0, 0.5, 0.25],
+                       "max_side": 512})
+    w, h = Image.open(io.BytesIO(m.calls[-1].images[0])).size
+    assert max(w, h) <= 512 and abs(w / h - (0.5 * 1536) / (0.25 * 1024)) < 0.05
+    bad = m("edit_preview", {"input_path": str(big_photo), "crop": [0.8, 0.0, 0.5, 0.5]})
+    assert bad["rejected"] and "\n" not in bad["reason"] and "0..1" in bad["reason"]

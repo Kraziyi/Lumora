@@ -216,6 +216,11 @@ def list_film_stocks(inp: NoInput) -> list[str]:
     return sorted(STOCKS)
 
 
+IMAGES_FIELD = Field("auto", description=(
+    "auto: only images not returned before in this photo's session (others come back as "
+    "unchanged_images paths); all: every image; none: paths only"))
+
+
 class PrepareEditInput(BaseModel):
     input_path: str
     prompt: str | None = None
@@ -223,6 +228,14 @@ class PrepareEditInput(BaseModel):
     from_node: str | None = Field(None, description="Continue from this state, not HEAD")
     kind: Literal["edit", "variants"] = "edit"
     n_variants: int = Field(3, ge=2, le=4)
+    images: Literal["auto", "none", "all"] = IMAGES_FIELD
+    image_side: int = Field(1024, ge=256, le=2048, description="Preview size in pixels")
+
+
+def _session_images(s, result: dict[str, Any], offered, policy: str) -> dict[str, Any]:
+    from lumora.ai.shown import pick
+
+    return {**result, **pick(s.dir_for(s.image), offered, policy)}
 
 
 @tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the instructions, "
@@ -236,15 +249,22 @@ class PrepareEditInput(BaseModel):
       decision=Decision("How to edit this photo (scene, issues, look, prompt).", "grading",
                         "auto_tone + rule-based grade"))
 def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
+    import json
+
     from lumora.ai import external
-    from lumora.ai.edit import prepare_edit
     from lumora.ai.session import EditSession
 
-    if inp.from_node is None and inp.kind == "edit":
-        return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint))
     s = EditSession.open(inp.input_path)
-    return external.describe(s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants,
-                                       inp.genre_hint))
+    rdir = s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants, inp.genre_hint,
+                     max_side=inp.image_side)
+    res = external.describe(rdir)
+    ctx = json.loads((rdir / "request.json").read_text(encoding="utf-8"))["context"]
+    paths = [Path(p) for p in res["images"]]
+    root = s.root.id if s.root is not None else None
+    # image 0: the state being edited; image 1 (if any): the starting point, only on request
+    offered = [(p, ctx.get("node") if i == 0 else root, inp.image_side,
+                i == 0 or inp.from_node is not None) for i, p in enumerate(paths)]
+    return _session_images(s, res, offered, inp.images)
 
 
 class SubmitEditInput(BaseModel):
@@ -254,6 +274,9 @@ class SubmitEditInput(BaseModel):
     decided_by: str = "external-agent"
     strength: float = 1.0
     max_side: int | None = None
+    images: Literal["auto", "none", "all"] = Field("auto", description=(
+        "auto: one small preview of the new state (the before/after image stays a path); "
+        "all: every new state at full preview size; none: paths only"))
 
 
 @tool("submit_edit", "Submit the answer for a prepare_edit request. Lumora validates it "
@@ -267,10 +290,25 @@ def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.task import TaskError
 
     try:
-        return submit_edit(inp.request, inp.plan, inp.decided_by, inp.output_path, inp.strength,
-                           inp.max_side)
+        res = submit_edit(inp.request, inp.plan, inp.decided_by, inp.output_path,
+                          inp.strength, inp.max_side)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
+    if inp.images == "all" or not res.get("nodes"):
+        if inp.images == "none":
+            res["images"] = []
+        return res
+    from lumora.ai.session import EditSession
+    from lumora.ai.shown import CHECK_SIDE
+
+    s = EditSession.open(res["image"])
+    if res.get("kind") == "variants":
+        offered = [(Path(p), None, None, True) for p in res.get("images", [])]
+    else:
+        last = res["nodes"][-1]["id"]
+        offered = [(s.preview(last, CHECK_SIDE), last, CHECK_SIDE, True)]
+    res["preview_paths"] = res.get("images", [])
+    return _session_images(s, res, offered, inp.images)
 
 
 class AutoEditInput(BaseModel):
@@ -339,6 +377,9 @@ class PreviewInput(BaseModel):
     input_path: str
     node: str | None = Field(None, description="State to show (default HEAD)")
     max_side: int = Field(1024, ge=128, le=4096)
+    crop: tuple[float, float, float, float] | None = Field(
+        None, description="(x, y, w, h) in 0..1 of the frame: show only this region, at up "
+        "to max_side, to check a detail (sky edge, faces) without the whole photo")
 
 
 @tool("edit_preview", "Show a state of a photo's edit (default HEAD) as an image.",
@@ -348,10 +389,13 @@ def edit_preview_tool(inp: PreviewInput) -> dict[str, Any]:
 
     s = EditSession.open(inp.input_path)
     try:
-        return {"node": inp.node or s.state.head,
-                "images": [str(s.preview(inp.node, inp.max_side))]}
-    except KeyError as e:
-        return {"rejected": True, "reason": str(e)}
+        if inp.crop is not None:
+            p = s.preview_crop(inp.node, inp.crop, inp.max_side)
+        else:
+            p = s.preview(inp.node, inp.max_side)
+        return {"node": inp.node or s.state.head, "images": [str(p)]}
+    except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e).strip("'\"")}
 
 
 class RenderEditInput(BaseModel):
@@ -446,34 +490,48 @@ class NodeInput(BaseModel):
     node: str
 
 
-def _node_result(s, n) -> dict[str, Any]:
-    return {**n.summary(), "head": s.state.head, "images": [str(s.preview(n.id))]}
+def _node_result(s, n, images: str = "all") -> dict[str, Any]:
+    """A state after a navigation step. images="none" (the default for navigation, #72)
+    returns the preview as a path only."""
+    p = s.preview(n.id)
+    res = {**n.summary(), "head": s.state.head, "preview_path": str(p)}
+    return _session_images(s, res, [(p, n.id, None, True)], images)
 
 
-@tool("edit_checkout", "Move HEAD to another state (to look at it or continue from it).",
-      NodeInput, category="ai")
-def edit_checkout_tool(inp: NodeInput) -> dict[str, Any]:
+class NavInput(BaseModel):
+    input_path: str
+    node: str
+    images: Literal["auto", "none", "all"] = Field(
+        "none", description="none: the preview as a path only; auto/all: inline it")
+
+
+@tool("edit_checkout", "Move HEAD to another state (to look at it or continue from it). "
+      "Returns its preview as a path (images: auto/all to inline it).",
+      NavInput, category="ai")
+def edit_checkout_tool(inp: NavInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
-    return _node_result(s, s.checkout(inp.node))
+    return _node_result(s, s.checkout(inp.node), inp.images)
 
 
 @tool("edit_select", "Pick one of the variants an AI offered; the others are recorded as not "
-      "chosen and the AI sees that in later turns.", NodeInput, category="ai")
-def edit_select_tool(inp: NodeInput) -> dict[str, Any]:
+      "chosen and the AI sees that in later turns. Returns its preview as a path.",
+      NavInput, category="ai")
+def edit_select_tool(inp: NavInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
-    return _node_result(s, s.select(inp.node))
+    return _node_result(s, s.select(inp.node), inp.images)
 
 
-@tool("edit_redo", "Move HEAD to its newest child state.", ImageInput, category="ai")
+@tool("edit_redo", "Move HEAD to its newest child state. Returns its preview as a path.",
+      ImageInput, category="ai")
 def edit_redo_tool(inp: ImageInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
-    return _node_result(s, s.redo())
+    return _node_result(s, s.redo(), "none")
 
 
 class TweakInput(BaseModel):

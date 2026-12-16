@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -329,7 +330,9 @@ def test_agent_tools_for_sessions(photo):
     res = REGISTRY["submit_edit"]({"request": d["request"], "plan": VARIANTS})
     ids = [n["id"] for n in res["nodes"]]
     picked = REGISTRY["edit_select"]({"input_path": str(photo), "node": ids[2]})
-    assert picked["head"] == ids[2] and picked["images"]
+    # navigation returns the preview as a path, not an inline image (#72)
+    assert picked["head"] == ids[2] and picked["images"] == []
+    assert Path(picked["preview_path"]).is_file()
     t = REGISTRY["edit_tweak"]({"input_path": str(photo), "changes": {"tone.contrast": 0.3}})
     assert t["locks"] == ["tone.contrast"]
     assert REGISTRY["edit_tweak"]({"input_path": str(photo), "changes": {"x.y": 1}})["rejected"]

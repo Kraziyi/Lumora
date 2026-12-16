@@ -46,16 +46,16 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | ai | `edit_history` | 从起点到 HEAD 的每个状态：谁做的、提示词、意图、改了哪些字段 | — |
 | ai | `edit_log` | 整棵编辑树：所有状态、HEAD、锁定字段、待回答的问题 | — |
 | ai | `undo_edit` | HEAD 回到父状态（不删除任何东西） | — |
-| ai | `edit_redo` | HEAD 前进到最新的子状态 | — |
-| ai | `edit_checkout` | HEAD 移到任意状态，下一句 prompt 从那里继续 | — |
-| ai | `edit_select` | 从 AI 给的几个方向里选一个，没选的记为反馈 | 人决定 |
+| ai | `edit_redo` | HEAD 前进到最新的子状态；预览只给路径（`preview_path`），不内联图片（#72） | — |
+| ai | `edit_checkout` | HEAD 移到任意状态，下一句 prompt 从那里继续；预览默认只给路径（`images: none`），要看再设 `auto`/`all` | — |
+| ai | `edit_select` | 从 AI 给的几个方向里选一个，没选的记为反馈；预览默认只给路径 | 人决定 |
 | ai | `edit_tweak` | 人手动改参数（`'+0.3'` 为相对值），生成新状态并自动锁定 | 人决定 |
 | ai | `edit_lock` | 锁定/解锁字段或分组，AI 改了会被拒绝 | 人决定 |
 | ai | `edit_strength` | 把某个状态的计划按 0–1 强度重新应用，生成兄弟状态 | 人决定 |
 | ai | `edit_rate` | 给状态打分或写评语，后续轮次作为反馈 | 人决定 |
 | ai | `edit_compare` | 两个状态并排对比图（默认 HEAD 与父状态） | — |
 | ai | `edit_sync` | 同步设置：把一张照片当前的调色（按区块）复制到其他照片，各自新增一个 `sync` 状态；构图、镜头、局部蒙版默认不同步，目标上锁定的字段保留 | — |
-| ai | `edit_preview` | 某个状态（默认 HEAD）的预览图 | — |
+| ai | `edit_preview` | 某个状态（默认 HEAD）的预览图；`crop`（0..1 的 x, y, w, h）只看一块区域，按原图细节最多 `max_side` 像素，越界直接拒绝 | — |
 | ai | `taste_notes` | 读取或添加文件夹的口味笔记；评价会自动写入，之后每轮 AI 都能看到 | 人决定 |
 | export | `edit_render` | 把某个状态（默认 HEAD）渲染成全尺寸 16 位 TIFF 或 JPG/PNG | — |
 | export | `edit_export_many` | 批量导出多张照片的当前编辑到一个文件夹（`<文件名>.<格式>`），单张失败不影响其他 | — |
@@ -90,6 +90,10 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 ## 中间预览和状态记录
 
 执行类工具（`merge_hdr`、`stack_focus`、`stitch_panorama`、`stack_astro`、`stack_star_trails`、`composite_meteors`、`process_milky_way`、`render_timelapse`）都接受 `preview: {max_side, stretch}`（默认 1600 像素；夜景工具默认拉伸显示，只用于查看），在输出旁写 `<输出名>_preview.jpg`（sRGB，无元数据；延时是关键帧联系表 `preview.jpg`），结果里返回 `preview_path`、`images`（MCP 客户端直接显示）和 `state`：`{tool, inputs, params, decided_by, plan, outputs}`。这条记录同时作为 `merge` 节点写进输出文件的会话树（`record_tool_result`，结果里的 `session_node` 是节点 id），之后对输出图的调色都从这个节点往下接；人看完中间结果再给新的提示词时，AI 拿这条记录重新决定（见 docs/ai-contract.md）。延时输出的是一个文件夹，不建会话。`preview: null` 不写预览。
+
+## 图片预算（#72）
+
+返回图片的工具有 `images` 参数：`auto`（默认）只给这张照片会话里还没给过的图（按状态和图片内容去重，记录在 `.lumora/sessions/<照片>/shown.json`），给过的改成 `unchanged_images: [{unchanged_image, shown_as}]` 路径；`all` 跟以前一样全给；`none` 只给路径。`prepare_edit` 第一轮给当前状态（`image_side`，默认 1024），之后 HEAD 已经看过就不再给；起点图只在 `images: all` 或 `from_node` 时给。`submit_edit` 只给新状态一张 512 像素小图（完整预览在 `preview_paths`，前后对比 `compare` 仍是路径），配合 `metrics`/`checks` 判断。导航（`edit_checkout`、`edit_select`、`edit_redo`、`undo_edit`）不给图。
 
 ## 计划中的工具
 

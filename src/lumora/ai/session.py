@@ -416,6 +416,33 @@ class EditSession:
             self._write(self._display(n.params, max_side), p)
         return p
 
+    def preview_crop(self, node_id: str | None, crop: tuple[float, float, float, float],
+                     max_side: int = PREVIEW_SIDE) -> Path:
+        """sRGB JPEG of one region of a state, (x, y, w, h) in 0..1 of the source frame,
+        at up to max_side (no more than the source's own detail)."""
+        x, y, w, h = (float(v) for v in crop)
+        if not (0 <= x < 1 and 0 <= y < 1 and 0 < w and 0 < h
+                and x + w <= 1 + 1e-9 and y + h <= 1 + 1e-9):
+            raise ValueError(f"crop {list(crop)} must lie within 0..1 (x, y, w, h)")
+        from lumora.core.io import to_display
+        from lumora.single.render import render
+
+        self._ensure_root()
+        n = self.node(node_id)
+        key = "_".join(f"{v:.4f}" for v in (x, y, w, h))
+        p = self.dir_for(self.image) / "nodes" / n.id / f"crop_{key}_{max_side}.jpg"
+        if not p.exists():
+            fr = self.frame()
+            data = np.asarray(fr.data, np.float32)
+            hh, ww = data.shape[:2]
+            y0, x0 = int(round(y * hh)), int(round(x * ww))
+            y1, x1 = max(y0 + 1, int(round((y + h) * hh))), max(x0 + 1, int(round((x + w) * ww)))
+            part = downscale(np.ascontiguousarray(data[y0:y1, x0:x1]), max_side)
+            params = n.params.model_copy(update={"geometry": type(n.params.geometry)()})
+            disp = to_display(render(part, params, meta=fr.exif)).astype(np.float32)
+            self._write(disp, p)
+        return p
+
     def compare(self, a: str, b: str | None = None, max_side: int = PREVIEW_SIDE) -> Path:
         """Side-by-side image of state `a` (left) and `b` (right; default: a's parent)."""
         self._ensure_root()
