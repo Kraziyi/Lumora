@@ -24,7 +24,9 @@ Lumora 本身采用 Apache-2.0（见仓库根目录 LICENSE 与 NOTICE）。下�
 | BiRefNet | 抠图 | MIT | 可以 |
 | SAM 2 | 分割 | Apache-2.0 | 可以 |
 | SAM 3 | 文本提示分割 | Meta SAM License | 可以，附出口管制条款 |
-| Depth Anything V2 Small | 深度 | Apache-2.0 | 可以 |
+| Depth Anything V2 Small | 深度（`lumora[masks]`，ONNX 权重 onnx-community/depth-anything-v2-small，首次使用时下载到 `~/.cache/lumora`） | Apache-2.0 | 可以 |
+| ONNX Runtime（可选 `masks`） | 蒙版/深度模型推理 | MIT | 可以 |
+| ADE20K 语义分割模型（天空/水/植被/山体） | 语义蒙版 | 视模型而定 | 暂不内置默认权重：接入前核对模型卡并在此登记；用户可用 `LUMORA_SEG_MODEL` 指向自己的 ONNX 文件。注意 SegFormer 官方权重是 NVIDIA 许可（非商用），**不可以** |
 | Depth Anything V2 Base/Large | 深度 | CC BY-NC 4.0 | **不可以** |
 | MetDetPy | 流星 | MPL-2.0 | 可以，改动文件需开源 |
 | MediaPipe | 人脸/人物 | Apache-2.0 | 可以 |

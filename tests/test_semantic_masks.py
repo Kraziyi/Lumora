@@ -7,17 +7,10 @@ not skip, on a plain dev install.
 import numpy as np
 import pytest
 
+from lumora.masks.render import rasterize
+from lumora.masks.semantic import MASK_NAMES, compute_masks
+from lumora.masks.spec import DepthRangeMask, MaskSpec, NamedMask
 from tests.synthetic import landscape_scene
-
-try:  # the API does not exist before #124; each test then fails (strict xfail)
-    from lumora.masks.semantic import MASK_NAMES, compute_masks
-
-    from lumora.masks.render import rasterize
-    from lumora.masks.spec import DepthRangeMask, MaskSpec, NamedMask
-except ImportError:
-    pass
-
-pytestmark = pytest.mark.xfail(strict=True, reason="#124 not implemented yet")
 
 
 def _iou(a: np.ndarray, b: np.ndarray) -> float:
@@ -68,7 +61,7 @@ def test_tiled_and_whole_masks_agree(land):
         LocalAdjustment(mask=MaskSpec.of(DepthRangeMask(lo=0.0, hi=0.4)),
                         tone={"exposure_ev": 0.5}),
         LocalAdjustment(mask=MaskSpec.of(NamedMask(name="foreground")),
-                        color={"saturation": 20}),
+                        color={"saturation": 0.2}),
     ])
     whole = render(img, p, masks=ms.masks, tile=0)
     tiled = render(img, p, masks=ms.masks, tile=40)
@@ -108,3 +101,41 @@ def test_prepare_edit_lists_masks_and_submit_uses_them(tmp_path):
         "tone": {"exposure_ev": -0.5}}}]}, out=tmp_path / "out.jpg")
     assert not any("approximated" in w or "dropped" in w for w in res["warnings"])
     assert res["params"]["local"][0]["mask"] == "sky"
+
+
+def test_compute_masks_tool_writes_pngs(tmp_path):
+    from lumora.agent.tools import run_tool
+    from lumora.core.io import write_tiff16
+
+    img, _ = landscape_scene()
+    src = tmp_path / "lake.tif"
+    write_tiff16(img, src)
+    res = run_tool("compute_masks", {"input_path": str(src), "output_dir": str(tmp_path / "m")})
+    assert {"sky", "foreground", "depth"} <= set(res["masks"])
+    assert res["decided_by"]["sky"] == "rule"
+    assert all((tmp_path / "m" / f"{k}.png").exists() for k in res["masks"])
+
+
+def test_model_outputs_are_used_and_mapped(land, monkeypatch):
+    """A segmentation model's ADE20K classes become Lumora names; no weights needed."""
+    from lumora.masks import models
+
+    class FakeSession:
+        def get_inputs(self):
+            return [type("I", (), {"name": "x"})()]
+
+        def run(self, _, feed):
+            _, _, h, w = feed["x"].shape
+            logits = np.zeros((1, 150, h, w), np.float32)
+            logits[0, 2, : h // 3] = 9  # sky on top
+            logits[0, 21, h // 3:] = 9  # water below
+            return [logits]
+
+    seg = models.OnnxSegmenter(models.cache_dir() / "none.onnx")
+    seg._s = FakeSession()
+    monkeypatch.setattr(models, "available", lambda download=False: [seg])
+    img, _ = land
+    ms = compute_masks(img)
+    assert ms.decided_by["sky"] == ms.decided_by["water"] == "model"
+    assert ms.masks["water"][-10:].mean() > 0.9 and ms.masks["sky"][-10:].mean() < 0.1
+    assert ms.decided_by["depth"] == "rule"

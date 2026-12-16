@@ -677,6 +677,38 @@ def measure_level_tool(inp: ImageInput) -> dict[str, Any]:
     return estimate_level(load(Path(inp.input_path), half_size=True).data)
 
 
+class MasksInput(BaseModel):
+    input_path: str
+    output_dir: str = Field(..., description="Folder for one 16-bit PNG per mask")
+    names: list[str] | None = Field(None, description="Default: every mask available")
+    models: bool = Field(False, description="Use (and on first use download) the mask "
+                                            "models of lumora[masks]; default rules or "
+                                            "already-downloaded models")
+
+
+@tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
+      "foreground, subject) and depth (0 near, 1 far), as PNGs, with what decided each "
+      "(model or rule). Plans use them as local targets or {type: named|depth}.",
+      MasksInput, category="single")
+def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
+    import cv2
+    import numpy as np
+
+    from lumora.core.raw import load
+    from lumora.masks.semantic import compute_masks
+
+    ms = compute_masks(load(Path(inp.input_path), half_size=True).data, inp.names,
+                       backend="model" if inp.models else "auto")
+    out = Path(inp.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for k, m in ms.masks.items():
+        p = out / f"{k}.png"
+        cv2.imwrite(str(p), (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
+        paths[k] = str(p)
+    return {"masks": paths, "decided_by": ms.decided_by}
+
+
 class MeteorCandidateInput(BaseModel):
     id: str
     crop_path: str | None = None
