@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import numpy as np
 from annotated_types import Ge, Gt, Le, Lt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -369,11 +370,56 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
                 la = la.model_copy(update={"amount": la.amount * strength})
             local.append(la)
     merged["local"] = [la.model_dump() for la in local]
+    _cap_hue(base, merged, warnings)
 
     try:
         return EditParams.model_validate(merged), warnings
     except ValidationError as e:
         raise PlanError(str(e)) from e
+
+
+# ---- hue cap --------------------------------------------------------------------------
+
+HUE_CAP_DEG = 20.0  # summed HSL hue shift per band, global plus every local adjustment
+# (or the strongest single shift, if larger: one band alone keeps its full +-30 degrees)
+HUE_UNIT_DEG = 30.0  # hsl.<band>.hue = 1 is 30 degrees
+
+
+def _hue_sources(d: dict[str, Any], band: str) -> list[tuple[dict[str, Any], str]]:
+    out = [(d["hsl"][band], "hsl")]
+    out += [(la["hsl"][band], f"local[{i}].hsl") for i, la in enumerate(d.get("local", []))]
+    return out
+
+
+def _cap_hue(current: dict[str, Any], merged: dict[str, Any], warnings: list[str]) -> None:
+    """Hue shifts stack: a pixel in a local adjustment gets the global and the local shift
+    of a band. Scale the shifts this plan changed so the sum stays within HUE_CAP_DEG, or
+    within the strongest single shift when that is larger (issue #63); values the plan did
+    not change (e.g. the photographer's) are kept."""
+    from lumora.core.params import HSL_BANDS
+
+    cur_local = current.get("local", [])
+    for band in HSL_BANDS:
+        src = _hue_sources(merged, band)
+        total = sum(h["hue"] for h, _ in src) * HUE_UNIT_DEG
+        cap = max(HUE_CAP_DEG, max(abs(h["hue"]) for h, _ in src) * HUE_UNIT_DEG)
+        if abs(total) <= cap + 1e-6:
+            continue
+        old = [current["hsl"][band]["hue"]] + [
+            la["hsl"][band]["hue"] for la in cur_local]
+        changed = [i for i, (h, _) in enumerate(src)
+                   if i >= len(old) or h["hue"] != old[i]]
+        if not changed:
+            continue
+        fixed = sum(h["hue"] for i, (h, _) in enumerate(src) if i not in changed)
+        moving = sum(src[i][0]["hue"] for i in changed)
+        room = np.sign(total) * cap / HUE_UNIT_DEG - fixed
+        f = float(np.clip(room / moving, 0.0, 1.0)) if moving else 1.0
+        for i in changed:
+            src[i][0]["hue"] = round(src[i][0]["hue"] * f, 4)
+        names = ", ".join(f"{src[i][1]}.{band}.hue" for i in changed)
+        warnings.append(f"{names}: summed hue shift {total:+.0f} deg capped at "
+                        f"{cap:.0f} deg")
 
 
 # ---- locks ----------------------------------------------------------------------------

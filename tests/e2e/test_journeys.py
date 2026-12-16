@@ -40,6 +40,19 @@ def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
                "--by", "claude-chat").json()
     assert res2["head"] == "n2" and res2["nodes"][0]["parent"] == "n1"
 
+    # a plan that pushes saturation into clipping is scaled back and says so (#63)
+    req3 = cli("ai", "prepare", photo, "--prompt", "much more saturated").json()
+    res3 = cli("ai", "submit", req3["request"], answer(
+        {"color": {"saturation": 1.0, "vibrance": 1.0},
+         "hsl": {b: {"saturation": 1.0} for b in ("red", "orange", "yellow", "green",
+                                                  "aqua", "blue", "purple", "magenta")}}),
+        "--by", "claude-chat").json()
+    assert res3["head"] == "n3"
+    assert res3["clamped"] and "color.saturation" in res3["clamped"][0]["fields"]
+    assert any(w.startswith("clamped ") for w in res3["warnings"])
+    assert _session(photo).node("n3").params.color.saturation < 1.0
+    cli("ai", "undo", photo)
+
     final = tmp_path / "final.jpg"
     cli("ai", "render", photo, final, "--max-side", "100")
     assert final.is_file()
