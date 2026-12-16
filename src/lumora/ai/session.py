@@ -228,6 +228,7 @@ class EditSession:
         self.image = image
         self.state = state
         self._frame = None
+        self._masks: dict[str, np.ndarray] | None = None
         self._depth = 0
 
     @contextmanager
@@ -394,13 +395,29 @@ class EditSession:
             self._frame = load(self.image, half_size=True)
         return self._frame
 
+    def masks(self) -> dict[str, np.ndarray]:
+        """Named semantic masks and depth of the photo (lumora.masks.semantic), cached."""
+        if self._masks is None:
+            from lumora.masks.semantic import compute_masks
+
+            self._masks = compute_masks(self.frame().data).masks
+        return self._masks
+
+    def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
+        from lumora.masks.render import named_in
+
+        if any(named_in(la.mask) for la in params.local):
+            return self.masks()
+        return None
+
     def _display(self, params: EditParams, max_side: int) -> np.ndarray:
         from lumora.core.io import to_display
         from lumora.single.render import render
 
         fr = self.frame()
         small = downscale(np.asarray(fr.data, np.float32), max_side)
-        return to_display(render(small, params, meta=fr.exif)).astype(np.float32)
+        return to_display(render(small, params, masks=self._masks_for(params),
+                                 meta=fr.exif)).astype(np.float32)
 
     def _write(self, display: np.ndarray, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -439,9 +456,9 @@ class EditSession:
                strip_gps: bool = False) -> Path:
         from lumora.single.pipeline import render_file
 
-        return render_file(self.image, self.node(node_id).params if (
-            node_id or self.state.head) else EditParams(), out, max_side=max_side,
-            quality=quality, strip_gps=strip_gps)
+        params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
+        return render_file(self.image, params, out, masks=self._masks_for(params),
+                           max_side=max_side, quality=quality, strip_gps=strip_gps)
 
     # ---- what the AI sees -------------------------------------------------------------
 
@@ -472,7 +489,8 @@ class EditSession:
         fr = self.frame()
         root = self._ensure_root()
         return build_request(
-            fr.data, node.params, mode, prompt, meta=fr.exif, taste=self._taste(),
+            fr.data, node.params, mode, prompt, masks=self.masks(), meta=fr.exif,
+            taste=self._taste(),
             history=[Turn(n.prompt, n.plan.intent if n.plan else "")
                      for n in self.path(node.id) if n.kind in ("ai", "variant")],
             genre_hint=genre_hint, max_side=max_side,
@@ -572,7 +590,7 @@ class EditSession:
             res["clarify"] = ans.clarify.model_dump()
             res["head"] = self.state.head
             return res
-        planned = [(label, plan, apply_stages(base.params, plan, None, strength))
+        planned = [(label, plan, apply_stages(base.params, plan, set(self.masks()), strength))
                    for label, plan in ans.plans()]
         for _, _, stages in planned:
             bad = lock_violations(base.params, stages[-1][1], self.state.locks)
@@ -738,7 +756,7 @@ class EditSession:
         n = self.node(node_id)
         if n.plan is None or n.base is None:
             raise ValueError(f"{n.id} was not made by a plan")
-        stages = apply_stages(self.node(n.base).params, n.plan, None, value)
+        stages = apply_stages(self.node(n.base).params, n.plan, set(self.masks()), value)
         params = stages[(n.stage or len(stages)) - 1][1]
         node = self._add(Node(id="", parent=n.base, kind="strength", by="user",
                               at=datetime.now(), params=params, turn=n.turn, plan=n.plan,

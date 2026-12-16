@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from lumora.ai.task import TaskError, extract_json
 from lumora.core.params import EditParams, LocalAdjustment
+from lumora.masks.render import named_in
 from lumora.masks.spec import LinearGradientMask, MaskComponent, MaskSpec
 
 PLAN_VERSION = "lumora.edit_plan/1"
@@ -42,8 +43,9 @@ ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence")
 
 # Semantic targets a model may name. Names with a matching mask in the request are used
 # directly; "sky"/"foreground" fall back to a gradient at the model's horizon estimate.
-SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountains", "trees",
+SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountain", "vegetation",
                     "people", "background")
+TARGET_ALIASES = {"mountains": "mountain", "trees": "vegetation", "ground": "foreground"}
 HORIZON_FALLBACK = {"sky": False, "foreground": True, "ground": True}  # value: invert
 
 
@@ -267,19 +269,28 @@ def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[st
             del adj[k]
     clean = sanitize(LocalAdjustment, adj, f"{where}.adjustments", warnings)
     invert = edit.invert
+    have = ", ".join(sorted(available_masks)) or "none"
     if edit.mask is not None:
         mask: str | MaskSpec = edit.mask
+        missing = sorted(named_in(mask) - available_masks)
+        if missing:
+            raise PlanError(f"{where}: unknown mask {', '.join(missing)}; available masks: "
+                            f"{have}")
     else:
         name = edit.target.strip().lower()
+        alias = TARGET_ALIASES.get(name)
         if name in available_masks:
             mask = name
+        elif alias in available_masks:
+            mask = alias
         elif name in HORIZON_FALLBACK and scene.horizon_y is not None:
             mask = horizon_mask(scene.horizon_y)
             invert = invert != HORIZON_FALLBACK[name]
             warnings.append(f"{where}: no '{name}' mask available; "
                             f"approximated with a gradient at horizon_y={scene.horizon_y:g}")
         else:
-            warnings.append(f"{where}: no mask for target '{name}'; local edit dropped")
+            warnings.append(f"{where}: no mask for target '{name}'; local edit dropped "
+                            f"(available masks: {have})")
             return None
     try:
         return LocalAdjustment(mask=mask, invert=invert, feather_px=edit.feather_px,
