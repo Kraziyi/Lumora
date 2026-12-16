@@ -161,6 +161,7 @@ class LocalAdjustment(BaseModel):
     presence: PresenceParams = PresenceParams()
     curve: ToneCurve = ToneCurve()
     hsl: HSLParams = HSLParams()
+    detail: DetailParams = DetailParams()
     feather_px: float = 0.0
     invert: bool = False
     amount: float = Field(1.0, ge=0, le=1)

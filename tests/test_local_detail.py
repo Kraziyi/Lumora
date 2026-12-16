@@ -1,13 +1,10 @@
 """Issue #132: noise reduction and sharpening inside a local adjustment's mask."""
 
 import numpy as np
-import pytest
 
 from lumora.core.params import DetailParams, EditParams, LocalAdjustment
 from lumora.single.render import render
 from tests.synthetic import gradient_sky_scene
-
-pytestmark = pytest.mark.xfail(strict=True, reason="#132 not implemented yet")
 
 H, W = 96, 128
 
