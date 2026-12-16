@@ -151,6 +151,7 @@ def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
 
 # ---- built-in tools -------------------------------------------------------------------
 from lumora.core.params import EditParams  # noqa: E402
+from lumora.multi.frame_checks import FrameMask  # noqa: E402
 
 
 class ListInput(BaseModel):
@@ -969,23 +970,36 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
                          {"files": [str(f.path) for f in frames]}, {"align": inp.align})
 
 
+def _frame_mask_field():
+    return Field(None, description="Parts of single frames to leave out (a car light in one "
+                 "frame): [{frame, polygons: [[[x, y], ...]] in 0..1, or mask_path}]")
+
+
+class PrepareAstroInput(PrepareFramesInput):
+    frame_masks: list[FrameMask] | None = _frame_mask_field()
+
+
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
-      "Returns instructions, per-frame star count/FWHM/elongation/background, the answer "
-      "schema, a contact sheet of stretched frames and the reference frame with the detected "
-      "sky tinted. Decide, then call stack_astro with the request and plan.",
-      PrepareFramesInput, category="astro",
+      "Returns instructions, per-frame star count/FWHM/elongation/background and self-checks "
+      "(exposure_ev, ground_shift_px for a moved tripod, ground_ev/glare_pct for car lights), "
+      "the answer schema, a contact sheet of stretched frames and the reference frame with "
+      "the detected sky tinted. Decide, then call stack_astro with the request and plan.",
+      PrepareAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
                         "horizon.", "astro_stack",
                         "reject outlier frames; sigma clip; automatic sky mask"))
-def prepare_astro_stack_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.astro import ASTRO_TASK, build_astro_request
     from lumora.ai.frames import load_frames, requests_root
+    from lumora.multi.frame_checks import frame_masks
 
     frames = load_frames(inp.files, half_size=True)
-    req = build_astro_request([f.data for f in frames], inp.prompt)
+    masked = sorted(frame_masks(inp.frame_masks, len(frames), frames[0].shape[:2]))
+    req = build_astro_request([f.data for f in frames], inp.prompt, masked=masked)
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
-        "files": [str(Path(f).resolve()) for f in inp.files]})
+        "files": [str(Path(f).resolve()) for f in inp.files],
+        "frame_masks": [m.model_dump(mode="json") for m in inp.frame_masks or []]})
     return external.describe(d)
 
 
@@ -999,12 +1013,15 @@ class StackAstroInput(BaseModel):
     save_layers: bool = False
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
+    frame_masks: list[FrameMask] | None = _frame_mask_field()
 
 
 @tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
       "outliers (planes, satellites, noise), stack the foreground separately and blend. "
       "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
-      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground.",
+      "or the rule fallback (which also rejects exposure outliers, a moved tripod and car "
+      "lights, with a reason per frame in plan.exclude_reasons). frame_masks leave parts of "
+      "single frames out. save_layers also writes <out>_sky and <out>_ground.",
       StackAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
                         "horizon.", "astro_stack", "rule plan"))
@@ -1013,21 +1030,27 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
+    from lumora.multi.frame_checks import frame_masks
 
+    specs = inp.frame_masks
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
             frames = load_frames(inp.files or ctx["files"])
+            if specs is None:
+                specs = [FrameMask.model_validate(m) for m in ctx.get("frame_masks", [])]
+            masks = frame_masks(specs, len(frames), frames[0].shape[:2])
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
             frames = load_frames(inp.files)
-            req = build_astro_request([f.data for f in frames])
+            masks = frame_masks(specs, len(frames), frames[0].shape[:2])
+            req = build_astro_request([f.data for f in frames], masked=sorted(masks))
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_astro([f.data for f in frames], plan)
+    layers = execute_astro([f.data for f in frames], plan, masks)
     out = Path(inp.output_path)
     src = frames[0].path
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
@@ -1505,6 +1528,7 @@ class DetectMeteorsInput(BaseModel):
     fov_deg: float | None = Field(None, gt=0, description="Field width hint for the solver")
     capture_time: str | None = Field(None, description="UTC capture time (ISO 8601) when "
                                      "EXIF has none; picks the shower and its radiant drift")
+    frame_masks: list[FrameMask] | None = _frame_mask_field()
 
 
 @tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
@@ -1555,6 +1579,23 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
     report: dict[str, Any] = {}
     streaks = detect_streaks(frames, mask, k=inp.sensitivity, background=background,
                              horizon_margin=inp.horizon_margin, report=report)
+    masked_out: list[str] = []
+    if inp.frame_masks:
+        from lumora.multi.frame_checks import frame_masks
+
+        th, tw = thumbs[0].shape[:2]
+        hidden = frame_masks(inp.frame_masks, len(frames), (th, tw))
+
+        def is_hidden(s) -> bool:
+            m = hidden.get(s.frame)
+            if m is None:
+                return False
+            cx, cy = s.center  # detection pixels -> thumbnail pixels
+            return bool(m[min(th - 1, int(cy / scale / h * th)),
+                          min(tw - 1, int(cx / scale / w * tw))])
+
+        masked_out = [s.id for s in streaks if is_hidden(s)]
+        streaks = [s for s in streaks if s.id not in set(masked_out)]
     total = len(streaks)
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))
@@ -1578,6 +1619,8 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
                            "direction_ok": c.direction_ok}
                           for s, c in zip(full_streaks, req.candidates, strict=True)]
     info["detected"] = total
+    if inp.frame_masks:
+        info["masked_out"] = masked_out
     info["detection"] = {**report, "scale": round(scale, 5)}
     info["radiant"] = radiant
     return info
