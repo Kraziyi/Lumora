@@ -11,6 +11,7 @@ tests/e2e/test_mcp.py checks this through a real MCP client.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import mimetypes
 import sys
@@ -31,9 +32,41 @@ def tool_list() -> list[Any]:
         if t.decision:
             task = f" (AI task `{t.decision.task}`)" if t.decision.task else ""
             desc += f"\n\nAI decision point: {t.decision.what}{task}"
-        out.append(types.Tool(name=t.name, description=desc,
-                              inputSchema=t.input_model.model_json_schema()))
+        schema = t.input_model.model_json_schema()
+        schema.setdefault("properties", {})["images"] = IMAGES_SCHEMA
+        out.append(types.Tool(name=t.name, description=desc, inputSchema=schema))
     return out
+
+
+# Image budget (#72). Every inline image stays in the agent's context for the rest of the
+# conversation, so one MCP server process (one conversation) inlines each image once.
+IMAGES_SCHEMA = {
+    "enum": ["auto", "none", "all"], "default": "auto",
+    "description": "Inline previews: auto = only images not shown before in this "
+                   "conversation (navigation tools: none); none; all = every image again. "
+                   "Skipped images stay listed by path in `unchanged_images`."}
+NAVIGATION_TOOLS = frozenset({"edit_checkout", "edit_select", "undo_edit"})
+_shown: set[str] = set()
+
+
+def forget_shown_images() -> None:
+    """Start a new conversation: every image is new again."""
+    _shown.clear()
+
+
+def _inline(name: str, paths: list[Path], policy: str) -> tuple[list[Path], list[Path]]:
+    """Split image files into (inline now, skipped) by the `images` policy."""
+    if policy == "none" or (policy == "auto" and name in NAVIGATION_TOOLS):
+        return [], paths
+    send, skip = [], []
+    for p in paths:
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+        if policy == "auto" and digest in _shown:
+            skip.append(p)
+        else:
+            _shown.add(digest)
+            send.append(p)
+    return send, skip
 
 
 def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
@@ -45,20 +78,25 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
 
     if name not in REGISTRY:
         raise ValueError(f"unknown tool {name!r}")
+    args = dict(arguments or {})
+    policy = args.pop("images", "auto")
+    if policy not in ("auto", "none", "all"):
+        raise ValueError(f"images must be auto, none or all, not {policy!r}")
     try:
-        result = REGISTRY[name](arguments or {})
+        result = REGISTRY[name](args)
     except Exception as e:  # noqa: BLE001 - the agent needs the kind of error, not only str(e)
         raise RuntimeError(f"{type(e).__name__}: {e}") from e
+    files = [Path(p) for p in (result.get("images", []) if isinstance(result, dict) else [])]
+    send, skip = _inline(name, [p for p in files if p.is_file()], policy)
+    if skip:
+        result = {**result, "unchanged_images": [str(p) for p in skip]}
     content: list[Any] = [types.TextContent(type="text",
                                             text=json.dumps(result, default=str))]
-    images = result.get("images", []) if isinstance(result, dict) else []
-    for p in images:
-        path = Path(p)
-        if path.is_file():
-            mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
-            content.append(types.ImageContent(
-                type="image", data=base64.b64encode(path.read_bytes()).decode("ascii"),
-                mimeType=mime))
+    for path in send:
+        mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+        content.append(types.ImageContent(
+            type="image", data=base64.b64encode(path.read_bytes()).decode("ascii"),
+            mimeType=mime))
     return content
 
 

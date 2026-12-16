@@ -52,7 +52,8 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         assert set(tools) == set(REGISTRY)
         for name, t in tools.items():  # every tool advertises its real arguments
             want = set(REGISTRY[name].input_model.model_json_schema().get("properties", {}))
-            assert set(t.inputSchema.get("properties", {})) == want, name
+            # plus the MCP-level `images` policy (#72)
+            assert set(t.inputSchema.get("properties", {})) == want | {"images"}, name
 
         prep = await s.call_tool("prepare_edit", {"input_path": str(photo)})
         req = _text(prep)["request"]
