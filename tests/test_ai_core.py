@@ -106,11 +106,11 @@ def test_local_edits_only_accept_local_sections():
         "mask": MaskSpec.of(LinearGradientMask()).model_dump(),
         "adjustments": {"hsl": {"red": {"hue": 1}}, "color": {"saturation": -0.3},
                         "curve": {"master": [[0, 0], [0.5, 0.6], [1, 1]]},
-                        "detail": {"sharpen_amount": 1.0}}}]))
+                        "geometry": {"rotate_deg": 3}}}]))
     loc = new.local[0]
     assert loc.color.saturation == -0.3 and loc.hsl.red.hue == 1
     assert loc.curve.master[1] == (0.5, 0.6)
-    assert any("detail" in w for w in warnings)
+    assert any("geometry" in w for w in warnings)  # detail is local since #132
     assert not any("hsl" in w or "curve" in w for w in warnings)
 
 
