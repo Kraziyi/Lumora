@@ -151,6 +151,7 @@ def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
 
 # ---- built-in tools -------------------------------------------------------------------
 from lumora.core.params import EditParams  # noqa: E402
+from lumora.multi.meteor_filters import CompositeFilters  # noqa: E402
 
 
 class ListInput(BaseModel):
@@ -1836,7 +1837,14 @@ def _review_and_streaks(review_request: str, review: dict[str, Any] | None):
         _, _, verdicts, ctx = external.submit(review_request, review)
         by = None
     streaks = [Streak(**s) for s in ctx["streaks"]]
+    ctx = {**ctx, "measured": list(req.candidates)}
     return verdicts, by, streaks, ctx
+
+
+def _filters_field():
+    return Field(None, description="Your filter values (locked: a plan cannot change them): "
+                 "shower_only, radiant_tolerance_deg, min_length_px, min_snr, max_count, "
+                 "exclude_labels")
 
 
 class PrepareCompositeInput(BaseModel):
@@ -1844,6 +1852,7 @@ class PrepareCompositeInput(BaseModel):
     review: dict[str, Any] | None = None
     base_path: str
     prompt: str | None = None
+    filters: CompositeFilters | None = _filters_field()
 
 
 @tool("prepare_meteor_composite", "After reviewing a detect_meteors request: validate the "
@@ -1861,10 +1870,12 @@ def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
 
     verdicts, by, streaks, ctx = _review_and_streaks(inp.review_request, inp.review)
     base = load(Path(inp.base_path)).data
-    req = build_composite_request(base, streaks, verdicts, inp.prompt)
+    user = inp.filters.model_dump(exclude_none=True) if inp.filters else {}
+    req = build_composite_request(base, streaks, verdicts, inp.prompt, ctx["measured"], user)
     d = external.prepare(COMPOSITE_TASK, req, Path(inp.review_request).parent, context={
         "review_request": str(Path(inp.review_request).resolve()),
-        "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external"})
+        "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external",
+        "filters": user})
     return external.describe(d, include_spec=False)
 
 
@@ -1881,6 +1892,10 @@ class CompositeMeteorsInput(BaseModel):
         None, description="Per-meteor brightness the photographer set by hand (id -> gain, "
                           "0..4, 1 = as captured). Only from the user, never from a plan; "
                           "it replaces the plan's global brightness for that meteor.")
+    filters: CompositeFilters | None = _filters_field()
+    include_ids: list[str] = Field([], description="Candidates to composite whatever the "
+                                   "plan and filters say")
+    exclude_ids: list[str] = Field([], description="Candidates never to composite")
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -1892,18 +1907,23 @@ class CompositeMeteorsInput(BaseModel):
       "prepare_meteor_composite request, or from review_request (+ review, else rules) and "
       "base_path with a direct plan, a built-in provider or the rule fallback. Returns "
       "per-meteor photometry: measured flux, flux in the output and whether the ratio "
-      "between meteors was kept.",
+      "between meteors was kept. Filters (shower members only, minimum length and snr, "
+      "labels, brightest N) narrow the plan's choice; your filter values are locked, and "
+      "every dropped meteor is listed with its reason.",
       CompositeMeteorsInput, category="astro",
       decision=Decision("Which meteors to composite, blend mode and brightness.",
                         "meteor_composite_plan", "rule plan"))
 def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
+    from lumora.ai import external
     from lumora.ai.frames import LazyFrames, read_mask
-    from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request
+    from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request, select_meteors
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
     from lumora.core.raw import load
+    from lumora.multi.meteor_filters import effective_filters
     from lumora.multi.meteors import composite_meteors_report
 
+    user = inp.filters
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
@@ -1911,32 +1931,44 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
             review_request, base_path = ctx["review_request"], ctx["base_path"]
             _, _, streaks, det = _review_and_streaks(review_request, None)
             base = load(Path(base_path)).data
+            req = external.load(inp.request)[1]
+            if user is None and ctx.get("filters"):
+                user = CompositeFilters.model_validate(ctx["filters"])
         else:
             if not (inp.review_request and inp.base_path):
                 raise ValueError("give a prepared request, or review_request and base_path")
             review_request, base_path = inp.review_request, inp.base_path
             verdicts, _, streaks, det = _review_and_streaks(review_request, inp.review)
             base = load(Path(base_path)).data
-            req = build_composite_request(base, streaks, verdicts)
+            req = build_composite_request(
+                base, streaks, verdicts, measured=det["measured"],
+                locked_filters=user.model_dump(exclude_none=True) if user else None)
             plan, by = _decide(COMPOSITE_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
+    filters, locked = effective_filters(plan.filters, user)
+    include, dropped, warnings = select_meteors(plan.include, req.candidates, filters,
+                                                inp.include_ids, inp.exclude_ids)
     frames = LazyFrames(det["files"])
     mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
     try:
         out, report = composite_meteors_report(
-            base, frames, streaks, mask, include=plan.include, blend=plan.blend,
+            base, frames, streaks, mask, include=include, blend=plan.blend,
             brightness=plan.brightness, overrides=inp.meteor_gains)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=base_path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
-              "included": list(plan.include), "meteor_gains": dict(inp.meteor_gains or {}),
+              "included": include, "dropped": dropped, "filters": filters,
+              "locked_filters": locked, "warnings": warnings,
+              "meteor_gains": dict(inp.meteor_gains or {}),
               "meteors": [m.to_dict() for m in report]}
     return _with_preview(result, "composite_meteors", out, path, inp.preview,
                          {"review_request": str(review_request),
                           "base_path": str(base_path)},
-                         {"meteor_gains": dict(inp.meteor_gains or {})},
+                         {"meteor_gains": dict(inp.meteor_gains or {}),
+                          "filters": user.model_dump(exclude_none=True) if user else {},
+                          "include_ids": inp.include_ids, "exclude_ids": inp.exclude_ids},
                          stretch_default=True)
 
 
