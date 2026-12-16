@@ -17,11 +17,18 @@ Each operation is one `render()` call with a single `EditParams` section switche
 `identity` is the fixed overhead included in every row (`delta_s` subtracts it).
 `typical_landscape` is a realistic multi-section edit.
 
+Stack operations combine `--stack-frames` (default 16) synthetic frames of one size:
+`stack_sigma_clip`, `stack_median` and `stack_mean` (`astro_stack.combine`) and
+`stack_sky_ground` (registration plus separate sky and ground stacks). They run only on
+`--stack-sizes` (default `preview`), since commits before strip-wise stacking held several
+copies of every frame in memory and cannot stack 24 MP sequences on a CI runner.
+
 ```bash
 python -m benchmarks.speed                                   # preview + 24mp, JSON to stdout
 python -m benchmarks.speed --sizes 100mp --ops typical_landscape
 python -m benchmarks.speed --out head.json --compare base.json   # exit 1 on a slowdown
 python -m benchmarks.speed --history benchmarks/results/history.jsonl  # local history
+python -m benchmarks.speed --sizes 24mp --stack-sizes 24mp --ops stack_sigma_clip
 ```
 
 A slowdown is reported when a row is both more than `--threshold` (default 20%) and
@@ -32,6 +39,18 @@ CI (`.github/workflows/bench.yml`) benchmarks the PR's base and head on the same
 posts the comparison to the job summary, raises a warning per slowdown and keeps the JSON
 as an artifact for every commit on `main`. This is also the baseline the future
 platform-specific backends (MLX, Core ML, TensorRT) are measured against.
+
+## CPU vs GPU stacking (`benchmarks/gpu_stack.py`)
+
+Times `combine` (each method) and `stack_sky_and_ground` on the NumPy path and on a PyTorch
+device for the same synthetic frames, and reports the speed-up and the largest difference
+between the two results. Needs torch built for the device (`lumora[ml]`; for NVIDIA install
+the CUDA wheel from download.pytorch.org).
+
+```bash
+python -m benchmarks.gpu_stack                                # 16 x 24 MP, best device
+python -m benchmarks.gpu_stack --device cuda --frames 32 --out gpu.json
+```
 
 ## Quality (`benchmarks/quality/`)
 

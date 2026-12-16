@@ -1027,7 +1027,7 @@ class StackAstroInput(BaseModel):
                         "horizon.", "astro_stack", "rule plan"))
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
-    from lumora.ai.frames import load_frames
+    from lumora.ai.frames import load_compact
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
     from lumora.multi.frame_checks import frame_masks
@@ -1037,22 +1037,23 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
-            frames = load_frames(inp.files or ctx["files"])
+            frames, paths = load_compact(inp.files or ctx["files"])
             if specs is None:
                 specs = [FrameMask.model_validate(m) for m in ctx.get("frame_masks", [])]
             masks = frame_masks(specs, len(frames), frames[0].shape[:2])
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
-            frames = load_frames(inp.files)
+            # float16 in memory, float32 math (owner decision 2026-12-15)
+            frames, paths = load_compact(inp.files)
             masks = frame_masks(specs, len(frames), frames[0].shape[:2])
-            req = build_astro_request([f.data for f in frames], masked=sorted(masks))
+            req = build_astro_request(frames, masked=sorted(masks))
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_astro([f.data for f in frames], plan, masks)
+    layers = execute_astro(frames, plan, masks)
     out = Path(inp.output_path)
-    src = frames[0].path
+    src = paths[0]
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                               source=src)),
               "decided_by": by, "plan": plan.model_dump()}
@@ -1062,7 +1063,7 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
                                                       source=src))
     return _with_preview(result, "stack_astro", layers["composite"], out, inp.preview,
-                         {"files": [str(f.path) for f in frames]},
+                         {"files": [str(p) for p in paths]},
                          {"save_layers": inp.save_layers}, stretch_default=True)
 
 

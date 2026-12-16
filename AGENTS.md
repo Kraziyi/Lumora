@@ -36,6 +36,8 @@ language switch link at the top; keep both in sync whenever either changes.
 - Images are linear float32 RGB `H x W x 3` everywhere (`lumora.core.image.Frame`), in the
   working space: Rec.2020 primaries, D65 (`lumora.core.color`). Use `luminance()` from there,
   never hard-coded Rec.709 weights. Convert to sRGB (with gamut mapping) only at export.
+  Exception (owner decision 2026-12-15): long stacking sequences are held as float16 arrays
+  (`lumora.ai.frames.load_compact`) and converted to float32 strip by strip to compute.
 - Tonal/color changes go through `EditParams` + `lumora.single.render.render`. Never bake
   AI color decisions into pixels.
 - New capabilities must be registered as tools in `lumora/agent/tools.py` so the agent and

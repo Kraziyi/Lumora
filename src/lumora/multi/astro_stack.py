@@ -17,8 +17,10 @@ reference, the rejection method and the horizon are decisions (lumora.ai.astro).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Literal
+import os
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Literal
 
 import cv2
 import numpy as np
@@ -29,30 +31,123 @@ Method = Literal["sigma_clip", "median", "mean"]
 
 
 def sigma_clip_mean(stack: np.ndarray, kappa: float = 2.5, iters: int = 3) -> np.ndarray:
-    """Per-pixel kappa-sigma clipped mean over axis 0. stack: N x H x W x C."""
-    data = stack.astype(np.float32)
+    """Per-pixel kappa-sigma clipped mean over axis 0. stack: N x H x W x C.
+
+    Statistics are accumulated in float64. Scratch buffers are reused across iterations
+    (`combine` calls this per strip, so they stay small)."""
+    data = stack.astype(np.float32, copy=False)
     mask = np.ones(data.shape, dtype=bool)
+    kept = np.empty(data.shape, np.float32)
+    diff = np.empty(data.shape, np.float64)
+    sq = np.empty(data.shape, np.float64)
     for _ in range(iters):
         cnt = np.maximum(mask.sum(axis=0), 1)
-        mean = np.where(mask, data, 0).sum(axis=0) / cnt
-        var = np.where(mask, (data - mean) ** 2, 0).sum(axis=0) / cnt
-        std = np.sqrt(var)
-        new = np.abs(data - mean) <= kappa * std + 1e-12
+        kept.fill(0)
+        np.copyto(kept, data, where=mask)
+        mean = kept.sum(axis=0) / cnt
+        np.subtract(data, mean, out=diff)
+        np.square(diff, out=sq)
+        np.copyto(sq, 0, where=~mask)
+        std = np.sqrt(sq.sum(axis=0) / cnt)
+        np.abs(diff, out=diff)
+        new = diff <= kappa * std + 1e-12
         if (new == mask).all():
             break
         mask = new
     cnt = np.maximum(mask.sum(axis=0), 1)
-    return (np.where(mask, data, 0).sum(axis=0) / cnt).astype(np.float32)
+    kept.fill(0)
+    np.copyto(kept, data, where=mask)
+    return (kept.sum(axis=0) / cnt).astype(np.float32)
 
 
-def combine(stack: np.ndarray, method: Method = "sigma_clip", kappa: float = 2.5) -> np.ndarray:
+def _combine_block(stack: np.ndarray, method: Method, kappa: float) -> np.ndarray:
     if method == "sigma_clip":
         return sigma_clip_mean(stack, kappa)
     if method == "median":
         return np.median(stack, axis=0).astype(np.float32)
-    if method == "mean":
-        return stack.mean(axis=0).astype(np.float32)
-    raise ValueError(f"unknown stacking method {method!r}")
+    return stack.mean(axis=0).astype(np.float32)
+
+
+def _strip_rows(n: int, row_bytes: int, strip_mb: float) -> int:
+    """Rows per strip so one N-frame strip stays within `strip_mb`."""
+    return max(1, int(strip_mb * 2**20) // max(1, n * row_bytes))
+
+
+def _combine_rows(fetch: Callable[[int, int, type], np.ndarray], n: int,
+                  shape: tuple[int, ...], method: Method, kappa: float, strip_mb: float | None,
+                  workers: int | None, device: str | None = None,
+                  half: bool = False) -> np.ndarray:
+    """Combine N frames strip by strip. `fetch(y0, y1, dtype)` returns the N x rows x ...
+    block in `dtype`: float32 for the CPU; float16 for a GPU when the frames are float16
+    (`half`), which halves the copy to the device. The device computes in float32.
+
+    Every output pixel depends only on its own column through the stack, so strips are
+    independent: the result is identical to combining the whole array, in any order and
+    on any number of threads (NumPy and OpenCV release the GIL on large arrays).
+
+    `device` ('cuda', 'mps', 'auto', ...) combines each strip with PyTorch on that device
+    (`lumora.accel.stack`, within a tested tolerance of the CPU result); None or 'cpu'
+    keeps the NumPy path. 'auto' without an accelerator also stays on NumPy.
+    """
+    if method not in ("sigma_clip", "median", "mean"):
+        raise ValueError(f"unknown stacking method {method!r}")
+    from lumora.accel.stack import resolve_device
+
+    dev = resolve_device(device)
+    # A mean is one pass over the data: copying it to the GPU costs more than it saves
+    # (measured 0.55x on an RTX 3080 Ti), so it always stays on the CPU.
+    gpu = dev != "cpu" and method != "mean"
+    if gpu:
+        from lumora.accel.stack import combine_block as torch_block
+    out = np.empty(shape, np.float32)
+    h = shape[0]
+    dtype = np.float16 if gpu and half else np.float32
+    rows = _strip_rows(n, out[:1].nbytes, strip_mb or (256.0 if gpu else 32.0))
+    spans = [(y0, min(h, y0 + rows)) for y0 in range(0, h, rows)]
+
+    def job(span: tuple[int, int]) -> None:
+        y0, y1 = span
+        block = fetch(y0, y1, dtype)
+        out[y0:y1] = (torch_block(block, method, kappa, dev) if gpu
+                      else _combine_block(block, method, kappa))
+
+    # On a GPU, two threads overlap reading the next strip with combining this one.
+    workers = workers or (2 if gpu else min(8, os.cpu_count() or 1))
+    if workers <= 1 or len(spans) == 1:
+        for span in spans:
+            job(span)
+    else:
+        with ThreadPoolExecutor(min(workers, len(spans))) as pool:
+            list(pool.map(job, spans))
+    return out
+
+
+def combine(frames: np.ndarray | Sequence[np.ndarray], method: Method = "sigma_clip",
+            kappa: float = 2.5, *, strip_mb: float | None = None,
+            workers: int | None = None, device: str | None = None) -> np.ndarray:
+    """Per-pixel combination of N frames (an N x H x ... array or a sequence of frames).
+
+    Works on horizontal strips of at most `strip_mb` (default 32, 256 on a GPU) across all
+    frames, so peak memory is the output plus a few strips per worker instead of several
+    copies of every frame. `device`: see `_combine_rows`.
+    """
+    n = len(frames)
+    if n == 0:
+        raise ValueError("no frames to combine")
+
+    def fetch(y0: int, y1: int, dtype: type) -> np.ndarray:
+        if isinstance(frames, np.ndarray):
+            return frames[:, y0:y1].astype(dtype, copy=False)
+        return np.stack([np.asarray(f[y0:y1], dtype) for f in frames])
+
+    return _combine_rows(fetch, n, tuple(frames[0].shape), method, kappa, strip_mb, workers,
+                         device, half=_all_half(frames))
+
+
+def _all_half(frames: np.ndarray | Sequence[np.ndarray]) -> bool:
+    if isinstance(frames, np.ndarray):
+        return frames.dtype == np.float16
+    return all(f.dtype == np.float16 for f in frames)
 
 
 # ---- stars ----------------------------------------------------------------------------------
@@ -128,17 +223,29 @@ def _star_image(img: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
     return cv2.GaussianBlur(s, (0, 0), 1.5)
 
 
+def _area(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    return cv2.resize(img.astype(np.float32, copy=False), size, interpolation=cv2.INTER_AREA)
+
+
 def register_sky(ref: np.ndarray, mov: np.ndarray, sky_mask: np.ndarray | None = None,
-                 max_side: int = 2000) -> np.ndarray:
-    """2x3 rigid warp mapping reference coordinates to `mov` (use WARP_INVERSE_MAP)."""
+                 max_side: int = 2000,
+                 downscale: Callable[[np.ndarray, tuple[int, int]], np.ndarray] = _area
+                 ) -> np.ndarray:
+    """2x3 rigid warp mapping reference coordinates to `mov` (use WARP_INVERSE_MAP).
+
+    Registration runs on frames downscaled to `max_side` with `downscale(img, (w, h))`
+    (float32 area average; a GPU version saves converting float16 frames on the CPU)."""
     h, w = ref.shape[:2]
     s = min(1.0, max_side / max(h, w))
     if s < 1.0:
         size = (round(w * s), round(h * s))
-        ref = cv2.resize(ref, size, interpolation=cv2.INTER_AREA)
-        mov = cv2.resize(mov, size, interpolation=cv2.INTER_AREA)
+        ref = downscale(ref, size)
+        mov = downscale(mov, size)
         if sky_mask is not None:
             sky_mask = cv2.resize(sky_mask, size, interpolation=cv2.INTER_AREA)
+    else:
+        ref = ref.astype(np.float32, copy=False)
+        mov = mov.astype(np.float32, copy=False)
     a, b = _star_image(ref, sky_mask), _star_image(mov, sky_mask)
     win = cv2.createHanningWindow((a.shape[1], a.shape[0]), cv2.CV_32F)
     (dx, dy), _ = cv2.phaseCorrelate(a, b, win)
@@ -165,6 +272,7 @@ def sky_mask_from_motion(frames: Sequence[np.ndarray], max_side: int = 800,
     size = (max(1, round(w * sc)), max(1, round(h * sc)))
     res, bgs = [], []
     for f in frames:
+        f = f.astype(np.float32, copy=False)  # float16 sequences: one frame at a time
         y = luminance(cv2.resize(f, size, interpolation=cv2.INTER_AREA)).astype(np.float32)
         r, bg, _ = _residual(y)
         res.append(np.clip(r, 0, None))
@@ -292,29 +400,101 @@ def sky_mask_from_image(img: np.ndarray, max_side: int = 800, min_contrast: floa
     return None, "none"
 
 
+def _strip_warp(warp: np.ndarray, y0: int) -> np.ndarray:
+    """The inverse-map warp for output rows starting at y0 (dst y = y' + y0)."""
+    w = warp.astype(np.float64).copy()
+    w[:, 2] += w[:, 1] * y0
+    return w
+
+
+def _source_rows(warp: np.ndarray, y0: int, y1: int, w: int, h: int) -> tuple[int, int]:
+    """Source rows an inverse-map warp reads for output rows y0..y1 (bilinear, one row of
+    margin), or all rows when it reaches past the frame (border reflection)."""
+    xs = np.array([0.0, w - 1.0, 0.0, w - 1.0])
+    ys = np.array([y0, y0, y1 - 1.0, y1 - 1.0])
+    sy = warp[1, 0] * xs + warp[1, 1] * ys + warp[1, 2]
+    lo, hi = int(np.floor(sy.min())) - 1, int(np.ceil(sy.max())) + 2
+    if lo < 0 or hi > h:
+        return 0, h
+    return lo, hi
+
+
 def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
                          ref_index: int = 0, method: Method = "sigma_clip",
-                         kappa: float = 2.5) -> dict[str, np.ndarray]:
+                         kappa: float = 2.5, *, strip_mb: float | None = None,
+                         workers: int | None = None,
+                         device: str | None = None) -> dict[str, np.ndarray]:
     """Return {'sky', 'ground', 'composite'}. sky_mask: H x W in [0, 1] (1 = sky); None =
-    all sky (tracked or sky-only sequences: everything is registered)."""
+    all sky (tracked or sky-only sequences: everything is registered).
+
+    Registration is measured on whole frames, but each frame is warped strip by strip while
+    stacking, so no registered copy of the sequence is ever held in memory. Frames may be
+    float16 (`lumora.ai.frames.load_compact`): each strip reads only the source rows its
+    warp needs and converts them to float32.
+
+    With a GPU `device` the downscale for registration, the warp and the stack all run on
+    the device (`lumora.accel.stack`); only the registration itself (on <= 2000 px
+    images) stays on the CPU. Results match the CPU path within a tested tolerance."""
+    from lumora.accel.stack import resolve_device
+
     ref = frames[ref_index]
     h, w = ref.shape[:2]
     m = np.ones((h, w), np.float32) if sky_mask is None else sky_mask.astype(np.float32)
-    reg = []
-    for i, f in enumerate(frames):
-        if i == ref_index:
-            reg.append(f)
-            continue
-        warp = register_sky(ref, f, m)
-        reg.append(cv2.warpAffine(f, warp, (w, h), flags=cv2.INTER_LINEAR
-                                  | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT))
-    sky = combine(np.stack(reg), method, kappa)
+    dev = resolve_device(device)
+    on_device = dev != "cpu" and method != "mean"
+    if on_device:
+        from lumora.accel.stack import downscale_area, to_device, warp_rows
+
+        def small(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+            return downscale_area(img, size, dev)
+
+        warps = [None if i == ref_index else register_sky(ref, f, m, downscale=small)
+                 for i, f in enumerate(frames)]
+    else:
+        ref32 = ref.astype(np.float32, copy=False)
+        warps = [None if i == ref_index else register_sky(ref32, f, m)
+                 for i, f in enumerate(frames)]
+        del ref32
+
+    def fetch(y0: int, y1: int, dtype: type) -> Any:
+        rows = y1 - y0
+        if on_device:
+            import torch
+
+            parts = []
+            for f, warp in zip(frames, warps, strict=True):
+                if warp is None:
+                    parts.append(to_device(f[y0:y1], dev))
+                    continue
+                sw = _strip_warp(warp, y0)
+                b0, b1 = _source_rows(sw, 0, rows, w, h)
+                sw[1, 2] -= b0
+                parts.append(warp_rows(f[b0:b1], sw, rows, w, dev))
+            return torch.stack(parts)
+        # Warped strips are float32 here: casting them back to float16 would round every
+        # sample a second time.
+        out = np.empty((len(frames), rows, *ref.shape[1:]), np.float32)
+        for i, (f, warp) in enumerate(zip(frames, warps, strict=True)):
+            if warp is None:
+                out[i] = f[y0:y1]
+                continue
+            sw = _strip_warp(warp, y0)
+            b0, b1 = _source_rows(sw, 0, rows, w, h)
+            sw[1, 2] -= b0
+            out[i] = cv2.warpAffine(f[b0:b1].astype(np.float32, copy=False), sw,
+                                    (w, rows), flags=cv2.INTER_LINEAR
+                                    | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
+        return out
+
+    sky = _combine_rows(fetch, len(frames), tuple(ref.shape), method, kappa, strip_mb, workers,
+                        device, half=_all_half(frames))
     if sky_mask is None:
         return {"sky": sky, "ground": sky, "composite": sky}
-    ground = combine(np.stack(frames), method, kappa)
+    ground = combine(frames, method, kappa, strip_mb=strip_mb, workers=workers, device=device)
     mm = m[..., None]
-    return {"sky": sky, "ground": ground, "composite": (sky * mm + ground * (1 - mm))
-            .astype(np.float32)}
+    comp = sky * mm
+    comp += ground * (1 - mm)
+    return {"sky": sky, "ground": ground, "composite": comp.astype(np.float32, copy=False)}
 
 
 def register_stars(frames: list[np.ndarray], ref_index: int = 0) -> list[np.ndarray]:

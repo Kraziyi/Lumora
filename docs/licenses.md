@@ -20,6 +20,7 @@ Lumora 本身采用 Apache-2.0（见仓库根目录 LICENSE 与 NOTICE）。下�
 | pillow-heif / libheif / libde265 / x265（可选 `heif`） | 读 HEIC/HEIF/HIF | BSD-3 / LGPL-3 / LGPL-3 / GPL-2（x265 仅编码，Lumora 只解码） | 可以（动态链接；分发二进制时注意 x265 编码器是 GPL，需要时可换不带编码器的构建） |
 | anthropic（Python SDK，可选） | Claude 调色 provider | MIT | 可以（模型调用受 Anthropic 服务条款约束） |
 | openai（Python SDK，可选） | OpenAI / OpenAI 兼容调色 provider（GPT、Gemini 兼容端点、Ollama、LM Studio、vLLM） | Apache-2.0 | 可以（所接模型各自的许可证/条款另算，本地开源视觉模型需逐个核对） |
+| PyTorch（可选 `ml`） | GPU 加速（CUDA / MPS / ROCm）、模型推理 | BSD-3（CUDA 运行库随 NVIDIA 许可，用户自行安装） | 可以 |
 | BiRefNet | 抠图 | MIT | 可以 |
 | SAM 2 | 分割 | Apache-2.0 | 可以 |
 | SAM 3 | 文本提示分割 | Meta SAM License | 可以，附出口管制条款 |

@@ -1,8 +1,13 @@
 """Speed benchmark: per-operation time and memory on fixed, synthetic, standard-size inputs.
 
-Every operation is a full `render()` call with exactly one EditParams section switched on, so
-the benchmark only depends on the public parameter API. `identity` (all defaults) is the
-fixed overhead every other row includes; `delta_s` subtracts it.
+Every render operation is a full `render()` call with exactly one EditParams section switched
+on, so the benchmark only depends on the public parameter API. `identity` (all defaults) is
+the fixed overhead every other render row includes; `delta_s` subtracts it.
+
+Stack operations (`stack_*`) combine `--stack-frames` frames of a size: astro stacking with
+each rejection method, and the full sky/ground stack with registration. They run only on
+`--stack-sizes` (default: preview), because the whole-array stacking of older commits needs
+several copies of every frame in memory.
 
 Inputs are deterministic (seeded NumPy), so results are comparable across commits and
 machines. Nothing here reads photos.
@@ -10,6 +15,7 @@ machines. Nothing here reads photos.
     python -m benchmarks.speed                               # preview + 24mp
     python -m benchmarks.speed --sizes preview --out a.json  # quick
     python -m benchmarks.speed --compare base.json --out head.json  # regression check
+    python -m benchmarks.speed --ops stack_sigma_clip --stack-sizes 24mp --sizes 24mp
 
 Memory is the peak of allocations traced by `tracemalloc` during the call. NumPy and the
 OpenCV Python bindings allocate their arrays through it; OpenCV's internal scratch buffers
@@ -42,6 +48,15 @@ SIZES: dict[str, tuple[int, int]] = {
     "100mp": (11656, 8742),
 }
 DEFAULT_SIZES = ("preview", "24mp")
+DEFAULT_STACK_SIZES = ("preview",)
+DEFAULT_STACK_FRAMES = 16
+# stack op -> rejection method; stack_sky_ground registers and splits sky and ground
+STACK_OPS: dict[str, str] = {
+    "stack_sigma_clip": "sigma_clip",
+    "stack_median": "median",
+    "stack_mean": "mean",
+    "stack_sky_ground": "sigma_clip",
+}
 
 
 def synthetic_frame(width: int, height: int, seed: int = 0) -> np.ndarray:
@@ -111,6 +126,38 @@ def _ops() -> dict[str, dict]:
 OPS = _ops()
 
 
+def stack_inputs(width: int, height: int, n: int) -> tuple[list[np.ndarray], np.ndarray]:
+    """N deterministic frames (the synthetic scene shifted a little and re-noised, like an
+    untracked sequence) and a sky mask (top half)."""
+    import cv2
+
+    base = synthetic_frame(width, height)
+    rng = np.random.default_rng(1)
+    frames = []
+    for i in range(n):
+        m = np.float32([[1, 0, 0.7 * i], [0, 1, 0.3 * i]])
+        f = cv2.warpAffine(base, m, (width, height), borderMode=cv2.BORDER_REFLECT)
+        f += rng.standard_normal(f.shape[:2], dtype=np.float32)[..., None] * 0.004
+        frames.append(f)
+    mask = np.zeros((height, width), np.float32)
+    mask[: height // 2] = 1
+    return frames, mask
+
+
+def _stack_fn(name: str, frames: list[np.ndarray], mask: np.ndarray) -> Callable[[], object]:
+    import inspect
+
+    from lumora.multi import astro_stack
+
+    method = STACK_OPS[name]
+    if name == "stack_sky_ground":
+        return lambda: astro_stack.stack_sky_and_ground(frames, mask, 0, method)
+    # Older commits (the base of a PR) only combine a stacked N x H x W x C array.
+    if "strip_mb" in inspect.signature(astro_stack.combine).parameters:
+        return lambda: astro_stack.combine(frames, method)
+    return lambda: astro_stack.combine(np.stack(frames), method)
+
+
 @dataclass
 class Result:
     op: str
@@ -142,7 +189,9 @@ def measure(fn: Callable[[], object], repeats: int, warmup: int = 1) -> tuple[li
 
 
 def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] | None = None,
-        progress: Callable[[str], None] | None = None) -> list[Result]:
+        progress: Callable[[str], None] | None = None,
+        stack_sizes: list[str] | tuple[str, ...] = DEFAULT_STACK_SIZES,
+        stack_frames: int = DEFAULT_STACK_FRAMES) -> list[Result]:
     import inspect
 
     from lumora.core.params import EditParams
@@ -151,9 +200,11 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
     # Older commits (the base of a PR) may predate `meta`; keep the benchmark runnable there.
     kw = ({"meta": {"as_shot_temperature_k": 5200.0, "as_shot_tint": 0.0}}
           if "meta" in inspect.signature(render).parameters else {})
-    names = ops or list(OPS)
+    names = ops or [*OPS, *STACK_OPS]
     if "identity" not in names:
         names = ["identity", *names]
+    render_names = [n for n in names if n in OPS]
+    stack_names = [n for n in names if n in STACK_OPS]
     results: list[Result] = []
     for size in sizes:
         w, h = SIZES[size]
@@ -162,7 +213,7 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
         reps = (repeats or {}).get(size) or (5 if mp < 4 else 2 if mp < 50 else 1)
         warm = 1 if mp < 50 else 0
         base = None
-        for name in names:
+        for name in render_names:
             try:
                 params = EditParams.model_validate(OPS[name])
             except ValueError as e:  # an older commit without this feature (base of a PR)
@@ -184,6 +235,23 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
             results.append(r)
             if progress:
                 progress(f"{size:>8} {name:<18} {med * 1000:9.1f} ms  {peak:8.1f} MB")
+        if not stack_names or size not in stack_sizes:
+            continue
+        frames, mask = stack_inputs(w, h, stack_frames)
+        for name in stack_names:
+            try:
+                times, peak = measure(_stack_fn(name, frames, mask), reps, warm)
+            except Exception as e:  # noqa: BLE001 - report and keep benchmarking the rest
+                if progress:
+                    progress(f"{size:>8} {name:<18} failed: {type(e).__name__}: {e}")
+                continue
+            med = statistics.median(times)
+            results.append(Result(name, size, round(mp, 2), reps, round(med, 6),
+                                  round(min(times), 6), None, round(peak, 1)))
+            if progress:
+                progress(f"{size:>8} {name:<18} {med * 1000:9.1f} ms  {peak:8.1f} MB"
+                         f"  ({stack_frames} frames)")
+        del frames
     return results
 
 
@@ -265,6 +333,10 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"comma list of {sorted(SIZES)}")
     ap.add_argument("--ops", default=None, help="comma list of ops (default: all)")
     ap.add_argument("--repeats", type=int, default=None, help="override repeats for every size")
+    ap.add_argument("--stack-sizes", default=",".join(DEFAULT_STACK_SIZES),
+                    help="comma list of sizes the stack_* ops run on")
+    ap.add_argument("--stack-frames", type=int, default=DEFAULT_STACK_FRAMES,
+                    help="frames per stack_* op")
     ap.add_argument("--out", type=Path, default=None, help="write results JSON here")
     ap.add_argument("--history", type=Path, default=None,
                     help="append this run as one JSON line (local history across commits)")
@@ -274,13 +346,15 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     sizes = [s.strip() for s in a.sizes.split(",") if s.strip()]
-    unknown = [s for s in sizes if s not in SIZES]
+    stack_sizes = [s.strip() for s in a.stack_sizes.split(",") if s.strip()]
+    unknown = [s for s in sizes + stack_sizes if s not in SIZES]
     ops = [o.strip() for o in a.ops.split(",")] if a.ops else None
-    unknown += [o for o in ops or [] if o not in OPS]
+    unknown += [o for o in ops or [] if o not in OPS and o not in STACK_OPS]
     if unknown:
         ap.error(f"unknown size/op: {unknown}")
     reps = {s: a.repeats for s in sizes} if a.repeats else None
-    rep = report(run(sizes, ops, reps, progress=lambda s: print(s, file=sys.stderr)))
+    rep = report(run(sizes, ops, reps, progress=lambda s: print(s, file=sys.stderr),
+                     stack_sizes=stack_sizes, stack_frames=a.stack_frames))
     text = json.dumps(rep, indent=1)
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
