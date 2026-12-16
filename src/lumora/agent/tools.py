@@ -1230,6 +1230,116 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     return result
 
 
+# ---- background extraction --------------------------------------------------------------
+
+class PrepareBackgroundInput(BaseModel):
+    input_path: str
+    prompt: str | None = None
+    mask_path: str | None = Field(None, description="Sky mask image (white = sky), e.g. "
+                                  "process_milky_way's <out>_mask.png; default: detected")
+
+
+def _sky_mask_arg(path: str | None, shape: tuple[int, int]):
+    if path is None:
+        return None
+    from lumora.ai.frames import read_mask
+
+    return read_mask(Path(path), shape)
+
+
+@tool("prepare_background", "Start an AI decision on removing the background (light-"
+      "pollution domes, gradients, vignetting) from a stacked, stitched or composited "
+      "night sky. Returns instructions, the residual gradient and vignetting estimate, the "
+      "answer schema, the image stretched with the sky tinted and the background that "
+      "would be subtracted. Decide, then call remove_background with the request and plan.",
+      PrepareBackgroundInput, category="astro",
+      decision=Decision("Whether and how strongly to remove the background, vignetting to "
+                        "divide out, areas never sampled (Milky Way core), smoothness, "
+                        "horizon.", "background_plan",
+                        "remove above 10 % residual; no vignetting division; nothing "
+                        "without a sky"))
+def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.background import BACKGROUND_TASK, build_background_request
+    from lumora.ai.frames import load_frames, requests_root
+
+    img = load_frames([inp.input_path], half_size=True)[0].data
+    req = build_background_request(img, inp.prompt,
+                                   _sky_mask_arg(inp.mask_path, img.shape[:2]))
+    d = external.prepare(BACKGROUND_TASK, req, requests_root([inp.input_path]), context={
+        "input_path": str(Path(inp.input_path).resolve()),
+        "mask_path": str(Path(inp.mask_path).resolve()) if inp.mask_path else None})
+    return external.describe(d)
+
+
+class RemoveBackgroundInput(BaseModel):
+    input_path: str | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    mask_path: str | None = Field(None, description="Sky mask image (white = sky); "
+                                  "default: the prepared request's, else detected")
+    save_layers: bool = False
+    linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
+
+
+@tool("remove_background", "Remove light-pollution domes, gradients and vignetting from "
+      "the sky of any linear night image (a stack_astro, stitch_panorama or "
+      "composite_meteors output): a smooth surface through star-clipped grid samples "
+      "(following a dome into a corner; exclusion polygons keep the Milky Way core out), "
+      "subtracted, and a cos^4 vignetting term divided out. The foreground and empty "
+      "borders come back bit-exact. Plan from a prepare_background request, given directly, "
+      "from a built-in provider or the rule fallback. Returns residual_gradient_pct "
+      "before/after, the vignetting divided out and warnings. save_layers also writes "
+      "<out>_background and <out>_mask.png.",
+      RemoveBackgroundInput, category="astro",
+      decision=Decision("Whether and how strongly to remove the background, vignetting to "
+                        "divide out, areas never sampled, smoothness, horizon.",
+                        "background_plan", "rule plan"))
+def remove_background_tool(inp: RemoveBackgroundInput) -> dict[str, Any]:
+    from lumora.ai.background import BACKGROUND_TASK, build_background_request, execute_background
+    from lumora.ai.frames import load_frames
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    mask_path = inp.mask_path
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            src = inp.input_path or ctx["input_path"]
+            mask_path = mask_path or ctx.get("mask_path")
+            img = load_frames([src])[0].data
+        else:
+            if not inp.input_path:
+                raise ValueError("give input_path or a prepared request")
+            src = inp.input_path
+            img = load_frames([src])[0].data
+            req = build_background_request(img, mask=_sky_mask_arg(mask_path, img.shape[:2]))
+            plan, by = _decide(BACKGROUND_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    layers = execute_background(img, plan, _sky_mask_arg(mask_path, img.shape[:2]))
+    out = Path(inp.output_path)
+    result: dict[str, Any] = {
+        "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),
+        "decided_by": by, "plan": plan.model_dump(), **layers["report"]}
+    if inp.save_layers:
+        from lumora.ai.frames import save_mask
+
+        result["mask_path"] = str(save_mask(layers["mask"], out.with_name(
+            f"{out.stem}_mask.png")))
+        p = out.with_name(f"{out.stem}_background{out.suffix}")
+        result["background_path"] = str(write_output(layers["background"], p,
+                                                     linear=inp.linear, source=src))
+    return _with_preview(result, "remove_background", layers["result"], out, inp.preview,
+                         {"input_path": str(src)}, {"save_layers": inp.save_layers},
+                         stretch_default=True)
+
+
 # ---- emission nebulae (H-alpha) ------------------------------------------------------------
 
 class EmissionGuide(BaseModel):

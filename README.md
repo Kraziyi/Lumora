@@ -67,6 +67,7 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | `framing` | straighten angle (from the measured horizon / verticals) and crop box and aspect; fields you set by hand stay locked | done |
 | `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
 | `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction, prompt for the grading step | done |
+| `background_plan` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
 | `timelapse_plan` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
 | `cull_judgement`, `grouping_review`, panorama, `qa_review` | aesthetics and best-of-burst, ambiguous groups, panorama projection and crop, final quality check | planned |
 

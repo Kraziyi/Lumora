@@ -247,7 +247,8 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
 
 def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
     """A night landscape with a light-pollution dome: the CLI tool corrects the sky, leaves
-    the ground untouched, and reports where; a frame with no sky is left alone (#77)."""
+    the ground untouched, and reports where; a frame with no sky is left alone (#77); a
+    stack's background is removed from the sky only (#64)."""
     from lumora.core.io import read_image, write_linear_tiff
     from tests.synthetic import night_landscape
 
@@ -275,6 +276,19 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
          "strength": 4.0})).json()
     assert ha["decided_by"] == "user" and len(ha["clip_pct"]) == 3
     np.testing.assert_array_equal(read_image(tmp_path / "ha.tif").data[low], img[low])
+
+    # a stack with a dome in one corner: remove_background flattens the sky only (#64)
+    from tests.synthetic import background_scene
+
+    scene = background_scene(ground=0.01, band=0.0)
+    stack = write_linear_tiff(scene["image"], tmp_path / "stack.tif")
+    bg = cli("tool", "run", "remove_background", json.dumps(
+        {"input_path": str(stack), "output_path": str(tmp_path / "stack_clean.tif"),
+         "plan": {"horizon": [[0, 0.8], [1, 0.8]]}, "preview": None})).json()
+    assert bg["removed"] and bg["residual_gradient_pct"]["after"] < 5
+    ground = slice(200, None)  # the foreground below the horizon's feather
+    np.testing.assert_array_equal(read_image(tmp_path / "stack_clean.tif").data[ground],
+                                  scene["image"][ground])
 
     flat = np.full((120, 160, 3), 0.02, np.float32)
     src2 = write_linear_tiff(flat, tmp_path / "flat.tif")

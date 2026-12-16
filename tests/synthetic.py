@@ -485,3 +485,37 @@ def shower_sequence(radiant_xy: tuple[float, float], n_members: int = 10,
         segs.append((p0[0], p0[1], p1[0], p1[1]))
         member.append(bool(is_m))
     return frames, segs, member
+
+
+def background_scene(h: int = 240, w: int = 360, seed: int = 0, sky: float = 0.02,
+                     dome: float = 0.04, vignette: float = 0.3, band: float = 0.03,
+                     ground: float = 0.0) -> dict[str, np.ndarray]:
+    """A stacked or stitched night sky for background extraction: flat sky, stars, a
+    textured Milky Way band, a light-pollution dome rising steeply into the lower-right
+    corner, all dimmed by a cos^4 vignette losing `vignette` of the light in the corners.
+    ground > 0 adds a dark foreground over the bottom fifth (bit-exactness checks).
+    Returns image, the band (as seen, vignetted), the clean sky (no dome, no vignette, with
+    the band), the sky mask and the vignette field."""
+    import cv2
+
+    from lumora.single.background import vignette_field
+
+    rng = np.random.default_rng(seed + 11)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    stars = star_field(h, w, n=h * w // 200, fwhm=2.5, sky=0.0, seed=seed)
+    d = np.abs((xx / w - 0.7) + (yy / h) * 0.5) / 0.12  # top right to bottom left
+    tex = cv2.GaussianBlur(rng.uniform(0.5, 1.5, (h, w)).astype(np.float32), (0, 0), 2)
+    band_l = (band * np.exp(-d**2) * tex)[..., None] * np.array([1.0, 0.95, 0.85], np.float32)
+    r = np.hypot((xx - w) / (0.45 * w), (yy - h) / (0.45 * h))
+    dome_l = (dome * np.exp(-r**2 * 2))[..., None] * np.array([1.3, 1.0, 0.6], np.float32)
+    clean = sky + stars + band_l
+    v = vignette_field(h, w, vignette)[..., None]
+    img = (clean + dome_l) * v
+    mask = np.ones((h, w), np.float32)
+    if ground > 0:
+        mask[int(0.8 * h):] = 0
+        g = ground * cv2.GaussianBlur(rng.uniform(0.5, 1.5, (h, w)).astype(np.float32),
+                                      (0, 0), 1.5)
+        img = np.where(mask[..., None] > 0, img, g[..., None])
+    return {"image": img.astype(np.float32), "band": (band_l * v).astype(np.float32),
+            "clean": clean.astype(np.float32), "sky": mask, "vignette": v[..., 0]}
