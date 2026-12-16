@@ -44,6 +44,11 @@ class Call:
 class Meter:
     calls: list[Call] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        from lumora.agent.mcp_server import forget_shown_images
+
+        forget_shown_images()  # each Meter is a new conversation
+
     def __call__(self, tool: str, args: dict) -> dict:
         from PIL import Image
 
@@ -94,7 +99,7 @@ def grade_three_turns(photo) -> Meter:
 
 def test_today_grade_three_turns_does_not_grow(big_photo):
     m = grade_three_turns(big_photo)
-    assert m.total <= 7_000, m.report()  # ~24 k on cb78acc, ~6.3 k with spec_id (#71)
+    assert m.total <= 6_000, m.report()  # ~24 k on cb78acc, 6.3 k with #71, 5.3 k with #72
 
 
 # ---- targets (#70) ----------------------------------------------------------------------
@@ -119,7 +124,6 @@ def test_task_spec_is_fetched_once_by_spec_id(big_photo):
     assert full["instructions"] == spec["instructions"] and full["spec_id"] == d["spec_id"]
 
 
-@pytest.mark.xfail(strict=True, reason="#72: prepare resends the preview submit just returned")
 def test_no_image_is_sent_twice(big_photo):
     m = grade_three_turns(big_photo)
     seen: set[bytes] = set()
@@ -129,7 +133,6 @@ def test_no_image_is_sent_twice(big_photo):
             seen.add(b)
 
 
-@pytest.mark.xfail(strict=True, reason="#72: navigation returns a preview every call")
 def test_navigation_sends_no_image(big_photo):
     m = grade_three_turns(big_photo)
     m("edit_checkout", {"input_path": str(big_photo), "node": "n1"})
@@ -140,3 +143,14 @@ def test_navigation_sends_no_image(big_photo):
 def test_grade_three_turns_budget(big_photo):
     m = grade_three_turns(big_photo)
     assert m.total <= 8_000, m.report()
+
+
+def test_images_all_resends_and_paths_stay_in_text(big_photo):
+    """#72: images="all" restores inline images; skipped images stay listed as paths."""
+    m = Meter()
+    first = m("prepare_edit", {"input_path": str(big_photo)})
+    again = m("prepare_edit", {"input_path": str(big_photo)})
+    assert m.calls[0].images and not m.calls[1].images, m.report()
+    assert again["unchanged_images"] == again["images"] and first["images"]
+    m("prepare_edit", {"input_path": str(big_photo), "images": "all"})
+    assert len(m.calls[2].images) == len(first["images"]), m.report()
