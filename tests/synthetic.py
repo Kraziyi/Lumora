@@ -336,6 +336,46 @@ def milky_way_scene(h: int = 120, w: int = 160, seed: int = 0, gradient: float =
         grad.astype(np.float32)
 
 
+def power_law_sky(h: int = 240, w: int = 320, n: int = 120, fwhm: float = 3.0,
+                  texture: float = 0.15, noise: float = 0.0005, max_amp: float = 1.5,
+                  seed: int = 0, grid: bool = False
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Stars with power-law brightness (many faint, few bright) and their own colours on a
+    textured sky. Sizes follow `fwhm`, so the same seed at twice the size and twice the fwhm
+    is the same scene. `grid` puts the stars on a jittered grid, so that none overlap.
+    Returns (image, the sky without stars, stars as rows of x, y, amplitude)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    unit = fwhm / 3.0
+    lh, lw = round(h / unit), round(w / unit)  # texture drawn at fwhm 3, then resized
+    tex = sum(cv2.GaussianBlur(rng.normal(0, 1, (lh, lw)).astype(np.float32), (0, 0), s) * s
+              for s in (3.0, 6.0, 12.0)) * 1.2
+    tex = cv2.resize(tex, (w, h), interpolation=cv2.INTER_LINEAR)
+    amp = np.minimum(0.02 * rng.uniform(0, 1, n) ** (-1 / 1.2), max_amp)
+    colour = rng.uniform(0.7, 1.3, (n, 3)).astype(np.float32)
+    colour /= colour.mean(axis=1, keepdims=True)
+    if grid:
+        cols = int(np.ceil(np.sqrt(n * w / h)))
+        rows = int(np.ceil(n / cols))
+        cell = rng.permutation(rows * cols)[:n]
+        x = (cell % cols + 0.5 + rng.uniform(-0.1, 0.1, n)) / cols
+        y = (cell // cols + 0.5 + rng.uniform(-0.1, 0.1, n)) / rows
+    else:
+        x, y = rng.uniform(0.04, 0.96, n), rng.uniform(0.04, 0.96, n)
+    x, y = x * w, y * h
+    sky = 0.05 * (1 + texture * tex)[..., None] * np.array([1.0, 0.95, 0.85], np.float32)
+    sky = sky + rng.normal(0, noise, (h, w, 3)).astype(np.float32)
+    img = sky.copy()
+    r, sigma = int(np.ceil(5 * fwhm)), fwhm / 2.355
+    for xi, yi, a, c in zip(x, y, amp, colour, strict=True):
+        y0, x0 = max(0, int(yi) - r), max(0, int(xi) - r)
+        yy, xx = np.mgrid[y0:min(h, int(yi) + r + 1), x0:min(w, int(xi) + r + 1)]
+        g = a * np.exp(-((yy - yi) ** 2 + (xx - xi) ** 2) / (2 * sigma**2))
+        img[y0:y0 + g.shape[0], x0:x0 + g.shape[1]] += (g[..., None] * c).astype(np.float32)
+    return img.astype(np.float32), sky.astype(np.float32), np.column_stack([x, y, amp])
+
+
 def pano_world(h: int = 720, w: int = 1440, seed: int = 0) -> np.ndarray:
     """Equirectangular scene (360 x 180 degrees) with features at several scales: random
     shapes over a smooth sky-to-ground shade, for panorama tests."""
