@@ -61,6 +61,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | export | `edit_render` | 把某个状态（默认 HEAD）渲染成全尺寸 16 位 TIFF 或 JPG/PNG | — |
 | export | `edit_export_many` | 批量导出多张照片的当前编辑到一个文件夹（`<文件名>.<格式>`），单张失败不影响其他 | — |
 | single | `compute_masks` | 语义蒙版（天空、水、植被、山体、前景、主体）和深度（0 近 1 远），每个一张 16 位 PNG，并标明由模型还是规则得出；没装 `[masks]` 时用规则兜底（天空、前景、深度） | — |
+| single | `detect_sensor_dust` | 传感器灰尘：同一批照片里位置固定的暗斑（只看天空等平滑区域），返回 `EditParams.heal` 条目（`by: detect`）供确认后整批应用 | — |
 | single | `measure_level` | 从地平线和竖线测倾斜：拉直角度（`rotate_deg` 的约定）、依据（地平线/竖线）、置信度、地平线高度；只测量 | — |
 | ai | `prepare_framing` | 准备构图决定：测得的倾斜、当前几何、用户锁定的字段，画出检测线的原图 + 按测量拉直后带三分线的图 | 拉直角度、裁切（比例和框）/ `framing`，兜底：测量可信且在 10° 内就拉直，不裁切 |
 | ai | `submit_framing` | 提交构图计划：校验锁定字段、裁切在画面内、比例和像素一致，作为编辑树里的一个状态记录（编辑已变化则成为分支），可渲染 | — |

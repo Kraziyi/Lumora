@@ -707,6 +707,21 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
         cv2.imwrite(str(p), (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
         paths[k] = str(p)
     return {"masks": paths, "decided_by": ms.decided_by}
+class DustInput(BaseModel):
+    input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
+                                   "session (same sensor dust); 5 or more work best")
+
+
+@tool("detect_sensor_dust", "Find sensor dust: dark soft spots at the same place in (nearly) "
+      "every photo of a folder, in smooth areas such as the sky. Returns heal spots "
+      "(EditParams.heal entries, by=detect) to review and apply to the batch.",
+      DustInput, category="single")
+def detect_sensor_dust_tool(inp: DustInput) -> dict[str, Any]:
+    from lumora.core.raw import load
+    from lumora.single.heal import detect_sensor_dust
+
+    frames = [load(Path(p), half_size=True).data for p in inp.input_paths]
+    return {"heal": [s.model_dump() for s in detect_sensor_dust(frames)]}
 
 
 class MeteorCandidateInput(BaseModel):
