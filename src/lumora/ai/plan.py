@@ -32,6 +32,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "color": None,
     "hsl": None,
     "grading": None,
+    "stars": None,
     "detail": None,
     "effects": None,
     "film": {"stock", "strength", "grain", "halation"},

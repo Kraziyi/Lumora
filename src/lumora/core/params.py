@@ -148,6 +148,23 @@ class EffectsParams(BaseModel):
     grain_size: float = Field(1.0, ge=0.5, le=4)
 
 
+class StarParams(BaseModel):
+    """Star separation for night skies (issue #65).
+
+    With `separate`, the image is split into a starless layer and a star layer before
+    presence. Presence, colour, HSL, colour grading and local adjustments then work on the
+    starless sky only; the stars follow the global tone and curve and get their own controls
+    below, so a strong nebula grade neither tints nor bloats them. Off (the default) leaves
+    the render as it was and ignores the other fields.
+    """
+
+    separate: bool = False
+    brightness: float = Field(0.0, ge=-2, le=2, description="Star layer exposure in stops")
+    saturation: float = Field(0.0, ge=-1, le=1, description="Star colour, -1 = white stars")
+    reduction: float = Field(0.0, ge=0, le=0.9, description="Share of the star layer removed")
+    fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
+
+
 class LocalAdjustment(BaseModel):
     """An adjustment restricted to a mask.
 
@@ -198,6 +215,7 @@ class EditParams(BaseModel):
     color: ColorParams = ColorParams()
     hsl: HSLParams = HSLParams()
     grading: ColorGradingParams = ColorGradingParams()
+    stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []
     heal: list[HealSpot] = []
