@@ -1074,7 +1074,6 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                               source=src)),
               "decided_by": by, "plan": plan.model_dump(), "device": device}
-              "decided_by": by, "plan": plan.model_dump()}
     if "skyline" in layers:
         result["skyline"] = layers["skyline"]
     if inp.save_layers:

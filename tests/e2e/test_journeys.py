@@ -187,6 +187,8 @@ def test_j6_merge_then_grade(cli, tmp_path):
 
 @pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request",
                                   "bad_tool_args"])
+
+
 def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
     if case == "missing":
         r = cli("ai", "prepare", tmp_path / "nope.dng", check=False)
@@ -355,6 +357,8 @@ def test_j13_compute_device(cli, tmp_path):
         {"files": files, "output_path": str(tmp_path / "x.tif"), "device": "gpu0"}),
         check=False)
     assert bad.code != 0 and "unknown device" in bad.err and not (tmp_path / "x.tif").exists()
+
+
 def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
     """Stacking an untracked night with a tree in front of the sky: the composite takes the
     tree from the as-shot stack instead of the star-registered sky, and reports the
