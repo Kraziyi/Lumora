@@ -17,7 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 raw = ["rawpy>=0.21,<1", "exifread>=3.0,<4"]
 astro = ["astropy>=6.0,<9", "photutils>=1.12,<4", "astroalign>=2.5,<3", "sep>=1.2,<2"]
-masks = ["onnxruntime>=1.19,<2"]  # semantic masks + depth (#124); weights downloaded
+masks = ["onnxruntime>=1.19,<2; python_version < '3.15'"]  # #124; no 3.15 wheels yet
 ml = ["torch>=2.4", "torchvision>=0.19", "transformers>=4.44", "onnxruntime>=1.19"]
 mlx = ["mlx>=0.20; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 psd = ["psd-tools>=1.10,<2"]
