@@ -40,6 +40,18 @@ posts the comparison to the job summary, raises a warning per slowdown and keeps
 as an artifact for every commit on `main`. This is also the baseline the future
 platform-specific backends (MLX, Core ML, TensorRT) are measured against.
 
+## CPU vs GPU stacking (`benchmarks/gpu_stack.py`)
+
+Times `combine` (each method) and `stack_sky_and_ground` on the NumPy path and on a PyTorch
+device for the same synthetic frames, and reports the speed-up and the largest difference
+between the two results. Needs torch built for the device (`lumora[ml]`; for NVIDIA install
+the CUDA wheel from download.pytorch.org).
+
+```bash
+python -m benchmarks.gpu_stack                                # 16 x 24 MP, best device
+python -m benchmarks.gpu_stack --device cuda --frames 32 --out gpu.json
+```
+
 ## Quality (`benchmarks/quality/`)
 
 A curated set of real RAW files (`manifest.json`): 20 non-portrait images from three
