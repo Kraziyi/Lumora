@@ -1305,6 +1305,8 @@ def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
             "stars_path": str(write_output(stars, sp, linear=inp.linear,
                                            source=inp.input_path)),
             "star_flux_pct": round(100.0 * float(stars.sum()) / total, 3)}
+
+
 # ---- background extraction --------------------------------------------------------------
 
 class PrepareBackgroundInput(BaseModel):
@@ -1704,48 +1706,21 @@ class DetectMeteorsInput(BaseModel):
       decision=Decision("What each streak is: meteor, plane, satellite or noise.",
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
-    from collections.abc import Sequence
-
-    import numpy as np
-
     from lumora.accel.device import compute_device
     from lumora.ai import external
-    from lumora.ai.frames import StreamFrames, downscale, requests_root, save_mask
+    from lumora.ai.frames import requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
-    from lumora.core.raw import load
-    from lumora.multi.astro_stack import sky_mask_from_motion
-    from lumora.multi.meteors import detect_streaks, to_candidates
+    from lumora.multi.meteors import detect_in_files, to_candidates
 
     # fail before reading any frame; the default is the CPU (see detect_streaks)
     device = "cpu" if inp.device is None else compute_device(inp.device)
-    stream = StreamFrames(inp.files)
-    thumbs, full_shape = [], None
-    for f in stream:  # pass 1: small copies for the sky mask only
-        full_shape = f.shape[:2]
-        thumbs.append(downscale(f, 1024))
-    h, w = full_shape
-    scale = 1.0 if inp.max_side is None else min(1.0, inp.max_side / max(h, w))
-
-    class _Frames(Sequence):  # pass 2: frames at the detection size, loaded on demand
-        def __len__(self):
-            return len(stream)
-
-        def __getitem__(self, i):
-            img = stream[i]
-            return img if scale >= 1.0 else downscale(img, inp.max_side)
-
-    frames = _Frames()
-    background = None
-    if inp.background_path:
-        background = load(Path(inp.background_path)).data
-        if scale < 1.0:
-            background = downscale(background, inp.max_side)
-    mask = sky_mask_from_motion(thumbs) if len(thumbs) >= 2 else np.ones(
-        thumbs[0].shape[:2], np.float32)
-    report: dict[str, Any] = {}
-    streaks = detect_streaks(frames, mask, k=inp.sensitivity, background=background,
-                             horizon_margin=inp.horizon_margin, report=report,
-                             device=device)
+    det = detect_in_files(inp.files, max_side=inp.max_side, sensitivity=inp.sensitivity,
+                          background_path=inp.background_path,
+                          horizon_margin=inp.horizon_margin, device=device)
+    frames, thumbs, mask, report, scale = (det.frames, det.thumbs, det.sky_mask, det.report,
+                                           det.scale)
+    h, w = det.shape
+    streaks = det.streaks
     total = len(streaks)
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))

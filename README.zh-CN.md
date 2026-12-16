@@ -130,7 +130,7 @@ lumora bake-lut look.json --out look.cube              # 把色彩部分导出�
 
 ## 开发规范
 
-确定性算法（调色、对齐、叠加、HDR 等）先写测试再实现，并加金标图回归测试，三平台容差比对；AI 与审美部分用指标 + 前后对比图人工评审。详见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。速度基准（逐操作耗时与内存、PR 回归告警）和画质基准（精选真实 RAW 样本，对比 Lightroom/darktable）见 [benchmarks/README.md](benchmarks/README.md)（英文）。
+确定性算法（调色、对齐、叠加、HDR 等）先写测试再实现，并加金标图回归测试，三平台容差比对；AI 与审美部分用指标 + 前后对比图人工评审。详见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。速度基准（逐操作耗时与内存、PR 回归告警）、画质基准（精选真实 RAW 样本，对比 Lightroom/darktable）和流星检测基准（在手工确认的序列上测召回率）见 [benchmarks/README.md](benchmarks/README.md)（英文）。
 
 ## 目录
 
@@ -149,7 +149,7 @@ src/lumora/
   accel/      加速器选择（CPU / CUDA / MPS / DirectML）
 docs/         调研、架构、路线图、许可证清单
 tests/        合成输入、性质测试、金标图回归（tests/golden）
-benchmarks/   速度基准、真实 RAW 画质基准（照片只留在本地）
+benchmarks/   速度基准、真实 RAW 画质基准、流星检测基准（照片只留在本地）
 ```
 
 ## 许可证
