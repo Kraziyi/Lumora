@@ -109,6 +109,10 @@ your job; Lumora adds no contrast of its own.
 white_balance.temperature_k is absolute (null = as shot), so start from the as-shot value \
 (e.g. 4300 K as shot -> 4800 K is warmer). For a creative tint on top, or inside a local \
 adjustment, use color.temperature_shift / tint_shift instead.
+- Night skies: when you push nebula or Milky Way colour (saturation, HSL, colour grading, \
+local colour), set stars.separate true so the grade works on a starless sky and the stars \
+keep their own colour and size; stars.brightness, stars.saturation and stars.reduction then \
+act on the stars only.
 - Targets "sky"/"foreground"/"ground" without a named mask are only a soft gradient at \
 scene.horizon_y: fine for a gentle sky darkening, wrong across mountains, trees or a bright \
 horizon. For a tighter sky selection give a MaskSpec that intersects the gradient with a \

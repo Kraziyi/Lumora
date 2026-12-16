@@ -238,3 +238,15 @@ def test_golden_horizon_glow_removal():
     img, sky, _ = night_landscape(h=120, w=160, step=0.05, band=0.03)
     out, _ = remove_horizon_glow(img, sky.astype(np.float32), strength=0.7)
     assert_golden("horizon_glow_removal", out)
+
+
+def test_golden_star_separation_grade():
+    from tests.synthetic import emission_scene
+
+    img, _ = emission_scene(nebula=0.02)
+    p = EditParams.model_validate({
+        "stars": {"separate": True, "saturation": 0.3, "reduction": 0.3},
+        "color": {"saturation": 0.6}, "hsl": {"red": {"saturation": 0.8}},
+        "tone": {"contrast": 0.3}})
+    assert_golden("star_separation_grade", render(img, p),
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
