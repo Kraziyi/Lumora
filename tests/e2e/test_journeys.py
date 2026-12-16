@@ -301,3 +301,35 @@ def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
     assert info["radiant"]["source"] == "wcs_file" and info["radiant"]["shower"] == "GEM"
     offsets = {c["frame"] - 1: c["radiant_offset_deg"] for c in info["candidates"]}
     assert [offsets[k] <= 15 for k in range(len(segs))] == member
+
+
+def test_j13_wide_angle_night(cli, tmp_path):
+    """Wide-angle frames of a turning sky: align_sky places every frame on one sky, and the
+    stack registers them through the lens because the rigid warp misses the corners (#78)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from lumora.multi.skymap import Lens, SkyAlignment, rotation_angle_deg
+    from tests.synthetic import render_sky, rotation_ypr, sky_catalog
+
+    lens, pole, cam = Lens.from_focal_mm(14, 720, 480), rotation_ypr(0, 40), rotation_ypr(25, 35)
+    cams = [cam @ pole.T @ rotation_ypr(0, 0, 2.0 * i) @ pole for i in range(3)]
+    files = [str(write_linear_tiff(render_sky(lens, c, sky_catalog(), seed=i),
+                                   tmp_path / f"w{i}.tif")) for i, c in enumerate(cams)]
+
+    sky = tmp_path / "sky.json"
+    res = cli("tool", "run", "align_sky", json.dumps(
+        {"frames": [{"path": f, "focal_mm": 14.0} for f in files], "output_path": str(sky),
+         "reference": 0})).json()
+    assert res["solved"] == 3
+    al = SkyAlignment.from_json(json.loads(sky.read_text()))
+    assert rotation_angle_deg(al.frames[2].R(), cams[0] @ cams[2].T) < 0.05
+
+    prep = cli("tool", "run", "prepare_astro_stack", json.dumps(
+        {"files": files, "lens": {"focal_mm": 14.0}})).json()
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"request": prep["request"], "output_path": str(out)})).json()
+    assert res["plan"]["registration"] == "wide"
+    rows = res["registration"]["frames"]
+    assert [r["warp"] for r in rows] == ["lens", "lens"]
+    assert all(r["residual_px"]["corner"] < 1.0 < r["rigid_px"]["corner"] for r in rows)
+    assert read_image(out).data.shape == (480, 720, 3)

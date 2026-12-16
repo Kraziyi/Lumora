@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import asdict
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
+from lumora.multi.skymap import Lens
+from lumora.multi.skywarp import RegistrationMeasure
 
 MIN_CONFIDENCE = 0.5
 
@@ -36,6 +39,9 @@ class CompositeCandidate(BaseModel):
 
 class CompositeRequest(BaseModel):
     candidates: list[CompositeCandidate]
+    registration: RegistrationMeasure | None = Field(
+        None, description="Star offsets in pixels between the base and meteor frames: "
+                          "`rigid` for the rigid warp, `final` for the wide-angle one")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -50,6 +56,9 @@ class CompositePlan(BaseModel):
     brightness: float = Field(1.0, ge=0.3, le=2.0,
                               description="One scale for every meteor; their captured "
                                           "brightness ratios are kept")
+    registration: Literal["rigid", "wide"] = Field(
+        "rigid", description="How meteor frames are registered to the base: one rotation and "
+                             "shift, or through the lens with a local correction field")
     reason: str = ""
 
 
@@ -64,8 +73,12 @@ position. Decide:
 - blend: "lighten" (classic, natural), "screen" (softer), "add" (strongest).
 - brightness: 0.3..2.0, 1 = as captured. One scale applied equally to every meteor, so
   faint meteors stay fainter than bright ones; you cannot set per-meteor brightness.
+- registration: "wide" when the measured rigid offsets reach 1 px in the corners and the
+  final ones are smaller (wide and fisheye lenses: meteors near the edges would land in the
+  wrong place); otherwise "rigid".
 Answer with one JSON object only:
-{"include": [id], "blend": "lighten"|"screen"|"add", "brightness": float, "reason": str}"""
+{"include": [id], "blend": "lighten"|"screen"|"add", "brightness": float,
+ "registration": "rigid"|"wide", "reason": str}"""
 
 
 class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
@@ -77,6 +90,8 @@ class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
 
     def message(self, req: CompositeRequest) -> tuple[str, list[bytes]]:
         lines = [f"{len(req.candidates)} candidates."]
+        if req.registration:
+            lines.append("Sky registration: " + json.dumps(asdict(req.registration)))
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         lines += [json.dumps(c.model_dump()) for c in req.candidates]
@@ -91,8 +106,11 @@ class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
     def fallback(self, req: CompositeRequest) -> CompositePlan:
         keep = [c.id for c in req.candidates
                 if c.label == "meteor" and c.confidence >= MIN_CONFIDENCE]
-        return CompositePlan(include=keep, reason=f"rule: {len(keep)} meteor(s) reviewed "
-                                                  f"with confidence >= {MIN_CONFIDENCE}")
+        wide = req.registration is not None and req.registration.needs_wide
+        why = "; wide-angle registration (the rigid warp misses the corners)" if wide else ""
+        return CompositePlan(include=keep, registration="wide" if wide else "rigid",
+                             reason=f"rule: {len(keep)} meteor(s) reviewed with confidence "
+                                    f">= {MIN_CONFIDENCE}{why}")
 
     def dump(self, req: CompositeRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
@@ -127,8 +145,14 @@ def overview_jpeg(base: np.ndarray, streaks: Sequence, labels: dict[str, str],
 
 
 def build_composite_request(base: np.ndarray, streaks: Sequence, review,
-                            prompt: str | None = None) -> CompositeRequest:
-    """Package reviewed streaks (`review`: lumora.ai.meteor.MeteorReview) for a model."""
+                            prompt: str | None = None,
+                            frames: Sequence[np.ndarray] | None = None,
+                            sky_mask: np.ndarray | None = None, lens: Lens | None = None
+                            ) -> CompositeRequest:
+    """Package reviewed streaks (`review`: lumora.ai.meteor.MeteorReview) for a model.
+
+    With `frames` (the sequence, at the base's size) the first and last frame holding a
+    meteor are registered to the base, to measure which registration they need."""
     verdicts = {v.id: v for v in review.verdicts}
     h, w = base.shape[:2]
     cands = []
@@ -140,5 +164,12 @@ def build_composite_request(base: np.ndarray, streaks: Sequence, review,
             confidence=v.confidence if v else 0.0, length_px=s.length_px,
             center=(round(cx / w, 3), round(cy / h, 3))))
     labels = {c.id: c.label for c in cands}
-    return CompositeRequest(candidates=cands, prompt=prompt,
+    measured = None
+    if frames is not None:
+        from lumora.multi.skywarp import measure_against
+
+        used = sorted({c.frame for c in cands if c.label == "meteor"})
+        measured = measure_against(base, frames, sorted({used[0], used[-1]}) if used else [],
+                                   sky_mask, lens)
+    return CompositeRequest(candidates=cands, prompt=prompt, registration=measured,
                             thumbnails=[overview_jpeg(base, streaks, labels)])

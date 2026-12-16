@@ -63,7 +63,7 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
 | `meteor_review` | meteor vs plane vs satellite vs noise, shower membership (radiant offset measured from an optional plate solve with ASTAP or astrometry.net, or from where the streak lines meet) | done |
 | `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
-| `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
+| `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, rigid or wide-angle sky registration, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals) and crop box and aspect; fields you set by hand stay locked | done |
 | `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
 | `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction, prompt for the grading step | done |
@@ -80,7 +80,7 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Technical scores, star quality, AI judgement (planned), XMP ratings | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, wide-angle and multi-camera sky alignment, panoramas, star trails | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 

@@ -11,6 +11,7 @@ Lumora 本身采用 Apache-2.0（见仓库根目录 LICENSE 与 NOTICE）。下�
 | rawpy / LibRaw | RAW 解码 | MIT / LGPL-2.1 或 CDDL | 可以（动态链接） |
 | astropy, photutils, ccdproc | 天文 | BSD-3 | 可以 |
 | astroalign | 星点配准 | MIT | 可以 |
+| SciPy（可选 `astro`） | 广角星空配准的残差场（平滑薄板样条，`lumora.multi.skywarp`） | BSD-3 | 可以 |
 | ASTAP（可选，外部程序） | 底片解算（`detect_meteors` 的 `plate_solve`） | MPL-2.0 | 可以；只作独立进程调用，由用户自行安装（另需星表数据库） |
 | astrometry.net `solve-field`（可选，外部程序） | 底片解算 | BSD-3-Clause（少数文件 GPL-2+/GPL-3+） | 可以；只作独立进程调用，由用户自行安装（另需索引文件） |
 | IMO 流星雨日历（2023 版工作表） | 流星雨极大、活动期、辐射点及漂移（`lumora.multi.radiant`，只用数值） | 事实数据，注明出处 | 可以 |

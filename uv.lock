@@ -861,6 +861,8 @@ all = [
     { name = "pillow-heif" },
     { name = "psd-tools" },
     { name = "rawpy" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "sep" },
     { name = "torch" },
     { name = "torchvision" },
@@ -870,6 +872,8 @@ astro = [
     { name = "astroalign" },
     { name = "astropy" },
     { name = "photutils" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "sep" },
 ]
 claude = [
@@ -928,6 +932,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "rawpy", marker = "extra == 'raw'", specifier = ">=0.21,<1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
+    { name = "scipy", marker = "extra == 'astro'", specifier = ">=1.11,<2" },
     { name = "sep", marker = "extra == 'astro'", specifier = ">=1.2,<2" },
     { name = "tifffile", specifier = ">=2024.1" },
     { name = "torch", marker = "extra == 'ml'", specifier = ">=2.4" },
