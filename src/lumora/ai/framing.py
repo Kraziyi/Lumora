@@ -289,7 +289,8 @@ def auto_framing(image, prompt: str | None = None, locked: list[str] | None = No
     elif provider is not None:
         from lumora.ai.providers import build_chain
 
-        res = run_task(FRAMING_TASK, req, build_chain(provider, folder=s.image.parent))
+        res = run_task(FRAMING_TASK, req, build_chain(provider, folder=s.image.parent,
+                                                         task=FRAMING_TASK.name))
         p, by = res.output, res.provider
     else:
         p, by = FRAMING_TASK.fallback(req), "rule"

@@ -161,3 +161,49 @@ def test_preview_render_and_config_tools(photo, tmp_path):
                                    "output_path": str(tmp_path / "o.jpg")})
     assert cv2.imread(out["output"]).shape[:2] == (200, 300)
     assert REGISTRY["ai_config"]({})["chain"][-1]["provider"] == "rule"
+
+
+def test_each_task_can_have_its_own_model_or_chain(user_config):
+    """#75: classification and checks can use a cheaper model than grading."""
+    user_config.write_text(
+        '[ai]\nchain = ["fake:big", "claude", "openai-compat:qwen@http://localhost:1/v1"]\n'
+        '[ai.tasks.meteor_review]\nmodel = "haiku"\n'
+        '[ai.tasks.framing]\nmodel = "small"\n'
+        '[ai.tasks.edit]\nchain = ["fake:grader"]\n')
+    cfg = load_config()
+    assert cfg.chain_for("meteor_review") == [
+        "fake:big", "claude:claude-haiku-5-5", "openai-compat:qwen@http://localhost:1/v1"]
+    assert cfg.chain_for("framing") == [
+        "fake:small", "claude:small", "openai-compat:small@http://localhost:1/v1"]
+    assert cfg.chain_for("edit") == ["fake:grader"]
+    assert cfg.chain_for("astro_stack") == cfg.chain_for(None) == cfg.chain
+    assert [p.name for p in build_chain(task="framing")][0] == "fake:small"
+    assert [p.name for p in build_chain(task="edit")] == ["fake:grader"]
+    # an explicit chain is used as given
+    assert [p.name for p in build_chain("fake:x", task="edit")] == ["fake:x"]
+    assert describe_chain()["tasks"]["edit"] == ["fake:grader"]
+
+
+class BusyProvider(FakeProvider):
+    """Takes every task and always fails, so its attempt is recorded."""
+
+    def supports(self, task) -> bool:
+        return True
+
+    def run(self, task, req):
+        raise ProviderError("busy")
+
+
+register_provider("busy", lambda **kw: BusyProvider(**kw))
+
+
+def test_headless_grading_asks_the_edit_task_model(photo, user_config):
+    user_config.write_text('[ai]\nchain = ["busy:big"]\n[ai.tasks.edit]\nmodel = "cheap"\n')
+    res = EditSession.open(photo).run("warmer", previews=False)
+    assert [a["provider"] for a in res["attempts"]] == ["fake:cheap", "rule"]
+
+
+def test_unknown_task_options_are_reported(user_config):
+    user_config.write_text('[ai.tasks.edit]\nmodle = "haiku"\n')
+    with pytest.raises(ConfigError):
+        load_config()
