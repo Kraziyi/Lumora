@@ -94,7 +94,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 
 执行类工具（`merge_hdr`、`stack_focus`、`stitch_panorama`、`stack_astro`、`stack_star_trails`、`composite_meteors`、`process_milky_way`、`render_timelapse`）都接受 `preview: {max_side, stretch}`（默认 1600 像素；夜景工具默认拉伸显示，只用于查看），在输出旁写 `<输出名>_preview.jpg`（sRGB，无元数据；延时是关键帧联系表 `preview.jpg`），结果里返回 `preview_path`、`images`（MCP 客户端直接显示）和 `state`：`{tool, inputs, params, decided_by, plan, outputs}`。这条记录同时作为 `merge` 节点写进输出文件的会话树（`record_tool_result`，结果里的 `session_node` 是节点 id），之后对输出图的调色都从这个节点往下接；人看完中间结果再给新的提示词时，AI 拿这条记录重新决定（见 docs/ai-contract.md）。延时输出的是一个文件夹，不建会话。`preview: null` 不写预览。
 
-MCP 里每个工具多一个参数 `images`：`auto`（默认，本次对话里已发过的图不再内联，`edit_checkout`/`edit_select`/`undo_edit` 不发图）、`none`、`all`（全部重发）。没发的图在结果的 `unchanged_images` 里给路径（#72）。
+MCP 里每个工具多一个参数 `images`：`auto`（默认，本次对话里已发过的图不再内联，`edit_checkout`/`edit_select`/`undo_edit` 不发图）、`none`、`all`（全部重发）。没发的图在结果的 `unchanged_images` 里给路径（#72）。图也更小：`submit_edit` 只给新状态 512 像素的小图（全尺寸在 `preview_paths`）；`prepare_edit` 第一次看照片给 1024 像素，之后默认 512（`image_side` 可改），这张图和上一次 `submit_edit` 给的是同一个文件，所以不会重发；起点图用第一次看到的那张。`edit_preview` 的 `crop`（0..1 的 x, y, w, h）只看一块区域，越界直接拒绝。
 
 ## 计划中的工具
 
