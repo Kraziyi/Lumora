@@ -579,6 +579,9 @@ class EditSession:
                 raise TaskError("the plan changes locked fields " + ", ".join(bad) + "; the "
                                 "photographer locked " + ", ".join(self.state.locks) + ". "
                                 "Leave them as they are.")
+        planned, clamped = self._guard_colour(base.params, planned)
+        if clamped:
+            res["clamped"] = clamped
         self.state.pending_clarify = None
         if skip_noop and all(not changed_paths(base.params, st[-1][1])
                              for _, _, st in planned):
@@ -613,6 +616,27 @@ class EditSession:
         res["warnings"] = [w for n in new for w in n.warnings]
         res["_previews"] = (ans.kind, [n.id for n in new], [n.id for n in finals], base.id)
         return res
+
+    def _guard_colour(self, before: EditParams, planned: list) -> tuple[list, list]:
+        """Scale back raised saturation that clips colours (lumora.ai.color_guard)."""
+        from lumora.ai.color_guard import GUARD_SIDE, guard_saturation, raised_saturation
+
+        if not any(raised_saturation(before, st[-1][1], self.state.locks)
+                   for _, _, st in planned):
+            return planned, []
+        out, reports = [], []
+        for label, plan, stages in planned:
+            name, params, warnings = stages[-1]
+            kept, rep = guard_saturation(before, params,
+                                         lambda p: self._display(p, GUARD_SIDE),
+                                         self.state.locks)
+            if rep is not None:
+                warnings = [*warnings, "clamped " + ", ".join(rep["fields"]) + ": "
+                            + rep["reason"]]
+                stages = [*stages[:-1], (name, kept, warnings)]
+                reports.append({"variant": label or None, **rep})
+            out.append((label, plan, stages))
+        return out, reports
 
     def _with_previews(self, res: dict[str, Any], previews: bool) -> dict[str, Any]:
         """Render previews after the state is saved (outside the lock)."""
