@@ -122,8 +122,10 @@ def parse_chain(text: str | None) -> list[str]:
 
 def build_chain(specs: list[ModelProvider | str] | str | None = None,
                 allow_remote: bool | None = True, config=None,
-                folder: Any = None) -> list[ModelProvider | tuple[str, str]]:
-    """Providers from specs (default: the configured chain, see lumora.ai.config).
+                folder: Any = None, task: str | None = None
+                ) -> list[ModelProvider | tuple[str, str]]:
+    """Providers from specs (default: the configured chain, see lumora.ai.config; for
+    `task`, that task's own model or chain from `[ai.tasks.<task>]`).
 
     Options for each provider kind come from the configuration. allow_remote=False, or
     `allow_remote = false` in the configuration, drops providers that would send previews
@@ -134,7 +136,7 @@ def build_chain(specs: list[ModelProvider | str] | str | None = None,
 
     config = config or load_config(folder)
     if specs is None:
-        specs = list(config.chain)
+        specs = config.chain_for(task)
     elif isinstance(specs, str):
         specs = parse_chain(specs)
     chain: list[ModelProvider | tuple[str, str]] = []
@@ -169,7 +171,8 @@ def describe_chain(folder: Any = None) -> dict[str, Any]:
         else:
             rows.append({"provider": item[0], "ok": False, "error": item[1]})
     rows.append({"provider": "rule", "ok": True, "remote": False, "note": "always last"})
-    return {"sources": sources(folder), "allow_remote": config.allow_remote, "chain": rows}
+    return {"sources": sources(folder), "allow_remote": config.allow_remote, "chain": rows,
+            "tasks": {t: config.chain_for(t) for t in sorted(config.tasks)}}
 
 
 def default_chain() -> list[ModelProvider | tuple[str, str]]:

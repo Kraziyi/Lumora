@@ -542,7 +542,8 @@ class EditSession:
         self._ensure_root()
         node = self.node(from_node)
         req = self._request(node, prompt, kind, 3, None, 1024)
-        r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent))
+        r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent,
+                                            task=EDIT.name))
         attempts = [a.__dict__ for a in r.attempts]
         res = self._apply_answer(r.output, node.id, r.provider, prompt, strength,
                                  extra={"attempts": attempts}, skip_noop=r.provider == "rule")

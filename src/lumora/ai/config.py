@@ -18,6 +18,12 @@ or `config.toml` in the platform's config folder (`%APPDATA%\\lumora` on Windows
     [ai.providers.openai-compat]
     api_key_env = "MY_SERVER_KEY"
 
+    [ai.tasks.meteor_review]     # per AI task (issue #75): a cheaper model for checks
+    model = "haiku"              # replaces the model of every spec in the chain
+    [ai.tasks.edit]
+    model = "opus"               # aliases haiku / sonnet / opus / fable for "claude" specs
+    # chain = ["claude"]         # or a whole chain of its own
+
 API keys are never stored here: providers read them from environment variables.
 """
 
@@ -50,11 +56,30 @@ allow_remote = true
 # [ai.providers.openai-compat]
 # api_key_env = "MY_SERVER_KEY"
 # timeout = 300
+
+# Per AI task (see `lumora tool run list_ai_tasks`): a model for every spec of the chain,
+# or a chain of its own. Classification and checks rarely need the strongest model:
+# [ai.tasks.meteor_review]
+# model = "haiku"
+# [ai.tasks.edit]
+# model = "opus"
 '''
 
 
 class ConfigError(ValueError):
     pass
+
+
+# Short names for the `model` of a task, applied to "claude" specs only.
+CLAUDE_ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5",
+                  "opus": "claude-opus-5-5", "fable": "claude-fable-5-2"}
+
+
+class TaskConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str | None = None
+    chain: list[str] | None = None
 
 
 class AIConfig(BaseModel):
@@ -63,9 +88,34 @@ class AIConfig(BaseModel):
     chain: list[str] = []
     allow_remote: bool = True
     providers: dict[str, dict[str, Any]] = {}
+    tasks: dict[str, TaskConfig] = {}
 
     def options_for(self, kind: str) -> dict[str, Any]:
         return dict(self.providers.get(kind, {}))
+
+    def chain_for(self, task: str | None) -> list[str]:
+        """The chain for an AI task: its own chain if it has one, else the main chain,
+        with the task's model put into every spec."""
+        tc = self.tasks.get(task) if task else None
+        if tc is None:
+            return list(self.chain)
+        chain = list(tc.chain if tc.chain is not None else self.chain)
+        if not tc.model:
+            return chain
+        from lumora.ai.providers import ProviderSpec
+
+        out = []
+        for text in chain:
+            spec = ProviderSpec.parse(text)
+            if tc.model in CLAUDE_ALIASES:  # a Claude tier: only Claude specs change
+                if spec.kind != "claude":
+                    out.append(text)
+                    continue
+                model = CLAUDE_ALIASES[tc.model]
+            else:
+                model = tc.model
+            out.append(f"{spec.kind}:{model}" + (f"@{spec.base_url}" if spec.base_url else ""))
+        return out
 
 
 def user_config_path() -> Path:

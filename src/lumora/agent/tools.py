@@ -708,7 +708,7 @@ def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
         crop = Path(c.crop_path).read_bytes() if c.crop_path else b""
         cands.append(MeteorCandidate(crop_jpeg=crop, **data))
     review, results = review_meteors(MeteorReviewRequest(candidates=cands, shower=inp.shower),
-                                     build_chain(inp.provider))
+                                     build_chain(inp.provider, task="meteor_review"))
     return {"verdicts": [v.model_dump() for v in review.verdicts],
             "providers": sorted({r.provider for r in results})}
 
@@ -810,7 +810,7 @@ def _decide(task, req, plan: dict[str, Any] | None, provider: str | None,
     if provider is not None:
         from lumora.ai.providers import build_chain
 
-        res = run_task(task, req, build_chain(provider))
+        res = run_task(task, req, build_chain(provider, task=task.name))
         return res.output, res.provider
     return task.fallback(req), "rule"
 
