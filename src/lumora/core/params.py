@@ -175,6 +175,19 @@ class FilmParams(BaseModel):
     lut_strength: float = Field(1.0, ge=0, le=1)
 
 
+class HealSpot(BaseModel):
+    """A spot or stroke to heal (lumora.single.heal)."""
+
+    type: Literal["spot", "stroke"] = "spot"
+    points: list[tuple[float, float]] = Field(
+        ..., min_length=1, description="Normalised (x, y) from the top-left; a stroke is a "
+                                       "polyline through them")
+    radius: float = Field(0.01, gt=0, le=0.25, description="Fraction of the image width")
+    source: tuple[float, float] | None = Field(
+        None, description="Normalised offset (dx, dy) to copy texture from; null = auto")
+    by: Literal["user", "detect", "ai"] = "user"
+
+
 class EditParams(BaseModel):
     base: BaseParams = BaseParams()
     lens: LensParams = LensParams()
@@ -187,6 +200,7 @@ class EditParams(BaseModel):
     grading: ColorGradingParams = ColorGradingParams()
     detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []
+    heal: list[HealSpot] = []
     film: FilmParams = FilmParams()
     geometry: GeometryParams = GeometryParams()
     effects: EffectsParams = EffectsParams()
