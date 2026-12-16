@@ -162,7 +162,7 @@ class _Luminance:
         if j in self._cache:
             self._cache.move_to_end(j)
             return self._cache[j]
-        lum = luminance(self.frames[j]).astype(np.float32)
+        lum = luminance(np.asarray(self.frames[j], np.float32))  # float16 frames: widen first
         self._cache[j] = lum
         while len(self._cache) > self.keep:
             self._cache.popitem(last=False)
