@@ -10,10 +10,10 @@ go into the final image are decisions (lumora.ai.meteor, lumora.ai.meteor_compos
 Compositing registers each meteor's frame to the base image (usually the sky stack) on the
 stars and blends only the meteor, so stars and sky from the meteor frame do not double up.
 The meteor is always the frame's own pixels (frame minus the neighbour median, inside the
-measured streak), never a drawn line. Each frame is brought to the base's exposure by the
-ratio of their sky levels, so meteors keep the brightness ratios they were captured with;
-the only brightness change is one global scale for every meteor, plus per-meteor gains the
-user sets by hand.
+measured streak), never a drawn line, scaled so that noise is not counted as meteor light
+(`meteor_light`). Each frame is brought to the base's exposure by the ratio of their sky
+levels, so meteors keep the brightness ratios they were captured with; the only brightness
+change is one global scale for every meteor, plus per-meteor gains the user sets by hand.
 """
 
 from __future__ import annotations
@@ -478,6 +478,21 @@ def streak_mask(s: Streak, shape: tuple[int, int], pad: float = 3.0) -> np.ndarr
     return cv2.GaussianBlur(m.astype(np.float32) / 255.0, (0, 0), max(1.0, pad / 2))
 
 
+def meteor_light(residual: np.ndarray, smask: np.ndarray) -> np.ndarray:
+    """The light a meteor adds: the residual (frame minus sky) inside the streak mask,
+    never negative.
+
+    Clipping alone would drop the negative half of the noise and count the positive half as
+    meteor light, so a faint meteor would come out too bright. The kept pixels are scaled
+    per channel (never up) so that their sum is the unclipped sum inside the mask."""
+    light = residual * smask[..., None]
+    true = light.sum(axis=(0, 1), dtype=np.float64)
+    light = np.clip(light, 0, None)
+    kept = light.sum(axis=(0, 1), dtype=np.float64)
+    share = np.clip(true / np.maximum(kept, 1e-12), 0, 1)
+    return light * share.astype(light.dtype)
+
+
 def crop_jpeg(frame: np.ndarray, s: Streak, margin: int = 16,
               max_side: int = 256) -> bytes:
     """Stretched, metadata-free crop around a streak for review."""
@@ -580,7 +595,7 @@ def composite_meteors_report(base: np.ndarray, frames: Sequence[np.ndarray],
         bg = np.median(np.stack([frames[j] * _ratio(lv, level(j))
                                  for j in _neighbours(s.frame, n, window)]), axis=0)
         smask = streak_mask(s, src.shape[:2])
-        meteor = np.clip(src - bg, 0, None) * smask[..., None]
+        meteor = meteor_light(src - bg, smask)
         gain = _ratio(base_level, lv)
         overridden = s.id in overrides
         scale = float(overrides[s.id]) if overridden else float(brightness)
