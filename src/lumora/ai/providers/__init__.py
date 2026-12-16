@@ -149,6 +149,8 @@ def build_chain(specs: list[ModelProvider | str] | str | None = None,
             chain.append((s, str(e)))
         except TypeError as e:  # an option the provider does not take
             chain.append((s, f"bad option in the configuration: {e}"))
+    if config.mode == "off":  # rules only: no model is asked, nothing leaves the machine
+        return []
     if allow_remote is False or not config.allow_remote:
         chain = [p for p in chain if not (isinstance(p, ModelProvider) and p.remote)]
     return chain
@@ -169,7 +171,8 @@ def describe_chain(folder: Any = None) -> dict[str, Any]:
         else:
             rows.append({"provider": item[0], "ok": False, "error": item[1]})
     rows.append({"provider": "rule", "ok": True, "remote": False, "note": "always last"})
-    return {"sources": sources(folder), "allow_remote": config.allow_remote, "chain": rows}
+    return {"sources": sources(folder), "allow_remote": config.allow_remote,
+            "mode": config.mode, "chain": rows}
 
 
 def default_chain() -> list[ModelProvider | tuple[str, str]]:

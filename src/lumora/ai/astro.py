@@ -135,6 +135,17 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
                          separate_ground=sep,
                          reason=f"rule: {method}, sharpest frame as reference{why}")
 
+    def confidence(self, req: AstroRequest, out: AstroPlan) -> float:
+        """High when few frames are rejected and the kept frames agree on star size;
+        clouds, shake or a varying focus make the rule's picks less sure."""
+        n = max(len(req.frames), 1)
+        kept = [f for f in req.frames if f.index not in set(out.exclude)]
+        fw = [f.fwhm_px for f in kept if f.fwhm_px > 0]
+        spread = max(fw) / float(np.median(fw)) if fw else 2.0
+        if len(out.exclude) / n <= 0.25 and spread <= 1.3:
+            return 0.9
+        return 0.5
+
     def dump(self, req: AstroRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
 

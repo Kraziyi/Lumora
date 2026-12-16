@@ -10,6 +10,7 @@ or `config.toml` in the platform's config folder (`%APPDATA%\\lumora` on Windows
     [ai]
     chain = ["claude", "openai-compat:qwen2.5vl@http://localhost:11434/v1"]
     allow_remote = true          # false: never send a preview off this machine
+    mode = "auto"                # off | auto | review | ai (issue #74)
 
     [ai.providers.claude]        # options for every spec of this kind
     effort = "medium"
@@ -27,7 +28,7 @@ import os
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -41,6 +42,10 @@ TEMPLATE = '''# Lumora AI configuration. API keys stay in environment variables,
 chain = []
 # false = never send a preview off this machine (only local providers are used)
 allow_remote = true
+# off: never ask a model (rules only, no network); auto: deterministic steps run on their
+# rules and flag low confidence; review: a low-confidence step also says which prepare_*
+# call to make; ai: every decision point may go to the AI
+mode = "auto"
 
 # Options per provider kind, for example:
 # [ai.providers.claude]
@@ -57,11 +62,16 @@ class ConfigError(ValueError):
     pass
 
 
+AIMode = Literal["off", "auto", "review", "ai"]
+MODE_ENV = "LUMORA_AI_MODE"
+
+
 class AIConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chain: list[str] = []
     allow_remote: bool = True
+    mode: AIMode = "auto"
     providers: dict[str, dict[str, Any]] = {}
 
     def options_for(self, kind: str) -> dict[str, Any]:
@@ -118,6 +128,8 @@ def load_config(folder: Path | str | None = None) -> AIConfig:
 
     if os.environ.get(ENV_VAR):
         data["chain"] = parse_chain(os.environ[ENV_VAR])
+    if os.environ.get(MODE_ENV):
+        data["mode"] = os.environ[MODE_ENV].strip().lower()
     try:
         return AIConfig.model_validate(data)
     except ValidationError as e:
@@ -132,3 +144,8 @@ def sources(folder: Path | str | None = None) -> list[str]:
     if os.environ.get(ENV_VAR):
         out.append(f"${ENV_VAR}")
     return out
+
+
+def ai_mode(folder: Path | str | None = None) -> str:
+    """The AI mode for photos in `folder`: off, auto (default), review or ai."""
+    return load_config(folder).mode

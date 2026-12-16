@@ -13,6 +13,7 @@ model; the brain lives outside (see docs/orchestration.md and docs/tools.md).
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -64,6 +65,7 @@ class Tool:
         return validate_args(self.name, self.input_model, raw)
 
     def __call__(self, raw: dict[str, Any]) -> Any:
+        _RULE_DECISION.set(None)  # a rule decision belongs to the call that made it
         return self.fn(self.validate(raw))
 
 
@@ -778,6 +780,10 @@ def _state(tool_name: str, inputs: dict[str, Any], params: dict[str, Any], decid
 def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
                   opts: PreviewOpts | None, inputs: dict[str, Any], params: dict[str, Any],
                   stretch_default: bool = False) -> dict[str, Any]:
+    rc = _rule_confidence(result)
+    if rc.get("warnings"):
+        rc["warnings"] = list(result.get("warnings", [])) + rc["warnings"]
+    result.update(rc)
     pv = _preview(img, out, opts, stretch_default)
     outputs = {k: v for k, v in result.items() if k.endswith("_path") and isinstance(v, str)}
     if pv:
@@ -799,12 +805,16 @@ def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
 # comes from that request, from the caller directly, from a built-in provider, or from the
 # task's rule fallback. Rejected plans come back as {"rejected": True, "reason": ...}.
 
+_RULE_DECISION: ContextVar[dict[str, Any] | None] = ContextVar("rule_decision", default=None)
+
+
 def _decide(task, req, plan: dict[str, Any] | None, provider: str | None,
             decided_by: str) -> tuple[Any, str]:
     import json
 
     from lumora.ai.task import run_task
 
+    _RULE_DECISION.set(None)
     if plan is not None:
         return task.parse(req, json.dumps(plan)), decided_by
     if provider is not None:
@@ -812,7 +822,40 @@ def _decide(task, req, plan: dict[str, Any] | None, provider: str | None,
 
         res = run_task(task, req, build_chain(provider))
         return res.output, res.provider
-    return task.fallback(req), "rule"
+    out = task.fallback(req)
+    _RULE_DECISION.set({"task": task.name, "confidence": task.confidence(req, out)})
+    return out, "rule"
+
+
+def _prepare_tool_for(task_name: str) -> str | None:
+    for t in REGISTRY.values():
+        if t.name.startswith("prepare_") and t.decision and t.decision.task == task_name:
+            return t.name
+    return None
+
+
+def _rule_confidence(result: dict[str, Any]) -> dict[str, Any]:
+    """`confidence` of a rule decision made by this call, and what to do when it is low
+    (issue #74): every mode continues with the rule result and adds a warning; review
+    also names the prepare_* call that asks the AI for this step."""
+    from lumora.ai.task import CONFIDENCE_THRESHOLD
+
+    d = _RULE_DECISION.get()
+    _RULE_DECISION.set(None)
+    if not d or d["confidence"] is None or result.get("decided_by") != "rule":
+        return {}
+    out: dict[str, Any] = {"confidence": round(float(d["confidence"]), 2)}
+    if d["confidence"] >= CONFIDENCE_THRESHOLD:
+        return out
+    from lumora.ai.config import ai_mode
+
+    out["warnings"] = [f"{d['task']}: rule decision with low confidence "
+                       f"{d['confidence']:.2f} (< {CONFIDENCE_THRESHOLD:g}); continued "
+                       "with it"]
+    if ai_mode() == "review":
+        out["review"] = {"task": d["task"], "tool": _prepare_tool_for(d["task"]),
+                         "reason": "low-confidence rule decision: ask the AI for this step"}
+    return out
 
 
 def _from_request(request: str, plan: dict[str, Any] | None) -> tuple[Any, Any, dict]:
