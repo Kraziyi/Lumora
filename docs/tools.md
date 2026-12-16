@@ -91,6 +91,10 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 
 执行类工具（`merge_hdr`、`stack_focus`、`stitch_panorama`、`stack_astro`、`stack_star_trails`、`composite_meteors`、`process_milky_way`、`render_timelapse`）都接受 `preview: {max_side, stretch}`（默认 1600 像素；夜景工具默认拉伸显示，只用于查看），在输出旁写 `<输出名>_preview.jpg`（sRGB，无元数据；延时是关键帧联系表 `preview.jpg`），结果里返回 `preview_path`、`images`（MCP 客户端直接显示）和 `state`：`{tool, inputs, params, decided_by, plan, outputs}`。这条记录同时作为 `merge` 节点写进输出文件的会话树（`record_tool_result`，结果里的 `session_node` 是节点 id），之后对输出图的调色都从这个节点往下接；人看完中间结果再给新的提示词时，AI 拿这条记录重新决定（见 docs/ai-contract.md）。延时输出的是一个文件夹，不建会话。`preview: null` 不写预览。
 
+## 指标和检查（#73）
+
+执行类工具和 `submit_edit` 都返回 `metrics` 和 `checks`，AI 先看数字，`checks` 非空或最终复查时才看图。指标在不超过 512 像素的分析副本上算，结果确定：`tone`（亮度 p1/p50/p99、高光/暗部溢出 %、平均饱和度；`submit_edit` 还给相对上一个状态的 `delta`），`geometry`（地平线剩余倾斜、旋转加裁切损失的画面 %），`stars`（`stack_astro`：星数、FWHM、拉长度、相对参考帧的 FWHM 放大），`merge`（剔除帧 %），`regions` 和 `mask`（`process_milky_way`：天空/地面的 L、a*、b*、噪声，天空高光溢出；蒙版覆盖率、边缘比、置信度、不确定带占比）。阈值都在 `lumora/ai/checks.py` 的 `THRESHOLDS` 一张表里，例如高光溢出 > 1 %、星点拉长 > 1.3、对齐残差 > 1 px、地平线倾斜 > 1°、裁切损失 > 30 %、蒙版不确定 > 5 %。`alignment_residual` 用相位相关量对齐后的残差，供有对齐帧的工具使用。
+
 ## 计划中的工具
 
 | 分类 | 工具 | AI 决策点 |
