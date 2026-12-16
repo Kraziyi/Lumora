@@ -17,11 +17,18 @@ Each operation is one `render()` call with a single `EditParams` section switche
 `identity` is the fixed overhead included in every row (`delta_s` subtracts it).
 `typical_landscape` is a realistic multi-section edit.
 
+Stack operations combine `--stack-frames` (default 16) synthetic frames of one size:
+`stack_sigma_clip`, `stack_median` and `stack_mean` (`astro_stack.combine`) and
+`stack_sky_ground` (registration plus separate sky and ground stacks). They run only on
+`--stack-sizes` (default `preview`), since commits before strip-wise stacking held several
+copies of every frame in memory and cannot stack 24 MP sequences on a CI runner.
+
 ```bash
 python -m benchmarks.speed                                   # preview + 24mp, JSON to stdout
 python -m benchmarks.speed --sizes 100mp --ops typical_landscape
 python -m benchmarks.speed --out head.json --compare base.json   # exit 1 on a slowdown
 python -m benchmarks.speed --history benchmarks/results/history.jsonl  # local history
+python -m benchmarks.speed --sizes 24mp --stack-sizes 24mp --ops stack_sigma_clip
 ```
 
 A slowdown is reported when a row is both more than `--threshold` (default 20%) and
