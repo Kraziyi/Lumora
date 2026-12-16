@@ -223,11 +223,14 @@ class PrepareEditInput(BaseModel):
     from_node: str | None = Field(None, description="Continue from this state, not HEAD")
     kind: Literal["edit", "variants"] = "edit"
     n_variants: int = Field(3, ge=2, le=4)
+    include_spec: bool = Field(False, description="Also return instructions + schema")
 
 
-@tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the instructions, "
-      "the edit path so far (including the photographer's own changes and locked fields), "
-      "the answer schema and previews (current state, starting point). Look, decide (scene, "
+@tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the spec_id of the "
+      "task's instructions + answer schema (call get_task_spec once per task per "
+      "conversation; refetch only when spec_id changes), the edit path so far (including the "
+      "photographer's own changes and locked fields) and previews (current state, starting "
+      "point). Look, decide (scene, "
       "issues, look; follow the prompt), then call submit_edit with a lumora.answer/2 "
       "envelope (a plan, optionally in stages; 2-4 variants; or one clarifying question) or "
       "a bare plan. Without a prompt on a fresh photo this asks for a base grade. from_node "
@@ -241,10 +244,11 @@ def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     if inp.from_node is None and inp.kind == "edit":
-        return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint))
+        return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint),
+                                 inp.include_spec)
     s = EditSession.open(inp.input_path)
     return external.describe(s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants,
-                                       inp.genre_hint))
+                                       inp.genre_hint), inp.include_spec)
 
 
 class SubmitEditInput(BaseModel):
@@ -587,7 +591,8 @@ def prepare_framing_tool(inp: PrepareFramingInput) -> dict[str, Any]:
     from lumora.ai.framing import prepare_framing
 
     try:
-        return external.describe(prepare_framing(inp.input_path, inp.prompt, inp.locked))
+        return external.describe(prepare_framing(inp.input_path, inp.prompt, inp.locked),
+                                 include_spec=False)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
 
@@ -710,6 +715,19 @@ def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
                                      build_chain(inp.provider))
     return {"verdicts": [v.model_dump() for v in review.verdicts],
             "providers": sorted({r.provider for r in results})}
+
+
+class TaskSpecInput(BaseModel):
+    task: str
+
+
+@tool("get_task_spec", "Instructions and answer schema of an AI task, with their spec_id. "
+      "prepare_* tools return only the spec_id: read the spec once per task per "
+      "conversation and again only when the id changes.", TaskSpecInput, category="meta")
+def get_task_spec(inp: TaskSpecInput) -> dict[str, Any]:
+    from lumora.ai import external
+
+    return external.task_spec(inp.task)
 
 
 @tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput,
@@ -848,7 +866,7 @@ def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
     req = build_hdr_request([f.data for f in frames], exposures, inp.prompt)
     d = external.prepare(HDR_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "exposures": exposures})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 class MergeHDRInput(BaseModel):
@@ -921,7 +939,7 @@ def prepare_focus_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     req = build_focus_request([f.data for f in frames], inp.prompt)
     d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files]})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 class StackFocusInput(BaseModel):
@@ -985,7 +1003,7 @@ def prepare_astro_stack_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     req = build_astro_request([f.data for f in frames], inp.prompt)
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files]})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 class StackAstroInput(BaseModel):
@@ -1065,7 +1083,7 @@ def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(PANORAMA_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "model": model.to_json()})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 class StitchPanoramaInput(BaseModel):
@@ -1156,7 +1174,7 @@ def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     req = build_milky_way_request(img, inp.prompt)
     d = external.prepare(MILKY_WAY_TASK, req, requests_root([inp.input_path]), context={
         "input_path": str(Path(inp.input_path).resolve())})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 class ProcessMilkyWayInput(BaseModel):
@@ -1239,7 +1257,7 @@ def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     req = build_star_trails_request(small, inp.prompt, full_size=_full_size(inp.files[0]))
     d = external.prepare(STAR_TRAILS_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files]})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 def _full_size(path: str) -> tuple[int, int]:
@@ -1357,7 +1375,7 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
         "files": [str(Path(f).resolve()) for f in inp.files], "streaks": full_streaks,
         "sky_mask": "sky_mask.png"})
     save_mask(mask, d / "sky_mask.png")
-    info = external.describe(d)
+    info = external.describe(d, include_spec=False)
     info["candidates"] = [{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
                                              "straightness")} for s in full_streaks]
     info["detected"] = total
@@ -1405,7 +1423,7 @@ def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
     d = external.prepare(COMPOSITE_TASK, req, Path(inp.review_request).parent, context={
         "review_request": str(Path(inp.review_request).resolve()),
         "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external"})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 class CompositeMeteorsInput(BaseModel):
@@ -1512,7 +1530,7 @@ def prepare_timelapse_tool(inp: PrepareTimelapseInput) -> dict[str, Any]:
     req = build_timelapse_request(small, ev, inp.prompt)
     d = external.prepare(TIMELAPSE_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "ev": ev})
-    return external.describe(d)
+    return external.describe(d, include_spec=False)
 
 
 class PlanTimelapseInput(BaseModel):

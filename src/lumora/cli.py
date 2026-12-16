@@ -175,10 +175,9 @@ def ai_tasks() -> None:
 @ai_app.command("spec")
 def ai_spec(task: str) -> None:
     """Print a task's instructions and answer schema."""
-    from lumora.ai.task import get_task
+    from lumora.ai.external import task_spec
 
-    t = get_task(task)
-    _echo_json({"task": t.name, "instructions": t.system(), "schema": t.schema()})
+    _echo_json(task_spec(task))
 
 
 def _session(image: Path):

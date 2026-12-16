@@ -15,6 +15,7 @@ a built-in model. A rejected answer raises TaskError with a message meant for th
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from datetime import datetime
@@ -69,17 +70,42 @@ def submit(request_dir: Path, answer: str | dict) -> tuple[AITask, Any, Any, dic
     return task, req, out, context
 
 
-def describe(request_dir: Path) -> dict[str, Any]:
-    """Everything an AI needs, as one dict (used by the CLI and MCP tools)."""
+def spec_id(task: str, instructions: str, schema: Any) -> str:
+    """`<task>@<sha256[:12]>` of a task's instructions and answer schema: an agent that has
+    read the spec with this id does not need it again until the id changes."""
+    h = hashlib.sha256(instructions.encode("utf-8"))
+    h.update(json.dumps(schema, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return f"{task}@{h.hexdigest()[:12]}"
+
+
+def task_spec(task_name: str) -> dict[str, Any]:
+    """A task's full spec (instructions + answer schema) and its spec_id."""
+    from lumora.ai.task import get_task
+
+    t = get_task(task_name)
+    instructions, schema = t.system(), t.schema()
+    return {"task": t.name, "spec_id": spec_id(t.name, instructions, schema),
+            "instructions": instructions, "schema": schema}
+
+
+def describe(request_dir: Path, include_spec: bool = True) -> dict[str, Any]:
+    """Everything an AI needs, as one dict (used by the CLI and MCP tools).
+
+    With include_spec=False the instructions and schema are left out and only their spec_id
+    is returned (#71): agents fetch the spec once with `get_task_spec` / `lumora ai spec`."""
     d = Path(request_dir)
     meta = json.loads((d / "request.json").read_text(encoding="utf-8"))
-    return {
+    instructions = (d / "instructions.md").read_text(encoding="utf-8")
+    schema = json.loads((d / "schema.json").read_text(encoding="utf-8"))
+    out: dict[str, Any] = {
         "request": str(d), "task": meta["task"],
-        "instructions": (d / "instructions.md").read_text(encoding="utf-8"),
+        "spec_id": spec_id(meta["task"], instructions, schema),
         "message": (d / "message.md").read_text(encoding="utf-8"),
         "images": [str(d / n) for n in meta["images"]],
-        "schema": json.loads((d / "schema.json").read_text(encoding="utf-8")),
     }
+    if include_spec:
+        out["instructions"], out["schema"] = instructions, schema
+    return out
 
 
-__all__ = ["prepare", "load", "submit", "describe", "TaskError"]
+__all__ = ["prepare", "load", "submit", "describe", "spec_id", "task_spec", "TaskError"]

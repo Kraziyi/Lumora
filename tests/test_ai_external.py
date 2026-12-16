@@ -137,7 +137,7 @@ def test_agent_tools_cover_the_external_flow(photo):
     from lumora.agent.tools import REGISTRY
 
     d = REGISTRY["prepare_edit"]({"input_path": str(photo)})
-    assert d["images"] and "instructions" in d
+    assert d["images"] and d["spec_id"].startswith("edit@") and "instructions" not in d
     bad = REGISTRY["submit_edit"]({"request": d["request"], "plan": {"local": [{}]}})
     assert bad["rejected"]
     ok = REGISTRY["submit_edit"]({"request": d["request"], "plan": PLAN})
@@ -146,3 +146,12 @@ def test_agent_tools_cover_the_external_flow(photo):
         "external-agent"
     assert np.isclose(REGISTRY["undo_edit"]({"input_path": str(photo)})["params"]["color"][
         "temperature_shift"], 0)
+
+
+def test_spec_id_tracks_instructions_and_schema():
+    from lumora.ai.external import spec_id
+
+    a = spec_id("edit", "do x", {"type": "object"})
+    assert a == spec_id("edit", "do x", {"type": "object"}) and a.startswith("edit@")
+    assert a != spec_id("edit", "do y", {"type": "object"})
+    assert a != spec_id("edit", "do x", {"type": "array"})

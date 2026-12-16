@@ -5,7 +5,7 @@ counted as chars / 3.5 and every inline image as width * height / 750 (Claude's 
 estimate), so the numbers track what an agent pays without calling a model.
 
 The `today` tests pin the current cost (regression guard: nothing may get more expensive).
-The `target` tests are the budgets of #71/#72/#74 and stay strict-xfail until those land.
+The `target` tests are the budgets of #72/#74 and stay strict-xfail until those land.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import base64
 import io
 import json
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -93,16 +94,29 @@ def grade_three_turns(photo) -> Meter:
 
 def test_today_grade_three_turns_does_not_grow(big_photo):
     m = grade_three_turns(big_photo)
-    assert m.total <= 26_000, m.report()  # measured ~24 k on cb78acc
+    assert m.total <= 7_000, m.report()  # ~24 k on cb78acc, ~6.3 k with spec_id (#71)
 
 
 # ---- targets (#70) ----------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="#71: instructions + schema are resent on every prepare")
 def test_prepare_edit_text_is_small(big_photo):
     m = Meter()
     m("prepare_edit", {"input_path": str(big_photo)})
     assert m.calls[0].text_tokens <= 1_500, m.report()
+
+
+def test_task_spec_is_fetched_once_by_spec_id(big_photo):
+    """#71: prepare returns only a spec_id; get_task_spec returns the full spec for that id."""
+    m = Meter()
+    d = m("prepare_edit", {"input_path": str(big_photo)})
+    assert "instructions" not in d and "schema" not in d
+    spec = m("get_task_spec", {"task": d["task"]})
+    assert spec["spec_id"] == d["spec_id"]
+    req = Path(d["request"])
+    assert spec["instructions"] == (req / "instructions.md").read_text(encoding="utf-8")
+    assert spec["schema"] == json.loads((req / "schema.json").read_text(encoding="utf-8"))
+    full = m("prepare_edit", {"input_path": str(big_photo), "include_spec": True})
+    assert full["instructions"] == spec["instructions"] and full["spec_id"] == d["spec_id"]
 
 
 @pytest.mark.xfail(strict=True, reason="#72: prepare resends the preview submit just returned")
@@ -123,7 +137,6 @@ def test_navigation_sends_no_image(big_photo):
     assert all(not c.images for c in m.calls[-2:]), m.report()
 
 
-@pytest.mark.xfail(strict=True, reason="#71 + #72: grade in 3 turns should cost <= 8 k tokens")
 def test_grade_three_turns_budget(big_photo):
     m = grade_three_turns(big_photo)
     assert m.total <= 8_000, m.report()
