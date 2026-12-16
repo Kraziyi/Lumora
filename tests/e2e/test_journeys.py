@@ -286,7 +286,8 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
 
 def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
     """Meteor detection with the user's own plate solution (.wcs): the shower radiant is
-    placed and every candidate gets its radiant offset (#79)."""
+    placed and every candidate gets its radiant offset (#79); a shower-only composite keeps
+    just the members (#62)."""
     from lumora.core.io import write_linear_tiff
     from tests.synthetic import shower_sequence
     from tests.test_radiant import _gem_wcs_and_radiant
@@ -301,3 +302,13 @@ def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
     assert info["radiant"]["source"] == "wcs_file" and info["radiant"]["shower"] == "GEM"
     offsets = {c["frame"] - 1: c["radiant_offset_deg"] for c in info["candidates"]}
     assert [offsets[k] <= 15 for k in range(len(segs))] == member
+
+    # a shower-only composite keeps the members and says why each sporadic was dropped (#62)
+    base = write_linear_tiff(np.median(np.stack(frames), axis=0), tmp_path / "base.tif")
+    comp = cli("tool", "run", "composite_meteors", json.dumps(
+        {"review_request": info["request"], "base_path": str(base), "preview": None,
+         "output_path": str(tmp_path / "shower.tif"),
+         "filters": {"shower_only": True, "radiant_tolerance_deg": 15}})).json()
+    assert len(comp["included"]) == sum(member)
+    assert [d["reason"] for d in comp["dropped"]] == ["off_radiant"] * (len(member) - sum(member))
+    assert comp["locked_filters"] == ["radiant_tolerance_deg", "shower_only"]

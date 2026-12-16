@@ -8,15 +8,15 @@ crop, with a rule-based fallback on the measured features.
 from __future__ import annotations
 
 import json
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
+from lumora.multi.meteor_filters import Label
 
-Label = Literal["meteor", "plane", "satellite", "noise", "unsure"]
 MAX_PER_REQUEST = 24
 RADIANT_TOLERANCE_DEG = 15.0
+UNIFORM_TAPER = 0.15  # below this a streak's ends are as bright as its middle
 
 
 class MeteorCandidate(BaseModel):
@@ -31,6 +31,9 @@ class MeteorCandidate(BaseModel):
     brightness_profile: list[float] = Field(
         [], description="Brightness sampled along the streak; flares suggest meteors, "
                         "periodic blinks suggest aircraft strobes")
+    snr: float = Field(0.0, ge=0, description="Peak over the frame's noise (faint below ~5)")
+    taper: float = Field(0.0, ge=0, le=1, description="Ends fainter than the middle: ~0 for "
+                         "a uniform line (satellite), 0.3+ for a meteor")
     radiant_offset_deg: float | None = Field(
         None, ge=0, le=180, description="Angle between the streak and the direction away "
                                         "from the shower radiant; small = shower member")
@@ -69,7 +72,7 @@ For each candidate decide what it is:
   the head), often pointing away from the shower radiant.
 - plane: appears in several consecutive frames, or shows evenly spaced blinking dots or
   coloured navigation lights, often two parallel lines.
-- satellite: steady, uniform brightness, usually spans more than one frame, no taper.
+- satellite: steady, uniform brightness (taper near 0), usually spans more than one frame.
   Iridium-style flares brighten smoothly in the middle and are still satellites.
 - noise: hot pixels, cosmic-ray hits, star trail fragments, edges of clouds or terrain.
 - unsure: you cannot tell.
@@ -152,6 +155,9 @@ def _rule_verdict(c: MeteorCandidate) -> MeteorVerdict:
     if _blinks(c.brightness_profile):
         return MeteorVerdict(id=c.id, label="plane", confidence=0.8,
                              reason="evenly spaced blinks along the streak")
+    if c.frames_present >= 3 and len(c.brightness_profile) >= 8 and c.taper < UNIFORM_TAPER:
+        return MeteorVerdict(id=c.id, label="satellite", confidence=0.55,
+                             reason="uniform line across 3+ frames, no blinks")
     if c.frames_present >= 3:
         return MeteorVerdict(id=c.id, label="plane", confidence=0.6,
                              reason="visible in 3+ consecutive frames")
