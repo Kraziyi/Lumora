@@ -1,4 +1,4 @@
-"""CPU vs GPU stacking: time and agreement on the same synthetic frames.
+"""CPU vs GPU stacking and meteor detection: time and agreement on the same frames.
 
 Runs `astro_stack.combine` (each method) and the full `stack_sky_and_ground` once on the
 NumPy path (all CPU cores) and once with `device=` a PyTorch device, then reports the
@@ -65,8 +65,17 @@ def run(size: str, frames: int, device: str, repeats: int = 2,
     jobs: list[tuple[str, Callable[[str | None], np.ndarray]]] = [
         (m, lambda d, m=m: combine(fs, m, device=d)) for m in METHODS]
     jobs.append(("sky_ground", lambda d: stack_sky_and_ground(fs, mask, 0, device=d)["composite"]))
+
+    def meteors(d: str | None) -> np.ndarray:
+        from lumora.multi.meteors import detect_streaks
+
+        found = detect_streaks(fs, mask, device=d)
+        return np.array([[s.frame, s.x0, s.y0, s.x1, s.y1, s.peak] for s in found] or [[0.0]],
+                        np.float64)
+
+    jobs.append(("meteors", meteors))
     for name, fn in jobs:
-        cpu_s, cpu_out = _time(lambda fn=fn: fn(None), repeats)
+        cpu_s, cpu_out = _time(lambda fn=fn: fn("cpu"), repeats)
         gpu_s, gpu_out = _time(lambda fn=fn: fn(dev), repeats)
         diff = np.abs(gpu_out - cpu_out)
         row = {"op": name, "cpu_s": round(cpu_s, 4), "gpu_s": round(gpu_s, 4),

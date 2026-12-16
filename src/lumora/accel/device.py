@@ -19,6 +19,50 @@ def torch_device() -> str:
     return "cpu"
 
 
+# torch device types Lumora can run on; "torch-cpu" is the torch code on the CPU (parity checks)
+KNOWN = ("cpu", "auto", "cuda", "mps", "xpu", "torch-cpu")
+
+
+def _available(name: str) -> bool:
+    """Whether torch is installed and can use device type `name`."""
+    try:
+        import torch
+    except ImportError:
+        return False
+    if name == "torch-cpu":
+        return True
+    if name == "cuda":  # also AMD ROCm builds
+        return torch.cuda.is_available()
+    if name == "mps":
+        return torch.backends.mps.is_available()
+    if name == "xpu":
+        return hasattr(torch, "xpu") and torch.xpu.is_available()
+    return False
+
+
+def compute_device(requested: str | None = None) -> str:
+    """The device for accelerated steps: `requested`, else LUMORA_DEVICE, else "auto".
+
+    "auto" -> the GPU torch finds, or "cpu" without torch or a GPU. A named GPU that is
+    not available raises ValueError instead of silently running on the CPU."""
+    import os
+
+    source = "device"
+    name = requested
+    if name is None:
+        name = os.environ.get("LUMORA_DEVICE") or "auto"
+        source = "LUMORA_DEVICE" if os.environ.get("LUMORA_DEVICE") else source
+    name = name.strip().lower()
+    if name not in KNOWN:
+        raise ValueError(f"unknown device {name!r} ({source}); use one of {', '.join(KNOWN)}")
+    if name == "auto":
+        return torch_device()
+    if name != "cpu" and not _available(name):
+        raise ValueError(f"{source} asks for {name!r}, which is not available here: "
+                         "install torch with that backend (lumora[ml]) or use 'cpu' / 'auto'")
+    return name
+
+
 def has_mlx() -> bool:
     try:
         import mlx.core  # noqa: F401
@@ -28,5 +72,9 @@ def has_mlx() -> bool:
 
 
 def describe() -> dict[str, str | bool]:
+    try:
+        default = compute_device()
+    except ValueError as e:
+        default = f"error: {e}"
     return {"platform": platform.platform(), "apple_silicon": is_apple_silicon(),
-            "torch_device": torch_device(), "mlx": has_mlx()}
+            "torch_device": torch_device(), "mlx": has_mlx(), "default_device": default}

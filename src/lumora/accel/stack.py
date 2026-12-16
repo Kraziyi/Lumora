@@ -29,15 +29,11 @@ import numpy as np
 
 
 def resolve_device(device: str | None) -> str:
-    """'auto' -> the best available torch device ('cuda', 'mps' or 'cpu'); None -> 'cpu'
-    meaning the NumPy path. Explicit names are returned unchanged."""
-    if device is None:
-        return "cpu"
-    if device == "auto":
-        from lumora.accel.device import torch_device
+    """The device to stack on: see `lumora.accel.device.compute_device` (None -> the
+    LUMORA_DEVICE / "auto" default)."""
+    from lumora.accel import device as dv
 
-        return torch_device()
-    return device
+    return dv.compute_device(device)
 
 
 def torch_name(device: str) -> str:
@@ -97,6 +93,37 @@ def downscale_area(img: np.ndarray, size: tuple[int, int], device: str) -> np.nd
         out = F.interpolate(chw, size=(size[1], size[0]), mode="area")[0]
     out = out.permute(1, 2, 0) if x.ndim == 3 else out[0]
     return out.to("cpu").numpy().astype(np.float32, copy=False)
+
+
+def median_exact(a: np.ndarray, device: str) -> float:
+    """np.median(a) of a float32 array, computed on `device`, bit for bit: the k-th
+    smallest value(s) by selection, the two middle ones averaged in float32 as NumPy does."""
+    import torch
+
+    x = to_device(a.ravel(), device)
+    n = x.numel()
+    with torch.no_grad():
+        hi = torch.kthvalue(x, n // 2 + 1).values
+        if n % 2:
+            return float(hi)
+        lo = torch.kthvalue(x, n // 2).values
+        return float((lo + hi) / 2)
+
+
+def mad_sigma(a: np.ndarray, device: str) -> float:
+    """1.4826 x median(|a - median(a)|) on `device`, matching the NumPy computation."""
+    import torch
+
+    x = to_device(a.ravel(), device)
+    n = x.numel()
+
+    def med(t: Any) -> Any:
+        hi = torch.kthvalue(t, n // 2 + 1).values
+        return hi if n % 2 else (torch.kthvalue(t, n // 2).values + hi) / 2
+
+    with torch.no_grad():
+        m = med(x)
+        return 1.4826 * float(med((x - m).abs_()))
 
 
 def _median(x: Any) -> Any:

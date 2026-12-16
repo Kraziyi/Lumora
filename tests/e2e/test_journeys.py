@@ -301,3 +301,23 @@ def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
     assert info["radiant"]["source"] == "wcs_file" and info["radiant"]["shower"] == "GEM"
     offsets = {c["frame"] - 1: c["radiant_offset_deg"] for c in info["candidates"]}
     assert [offsets[k] <= 15 for k in range(len(segs))] == member
+
+
+def test_j13_compute_device(cli, tmp_path):
+    """`lumora doctor` shows the default device; stack_astro reports the device it used and
+    refuses a GPU that is not there before loading anything (owner decision 2026-12-15)."""
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import night_sequence
+
+    doc = cli("doctor", extra_env={"LUMORA_DEVICE": "cpu"}).json()
+    assert doc["device"]["default_device"] == "cpu"
+    frames, _ = night_sequence(n=4)
+    files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(out)}), extra_env={"LUMORA_DEVICE": "cpu"}).json()
+    assert res["device"] == "cpu" and out.is_file()
+    bad = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(tmp_path / "x.tif"), "device": "gpu0"}),
+        check=False)
+    assert bad.code != 0 and "unknown device" in bad.err and not (tmp_path / "x.tif").exists()

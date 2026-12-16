@@ -999,21 +999,26 @@ class StackAstroInput(BaseModel):
     save_layers: bool = False
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
+    # None: LUMORA_DEVICE, else the GPU when there is one ("auto"); "cpu" = exact CPU path
+    device: str | None = None
 
 
 @tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
       "outliers (planes, satellites, noise), stack the foreground separately and blend. "
       "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
-      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground.",
+      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground. Runs on the "
+      "GPU when there is one (device: auto/cpu/cuda/mps, default LUMORA_DEVICE or auto).",
       StackAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
                         "horizon.", "astro_stack", "rule plan"))
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
+    from lumora.accel.device import compute_device
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
     from lumora.ai.frames import load_compact
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
 
+    device = compute_device(inp.device)  # fail before loading any frame
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
@@ -1028,12 +1033,12 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_astro(frames, plan)
+    layers = execute_astro(frames, plan, device=device)
     out = Path(inp.output_path)
     src = paths[0]
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                               source=src)),
-              "decided_by": by, "plan": plan.model_dump()}
+              "decided_by": by, "plan": plan.model_dump(), "device": device}
     if inp.save_layers:
         for name in ("sky", "ground"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
@@ -1496,6 +1501,8 @@ class DetectMeteorsInput(BaseModel):
     horizon_margin: float = Field(0.03, ge=0.0, le=0.2,
                                   description="Widen the sky mask by this fraction of the "
                                               "height for detection only")
+    device: str | None = Field(None, description="auto / cpu / cuda / mps; default cpu "
+                               "(faster than a GPU for detection; results are identical)")
     plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
                               "astrometry.net, installed by the user) to place the radiant "
                               "and measure each streak's radiant_offset_deg")
@@ -1522,6 +1529,7 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
 
     import numpy as np
 
+    from lumora.accel.device import compute_device
     from lumora.ai import external
     from lumora.ai.frames import StreamFrames, downscale, requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
@@ -1529,6 +1537,8 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
     from lumora.multi.astro_stack import sky_mask_from_motion
     from lumora.multi.meteors import detect_streaks, to_candidates
 
+    # fail before reading any frame; the default is the CPU (see detect_streaks)
+    device = "cpu" if inp.device is None else compute_device(inp.device)
     stream = StreamFrames(inp.files)
     thumbs, full_shape = [], None
     for f in stream:  # pass 1: small copies for the sky mask only
@@ -1555,7 +1565,8 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
         thumbs[0].shape[:2], np.float32)
     report: dict[str, Any] = {}
     streaks = detect_streaks(frames, mask, k=inp.sensitivity, background=background,
-                             horizon_margin=inp.horizon_margin, report=report)
+                             horizon_margin=inp.horizon_margin, report=report,
+                             device=device)
     total = len(streaks)
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))

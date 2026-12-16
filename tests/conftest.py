@@ -31,6 +31,8 @@ def _isolated_ai_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("LUMORA_CONFIG", str(tmp_path_factory.getbasetemp() / "no-config.toml"))
     monkeypatch.delenv("LUMORA_GRADER", raising=False)
     monkeypatch.delenv("LUMORA_HOME", raising=False)
+    # Exact CPU results unless a test asks for a device (the default is the GPU when present).
+    monkeypatch.setenv("LUMORA_DEVICE", "cpu")
 
 
 # ---- no silent skips in CI -------------------------------------------------------------

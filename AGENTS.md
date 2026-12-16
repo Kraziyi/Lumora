@@ -57,6 +57,9 @@ language switch link at the top; keep both in sync whenever either changes.
 - Accelerators are optional backends behind `lumora/accel` (PyTorch CUDA/MPS, ONNX Runtime
   with CUDA/CoreML/DirectML providers). Platform-specific backends (MLX, Core ML, TensorRT)
   come later and must match the CPU output within a tested tolerance.
+  Owner decision 2026-12-15: accelerated steps use the GPU by default when there is one
+  (`lumora.accel.device.compute_device`: explicit `device`, then `LUMORA_DEVICE`, then
+  "auto"); `cpu` is the exact NumPy path. Tests pin `LUMORA_DEVICE=cpu` (tests/conftest.py).
 - CI runs on macOS, Windows and Linux; keep all three green.
 
 ## Git workflow (owner decision, 2026-12-13)
