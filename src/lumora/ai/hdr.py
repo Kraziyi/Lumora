@@ -112,6 +112,13 @@ class HDRMergeTask(AITask[HDRRequest, HDRPlan]):
                        reason=f"rule: {mode}, metered exposure as reference"
                               + (", motion detected" if moved else ""))
 
+    def confidence(self, req: HDRRequest, out: HDRPlan) -> float:
+        """High when the bracket's exposures are known (EXIF) and all different."""
+        if not req.exposures_known:
+            return 0.4
+        ev = [round(f.relative_exposure, 3) for f in req.frames]
+        return 0.9 if len(set(ev)) == len(ev) else 0.5
+
     def dump(self, req: HDRRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
 

@@ -104,6 +104,10 @@ MCP 里每个工具多一个参数 `images`：`auto`（默认，本次对话里�
 
 执行类工具和 `submit_edit` 都返回 `metrics` 和 `checks`，AI 先看数字，`checks` 非空或最终复查时才看图。指标在不超过 512 像素的分析副本上算，结果确定：`tone`（亮度 p1/p50/p99、高光/暗部溢出 %、平均饱和度；`submit_edit` 还给相对上一个状态的 `delta`），`geometry`（地平线剩余倾斜、旋转加裁切损失的画面 %），`stars`（`stack_astro`：星数、FWHM、拉长度、相对参考帧的 FWHM 放大），`merge`（剔除帧 %），`regions` 和 `mask`（`process_milky_way`：天空/地面的 L、a*、b*、噪声，天空高光溢出；蒙版覆盖率、边缘比、置信度、不确定带占比）。阈值都在 `lumora/ai/checks.py` 的 `THRESHOLDS` 一张表里，例如高光溢出 > 1 %、星点拉长 > 1.3、对齐残差 > 1 px、地平线倾斜 > 1°、裁切损失 > 30 %、蒙版不确定 > 5 %。`alignment_residual` 用相位相关量对齐后的残差，供有对齐帧的工具使用。
 
+## AI 模式和规则置信度（#74）
+
+`config.toml` 的 `[ai] mode`（或环境变量 `LUMORA_AI_MODE`）：`off` 从不问模型（只走规则，不联网，`build_chain` 为空）；`auto`（默认）确定性步骤按规则执行；`review` 同 `auto`，低置信度的步骤另外返回 `review: {task, tool, reason}`，指明要调哪个 `prepare_*` 让 AI 决定这一步；`ai` 每个决策点都可以交给 AI（跟以前一样）。没给计划也没给 provider、按规则决定的执行工具返回 `confidence`（0..1）；低于 0.6 时照样用规则结果继续，并在 `warnings` 里写明哪个任务、多少置信度。目前有置信度的任务：`hdr_merge`（EXIF 曝光已知且各不相同 0.9，否则 0.4–0.5）、`astro_stack`（剔除 ≤ 25 % 且保留帧 FWHM 差 ≤ 1.3 倍 0.9，否则 0.5）。
+
 ## 计划中的工具
 
 | 分类 | 工具 | AI 决策点 |
