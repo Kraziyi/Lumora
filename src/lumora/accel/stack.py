@@ -61,12 +61,17 @@ def _sigma_clip(x: Any, kappa: float, iters: int = 3) -> Any:
 
 
 def combine_block(block: np.ndarray, method: str, kappa: float, device: str) -> np.ndarray:
-    """Combine an N x rows x ... float32 block on `device`; returns a float32 NumPy array."""
+    """Combine an N x rows x ... float16/float32 block on `device` in float32; returns a
+    float32 NumPy array."""
     import torch
 
-    x = torch.from_numpy(np.ascontiguousarray(block, dtype=np.float32))
+    # float16 blocks (compact sequences) are copied as float16 and widened on the device
+    x = torch.from_numpy(np.ascontiguousarray(block))
+    if block.dtype not in (np.float16, np.float32):
+        x = x.float()
     if device != "cpu":
         x = x.pin_memory().to(device, non_blocking=True) if device == "cuda" else x.to(device)
+    x = x.float()
     with torch.no_grad():
         if method == "sigma_clip":
             out = _sigma_clip(x, kappa)

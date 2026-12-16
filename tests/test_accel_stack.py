@@ -80,3 +80,12 @@ def test_gpu_benchmark_reports_every_op(monkeypatch):
 def test_mean_stays_on_the_cpu_path_for_any_device():
     s = _stack(5)
     np.testing.assert_array_equal(combine(s, "mean", device="no-such-device"), _cpu(s, "mean"))
+
+
+@pytest.mark.parametrize("method", ["sigma_clip", "median"])
+def test_float16_blocks_are_widened_on_the_device(method):
+    s = _stack(12).astype(np.float16)
+    got = combine_block(s, method, 2.5, "cpu")
+    exp = _cpu(s.astype(np.float32), method)
+    assert got.dtype == np.float32
+    assert np.abs(got - exp).max() < 1e-3

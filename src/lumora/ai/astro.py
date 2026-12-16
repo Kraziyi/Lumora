@@ -166,7 +166,7 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
 
     if not 2 <= len(frames) <= MAX_FRAMES:
         raise ValueError(f"an astro stack needs 2..{MAX_FRAMES} frames")
-    small = [downscale(f, max_side) for f in frames]
+    small = [downscale(f.astype(np.float32, copy=False), max_side) for f in frames]
     mask = sky_mask_from_motion(small)
     infos = [AstroFrame(index=i, **star_quality(f, mask)) for i, f in enumerate(small)]
     sheet, shown = contact_sheet([stretch(f) for f in small])

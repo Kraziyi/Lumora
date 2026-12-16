@@ -64,6 +64,26 @@ def load_frames(files: Sequence[str | Path], half_size: bool = False) -> list[Fr
     return frames
 
 
+def load_compact(files: Sequence[str | Path], half_size: bool = False
+                 ) -> tuple[list[np.ndarray], list[Path]]:
+    """Long sequences for stacking: each file is decoded on its own and kept as an
+    H x W x 3 float16 array (half the memory of float32 Frames; owner decision 2026-12-15).
+    float16 keeps ~3 significant digits at every brightness, far below sensor noise;
+    stacking converts strips back to float32 to compute. Returns (arrays, source paths)."""
+    from lumora.core.raw import load
+
+    data, paths, shape = [], [], None
+    for f in files:
+        frame = load(Path(f), half_size=half_size)
+        if shape is not None and frame.data.shape != shape:
+            raise ValueError(f"frames differ in size: {shape[:2]} and {frame.shape}")
+        shape = frame.data.shape
+        data.append(frame.data.astype(np.float16))
+        paths.append(Path(f))
+        del frame
+    return data, paths
+
+
 def exif_exposures(frames: Sequence[Frame]) -> list[float] | None:
     """Exposure times from EXIF, or None unless every frame has one."""
     ts = [f.exposure_seconds for f in frames]
