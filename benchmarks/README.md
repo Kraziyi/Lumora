@@ -1,6 +1,6 @@
 # Benchmarks
 
-Two benchmarks, both run from the repo root with the project venv. Neither is part of
+Three benchmarks, all run from the repo root with the project venv. None is part of
 `pytest`; their own logic is unit-tested in `tests/test_benchmarks.py` on synthetic data.
 
 ## Speed (`benchmarks/speed.py`)
@@ -90,3 +90,32 @@ To add a sample, copy an entry in `manifest.json` and fill in `size_bytes` and
 `fingerprint` (`python -c "from benchmarks.quality.samples import fingerprint;
 print(fingerprint(__import__('pathlib').Path('X.CR3')))"`). Never add portraits or
 photos of people.
+
+## Meteors (`benchmarks/meteors/`)
+
+Detection recall and precision on real sequences, scored against meteors the owner
+confirmed by hand. The photos and the ground truth stay out of git (put them in
+`samples/raw/<sequence>/`, which is ignored); only the format and the runner are here.
+
+Ground truth is `meteors.truth.json` in the sequence folder (format in
+`benchmarks/meteors/truth.py`): one entry per confirmed meteor with its file name and,
+optionally, the streak's endpoints in full-resolution pixels and a `shower` / `sporadic`
+label. `complete: false` marks a confirmed subset, where only recall is meaningful.
+
+```bash
+python -m benchmarks.meteors.run samples/raw/perseids-D
+python -m benchmarks.meteors.run samples/raw/perseids-E --max-side 2400   # old downscale
+python -m benchmarks.meteors.run samples/raw/perseids-D --out d.json \
+    --history benchmarks/results/meteors.jsonl
+```
+
+The runner calls the same detection as the `detect_meteors` tool, without its 24-candidate
+cap per review request, and labels every streak with the `meteor_review` rule fallback.
+A detection matches a confirmed meteor on the same or an adjacent frame (`--frame-tol`)
+when its centre is within `--dist-tol` pixels of the confirmed streak and its direction
+within `--angle-tol` degrees; frame-only entries match the brightest detection on that
+frame. Output: recall, precision, recall by streak length and by label, every miss, every
+false positive with its rule label (plane, satellite, noise), and the runtime.
+
+Baseline (Perseids 2025, groups D and E, before #82): 76 confirmed meteors, about 83 %
+recall. Record new results for each detection change in the PR description.

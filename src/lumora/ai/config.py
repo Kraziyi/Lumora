@@ -10,6 +10,7 @@ or `config.toml` in the platform's config folder (`%APPDATA%\\lumora` on Windows
     [ai]
     chain = ["claude", "openai-compat:qwen2.5vl@http://localhost:11434/v1"]
     allow_remote = true          # false: never send a preview off this machine
+    mode = "auto"                # off | auto | review | ai (issue #74)
 
     [ai.providers.claude]        # options for every spec of this kind
     effort = "medium"
@@ -17,6 +18,12 @@ or `config.toml` in the platform's config folder (`%APPDATA%\\lumora` on Windows
 
     [ai.providers.openai-compat]
     api_key_env = "MY_SERVER_KEY"
+
+    [ai.tasks.meteor_review]     # per AI task (issue #75): a cheaper model for checks
+    model = "haiku"              # replaces the model of every spec in the chain
+    [ai.tasks.edit]
+    model = "opus"               # aliases haiku / sonnet / opus / fable for "claude" specs
+    # chain = ["claude"]         # or a whole chain of its own
 
 API keys are never stored here: providers read them from environment variables.
 """
@@ -27,7 +34,7 @@ import os
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -41,6 +48,10 @@ TEMPLATE = '''# Lumora AI configuration. API keys stay in environment variables,
 chain = []
 # false = never send a preview off this machine (only local providers are used)
 allow_remote = true
+# off: never ask a model (rules only, no network); auto: deterministic steps run on their
+# rules and flag low confidence; review: a low-confidence step also says which prepare_*
+# call to make; ai: every decision point may go to the AI
+mode = "auto"
 
 # Options per provider kind, for example:
 # [ai.providers.claude]
@@ -50,6 +61,13 @@ allow_remote = true
 # [ai.providers.openai-compat]
 # api_key_env = "MY_SERVER_KEY"
 # timeout = 300
+
+# Per AI task (see `lumora tool run list_ai_tasks`): a model for every spec of the chain,
+# or a chain of its own. Classification and checks rarely need the strongest model:
+# [ai.tasks.meteor_review]
+# model = "haiku"
+# [ai.tasks.edit]
+# model = "opus"
 '''
 
 
@@ -57,15 +75,57 @@ class ConfigError(ValueError):
     pass
 
 
+AIMode = Literal["off", "auto", "review", "ai"]
+MODE_ENV = "LUMORA_AI_MODE"
+
+
+# Short names for the `model` of a task, applied to "claude" specs only.
+CLAUDE_ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5",
+                  "opus": "claude-opus-5-5", "fable": "claude-fable-5-2"}
+
+
+class TaskConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str | None = None
+    chain: list[str] | None = None
+
+
 class AIConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chain: list[str] = []
     allow_remote: bool = True
+    mode: AIMode = "auto"
     providers: dict[str, dict[str, Any]] = {}
+    tasks: dict[str, TaskConfig] = {}
 
     def options_for(self, kind: str) -> dict[str, Any]:
         return dict(self.providers.get(kind, {}))
+
+    def chain_for(self, task: str | None) -> list[str]:
+        """The chain for an AI task: its own chain if it has one, else the main chain,
+        with the task's model put into every spec."""
+        tc = self.tasks.get(task) if task else None
+        if tc is None:
+            return list(self.chain)
+        chain = list(tc.chain if tc.chain is not None else self.chain)
+        if not tc.model:
+            return chain
+        from lumora.ai.providers import ProviderSpec
+
+        out = []
+        for text in chain:
+            spec = ProviderSpec.parse(text)
+            if tc.model in CLAUDE_ALIASES:  # a Claude tier: only Claude specs change
+                if spec.kind != "claude":
+                    out.append(text)
+                    continue
+                model = CLAUDE_ALIASES[tc.model]
+            else:
+                model = tc.model
+            out.append(f"{spec.kind}:{model}" + (f"@{spec.base_url}" if spec.base_url else ""))
+        return out
 
 
 def user_config_path() -> Path:
@@ -118,6 +178,8 @@ def load_config(folder: Path | str | None = None) -> AIConfig:
 
     if os.environ.get(ENV_VAR):
         data["chain"] = parse_chain(os.environ[ENV_VAR])
+    if os.environ.get(MODE_ENV):
+        data["mode"] = os.environ[MODE_ENV].strip().lower()
     try:
         return AIConfig.model_validate(data)
     except ValidationError as e:
@@ -132,3 +194,8 @@ def sources(folder: Path | str | None = None) -> list[str]:
     if os.environ.get(ENV_VAR):
         out.append(f"${ENV_VAR}")
     return out
+
+
+def ai_mode(folder: Path | str | None = None) -> str:
+    """The AI mode for photos in `folder`: off, auto (default), review or ai."""
+    return load_config(folder).mode

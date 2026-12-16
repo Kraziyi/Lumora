@@ -131,7 +131,7 @@ class VisionLanguageProvider(GradingProvider):
 - 视觉语言模型（Claude、GPT、Gemini、Qwen-VL、本地 Ollama/LM Studio/vLLM）实现 `complete()` 即可，几十行。
 - 自己训练的模型（参数回归、自适应 3D LUT，#14）直接实现 `propose()`，不走提示词。
 - 注册表：`register_provider("name", factory)`，第三方包可用 entry point `lumora.grading_providers` 自动注册。
-- 用字符串选模型：`claude:claude-opus-5-5`、`openai:gpt-5`、`openai-compat:qwen2.5vl@http://localhost:11434/v1`（Ollama）、`rule`。命令行 `--provider`，环境变量 `LUMORA_GRADER`（逗号分隔即回退顺序），或配置文件（用户级 + 照片文件夹的 `.lumora/config.toml`：模型链、每种 provider 的选项、`allow_remote`；`lumora ai config` 查看实际生效的链，`--init` 生成模板；密钥只放环境变量）。
+- 用字符串选模型：`claude:claude-opus-5-5`、`openai:gpt-5`、`openai-compat:qwen2.5vl@http://localhost:11434/v1`（Ollama）、`rule`。命令行 `--provider`，环境变量 `LUMORA_GRADER`（逗号分隔即回退顺序），或配置文件（用户级 + 照片文件夹的 `.lumora/config.toml`：模型链、每种 provider 的选项、`allow_remote`；`lumora ai config` 查看实际生效的链，`--init` 生成模板；密钥只放环境变量）。每个 AI 任务可以有自己的模型（#75）：`[ai.tasks.meteor_review] model = "haiku"` 把链里每个 Claude 规格换成该档（`haiku`/`sonnet`/`opus`/`fable`；别的名字则换掉每个规格的模型），或 `chain = [...]` 给整条链；分类和检查类任务一般不需要最强的模型。命令行或工具里显式给的 provider 原样使用。
 - 首批内置：`claude`（Anthropic 官方 SDK）、`openai` / `openai-compat`（OpenAI SDK，覆盖 OpenAI、Gemini 的 OpenAI 兼容端点、Ollama、LM Studio、vLLM 等本地服务）、`rule`（规则兜底）、`scripted`（测试用，返回预设计划）。
 
 ## 6. 兜底与失败处理

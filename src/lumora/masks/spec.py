@@ -75,9 +75,18 @@ class NamedMask(BaseModel):
     name: str
 
 
+class DepthRangeMask(BaseModel):
+    """Select by the "depth" named mask (0 near, 1 far; `lumora.masks.semantic`)."""
+
+    type: Literal["depth"] = "depth"
+    lo: float = Field(0.0, ge=0, le=1)
+    hi: float = Field(1.0, ge=0, le=1)
+    feather: float = Field(0.05, ge=0, le=1)
+
+
 MaskShape = Annotated[
     LinearGradientMask | RadialGradientMask | LuminanceRangeMask | ColorRangeMask | BrushMask
-    | NamedMask,
+    | NamedMask | DepthRangeMask,
     Field(discriminator="type"),
 ]
 

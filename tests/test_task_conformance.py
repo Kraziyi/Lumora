@@ -76,6 +76,13 @@ def _astro():
     return build_astro_request(night_sequence(n=4)[0])
 
 
+def _background():
+    from lumora.ai.background import build_background_request
+    from tests.synthetic import background_scene
+
+    return build_background_request(background_scene(h=120, w=180)["image"])
+
+
 def _milky_way():
     from lumora.ai.milky_way import build_milky_way_request
     from tests.synthetic import milky_way_scene
@@ -123,7 +130,7 @@ def _framing():
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
     "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "focus_stack": _focus,
-    "astro_stack": _astro, "milky_way_plan": _milky_way,
+    "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
 }

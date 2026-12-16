@@ -66,7 +66,8 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals) and crop box and aspect; fields you set by hand stay locked | done |
 | `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
-| `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction, prompt for the grading step | done |
+| `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction (all stars, or only the faint ones), prompt for the grading step | done |
+| `background_plan` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
 | `timelapse_plan` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
 | `cull_judgement`, `grouping_review`, panorama, `qa_review` | aesthetics and best-of-burst, ambiguous groups, panorama projection and crop, final quality check | planned |
 
@@ -77,7 +78,7 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
 | Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
 | Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
-| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
+| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Technical scores, star quality, AI judgement (planned), XMP ratings | `lumora/cull` |
 | Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
@@ -105,7 +106,7 @@ lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 
 ## Contributing
 
-Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md). Speed and quality benchmarks (per-operation timing with regression alerts, and a curated real-RAW set compared against Lightroom/darktable) are described in [benchmarks/README.md](benchmarks/README.md).
+Deterministic algorithms are built test-first with golden-image regression tests; AI parts are judged by metrics plus visual review. See [CONTRIBUTING.md](CONTRIBUTING.md). Speed, quality and meteor benchmarks (per-operation timing with regression alerts, a curated real-RAW set compared against Lightroom/darktable, and meteor detection recall on hand-confirmed sequences) are described in [benchmarks/README.md](benchmarks/README.md).
 
 ## Editing
 
@@ -169,7 +170,7 @@ src/lumora/
   accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
 docs/         research, architecture, roadmap, licence inventory
 tests/        synthetic inputs, property tests, golden-image regression (tests/golden)
-benchmarks/   speed benchmark, real-RAW quality benchmark (photos stay local)
+benchmarks/   speed, real-RAW quality and meteor detection benchmarks (photos stay local)
 ```
 
 ## Licence

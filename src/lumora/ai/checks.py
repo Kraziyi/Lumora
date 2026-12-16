@@ -1,0 +1,220 @@
+"""Numeric metrics and checks for executing tools (issue #73).
+
+After each executing step the AI used to look at a picture to know whether it worked.
+Most of those questions have numeric answers that cost ~100 tokens instead of ~1 k: every
+executing tool returns a compact `metrics` block and a `checks` list of one-line warnings.
+The AI looks at the image only when `checks` is non-empty, or for the final review.
+
+Metrics are measured on a small analysis copy (<= ANALYSIS_SIDE px), never on the full
+image, and are deterministic. Every threshold lives in THRESHOLDS.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+ANALYSIS_SIDE = 512
+
+# metric -> (limit, message). A check fires when the metric is above the limit (below, for
+# metrics in LOWER_LIMITS). Messages take the measured value and the limit.
+THRESHOLDS: dict[str, tuple[float, str]] = {
+    "highlights_clipped_pct": (1.0, "highlights clipped {v:.1f} % (> {t:g} %)"),
+    "shadows_clipped_pct": (5.0, "shadows crushed {v:.1f} % (> {t:g} %)"),
+    "sky_highlights_clipped_pct": (1.0, "sky highlights clipped {v:.1f} % (> {t:g} %)"),
+    "star_elongation": (1.3, "stars elongated {v:.2f} (> {t:g}): look at the stack "
+                             "alignment"),
+    "fwhm_growth": (1.25, "stars {v:.2f}x wider than in the frames (> {t:g}x): look at the "
+                          "stack alignment"),
+    "alignment_residual_px": (1.0, "alignment residual {v:.1f} px (> {t:g} px): look at the "
+                                   "stack"),
+    "rejected_pct": (50.0, "{v:.0f} % of the frames rejected (> {t:g} %)"),
+    "tilt_deg": (1.0, "horizon tilted {v:.1f} deg (> {t:g} deg)"),
+    "frame_lost_pct": (30.0, "{v:.0f} % of the frame lost to rotate/crop (> {t:g} %)"),
+    "mask_uncertain_pct": (5.0, "mask uncertain on {v:.1f} % of the image (> {t:g} %): "
+                                "look at its edge"),
+    "mask_coverage_pct": (1.0, "mask covers only {v:.1f} % of the image (< {t:g} %)"),
+}
+LOWER_LIMITS = {"mask_coverage_pct"}
+
+
+def _small(img: np.ndarray, side: int = ANALYSIS_SIDE) -> np.ndarray:
+    import cv2
+
+    h, w = img.shape[:2]
+    s = side / max(h, w)
+    if s >= 1:
+        return np.asarray(img, np.float32)
+    return cv2.resize(np.asarray(img, np.float32), (max(1, round(w * s)), max(1, round(h * s))),
+                      interpolation=cv2.INTER_AREA)
+
+
+def _r(v: float, nd: int = 3) -> float:
+    return round(float(v), nd)
+
+
+def tone_metrics(display: np.ndarray, parent: np.ndarray | None = None) -> dict[str, Any]:
+    """Tone of an sRGB display image (0..1, H x W x 3): luminance percentiles, clipped
+    highlights/shadows (% of pixels with any channel at the end), mean saturation and,
+    with `parent`, the change of each."""
+    d = _small(np.clip(display, 0, 1))
+    y = 0.2126 * d[..., 0] + 0.7152 * d[..., 1] + 0.0722 * d[..., 2]
+    p1, p50, p99 = np.percentile(y, [1, 50, 99])
+    hi, lo = d.max(axis=-1), d.min(axis=-1)
+    m = {"p1": _r(p1), "p50": _r(p50), "p99": _r(p99),
+         "highlights_clipped_pct": _r(100 * np.mean(hi >= 0.999), 2),
+         "shadows_clipped_pct": _r(100 * np.mean(hi <= 0.002), 2),
+         "saturation": _r(np.mean((hi - lo) / np.maximum(hi, 1e-6)))}
+    if parent is not None:
+        ref = tone_metrics(parent)
+        m["delta"] = {k: _r(m[k] - ref[k]) for k in ("p50", "p99", "highlights_clipped_pct",
+                                                     "saturation")}
+    return m
+
+
+def region_metrics(display: np.ndarray, sky: np.ndarray) -> dict[str, Any]:
+    """Sky and ground separately: mean L, colour cast (a*, b*) and noise (robust sigma of
+    the high-pass luminance). sky: 0..1 mask at any size."""
+    import cv2
+
+    from lumora.core.color import rgb_to_lab, srgb_to_work
+    from lumora.core.image import srgb_to_linear
+
+    d = _small(np.clip(display, 0, 1))
+    m = cv2.resize(np.asarray(sky, np.float32), (d.shape[1], d.shape[0]),
+                   interpolation=cv2.INTER_AREA) > 0.5
+    lab = rgb_to_lab(srgb_to_work(srgb_to_linear(d).astype(np.float32)))
+    y = lab[..., 0]
+    hp = y - cv2.GaussianBlur(y, (0, 0), 1.5)
+    out: dict[str, Any] = {}
+    for name, sel in (("sky", m), ("ground", ~m)):
+        if sel.mean() < 0.02:
+            continue
+        hi = d.max(axis=-1)[sel]
+        e = hp[sel]
+        out[name] = {"L": _r(lab[..., 0][sel].mean(), 1), "a": _r(lab[..., 1][sel].mean(), 1),
+                     "b": _r(lab[..., 2][sel].mean(), 1),
+                     "noise": _r(1.4826 * np.median(np.abs(e - np.median(e))), 2)}
+        if name == "sky":
+            out["sky_highlights_clipped_pct"] = _r(100 * np.mean(hi >= 0.999), 2)
+    return out
+
+
+def star_metrics(img: np.ndarray, frames_ref: np.ndarray | None = None,
+                 mask: np.ndarray | None = None) -> dict[str, Any]:
+    """Star FWHM and elongation of a (stacked) night image; with `frames_ref` (e.g. the
+    reference frame) also how much wider the stars got."""
+    import cv2
+
+    from lumora.multi.astro_stack import star_quality
+
+    s = _small(img)
+    mk = None
+    if mask is not None:
+        mk = cv2.resize(np.asarray(mask, np.float32), (s.shape[1], s.shape[0]),
+                        interpolation=cv2.INTER_AREA)
+    q = star_quality(s, mk)
+    m = {"stars": q["stars"], "fwhm_px": q["fwhm_px"], "star_elongation": q["elongation"]}
+    if frames_ref is not None and q["fwhm_px"] > 0:
+        r = star_quality(_small(frames_ref), mk)
+        if r["fwhm_px"] > 0:
+            m["fwhm_growth"] = _r(q["fwhm_px"] / r["fwhm_px"])
+    return m
+
+
+def alignment_residual(ref: np.ndarray, frames: list[np.ndarray]) -> float:
+    """Largest remaining shift (px, at full size) of aligned frames against `ref`, by phase
+    correlation on the luminance of small copies."""
+    import cv2
+
+    from lumora.core.color import luminance
+
+    h, w = ref.shape[:2]
+    scale = max(h, w) / max(_small(ref).shape[:2])
+    a = luminance(_small(ref)).astype(np.float64)
+    worst = 0.0
+    for f in frames:
+        b = luminance(_small(f)).astype(np.float64)
+        (dx, dy), _ = cv2.phaseCorrelate(a, b)
+        worst = max(worst, float(np.hypot(dx, dy)) * scale)
+    return _r(worst, 2)
+
+
+def geometry_metrics(display: np.ndarray, rotate_deg: float = 0.0,
+                     crop: tuple[float, float, float, float] | None = None,
+                     size: tuple[int, int] | None = None) -> dict[str, Any]:
+    """Remaining horizon tilt of a (rotated, cropped) result, when a horizon is found with
+    some confidence, and the share of the source frame lost to rotate + crop. size: (h, w)
+    of the source before geometry (default: the display's)."""
+    import cv2
+
+    from lumora.single.level import estimate_level
+
+    m: dict[str, Any] = {}
+    d = np.asarray(display, np.float32)
+    dh, dw = d.shape[:2]
+    s = min(1.0, ANALYSIS_SIDE / max(dh, dw))
+    # estimate_level needs H * W divisible by 3 (it colour-converts a grey array); give it
+    # a copy of that size, which it then uses as is
+    nw = max(3, int(round(dw * s)) // 3 * 3)
+    nh = max(1, int(round(dh * s)))
+    if (nh, nw) != (dh, dw):
+        d = cv2.resize(d, (nw, nh), interpolation=cv2.INTER_AREA)
+    lv = estimate_level(d, max_side=max(nh, nw))
+    if lv["source"] is not None and lv["confidence"] >= 0.3:
+        m["tilt_deg"] = _r(abs(lv["rotate_deg"]), 2)
+    h, w = size or display.shape[:2]
+    keep = 1.0
+    if rotate_deg:
+        t = np.radians(abs(rotate_deg))
+        zoom = np.cos(t) + max(w / h, h / w) * np.sin(t)
+        keep /= zoom * zoom
+    if crop is not None:
+        keep *= max(0.0, min(1.0, crop[2])) * max(0.0, min(1.0, crop[3]))
+    if keep < 1.0:
+        m["frame_lost_pct"] = _r(100 * (1 - keep), 1)
+    return m
+
+
+def mask_metrics(mask: np.ndarray) -> dict[str, Any]:
+    """Coverage, edge length per area, confidence (mean |p - 0.5| * 2) and the share of
+    pixels in the uncertain band 0.2..0.8."""
+    import cv2
+
+    m = np.clip(_small(np.asarray(mask, np.float32)), 0, 1)
+    hard = (m > 0.5).astype(np.uint8)
+    cov = float(hard.mean())
+    edge = cv2.morphologyEx(hard, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    return {"mask_coverage_pct": _r(100 * cov, 1),
+            "mask_edge_ratio": _r(edge.sum() / max(hard.sum(), 1)),
+            "mask_confidence": _r(np.mean(np.abs(m - 0.5)) * 2),
+            "mask_uncertain_pct": _r(100 * np.mean((m > 0.2) & (m < 0.8)), 1)}
+
+
+def _walk(metrics: dict[str, Any]):
+    for k, v in metrics.items():
+        if isinstance(v, dict) and k != "delta":
+            yield from _walk(v)
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            yield k, float(v)
+
+
+def run_checks(metrics: dict[str, Any]) -> list[str]:
+    """One-line warnings for every metric past its threshold (in THRESHOLDS order)."""
+    seen = dict(_walk(metrics))
+    out = []
+    for name, (limit, msg) in THRESHOLDS.items():
+        if name not in seen:
+            continue
+        v = seen[name]
+        if (v < limit) if name in LOWER_LIMITS else (v > limit):
+            out.append(msg.format(v=v, t=limit))
+    return out
+
+
+def measure(**parts: dict[str, Any]) -> dict[str, Any]:
+    """{"metrics": {part: {...}}, "checks": [...]} from named metric groups (empty groups
+    are left out)."""
+    metrics = {k: v for k, v in parts.items() if v}
+    return {"metrics": metrics, "checks": run_checks(metrics)}

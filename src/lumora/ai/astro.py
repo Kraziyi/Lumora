@@ -29,6 +29,14 @@ class AstroFrame(BaseModel):
     elongation: float = Field(..., description="1 = round stars; > 1.5 = trailing or shake")
     background: float
     noise: float
+    exposure_ev: float = Field(0.0, description="Sky level against the sequence median, in "
+                               "stops")
+    ground_shift_px: float | None = Field(None, description="Foreground movement against the "
+                                          "median foreground (preview px); null = no foreground")
+    ground_ev: float | None = Field(None, description="Foreground level after exposure "
+                                    "normalisation against the sequence, in stops")
+    glare_pct: float | None = Field(None, description="Share of the foreground lit well above "
+                                    "its usual level (car lights, torches)")
 
 
 class AstroRequest(BaseModel):
@@ -36,6 +44,8 @@ class AstroRequest(BaseModel):
     sky_pct: float = Field(..., description="Share of the frame detected as sky")
     shown: list[int] = Field([], description="Frame indices on the contact sheet")
     reference_shown: int = 0
+    masked: list[int] = Field([], description="Frames with a user mask (part of the frame is "
+                              "left out); they cannot be the reference")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -51,17 +61,32 @@ class AstroPlan(BaseModel):
         None, description="Horizon polyline [[x, y], ...] in 0..1 image coordinates "
                           "(x left->right, y top->bottom), at least 2 points; sky is above. "
                           "null = keep the automatic sky mask")
+    exclude_reasons: dict[int, str] = Field(
+        {}, description="Why each excluded frame was rejected, by frame index")
     reason: str = ""
+
+
+# Self-check thresholds of the rule fallback.
+EXPOSURE_TOL_EV = 0.5
+SHIFT_TOL_PX = 1.0
+GLARE_TOL_PCT = 0.5
+GROUND_TOL_EV = 0.5
 
 
 SYSTEM = """You decide how to stack a sequence of night-sky sub-exposures.
 Image 0 is a contact sheet of the frames (auto-stretched for viewing, labelled with their
 index). Image 1 is the reference frame with the automatically detected sky tinted red.
 Measurements per frame: stars (detected count), fwhm_px (star size), elongation (1 = round;
-higher means trailing, wind shake or a bumped tripod), background, noise.
+higher means trailing, wind shake or a bumped tripod), background, noise, and self-checks:
+exposure_ev (sky level vs the sequence, in stops: a wrong exposure), ground_shift_px (the
+foreground moved: the tripod was bumped; the ground must not move), ground_ev and glare_pct
+(the foreground lit up: car headlights or torches). Frames listed as masked have a user
+mask hiding part of them; keep them unless the rest is bad, and never use one as reference.
 Decide:
 - exclude: frames to reject: clouds or haze (fewer stars, higher background), dew, trailing,
-  passing car lights or headlamps, a different composition. Keep as many good frames as
+  passing car lights or headlamps (high glare_pct / ground_ev), a moved tripod (ground_shift_px
+  above about 1), a wrong exposure (|exposure_ev| well above the others), a different
+  composition. Say why for each in exclude_reasons. Keep as many good frames as
   possible; the reference cannot be excluded; at least 2 frames must remain.
 - reference: a sharp frame with many stars near the middle of the sequence.
 - method: "sigma_clip" (default, rejects planes and satellites; needs about 5+ frames),
@@ -73,8 +98,9 @@ Decide:
 - horizon: only if the red sky area in image 1 is wrong, give the horizon as a polyline of
   [x, y] points in 0..1 (sky above it); otherwise null.
 Answer with one JSON object only:
-{"reference": int, "exclude": [int], "method": "sigma_clip"|"median"|"mean",
- "kappa": float, "separate_ground": bool, "horizon": [[x, y], ...] | null, "reason": str}"""
+{"reference": int, "exclude": [int], "exclude_reasons": {"<index>": str},
+ "method": "sigma_clip"|"median"|"mean", "kappa": float, "separate_ground": bool,
+ "horizon": [[x, y], ...] | null, "reason": str}"""
 
 
 class AstroStackTask(AITask[AstroRequest, AstroPlan]):
@@ -88,6 +114,8 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
         lines = [f"{len(req.frames)} frames; sky detected on {req.sky_pct:.0f}% of the frame; "
                  f"contact sheet shows frames {req.shown}; image 1 is frame "
                  f"{req.reference_shown}."]
+        if req.masked:
+            lines.append(f"Masked frames (user masks): {req.masked}")
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         lines += [json.dumps(f.model_dump()) for f in req.frames]
@@ -102,6 +130,12 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
             raise TaskError(f"exclude has unknown frame indices {bad}")
         if out.reference in out.exclude:
             raise TaskError("the reference frame cannot be excluded")
+        if out.reference in req.masked:
+            raise TaskError(f"frame {out.reference} has a user mask and cannot be the "
+                            "reference")
+        stray = sorted(set(out.exclude_reasons) - set(out.exclude))
+        if stray:
+            raise TaskError(f"exclude_reasons names frames that are not excluded: {stray}")
         if n - len(set(out.exclude)) < 2:
             raise TaskError("at least 2 frames must remain after exclusions")
         if out.horizon is not None:
@@ -114,26 +148,53 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
     def fallback(self, req: AstroRequest) -> AstroPlan:
         fr = req.frames
         med = {k: float(np.median([getattr(f, k) for f in fr]))
-               for k in ("stars", "fwhm_px", "elongation", "background")}
+               for k in ("stars", "fwhm_px", "elongation", "background", "exposure_ev")}
         mad_bg = float(np.median([abs(f.background - med["background"]) for f in fr]))
-        exclude = [f.index for f in fr
-                   if f.stars < 0.6 * med["stars"]
-                   or (med["fwhm_px"] > 0 and f.fwhm_px > 1.4 * med["fwhm_px"])
-                   or f.elongation > max(1.5, 1.3 * med["elongation"])
-                   or f.background > med["background"] + max(5 * mad_bg,
-                                                              0.5 * med["background"])]
-        if len(fr) - len(exclude) < 2:
-            exclude = []
-        kept = [f for f in fr if f.index not in exclude]
+        reasons: dict[int, str] = {}
+        for f in fr:
+            ev = f.exposure_ev - med["exposure_ev"]
+            if abs(ev) > EXPOSURE_TOL_EV:
+                reasons[f.index] = f"exposure outlier ({ev:+.1f} EV)"
+            elif f.ground_shift_px is not None and f.ground_shift_px > SHIFT_TOL_PX:
+                reasons[f.index] = f"tripod moved ({f.ground_shift_px:.1f} px)"
+            elif (f.glare_pct or 0) > GLARE_TOL_PCT or (f.ground_ev or 0) > GROUND_TOL_EV:
+                reasons[f.index] = "light on the foreground (car lights or torch)"
+            elif f.stars < 0.6 * med["stars"]:
+                reasons[f.index] = "few stars (clouds or haze)"
+            elif med["fwhm_px"] > 0 and f.fwhm_px > 1.4 * med["fwhm_px"]:
+                reasons[f.index] = "soft stars (focus, dew or seeing)"
+            elif f.elongation > max(1.5, 1.3 * med["elongation"]):
+                reasons[f.index] = "trailed stars (wind or shake)"
+            elif f.background > med["background"] + max(5 * mad_bg, 0.5 * med["background"]):
+                reasons[f.index] = "bright background"
+        if len(fr) - len(reasons) < 2:
+            reasons = {}
+        kept = [f for f in fr if f.index not in reasons]
         mid = (len(fr) - 1) / 2
-        ref = max(kept, key=lambda f: (f.stars / max(f.fwhm_px, 0.5), -abs(f.index - mid)))
+        pool = [f for f in kept if f.index not in set(req.masked)] or kept
+        ref = max(pool, key=lambda f: (f.stars / max(f.fwhm_px, 0.5), -abs(f.index - mid)))
+        if ref.index in req.masked:  # every kept frame is masked: nothing valid to pick
+            raise TaskError("every usable frame has a user mask; leave one frame unmasked "
+                            "as the reference")
+        exclude = sorted(reasons)
         n = len(kept)
         method = "sigma_clip" if n >= 5 else "median" if n >= 3 else "mean"
         sep = 5.0 < req.sky_pct < 97.0
-        why = f", rejected {exclude} (outlier stars/FWHM/trailing/background)" if exclude else ""
-        return AstroPlan(reference=ref.index, exclude=exclude, method=method,
-                         separate_ground=sep,
+        why = f", rejected {exclude}" if exclude else ""
+        return AstroPlan(reference=ref.index, exclude=exclude, exclude_reasons=reasons,
+                         method=method, separate_ground=sep,
                          reason=f"rule: {method}, sharpest frame as reference{why}")
+
+    def confidence(self, req: AstroRequest, out: AstroPlan) -> float:
+        """High when few frames are rejected and the kept frames agree on star size;
+        clouds, shake or a varying focus make the rule's picks less sure."""
+        n = max(len(req.frames), 1)
+        kept = [f for f in req.frames if f.index not in set(out.exclude)]
+        fw = [f.fwhm_px for f in kept if f.fwhm_px > 0]
+        spread = max(fw) / float(np.median(fw)) if fw else 2.0
+        if len(out.exclude) / n <= 0.25 and spread <= 1.3:
+            return 0.9
+        return 0.5
 
     def dump(self, req: AstroRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
@@ -159,28 +220,41 @@ def horizon_to_mask(points: Sequence[Sequence[float]], h: int, w: int,
 
 
 def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
-                        max_side: int = 1024) -> AstroRequest:
+                        max_side: int = 1024,
+                        masked: Sequence[int] = ()) -> AstroRequest:
     """Measure downscaled frames and package them for a model."""
     from lumora.ai.frames import contact_sheet, downscale, overlay_jpeg, stretch
     from lumora.multi.astro_stack import sky_mask_from_motion, star_quality
+    from lumora.multi.frame_checks import frame_checks
 
     if not 2 <= len(frames) <= MAX_FRAMES:
         raise ValueError(f"an astro stack needs 2..{MAX_FRAMES} frames")
     small = [downscale(f.astype(np.float32, copy=False), max_side) for f in frames]
     mask = sky_mask_from_motion(small)
-    infos = [AstroFrame(index=i, **star_quality(f, mask)) for i, f in enumerate(small)]
-    sheet, shown = contact_sheet([stretch(f) for f in small])
     ref = len(frames) // 2
+    checks = frame_checks(small, mask)
+    infos = [AstroFrame(index=i, **star_quality(f, mask), **c)
+             for i, (f, c) in enumerate(zip(small, checks, strict=True))]
+    sheet, shown = contact_sheet([stretch(f) for f in small])
     overlay = overlay_jpeg(stretch(small[ref]), mask, max_side=768)
     return AstroRequest(frames=infos, sky_pct=round(float(mask.mean() * 100), 1),
                         shown=shown, reference_shown=ref, prompt=prompt,
+                        masked=sorted(set(masked)),
                         thumbnails=[sheet, overlay])
 
 
 def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
-                  device: str | None = None) -> dict[str, np.ndarray]:
-    """Stack `frames` as `plan` says. `device`: see `lumora.accel.device.compute_device`."""
+                  frame_masks: dict[int, np.ndarray] | None = None,
+                  device: str | None = None) -> dict[str, Any]:
+    """Stack `frames` as `plan` says: {'sky', 'ground', 'composite'} layers, plus 'skyline'
+    (a report) when sky and ground are stacked separately: the composite follows the real
+    skyline (lumora.multi.skyline), taking trees and poles standing against the sky from the
+    as-shot stack. `frame_masks` ({frame index: H x W bool, True = leave out}) hide part of
+    single frames (lumora.multi.frame_checks.stack_with_frame_masks). `device`: see
+    `lumora.accel.device.compute_device`."""
     from lumora.multi.astro_stack import sky_mask_from_motion, stack_sky_and_ground
+    from lumora.multi.frame_checks import stack_with_frame_masks
+    from lumora.multi.skyline import blend_sky_and_ground
 
     keep = [i for i in range(len(frames)) if i not in set(plan.exclude)]
     fs = [frames[i] for i in keep]
@@ -191,5 +265,21 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
         mask = horizon_to_mask(plan.horizon, h, w, feather_px=max(1.0, max(h, w) / 400))
     else:
         mask = sky_mask_from_motion(fs)
-    return stack_sky_and_ground(fs, mask, keep.index(plan.reference), plan.method, plan.kappa,
-                                device=device)
+
+    split = mask is not None and bool((mask > 0.5).any()) and not bool((mask > 0.5).all())
+    skylines: list[dict[str, Any]] = []
+
+    def stack(sub: list[np.ndarray], ref: int) -> dict[str, np.ndarray]:
+        # each (partial) stack follows its own skyline, so a frame mask stays region-exact
+        out = dict(stack_sky_and_ground(sub, mask, ref, plan.method, plan.kappa, device=device))
+        if split:
+            out["composite"], report = blend_sky_and_ground(out["sky"], out["ground"], mask)
+            skylines.append(report)
+        return out
+
+    masks = {keep.index(i): m for i, m in (frame_masks or {}).items() if i in keep}
+    layers: dict[str, Any] = dict(stack_with_frame_masks(stack, fs, keep.index(plan.reference),
+                                                         masks))
+    if skylines:
+        layers["skyline"] = skylines[0]  # the full stack's
+    return layers

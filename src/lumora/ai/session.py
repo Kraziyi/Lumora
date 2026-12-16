@@ -229,6 +229,7 @@ class EditSession:
         self.image = image
         self.state = state
         self._frame = None
+        self._masks: dict[str, np.ndarray] | None = None
         self._depth = 0
 
     @contextmanager
@@ -395,13 +396,29 @@ class EditSession:
             self._frame = load(self.image, half_size=True)
         return self._frame
 
+    def masks(self) -> dict[str, np.ndarray]:
+        """Named semantic masks and depth of the photo (lumora.masks.semantic), cached."""
+        if self._masks is None:
+            from lumora.masks.semantic import compute_masks
+
+            self._masks = compute_masks(self.frame().data).masks
+        return self._masks
+
+    def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
+        from lumora.masks.render import named_in
+
+        if any(named_in(la.mask) for la in params.local):
+            return self.masks()
+        return None
+
     def _display(self, params: EditParams, max_side: int) -> np.ndarray:
         from lumora.core.io import to_display
         from lumora.single.render import render
 
         fr = self.frame()
         small = downscale(np.asarray(fr.data, np.float32), max_side)
-        return to_display(render(small, params, meta=fr.exif)).astype(np.float32)
+        return to_display(render(small, params, masks=self._masks_for(params),
+                                 meta=fr.exif)).astype(np.float32)
 
     def _write(self, display: np.ndarray, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -467,9 +484,9 @@ class EditSession:
                strip_gps: bool = False) -> Path:
         from lumora.single.pipeline import render_file
 
-        return render_file(self.image, self.node(node_id).params if (
-            node_id or self.state.head) else EditParams(), out, max_side=max_side,
-            quality=quality, strip_gps=strip_gps)
+        params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
+        return render_file(self.image, params, out, masks=self._masks_for(params),
+                           max_side=max_side, quality=quality, strip_gps=strip_gps)
 
     # ---- what the AI sees -------------------------------------------------------------
 
@@ -500,7 +517,8 @@ class EditSession:
         fr = self.frame()
         root = self._ensure_root()
         return build_request(
-            fr.data, node.params, mode, prompt, meta=fr.exif, taste=self._taste(),
+            fr.data, node.params, mode, prompt, masks=self.masks(), meta=fr.exif,
+            taste=self._taste(),
             history=[Turn(n.prompt, n.plan.intent if n.plan else "")
                      for n in self.path(node.id) if n.kind in ("ai", "variant")],
             genre_hint=genre_hint, max_side=max_side,
@@ -582,7 +600,8 @@ class EditSession:
         self._ensure_root()
         node = self.node(from_node)
         req = self._request(node, prompt, kind, 3, None, 1024)
-        r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent))
+        r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent,
+                                            task=EDIT.name))
         attempts = [a.__dict__ for a in r.attempts]
         res = self._apply_answer(r.output, node.id, r.provider, prompt, strength,
                                  extra={"attempts": attempts}, skip_noop=r.provider == "rule")
@@ -611,7 +630,7 @@ class EditSession:
             res["clarify"] = ans.clarify.model_dump()
             res["head"] = self.state.head
             return res
-        planned = [(label, plan, apply_stages(base.params, plan, None, strength))
+        planned = [(label, plan, apply_stages(base.params, plan, set(self.masks()), strength))
                    for label, plan in ans.plans()]
         for _, _, stages in planned:
             bad = lock_violations(base.params, stages[-1][1], self.state.locks)
@@ -619,6 +638,9 @@ class EditSession:
                 raise TaskError("the plan changes locked fields " + ", ".join(bad) + "; the "
                                 "photographer locked " + ", ".join(self.state.locks) + ". "
                                 "Leave them as they are.")
+        planned, clamped = self._guard_colour(base.params, planned)
+        if clamped:
+            res["clamped"] = clamped
         self.state.pending_clarify = None
         if skip_noop and all(not changed_paths(base.params, st[-1][1])
                              for _, _, st in planned):
@@ -654,6 +676,27 @@ class EditSession:
         res["_previews"] = (ans.kind, [n.id for n in new], [n.id for n in finals], base.id)
         return res
 
+    def _guard_colour(self, before: EditParams, planned: list) -> tuple[list, list]:
+        """Scale back raised saturation that clips colours (lumora.ai.color_guard)."""
+        from lumora.ai.color_guard import GUARD_SIDE, guard_saturation, raised_saturation
+
+        if not any(raised_saturation(before, st[-1][1], self.state.locks)
+                   for _, _, st in planned):
+            return planned, []
+        out, reports = [], []
+        for label, plan, stages in planned:
+            name, params, warnings = stages[-1]
+            kept, rep = guard_saturation(before, params,
+                                         lambda p: self._display(p, GUARD_SIDE),
+                                         self.state.locks)
+            if rep is not None:
+                warnings = [*warnings, "clamped " + ", ".join(rep["fields"]) + ": "
+                            + rep["reason"]]
+                stages = [*stages[:-1], (name, kept, warnings)]
+                reports.append({"variant": label or None, **rep})
+            out.append((label, plan, stages))
+        return out, reports
+
     def _with_previews(self, res: dict[str, Any], previews: bool) -> dict[str, Any]:
         """Render previews after the state is saved (outside the lock)."""
         info = res.pop("_previews", None)
@@ -666,7 +709,24 @@ class EditSession:
                 res["preview_paths"] = [str(self.preview(n)) for n in new]
                 res["images"] = [str(self.preview(n, CHECK_SIDE)) for n in new]
                 res["compare"] = str(self.compare(finals[0], base))
+            res.update(self.measure(finals[0], base))
         return res
+
+    def measure(self, node_id: str | None = None, against: str | None = None
+                ) -> dict[str, Any]:
+        """{"metrics", "checks"} of a state (lumora.ai.checks): tone (with the change from
+        `against`, default its parent), remaining horizon tilt and frame lost to geometry.
+        Measured on a small render; look at the image only when `checks` is not empty."""
+        from lumora.ai.checks import ANALYSIS_SIDE, geometry_metrics, measure, tone_metrics
+
+        n = self.node(node_id)
+        ref = against or n.parent
+        disp = self._display(n.params, ANALYSIS_SIDE)
+        parent = self._display(self.node(ref).params, ANALYSIS_SIDE) if ref else None
+        g = n.params.geometry
+        fr = self.frame().data
+        return measure(tone=tone_metrics(disp, parent),
+                       geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2]))
 
     # ---- the person's actions ---------------------------------------------------------
 
@@ -738,7 +798,7 @@ class EditSession:
         n = self.node(node_id)
         if n.plan is None or n.base is None:
             raise ValueError(f"{n.id} was not made by a plan")
-        stages = apply_stages(self.node(n.base).params, n.plan, None, value)
+        stages = apply_stages(self.node(n.base).params, n.plan, set(self.masks()), value)
         params = stages[(n.stage or len(stages)) - 1][1]
         node = self._add(Node(id="", parent=n.base, kind="strength", by="user",
                               at=datetime.now(), params=params, turn=n.turn, plan=n.plan,

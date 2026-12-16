@@ -222,6 +222,88 @@ def focus_bracket(scene: np.ndarray, n: int = 3, sigma: float = 3.0,
     return out
 
 
+def night_focus_pair(h: int = 480, w: int = 720, scale: float = 1.002,
+                     shift: tuple[float, float] = (3.3, -2.1), star_shift: float = 9.0,
+                     gain: float = 0.6, noise: float = 0.0006, seed: int = 0,
+                     parallax: float = 0.0, person: bool = True
+                     ) -> tuple[list[np.ndarray], dict]:
+    """Two night frames of one place, minutes apart: frame 0 focused far in ambient light,
+    frame 1 focused near with a lamp on the ground, a different exposure, moved stars and a
+    person in front of the skyline who is not in frame 0.
+
+    Frame 1 is magnified by `scale` about the centre (focus breathing) and shifted.
+    parallax: the left half of the ground moves this many px down and the right half up.
+    person=False: the same pair with nobody in it (`subject` is still returned).
+    Returns the frames and the truth: `warp` (2x3, frame 0 -> frame 1 coordinates), `ground`
+    (static area, frame 0), `shared` (ground no lamp reaches, frame 0), `lamp` (its light on
+    frame 0's ground, >= 1), `far` / `near` (zones sharp in frame 0 / 1) and `subject` (the
+    person, in frame 1's own pixels)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    skyline = 0.38 * h + 14 * np.sin(xx / 70.0) + 5 * np.sin(xx / 13.0)
+    ground = yy > skyline
+    tex = np.zeros((h, w), np.float32)
+    for cell, amp in ((3, 1.0), (9, 0.8), (40, 0.6)):
+        grid = rng.uniform(-1, 1, (h // cell + 2, w // cell + 2)).astype(np.float32)
+        tex += amp * cv2.resize(grid, (w, h), interpolation=cv2.INTER_CUBIC)
+    albedo = (0.02 * np.exp(0.45 * tex))[..., None] * np.array([1.2, 1.0, 0.7], np.float32)
+    far, near = yy < 0.66 * h, yy >= 0.66 * h
+
+    def stars(dx: float) -> np.ndarray:
+        sky = np.full((h, w), 0.012, np.float32)
+        r = np.random.default_rng(seed + 1)
+        for _ in range(90):
+            x, y, a = r.uniform(0, w) + dx, r.uniform(0, 0.5 * h) + 0.4 * dx, r.uniform(0.05, 0.6)
+            sky += a * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 1.1**2))
+        return np.repeat(sky[..., None], 3, axis=2)
+
+    def soft(img: np.ndarray, sigma: float, where: np.ndarray) -> np.ndarray:
+        return np.where(where[..., None], cv2.GaussianBlur(img, (0, 0), sigma), img)
+
+    def add_noise(img: np.ndarray) -> np.ndarray:
+        return np.clip(img + rng.normal(0, noise, img.shape), 0, None).astype(np.float32)
+
+    g3 = ground[..., None]
+    frame0 = np.where(g3, soft(albedo, 2.5, near), stars(0.0))
+
+    lamp = 1 + 5 * np.exp(-((xx - 0.5 * w) / (0.16 * w)) ** 2 - ((yy - 0.75 * h) / (0.2 * h)) ** 2)
+    lit = albedo * lamp[..., None]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), 0, scale)
+    m[:, 2] += shift
+
+    def moved(img: np.ndarray) -> np.ndarray:
+        if not parallax:
+            return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC,
+                                  borderMode=cv2.BORDER_REFLECT)
+        halves = []
+        for d in (parallax, -parallax):
+            md = m.copy()
+            md[1, 2] += d
+            halves.append(cv2.warpAffine(img, md, (w, h), flags=cv2.INTER_CUBIC,
+                                         borderMode=cv2.BORDER_REFLECT))
+        left = xx < w / 2
+        return np.where(left[..., None] if img.ndim == 3 else left, *halves)
+
+    g1 = moved(ground.astype(np.float32))[..., None] > 0.5
+    frame1 = np.where(g1, moved(soft(lit, 2.5, far)), stars(star_shift))
+    # the person: dark body with a light hat, the head above the skyline
+    cx = 0.34 * w
+    body = (np.abs(xx - cx) < 0.045 * w) & (yy > 0.42 * h) & (yy < 0.86 * h)
+    head = np.hypot(xx - cx, yy - 0.37 * h) < 0.06 * h
+    hat = head & (yy < 0.36 * h)
+    cloth = (1 + 0.3 * np.sin(xx / 2.0) * np.sin(yy / 2.5))[..., None]
+    figure = np.where(hat[..., None], 0.09, 0.006) * cloth * np.ones(3, np.float32)
+    subject = body | head
+    frame1 = np.where(subject[..., None] & person, figure, frame1) * gain
+    truth = {"warp": m.astype(np.float32), "ground": ground.astype(np.float32),
+             "shared": (ground & (lamp < 1.02)).astype(np.float32), "lamp": lamp,
+             "far": ground & far, "near": ground & near,
+             "subject": subject.astype(np.float32), "gain": gain}
+    return [add_noise(frame0), add_noise(frame1)], truth
+
+
 def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
                    fwhm: float = 2.5, rot_deg: float = 0.15, shift=(1.2, 0.6),
                    noise: float = 0.004, sky: float = 0.02, seed: int = 0,
@@ -334,6 +416,46 @@ def milky_way_scene(h: int = 120, w: int = 160, seed: int = 0, gradient: float =
         * np.array([1.2, 1.0, 0.7], np.float32)
     return (stars + band_l + grad).astype(np.float32), band_l.astype(np.float32), \
         grad.astype(np.float32)
+
+
+def power_law_sky(h: int = 240, w: int = 320, n: int = 120, fwhm: float = 3.0,
+                  texture: float = 0.15, noise: float = 0.0005, max_amp: float = 1.5,
+                  seed: int = 0, grid: bool = False
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Stars with power-law brightness (many faint, few bright) and their own colours on a
+    textured sky. Sizes follow `fwhm`, so the same seed at twice the size and twice the fwhm
+    is the same scene. `grid` puts the stars on a jittered grid, so that none overlap.
+    Returns (image, the sky without stars, stars as rows of x, y, amplitude)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    unit = fwhm / 3.0
+    lh, lw = round(h / unit), round(w / unit)  # texture drawn at fwhm 3, then resized
+    tex = sum(cv2.GaussianBlur(rng.normal(0, 1, (lh, lw)).astype(np.float32), (0, 0), s) * s
+              for s in (3.0, 6.0, 12.0)) * 1.2
+    tex = cv2.resize(tex, (w, h), interpolation=cv2.INTER_LINEAR)
+    amp = np.minimum(0.02 * rng.uniform(0, 1, n) ** (-1 / 1.2), max_amp)
+    colour = rng.uniform(0.7, 1.3, (n, 3)).astype(np.float32)
+    colour /= colour.mean(axis=1, keepdims=True)
+    if grid:
+        cols = int(np.ceil(np.sqrt(n * w / h)))
+        rows = int(np.ceil(n / cols))
+        cell = rng.permutation(rows * cols)[:n]
+        x = (cell % cols + 0.5 + rng.uniform(-0.1, 0.1, n)) / cols
+        y = (cell // cols + 0.5 + rng.uniform(-0.1, 0.1, n)) / rows
+    else:
+        x, y = rng.uniform(0.04, 0.96, n), rng.uniform(0.04, 0.96, n)
+    x, y = x * w, y * h
+    sky = 0.05 * (1 + texture * tex)[..., None] * np.array([1.0, 0.95, 0.85], np.float32)
+    sky = sky + rng.normal(0, noise, (h, w, 3)).astype(np.float32)
+    img = sky.copy()
+    r, sigma = int(np.ceil(5 * fwhm)), fwhm / 2.355
+    for xi, yi, a, c in zip(x, y, amp, colour, strict=True):
+        y0, x0 = max(0, int(yi) - r), max(0, int(xi) - r)
+        yy, xx = np.mgrid[y0:min(h, int(yi) + r + 1), x0:min(w, int(xi) + r + 1)]
+        g = a * np.exp(-((yy - yi) ** 2 + (xx - xi) ** 2) / (2 * sigma**2))
+        img[y0:y0 + g.shape[0], x0:x0 + g.shape[1]] += (g[..., None] * c).astype(np.float32)
+    return img.astype(np.float32), sky.astype(np.float32), np.column_stack([x, y, amp])
 
 
 def pano_world(h: int = 720, w: int = 1440, seed: int = 0) -> np.ndarray:
@@ -485,3 +607,63 @@ def shower_sequence(radiant_xy: tuple[float, float], n_members: int = 10,
         segs.append((p0[0], p0[1], p1[0], p1[1]))
         member.append(bool(is_m))
     return frames, segs, member
+
+
+def background_scene(h: int = 240, w: int = 360, seed: int = 0, sky: float = 0.02,
+                     dome: float = 0.04, vignette: float = 0.3, band: float = 0.03,
+                     ground: float = 0.0) -> dict[str, np.ndarray]:
+    """A stacked or stitched night sky for background extraction: flat sky, stars, a
+    textured Milky Way band, a light-pollution dome rising steeply into the lower-right
+    corner, all dimmed by a cos^4 vignette losing `vignette` of the light in the corners.
+    ground > 0 adds a dark foreground over the bottom fifth (bit-exactness checks).
+    Returns image, the band (as seen, vignetted), the clean sky (no dome, no vignette, with
+    the band), the sky mask and the vignette field."""
+    import cv2
+
+    from lumora.single.background import vignette_field
+
+    rng = np.random.default_rng(seed + 11)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    stars = star_field(h, w, n=h * w // 200, fwhm=2.5, sky=0.0, seed=seed)
+    d = np.abs((xx / w - 0.7) + (yy / h) * 0.5) / 0.12  # top right to bottom left
+    tex = cv2.GaussianBlur(rng.uniform(0.5, 1.5, (h, w)).astype(np.float32), (0, 0), 2)
+    band_l = (band * np.exp(-d**2) * tex)[..., None] * np.array([1.0, 0.95, 0.85], np.float32)
+    r = np.hypot((xx - w) / (0.45 * w), (yy - h) / (0.45 * h))
+    dome_l = (dome * np.exp(-r**2 * 2))[..., None] * np.array([1.3, 1.0, 0.6], np.float32)
+    clean = sky + stars + band_l
+    v = vignette_field(h, w, vignette)[..., None]
+    img = (clean + dome_l) * v
+    mask = np.ones((h, w), np.float32)
+    if ground > 0:
+        mask[int(0.8 * h):] = 0
+        g = ground * cv2.GaussianBlur(rng.uniform(0.5, 1.5, (h, w)).astype(np.float32),
+                                      (0, 0), 1.5)
+        img = np.where(mask[..., None] > 0, img, g[..., None])
+    return {"image": img.astype(np.float32), "band": (band_l * v).astype(np.float32),
+            "clean": clean.astype(np.float32), "sky": mask, "vignette": v[..., 0]}
+
+
+def landscape_scene(h: int = 120, w: int = 160, seed: int = 0
+                    ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Gradient sky, a textured mountain ridge across the whole width and a lake below that
+    mirrors the sky (blue, so colour alone cannot tell sky from water).
+
+    Returns the linear image and boolean truth masks "sky", "mountain" and "water".
+    """
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    y = yy / (h - 1)
+    ridge = 0.38 + 0.08 * np.sin(xx[0] / w * 2 * np.pi * 1.5 + seed) \
+        + 0.04 * np.sin(xx[0] / w * 2 * np.pi * 4.3)
+    shore = 0.68
+    sky_t = (y < ridge[None, :])
+    water_t = y >= shore
+    mountain_t = ~sky_t & ~water_t
+    sky = np.dstack([0.25 + 0.35 * y, 0.35 + 0.30 * y, 0.70 + 0.15 * y])
+    tex = rng.uniform(0.04, 0.16, (h, w, 1)).astype(np.float32)
+    rock = tex * np.array([0.9, 0.85, 0.6], np.float32)
+    mirror_y = np.clip(2 * shore - y, 0, 1)  # reflection of the sky, darker and rippled
+    refl = np.dstack([0.25 + 0.35 * mirror_y, 0.35 + 0.30 * mirror_y, 0.70 + 0.15 * mirror_y])
+    refl = refl * (0.7 + 0.05 * np.sin(yy * 1.7)[..., None])
+    img = np.where(sky_t[..., None], sky, np.where(water_t[..., None], refl, rock))
+    return img.astype(np.float32), {"sky": sky_t, "mountain": mountain_t, "water": water_t}

@@ -113,6 +113,12 @@ adjustment, use color.temperature_shift / tint_shift instead.
 local colour), set stars.separate true so the grade works on a starless sky and the stars \
 keep their own colour and size; stars.brightness, stars.saturation and stars.reduction then \
 act on the stars only.
+- Night skies: H-alpha nebulae should read as a natural deep red, not magenta. Prefer local \
+masks over global saturation. Saturation rolls off softly near the gamut edge; a plan whose \
+result still clips colours (> 0.1 % per channel) or sits on the gamut edge (> 1 %) has its \
+raised saturation scaled back, and the answer lists it under "clamped": revise from there. \
+Stacked HSL hue shifts (global plus local) are capped per band at 20 degrees, or at the \
+strongest single shift if larger.
 - Targets "sky"/"foreground"/"ground" without a named mask are only a soft gradient at \
 scene.horizon_y: fine for a gentle sky darkening, wrong across mountains, trees or a bright \
 horizon. For a tighter sky selection give a MaskSpec that intersects the gradient with a \
@@ -150,8 +156,9 @@ available_masks; "sky", "foreground" and "ground" also work without a mask if yo
 scene.horizon_y. Otherwise use a parametric MaskSpec, for example
 {{"components": [{{"shape": {{"type": "linear", "x0": 0.5, "y0": 0.0, "x1": 0.5, "y1": 0.5}}}}]}}
 (linear: 1 at (x0, y0) fading to 0 at (x1, y1); also "radial" cx, cy, rx, ry, feather; \
-"luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; coordinates are 0..1 \
-from the top-left).
+"luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; "named" name (one of \
+available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); coordinates are \
+0..1 from the top-left).
 
 Editable parameters (path: type [range] default - meaning):
 {{guide}}

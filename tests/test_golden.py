@@ -152,6 +152,19 @@ def test_golden_focus_pyramid():
                   stack_pyramid(focus_bracket(detail_scene(), n=3), align=False))
 
 
+def test_golden_focus_areas():
+    from lumora.multi.focus import FocusAreas, stack_areas
+    from tests.synthetic import night_focus_pair
+
+    frames, t = night_focus_pair(h=240, w=360, shift=(1.6, -1.1))
+    out, _ = stack_areas(frames, FocusAreas(t["ground"], t["shared"],
+                                            [(0, 1 - t["ground"]), (1, t["subject"])]))
+    # sky, person and both focus zones; the alignment is fitted, so allow small
+    # cross-platform differences
+    assert_golden("focus_areas", out[70:190, 90:250],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
 def test_golden_astro_stack():
     from lumora.multi.astro_stack import stack_sky_and_ground
     from tests.synthetic import night_sequence
@@ -196,6 +209,17 @@ def test_golden_milky_way():
     plan = MilkyWayPlan(remove_gradient=True, gradient_degree=2, star_reduction=0.3,
                         horizon=[[0, 0.85], [1, 0.8]])
     assert_golden("milky_way", execute_milky_way(img, plan)["result"],
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_milky_way_keep_bright_stars():
+    from lumora.ai.milky_way import MilkyWayPlan, execute_milky_way
+    from tests.synthetic import power_law_sky
+
+    img, _, _ = power_law_sky(160, 240, n=150)
+    plan = MilkyWayPlan(remove_gradient=False, star_reduction=0.7, keep_bright_stars=0.03,
+                        horizon=[[0, 0.85], [1, 0.8]])
+    assert_golden("milky_way_keep_bright", execute_milky_way(img, plan)["result"],
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
 
 

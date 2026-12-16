@@ -10,6 +10,7 @@ from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.masks.spec import (
     BrushMask,
     ColorRangeMask,
+    DepthRangeMask,
     LinearGradientMask,
     LuminanceRangeMask,
     MaskSpec,
@@ -106,6 +107,28 @@ def _named(name: str, h: int, w: int, named: dict[str, np.ndarray] | None) -> np
     return np.clip(sample_resized(m, h, w), 0, 1)
 
 
+def depth_range(h: int, w: int, s: DepthRangeMask,
+                named: dict[str, np.ndarray] | None) -> np.ndarray:
+    d = _named("depth", h, w, named)
+    f = max(s.feather, 1e-4)
+    lo = smoothstep(d, s.lo - f, s.lo) if s.lo > 0 else np.ones_like(d)
+    hi = 1.0 - smoothstep(d, s.hi, s.hi + f) if s.hi < 1 else np.ones_like(d)
+    return (lo * hi).astype(np.float32, copy=False)
+
+
+def named_in(spec: MaskSpec | str) -> set[str]:
+    """Names of the named masks a mask needs ("depth" for a depth range)."""
+    if isinstance(spec, str):
+        return {spec}
+    out = set()
+    for c in spec.components:
+        if isinstance(c.shape, NamedMask):
+            out.add(c.shape.name)
+        elif isinstance(c.shape, DepthRangeMask):
+            out.add("depth")
+    return out
+
+
 def rasterize_shape(shape, img: np.ndarray,
                     named: dict[str, np.ndarray] | None = None) -> np.ndarray:
     h, w = img.shape[:2]
@@ -121,6 +144,8 @@ def rasterize_shape(shape, img: np.ndarray,
         return brush(h, w, shape)
     if isinstance(shape, NamedMask):
         return _named(shape.name, h, w, named)
+    if isinstance(shape, DepthRangeMask):
+        return depth_range(h, w, shape, named)
     raise TypeError(f"unknown mask shape {type(shape).__name__}")
 
 

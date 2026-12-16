@@ -44,6 +44,14 @@ class Streak:
     peak: float  # linear residual above the local sky
     profile: list[float] = field(default_factory=list)
     frames_present: int = 1
+    snr: float = 0.0  # peak over the frame's residual noise
+    flux: float = 0.0  # residual summed along the streak (per pixel of width)
+
+    @property
+    def taper(self) -> float:
+        """How much the ends are fainter than the middle: about 0 for a uniform line (a
+        satellite), 0.3+ for a meteor that brightens and fades. 0 when too short to tell."""
+        return taper(self.profile)
 
     @property
     def center(self) -> tuple[float, float]:
@@ -55,7 +63,22 @@ class Streak:
     def scaled(self, s: float) -> Streak:
         return Streak(self.id, self.frame, self.x0 * s, self.y0 * s, self.x1 * s, self.y1 * s,
                       self.length_px * s, self.width_px * s, self.straightness, self.peak,
-                      list(self.profile), self.frames_present)
+                      list(self.profile), self.frames_present, self.snr, self.flux * s)
+
+
+def taper(profile: Sequence[float]) -> float:
+    """1 - (mean of the outer 15 % at both ends) / (mean of the middle 40 %), clipped to
+    0..1; 0 when the profile has fewer than 8 samples."""
+    p = np.asarray(profile, np.float32)
+    if p.size < 8:
+        return 0.0
+    k = max(1, round(0.15 * p.size))
+    mid = p[round(0.3 * p.size):round(0.7 * p.size)]
+    m = float(mid.mean()) if mid.size else 0.0
+    if m <= 0:
+        return 0.0
+    ends = float(np.concatenate([p[:k], p[-k:]]).mean())
+    return round(float(np.clip(1 - ends / m, 0, 1)), 3)
 
 
 def _neighbours(i: int, n: int, window: int) -> list[int]:
@@ -378,7 +401,9 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
                 id=f"f{i}-s{j}", frame=i, x0=float(p0[0]), y0=float(p0[1]), x1=float(p1[0]),
                 y1=float(p1[1]), length_px=round(length, 1), width_px=round(width, 2),
                 straightness=round(straight, 3), peak=round(peak, 5),
-                profile=[round(float(v) / pk, 3) for v in prof]))
+                profile=[round(float(v) / pk, 3) for v in prof],
+                snr=round(peak / noises[i], 2),
+                flux=round(float(np.clip(prof, 0, None).mean()) * length, 6)))
     for s, c in zip(streaks, _frames_present_all(streaks, res, noises), strict=True):
         s.frames_present = c
     if report is not None:
@@ -523,7 +548,7 @@ def to_candidates(streaks: Sequence[Streak], frames: Sequence[np.ndarray]):
         frames_present=s.frames_present, straightness=min(1.0, s.straightness),
         width_px=s.width_px, peak_brightness=round(float(linear_to_srgb(
             np.array([s.peak], np.float32))[0]), 3),
-        brightness_profile=s.profile) for s in streaks]
+        brightness_profile=s.profile, snr=s.snr, taper=s.taper) for s in streaks]
 
 
 @dataclass
@@ -639,3 +664,64 @@ def composite_meteors(base: np.ndarray, frames: Sequence[np.ndarray],
     """Blend the chosen meteors onto `base`, each registered to it on the stars."""
     return composite_meteors_report(base, frames, streaks, sky_mask, include, blend,
                                     brightness, window, overrides)[0]
+
+
+@dataclass
+class MeteorDetection:
+    """Everything one detection pass over a sequence of files produced."""
+    streaks: list[Streak]  # at the detection resolution (multiply by 1 / scale for full)
+    frames: Sequence[np.ndarray]  # frames at the detection resolution, loaded on demand
+    thumbs: list[np.ndarray]  # small copies (sky mask, radiant preview)
+    sky_mask: np.ndarray  # at thumbnail size
+    report: dict
+    scale: float  # detection size / full size
+    shape: tuple[int, int]  # full-resolution (h, w)
+
+    def full_res_streaks(self) -> list[Streak]:
+        return [s.scaled(1 / self.scale) for s in self.streaks]
+
+
+def detect_in_files(files: Sequence, max_side: int | None = None, sensitivity: float = 5.0,
+                    background_path: str | None = None,
+                    horizon_margin: float = 0.03,
+                    device: str | None = "cpu") -> MeteorDetection:
+    """Detect streaks in a sequence of image files exactly as the `detect_meteors` tool
+    does (used by the tool and by the meteor benchmark). Streams the files twice: once for
+    small copies (sky mask), once at the detection size (full resolution by default).
+    `device`: see `detect_streaks` (the CPU by default)."""
+    from pathlib import Path
+
+    from lumora.ai.frames import StreamFrames, downscale
+    from lumora.core.raw import load
+    from lumora.multi.astro_stack import sky_mask_from_motion
+
+    stream = StreamFrames(files)
+    thumbs, full_shape = [], None
+    for f in stream:  # pass 1: small copies for the sky mask only
+        full_shape = f.shape[:2]
+        thumbs.append(downscale(f, 1024))
+    if full_shape is None:
+        raise ValueError("no frames given")
+    h, w = full_shape
+    scale = 1.0 if max_side is None else min(1.0, max_side / max(h, w))
+
+    class _Frames(Sequence):  # pass 2: frames at the detection size, loaded on demand
+        def __len__(self):
+            return len(stream)
+
+        def __getitem__(self, i):
+            img = stream[i]
+            return img if scale >= 1.0 else downscale(img, max_side)
+
+    frames = _Frames()
+    background = None
+    if background_path:
+        background = load(Path(background_path)).data
+        if scale < 1.0:
+            background = downscale(background, max_side)
+    mask = sky_mask_from_motion(thumbs) if len(thumbs) >= 2 else np.ones(
+        thumbs[0].shape[:2], np.float32)
+    report: dict = {}
+    streaks = detect_streaks(frames, mask, k=sensitivity, background=background,
+                             horizon_margin=horizon_margin, report=report, device=device)
+    return MeteorDetection(streaks, frames, thumbs, mask, report, scale, (h, w))

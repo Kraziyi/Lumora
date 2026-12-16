@@ -13,6 +13,7 @@ model; the brain lives outside (see docs/orchestration.md and docs/tools.md).
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -64,6 +65,7 @@ class Tool:
         return validate_args(self.name, self.input_model, raw)
 
     def __call__(self, raw: dict[str, Any]) -> Any:
+        _RULE_DECISION.set(None)  # a rule decision belongs to the call that made it
         return self.fn(self.validate(raw))
 
 
@@ -151,6 +153,8 @@ def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
 
 # ---- built-in tools -------------------------------------------------------------------
 from lumora.core.params import EditParams  # noqa: E402
+from lumora.multi.frame_checks import FrameMask  # noqa: E402
+from lumora.multi.meteor_filters import CompositeFilters  # noqa: E402
 
 
 class ListInput(BaseModel):
@@ -267,8 +271,10 @@ class SubmitEditInput(BaseModel):
       "(rejected answers return the reason, so fix and resubmit), adds the new states to the "
       "photo's edit tree (one per stage or variant), returns their previews and a before/"
       "after image, and renders output_path if given (max_side, e.g. 1024, for a fast "
-      "check of a large RAW). Returned images are 512 px looks at the new states; "
-      "full-size previews are listed in preview_paths.", SubmitEditInput,
+      "check of a large RAW). Also returns `metrics` (tone and its change, horizon tilt, "
+      "frame lost to crop) and `checks`: look at the images only when `checks` is not "
+      "empty, or for the final review. Returned images are 512 px looks at the new "
+      "states; full-size previews are listed in preview_paths.", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.edit import submit_edit
@@ -687,6 +693,36 @@ def measure_level_tool(inp: ImageInput) -> dict[str, Any]:
     return estimate_level(load(Path(inp.input_path), half_size=True).data)
 
 
+class MasksInput(BaseModel):
+    input_path: str
+    output_dir: str = Field(..., description="Folder for one 16-bit PNG per mask")
+    names: list[str] | None = Field(None, description="Default: every mask available")
+    models: bool = Field(False, description="Use (and on first use download) the mask "
+                                            "models of lumora[masks]; default rules or "
+                                            "already-downloaded models")
+
+
+@tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
+      "foreground, subject) and depth (0 near, 1 far), as PNGs, with what decided each "
+      "(model or rule). Plans use them as local targets or {type: named|depth}.",
+      MasksInput, category="single")
+def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
+    import cv2
+    import numpy as np
+
+    from lumora.core.raw import load
+    from lumora.masks.semantic import compute_masks
+
+    ms = compute_masks(load(Path(inp.input_path), half_size=True).data, inp.names,
+                       backend="model" if inp.models else "auto")
+    out = Path(inp.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for k, m in ms.masks.items():
+        p = out / f"{k}.png"
+        cv2.imwrite(str(p), (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
+        paths[k] = str(p)
+    return {"masks": paths, "decided_by": ms.decided_by}
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")
@@ -740,7 +776,7 @@ def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
         crop = Path(c.crop_path).read_bytes() if c.crop_path else b""
         cands.append(MeteorCandidate(crop_jpeg=crop, **data))
     review, results = review_meteors(MeteorReviewRequest(candidates=cands, shower=inp.shower),
-                                     build_chain(inp.provider))
+                                     build_chain(inp.provider, task="meteor_review"))
     return {"verdicts": [v.model_dump() for v in review.verdicts],
             "providers": sorted({r.provider for r in results})}
 
@@ -820,9 +856,24 @@ def _state(tool_name: str, inputs: dict[str, Any], params: dict[str, Any], decid
             "plan": plan, "outputs": outputs}
 
 
+def _measure(img, **groups: dict[str, Any]) -> dict[str, Any]:
+    """{"metrics", "checks"} for an executing tool's result (lumora.ai.checks): tone of the
+    result plus the tool's own groups (stars, regions, mask, merge)."""
+    from lumora.ai.checks import _small, measure, tone_metrics
+    from lumora.core.io import to_display
+
+    return measure(tone=tone_metrics(to_display(_small(img))), **groups)
+
+
 def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
                   opts: PreviewOpts | None, inputs: dict[str, Any], params: dict[str, Any],
-                  stretch_default: bool = False) -> dict[str, Any]:
+                  stretch_default: bool = False,
+                  metrics: dict[str, Any] | None = None) -> dict[str, Any]:
+    result.update(_measure(img, **(metrics or {})))
+    rc = _rule_confidence(result)
+    if rc.get("warnings"):
+        rc["warnings"] = list(result.get("warnings", [])) + rc["warnings"]
+    result.update(rc)
     pv = _preview(img, out, opts, stretch_default)
     outputs = {k: v for k, v in result.items() if k.endswith("_path") and isinstance(v, str)}
     if pv:
@@ -839,10 +890,16 @@ def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
 
 
 # ---- multi-image tools ----------------------------------------------------------------
+# Every executing tool returns `metrics` (tone of the result, plus stars, regions, mask or
+# merge numbers where it has them) and `checks`, one-line warnings past the thresholds in
+# lumora.ai.checks: the AI looks at the preview only when `checks` is not empty.
 # Pattern shared by every multi-image tool: `prepare_<x>` writes a request folder for an
 # external AI (thumbnails + measurements + answer schema); `<x>` executes with a plan that
 # comes from that request, from the caller directly, from a built-in provider, or from the
 # task's rule fallback. Rejected plans come back as {"rejected": True, "reason": ...}.
+
+_RULE_DECISION: ContextVar[dict[str, Any] | None] = ContextVar("rule_decision", default=None)
+
 
 def _decide(task, req, plan: dict[str, Any] | None, provider: str | None,
             decided_by: str) -> tuple[Any, str]:
@@ -850,14 +907,48 @@ def _decide(task, req, plan: dict[str, Any] | None, provider: str | None,
 
     from lumora.ai.task import run_task
 
+    _RULE_DECISION.set(None)
     if plan is not None:
         return task.parse(req, json.dumps(plan)), decided_by
     if provider is not None:
         from lumora.ai.providers import build_chain
 
-        res = run_task(task, req, build_chain(provider))
+        res = run_task(task, req, build_chain(provider, task=task.name))
         return res.output, res.provider
-    return task.fallback(req), "rule"
+    out = task.fallback(req)
+    _RULE_DECISION.set({"task": task.name, "confidence": task.confidence(req, out)})
+    return out, "rule"
+
+
+def _prepare_tool_for(task_name: str) -> str | None:
+    for t in REGISTRY.values():
+        if t.name.startswith("prepare_") and t.decision and t.decision.task == task_name:
+            return t.name
+    return None
+
+
+def _rule_confidence(result: dict[str, Any]) -> dict[str, Any]:
+    """`confidence` of a rule decision made by this call, and what to do when it is low
+    (issue #74): every mode continues with the rule result and adds a warning; review
+    also names the prepare_* call that asks the AI for this step."""
+    from lumora.ai.task import CONFIDENCE_THRESHOLD
+
+    d = _RULE_DECISION.get()
+    _RULE_DECISION.set(None)
+    if not d or d["confidence"] is None or result.get("decided_by") != "rule":
+        return {}
+    out: dict[str, Any] = {"confidence": round(float(d["confidence"]), 2)}
+    if d["confidence"] >= CONFIDENCE_THRESHOLD:
+        return out
+    from lumora.ai.config import ai_mode
+
+    out["warnings"] = [f"{d['task']}: rule decision with low confidence "
+                       f"{d['confidence']:.2f} (< {CONFIDENCE_THRESHOLD:g}); continued "
+                       "with it"]
+    if ai_mode() == "review":
+        out["review"] = {"task": d["task"], "tool": _prepare_tool_for(d["task"]),
+                         "reason": "low-confidence rule decision: ask the AI for this step"}
+    return out
 
 
 def _from_request(request: str, plan: dict[str, Any] | None) -> tuple[Any, Any, dict]:
@@ -951,22 +1042,62 @@ class PrepareFramesInput(BaseModel):
     prompt: str | None = None
 
 
+class AreaMask(BaseModel):
+    path: str = Field(..., description="Mask image, white = the area, shaped like the photos")
+    invert: bool = Field(False, description="Use the black part (a sky mask as a ground mask)")
+
+
+class TakeArea(AreaMask):
+    frame: int = Field(..., ge=0, description="Frame (index in files) to take the area from; "
+                                              "the mask is drawn on that frame")
+
+
+class FocusAreasInput(BaseModel):
+    align: AreaMask | None = Field(None, description="Measure alignment only here: what stands "
+                                                     "still in every frame, e.g. the ground")
+    exposure: AreaMask | None = Field(None, description="Match exposure here: lit the same in "
+                                                        "every frame (no lamp light)")
+    take: list[TakeArea] = Field([], description="Areas copied whole from one frame, e.g. a "
+                                                 "person, or the sky; later ones win")
+
+    def resolved(self) -> dict[str, Any]:
+        """JSON with absolute paths, for request folders and state records."""
+        out = self.model_dump()
+        for m in (out["align"], out["exposure"], *out["take"]):
+            if m:
+                m["path"] = str(Path(m["path"]).resolve())
+        return out
+
+
+class PrepareFocusInput(PrepareFramesInput):
+    areas: FocusAreasInput | None = None
+
+
 @tool("prepare_focus", "Start an AI decision on how to focus-stack frames shot at different "
       "focus distances. Returns instructions, per-frame coverage/sharpness/magnification/"
       "alignment, the answer schema and thumbnails (frames plus a focus map). Decide, then "
-      "call stack_focus with the request and plan.", PrepareFramesInput, category="multi",
+      "call stack_focus with the request and plan (it keeps the areas given here).",
+      PrepareFocusInput, category="multi",
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
                         "drop frames soft everywhere or misaligned; most magnified frame "
                         "as reference"))
-def prepare_focus_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.focus import FOCUS_TASK, build_focus_request
+    from lumora.ai.focus import FOCUS_TASK, build_focus_request, load_areas
     from lumora.ai.frames import load_frames, requests_root
+    from lumora.multi.focus import FocusAreaError
 
     frames = load_frames(inp.files, half_size=True)
-    req = build_focus_request([f.data for f in frames], inp.prompt)
-    d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context={
-        "files": [str(Path(f).resolve()) for f in inp.files]})
+    context: dict[str, Any] = {"files": [str(Path(f).resolve()) for f in inp.files]}
+    areas = None
+    try:
+        if inp.areas:
+            context["areas"] = inp.areas.resolved()
+            areas = load_areas(context["areas"], frames[0].shape, len(frames))
+        req = build_focus_request([f.data for f in frames], inp.prompt, areas=areas)
+    except FocusAreaError as e:
+        return {"rejected": True, "reason": str(e)}
+    d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context=context)
     return external.describe(d, include_spec=False)
 
 
@@ -978,6 +1109,7 @@ class StackFocusInput(BaseModel):
     provider: str | None = None
     decided_by: str = "external-agent"
     align: bool = True
+    areas: FocusAreasInput | None = None
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -985,52 +1117,87 @@ class StackFocusInput(BaseModel):
 @tool("stack_focus", "Focus-stack frames into one image sharp front to back (affine "
       "alignment for focus breathing, pyramid blending). Plan from a prepare_focus request, "
       "given directly, from a built-in provider, or the rule fallback. align=false skips "
-      "alignment regardless of the plan.", StackFocusInput, category="multi",
+      "alignment regardless of the plan. areas (masks) is for frames whose sky, light or "
+      "subject differ, e.g. at night: align on the ground only, match exposure, take a person "
+      "or the sky whole from one frame. A poor fit on the align area is rejected.",
+      StackFocusInput, category="multi",
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
                         "rule plan"))
 def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
-    from lumora.ai.focus import FOCUS_TASK, build_focus_request, execute_focus
+    from lumora.ai.focus import (
+        FOCUS_TASK,
+        build_focus_request,
+        execute_focus,
+        execute_focus_areas,
+        load_areas,
+    )
     from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
+    from lumora.multi.focus import FocusAreaError
 
+    spec = inp.areas.resolved() if inp.areas else None
+    areas, report = None, None
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
             frames = load_frames(inp.files or ctx["files"])
+            spec = spec or ctx.get("areas")
+            areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
             frames = load_frames(inp.files)
-            req = build_focus_request([f.data for f in frames])
+            areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
+            req = build_focus_request([f.data for f in frames], areas=areas)
             plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
-    except TaskError as e:
+        if areas:
+            out, report = execute_focus_areas([f.data for f in frames], plan, areas, inp.align)
+        else:
+            out = execute_focus([f.data for f in frames], plan, align=inp.align)
+    except (TaskError, FocusAreaError) as e:
         return {"rejected": True, "reason": str(e)}
-    out = execute_focus([f.data for f in frames], plan, align=inp.align)
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+    params: dict[str, Any] = {"align": inp.align}
+    if report:
+        result |= {"alignment": report["frames"], "warnings": report["warnings"]}
+        params["areas"] = spec
     return _with_preview(result, "stack_focus", out, path, inp.preview,
-                         {"files": [str(f.path) for f in frames]}, {"align": inp.align})
+                         {"files": [str(f.path) for f in frames]}, params)
+
+
+def _frame_mask_field():
+    return Field(None, description="Parts of single frames to leave out (a car light in one "
+                 "frame): [{frame, polygons: [[[x, y], ...]] in 0..1, or mask_path}]")
+
+
+class PrepareAstroInput(PrepareFramesInput):
+    frame_masks: list[FrameMask] | None = _frame_mask_field()
 
 
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
-      "Returns instructions, per-frame star count/FWHM/elongation/background, the answer "
-      "schema, a contact sheet of stretched frames and the reference frame with the detected "
-      "sky tinted. Decide, then call stack_astro with the request and plan.",
-      PrepareFramesInput, category="astro",
+      "Returns instructions, per-frame star count/FWHM/elongation/background and self-checks "
+      "(exposure_ev, ground_shift_px for a moved tripod, ground_ev/glare_pct for car lights), "
+      "the answer schema, a contact sheet of stretched frames and the reference frame with "
+      "the detected sky tinted. Decide, then call stack_astro with the request and plan.",
+      PrepareAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
                         "horizon.", "astro_stack",
                         "reject outlier frames; sigma clip; automatic sky mask"))
-def prepare_astro_stack_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.astro import ASTRO_TASK, build_astro_request
     from lumora.ai.frames import load_frames, requests_root
+    from lumora.multi.frame_checks import frame_masks
 
     frames = load_frames(inp.files, half_size=True)
-    req = build_astro_request([f.data for f in frames], inp.prompt)
+    masked = sorted(frame_masks(inp.frame_masks, len(frames), frames[0].shape[:2]))
+    req = build_astro_request([f.data for f in frames], inp.prompt, masked=masked)
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
-        "files": [str(Path(f).resolve()) for f in inp.files]})
+        "files": [str(Path(f).resolve()) for f in inp.files],
+        "frame_masks": [m.model_dump(mode="json") for m in inp.frame_masks or []]})
     return external.describe(d, include_spec=False)
 
 
@@ -1046,12 +1213,15 @@ class StackAstroInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
     # None: LUMORA_DEVICE, else the GPU when there is one ("auto"); "cpu" = exact CPU path
     device: str | None = None
+    frame_masks: list[FrameMask] | None = _frame_mask_field()
 
 
 @tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
       "outliers (planes, satellites, noise), stack the foreground separately and blend. "
       "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
-      "or the rule fallback. save_layers also writes <out>_sky and <out>_ground. Runs on the "
+      "or the rule fallback (which also rejects exposure outliers, a moved tripod and car "
+      "lights, with a reason per frame in plan.exclude_reasons). frame_masks leave parts of "
+      "single frames out. save_layers also writes <out>_sky and <out>_ground. Runs on the "
       "GPU when there is one (device: auto/cpu/cuda/mps, default LUMORA_DEVICE or auto).",
       StackAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
@@ -1062,36 +1232,53 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.ai.frames import load_compact
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
+    from lumora.multi.frame_checks import frame_masks
 
     device = compute_device(inp.device)  # fail before loading any frame
+    specs = inp.frame_masks
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
             frames, paths = load_compact(inp.files or ctx["files"])
+            if specs is None:
+                specs = [FrameMask.model_validate(m) for m in ctx.get("frame_masks", [])]
+            masks = frame_masks(specs, len(frames), frames[0].shape[:2])
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
             # float16 in memory, float32 math (owner decision 2026-12-15)
             frames, paths = load_compact(inp.files)
-            req = build_astro_request(frames)
+            masks = frame_masks(specs, len(frames), frames[0].shape[:2])
+            req = build_astro_request(frames, masked=sorted(masks))
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_astro(frames, plan, device=device)
+    layers = execute_astro(frames, plan, masks, device=device)
     out = Path(inp.output_path)
     src = paths[0]
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                               source=src)),
               "decided_by": by, "plan": plan.model_dump(), "device": device}
+    if "skyline" in layers:
+        result["skyline"] = layers["skyline"]
     if inp.save_layers:
         for name in ("sky", "ground"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
                                                       source=src))
+    import numpy as np
+
+    from lumora.ai.checks import star_metrics
+
+    ref = np.asarray(frames[min(max(plan.reference, 0), len(frames) - 1)], np.float32)
+    merge = {"frames": len(frames),
+             "rejected_pct": round(100.0 * len(set(plan.exclude)) / max(len(frames), 1), 1)}
     return _with_preview(result, "stack_astro", layers["composite"], out, inp.preview,
                          {"files": [str(p) for p in paths]},
-                         {"save_layers": inp.save_layers}, stretch_default=True)
+                         {"save_layers": inp.save_layers}, stretch_default=True,
+                         metrics={"stars": star_metrics(layers["composite"], ref),
+                                  "merge": merge})
 
 
 # ---- panorama ----------------------------------------------------------------------------
@@ -1226,7 +1413,9 @@ class ProcessMilkyWayInput(BaseModel):
 
 @tool("process_milky_way", "Clean up a Milky Way / night-sky image, sky only: remove a "
       "light-pollution dome near the horizon and the sky gradient (light pollution, airglow) "
-      "and optionally reduce stars. The sky comes from the plan's horizon or is detected; "
+      "and optionally reduce stars: all alike, or only the faint ones with the plan's "
+      "keep_bright_stars (then `star_reduction` reports star size and counts). "
+      "The sky comes from the plan's horizon or is detected; "
       "foreground outside the feathered mask is left bit-exact, and with no sky found nothing "
       "is corrected and `warnings` says so. Plan from a prepare_milky_way request, given "
       "directly, from a built-in provider, or the rule fallback. Returns `sky` (source, "
@@ -1273,9 +1462,18 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
                                                       source=src))
+    import numpy as np
+
+    from lumora.ai.checks import mask_metrics, region_metrics
+    from lumora.core.io import to_display
+
+    groups: dict[str, Any] = {}
+    if layers["mask"] is not None and float(np.max(layers["mask"])) > 0:
+        groups = {"regions": region_metrics(to_display(layers["result"]), layers["mask"]),
+                  "mask": mask_metrics(layers["mask"])}
     result = _with_preview(result, "process_milky_way", layers["result"], out, inp.preview,
                            {"input_path": str(src)}, {"save_layers": inp.save_layers},
-                           stretch_default=True)
+                           stretch_default=True, metrics=groups)
     result["next"] = {"tool": "prepare_edit", "input_path": result["output_path"],
                       "prompt": plan.grading_prompt}
     return result
@@ -1313,6 +1511,116 @@ def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
             "stars_path": str(write_output(stars, sp, linear=inp.linear,
                                            source=inp.input_path)),
             "star_flux_pct": round(100.0 * float(stars.sum()) / total, 3)}
+
+
+# ---- background extraction --------------------------------------------------------------
+
+class PrepareBackgroundInput(BaseModel):
+    input_path: str
+    prompt: str | None = None
+    mask_path: str | None = Field(None, description="Sky mask image (white = sky), e.g. "
+                                  "process_milky_way's <out>_mask.png; default: detected")
+
+
+def _sky_mask_arg(path: str | None, shape: tuple[int, int]):
+    if path is None:
+        return None
+    from lumora.ai.frames import read_mask
+
+    return read_mask(Path(path), shape)
+
+
+@tool("prepare_background", "Start an AI decision on removing the background (light-"
+      "pollution domes, gradients, vignetting) from a stacked, stitched or composited "
+      "night sky. Returns instructions, the residual gradient and vignetting estimate, the "
+      "answer schema, the image stretched with the sky tinted and the background that "
+      "would be subtracted. Decide, then call remove_background with the request and plan.",
+      PrepareBackgroundInput, category="astro",
+      decision=Decision("Whether and how strongly to remove the background, vignetting to "
+                        "divide out, areas never sampled (Milky Way core), smoothness, "
+                        "horizon.", "background_plan",
+                        "remove above 10 % residual; no vignetting division; nothing "
+                        "without a sky"))
+def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.background import BACKGROUND_TASK, build_background_request
+    from lumora.ai.frames import load_frames, requests_root
+
+    img = load_frames([inp.input_path], half_size=True)[0].data
+    req = build_background_request(img, inp.prompt,
+                                   _sky_mask_arg(inp.mask_path, img.shape[:2]))
+    d = external.prepare(BACKGROUND_TASK, req, requests_root([inp.input_path]), context={
+        "input_path": str(Path(inp.input_path).resolve()),
+        "mask_path": str(Path(inp.mask_path).resolve()) if inp.mask_path else None})
+    return external.describe(d, include_spec=False)
+
+
+class RemoveBackgroundInput(BaseModel):
+    input_path: str | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    mask_path: str | None = Field(None, description="Sky mask image (white = sky); "
+                                  "default: the prepared request's, else detected")
+    save_layers: bool = False
+    linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
+
+
+@tool("remove_background", "Remove light-pollution domes, gradients and vignetting from "
+      "the sky of any linear night image (a stack_astro, stitch_panorama or "
+      "composite_meteors output): a smooth surface through star-clipped grid samples "
+      "(following a dome into a corner; exclusion polygons keep the Milky Way core out), "
+      "subtracted, and a cos^4 vignetting term divided out. The foreground and empty "
+      "borders come back bit-exact. Plan from a prepare_background request, given directly, "
+      "from a built-in provider or the rule fallback. Returns residual_gradient_pct "
+      "before/after, the vignetting divided out and warnings. save_layers also writes "
+      "<out>_background and <out>_mask.png.",
+      RemoveBackgroundInput, category="astro",
+      decision=Decision("Whether and how strongly to remove the background, vignetting to "
+                        "divide out, areas never sampled, smoothness, horizon.",
+                        "background_plan", "rule plan"))
+def remove_background_tool(inp: RemoveBackgroundInput) -> dict[str, Any]:
+    from lumora.ai.background import BACKGROUND_TASK, build_background_request, execute_background
+    from lumora.ai.frames import load_frames
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    mask_path = inp.mask_path
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            src = inp.input_path or ctx["input_path"]
+            mask_path = mask_path or ctx.get("mask_path")
+            img = load_frames([src])[0].data
+        else:
+            if not inp.input_path:
+                raise ValueError("give input_path or a prepared request")
+            src = inp.input_path
+            img = load_frames([src])[0].data
+            req = build_background_request(img, mask=_sky_mask_arg(mask_path, img.shape[:2]))
+            plan, by = _decide(BACKGROUND_TASK, req, inp.plan, inp.provider, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    layers = execute_background(img, plan, _sky_mask_arg(mask_path, img.shape[:2]))
+    out = Path(inp.output_path)
+    result: dict[str, Any] = {
+        "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),
+        "decided_by": by, "plan": plan.model_dump(), **layers["report"]}
+    if inp.save_layers:
+        from lumora.ai.frames import save_mask
+
+        result["mask_path"] = str(save_mask(layers["mask"], out.with_name(
+            f"{out.stem}_mask.png")))
+        p = out.with_name(f"{out.stem}_background{out.suffix}")
+        result["background_path"] = str(write_output(layers["background"], p,
+                                                     linear=inp.linear, source=src))
+    return _with_preview(result, "remove_background", layers["result"], out, inp.preview,
+                         {"input_path": str(src)}, {"save_layers": inp.save_layers},
+                         stretch_default=True)
 
 
 # ---- emission nebulae (H-alpha) ------------------------------------------------------------
@@ -1592,6 +1900,7 @@ class DetectMeteorsInput(BaseModel):
     fov_deg: float | None = Field(None, gt=0, description="Field width hint for the solver")
     capture_time: str | None = Field(None, description="UTC capture time (ISO 8601) when "
                                      "EXIF has none; picks the shower and its radiant drift")
+    frame_masks: list[FrameMask] | None = _frame_mask_field()
 
 
 @tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
@@ -1604,48 +1913,38 @@ class DetectMeteorsInput(BaseModel):
       decision=Decision("What each streak is: meteor, plane, satellite or noise.",
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
-    from collections.abc import Sequence
-
-    import numpy as np
-
     from lumora.accel.device import compute_device
     from lumora.ai import external
-    from lumora.ai.frames import StreamFrames, downscale, requests_root, save_mask
+    from lumora.ai.frames import requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
-    from lumora.core.raw import load
-    from lumora.multi.astro_stack import sky_mask_from_motion
-    from lumora.multi.meteors import detect_streaks, to_candidates
+    from lumora.multi.meteors import detect_in_files, to_candidates
 
     # fail before reading any frame; the default is the CPU (see detect_streaks)
     device = "cpu" if inp.device is None else compute_device(inp.device)
-    stream = StreamFrames(inp.files)
-    thumbs, full_shape = [], None
-    for f in stream:  # pass 1: small copies for the sky mask only
-        full_shape = f.shape[:2]
-        thumbs.append(downscale(f, 1024))
-    h, w = full_shape
-    scale = 1.0 if inp.max_side is None else min(1.0, inp.max_side / max(h, w))
+    det = detect_in_files(inp.files, max_side=inp.max_side, sensitivity=inp.sensitivity,
+                          background_path=inp.background_path,
+                          horizon_margin=inp.horizon_margin, device=device)
+    frames, thumbs, mask, report, scale = (det.frames, det.thumbs, det.sky_mask, det.report,
+                                           det.scale)
+    h, w = det.shape
+    streaks = det.streaks
+    masked_out: list[str] = []
+    if inp.frame_masks:
+        from lumora.multi.frame_checks import frame_masks
 
-    class _Frames(Sequence):  # pass 2: frames at the detection size, loaded on demand
-        def __len__(self):
-            return len(stream)
+        th, tw = thumbs[0].shape[:2]
+        hidden = frame_masks(inp.frame_masks, len(frames), (th, tw))
 
-        def __getitem__(self, i):
-            img = stream[i]
-            return img if scale >= 1.0 else downscale(img, inp.max_side)
+        def is_hidden(s) -> bool:
+            m = hidden.get(s.frame)
+            if m is None:
+                return False
+            cx, cy = s.center  # detection pixels -> thumbnail pixels
+            return bool(m[min(th - 1, int(cy / scale / h * th)),
+                          min(tw - 1, int(cx / scale / w * tw))])
 
-    frames = _Frames()
-    background = None
-    if inp.background_path:
-        background = load(Path(inp.background_path)).data
-        if scale < 1.0:
-            background = downscale(background, inp.max_side)
-    mask = sky_mask_from_motion(thumbs) if len(thumbs) >= 2 else np.ones(
-        thumbs[0].shape[:2], np.float32)
-    report: dict[str, Any] = {}
-    streaks = detect_streaks(frames, mask, k=inp.sensitivity, background=background,
-                             horizon_margin=inp.horizon_margin, report=report,
-                             device=device)
+        masked_out = [s.id for s in streaks if is_hidden(s)]
+        streaks = [s for s in streaks if s.id not in set(masked_out)]
     total = len(streaks)
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))
@@ -1669,6 +1968,8 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
                            "direction_ok": c.direction_ok}
                           for s, c in zip(full_streaks, req.candidates, strict=True)]
     info["detected"] = total
+    if inp.frame_masks:
+        info["masked_out"] = masked_out
     info["detection"] = {**report, "scale": round(scale, 5)}
     info["radiant"] = radiant
     return info
@@ -1761,7 +2062,14 @@ def _review_and_streaks(review_request: str, review: dict[str, Any] | None):
         _, _, verdicts, ctx = external.submit(review_request, review)
         by = None
     streaks = [Streak(**s) for s in ctx["streaks"]]
+    ctx = {**ctx, "measured": list(req.candidates)}
     return verdicts, by, streaks, ctx
+
+
+def _filters_field():
+    return Field(None, description="Your filter values (locked: a plan cannot change them): "
+                 "shower_only, radiant_tolerance_deg, min_length_px, min_snr, max_count, "
+                 "exclude_labels")
 
 
 class PrepareCompositeInput(BaseModel):
@@ -1769,6 +2077,7 @@ class PrepareCompositeInput(BaseModel):
     review: dict[str, Any] | None = None
     base_path: str
     prompt: str | None = None
+    filters: CompositeFilters | None = _filters_field()
 
 
 @tool("prepare_meteor_composite", "After reviewing a detect_meteors request: validate the "
@@ -1786,10 +2095,12 @@ def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
 
     verdicts, by, streaks, ctx = _review_and_streaks(inp.review_request, inp.review)
     base = load(Path(inp.base_path)).data
-    req = build_composite_request(base, streaks, verdicts, inp.prompt)
+    user = inp.filters.model_dump(exclude_none=True) if inp.filters else {}
+    req = build_composite_request(base, streaks, verdicts, inp.prompt, ctx["measured"], user)
     d = external.prepare(COMPOSITE_TASK, req, Path(inp.review_request).parent, context={
         "review_request": str(Path(inp.review_request).resolve()),
-        "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external"})
+        "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external",
+        "filters": user})
     return external.describe(d, include_spec=False)
 
 
@@ -1806,6 +2117,10 @@ class CompositeMeteorsInput(BaseModel):
         None, description="Per-meteor brightness the photographer set by hand (id -> gain, "
                           "0..4, 1 = as captured). Only from the user, never from a plan; "
                           "it replaces the plan's global brightness for that meteor.")
+    filters: CompositeFilters | None = _filters_field()
+    include_ids: list[str] = Field([], description="Candidates to composite whatever the "
+                                   "plan and filters say")
+    exclude_ids: list[str] = Field([], description="Candidates never to composite")
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -1817,18 +2132,23 @@ class CompositeMeteorsInput(BaseModel):
       "prepare_meteor_composite request, or from review_request (+ review, else rules) and "
       "base_path with a direct plan, a built-in provider or the rule fallback. Returns "
       "per-meteor photometry: measured flux, flux in the output and whether the ratio "
-      "between meteors was kept.",
+      "between meteors was kept. Filters (shower members only, minimum length and snr, "
+      "labels, brightest N) narrow the plan's choice; your filter values are locked, and "
+      "every dropped meteor is listed with its reason.",
       CompositeMeteorsInput, category="astro",
       decision=Decision("Which meteors to composite, blend mode and brightness.",
                         "meteor_composite_plan", "rule plan"))
 def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
+    from lumora.ai import external
     from lumora.ai.frames import LazyFrames, read_mask
-    from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request
+    from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request, select_meteors
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
     from lumora.core.raw import load
+    from lumora.multi.meteor_filters import effective_filters
     from lumora.multi.meteors import composite_meteors_report
 
+    user = inp.filters
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
@@ -1836,32 +2156,44 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
             review_request, base_path = ctx["review_request"], ctx["base_path"]
             _, _, streaks, det = _review_and_streaks(review_request, None)
             base = load(Path(base_path)).data
+            req = external.load(inp.request)[1]
+            if user is None and ctx.get("filters"):
+                user = CompositeFilters.model_validate(ctx["filters"])
         else:
             if not (inp.review_request and inp.base_path):
                 raise ValueError("give a prepared request, or review_request and base_path")
             review_request, base_path = inp.review_request, inp.base_path
             verdicts, _, streaks, det = _review_and_streaks(review_request, inp.review)
             base = load(Path(base_path)).data
-            req = build_composite_request(base, streaks, verdicts)
+            req = build_composite_request(
+                base, streaks, verdicts, measured=det["measured"],
+                locked_filters=user.model_dump(exclude_none=True) if user else None)
             plan, by = _decide(COMPOSITE_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
+    filters, locked = effective_filters(plan.filters, user)
+    include, dropped, warnings = select_meteors(plan.include, req.candidates, filters,
+                                                inp.include_ids, inp.exclude_ids)
     frames = LazyFrames(det["files"])
     mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
     try:
         out, report = composite_meteors_report(
-            base, frames, streaks, mask, include=plan.include, blend=plan.blend,
+            base, frames, streaks, mask, include=include, blend=plan.blend,
             brightness=plan.brightness, overrides=inp.meteor_gains)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=base_path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
-              "included": list(plan.include), "meteor_gains": dict(inp.meteor_gains or {}),
+              "included": include, "dropped": dropped, "filters": filters,
+              "locked_filters": locked, "warnings": warnings,
+              "meteor_gains": dict(inp.meteor_gains or {}),
               "meteors": [m.to_dict() for m in report]}
     return _with_preview(result, "composite_meteors", out, path, inp.preview,
                          {"review_request": str(review_request),
                           "base_path": str(base_path)},
-                         {"meteor_gains": dict(inp.meteor_gains or {})},
+                         {"meteor_gains": dict(inp.meteor_gains or {}),
+                          "filters": user.model_dump(exclude_none=True) if user else {},
+                          "include_ids": inp.include_ids, "exclude_ids": inp.exclude_ids},
                          stretch_default=True)
 
 

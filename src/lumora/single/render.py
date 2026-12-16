@@ -41,7 +41,7 @@ from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import rasterize
 from lumora.single.base import apply_base
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
-from lumora.single.detail import apply_presence, dehaze, reduce_noise, sharpen
+from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
 from lumora.single.effects import apply_effects
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
@@ -70,7 +70,8 @@ def _apply_local(img: np.ndarray, adj: LocalAdjustment, key: str = "local") -> n
     out = apply_tone(out, adj.tone)
     out = apply_curve(out, adj.curve)
     out = apply_color(out, adj.color)
-    return apply_hsl(out, adj.hsl)
+    out = apply_hsl(out, adj.hsl)
+    return apply_detail(out, adj.detail)
 
 
 def render_global_color(img: np.ndarray, params: EditParams,
@@ -112,13 +113,23 @@ def _ceil(px: float) -> int:
     return int(np.ceil(px)) + (2 if px else 0)
 
 
-def _noise_halo(p: EditParams) -> int:
+def _denoise_px(d) -> float:
     px = 0.0
-    if p.detail.noise_luminance:
-        px += 2 * (1 + round(3 * p.detail.noise_luminance)) + 2
-    if p.detail.noise_color:
-        px += 2 * (2 * (2 + round(6 * p.detail.noise_color)) + 6)
-    return _ceil(px)
+    if d.noise_luminance:
+        px += 2 * (1 + round(3 * d.noise_luminance)) + 2
+    if d.noise_color:
+        px += 2 * (2 * (2 + round(6 * d.noise_color)) + 6)
+    return px
+
+
+def _sharpen_px(d) -> float:
+    if not d.sharpen_amount:
+        return 0.0
+    return 3 * d.sharpen_radius + 2 + (6 if d.sharpen_masking else 0)
+
+
+def _noise_halo(p: EditParams) -> int:
+    return _ceil(_denoise_px(p.detail))
 
 
 def _late_halo(p: EditParams, h: int, w: int) -> int:
@@ -128,14 +139,14 @@ def _late_halo(p: EditParams, h: int, w: int) -> int:
     px = float(star_halo(p.stars.fwhm_px)) if p.stars.separate else 0.0
     for adj in p.local:
         px += 3 * adj.feather_px + _presence_halo(adj.presence, diag)
+        px += _denoise_px(adj.detail) + _sharpen_px(adj.detail)
         for comp in getattr(adj.mask, "components", []):
             for st in getattr(comp.shape, "strokes", []) or []:
                 sigma = st.feather * max(1.0, st.size * w) * 0.5
                 px += 3 * sigma + 2 * (sigma // 4) + 2
     if p.film.stock and p.film.halation > 0:
         px += 3 * 12 + 8
-    if p.detail.sharpen_amount:
-        px += 3 * p.detail.sharpen_radius + 2 + (6 if p.detail.sharpen_masking else 0)
+    px += _sharpen_px(p.detail)
     return _ceil(px)
 
 

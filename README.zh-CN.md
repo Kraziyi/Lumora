@@ -63,7 +63,8 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
 | `framing` | 拉直角度（参考测得的地平线/竖线）、裁切框和比例；你手动设过的值锁住不改 | 已实现 |
 | `emission_nebulae` | 可选的 Hα 星云增强强度（0 = 不做）；只增强照片自己的红色信号，巡天图只指出位置 | 已实现 |
-| `milky_way_plan` | 只在天空去光污染（地平线光罩和梯度，地景不动）、星点缩小、下一步调色的 prompt | 已实现 |
+| `milky_way_plan` | 只在天空去光污染（地平线光罩和梯度，地景不动）、星点缩小（所有星，或只缩小暗星）、下一步调色的 prompt | 已实现 |
+| `background_plan` | 叠加图、全景、合成图的背景提取：能跟住角落光罩的平滑曲面、除掉暗角、银河核心不参与取样；只改天空 | 已实现 |
 | `timelapse_plan` | 关键帧与分段意图、昼夜亮度过渡、去闪烁、稳定 | 已实现 |
 | `cull_judgement`、`grouping_review`、全景、`qa_review` | 审美与连拍择优、模糊分组裁决、全景投影与裁切、成片自检 | 计划 |
 
@@ -74,7 +75,7 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | **AI 接口** | AI 任务与规则兜底、外部 AI 的准备/提交流程、编辑计划与校验、每张图的编辑历史、可选的内置 provider | `lumora/ai` |
 | Agent / MCP | 所有能力都是工具，经 MCP 和命令行提供 | `lumora/agent` |
 | 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
-| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
+| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 技术打分、星点质量、AI 判断（规划中）、写回 XMP 星级 | `lumora/cull` |
 | 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
@@ -129,7 +130,7 @@ lumora bake-lut look.json --out look.cube              # 把色彩部分导出�
 
 ## 开发规范
 
-确定性算法（调色、对齐、叠加、HDR 等）先写测试再实现，并加金标图回归测试，三平台容差比对；AI 与审美部分用指标 + 前后对比图人工评审。详见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。速度基准（逐操作耗时与内存、PR 回归告警）和画质基准（精选真实 RAW 样本，对比 Lightroom/darktable）见 [benchmarks/README.md](benchmarks/README.md)（英文）。
+确定性算法（调色、对齐、叠加、HDR 等）先写测试再实现，并加金标图回归测试，三平台容差比对；AI 与审美部分用指标 + 前后对比图人工评审。详见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。速度基准（逐操作耗时与内存、PR 回归告警）、画质基准（精选真实 RAW 样本，对比 Lightroom/darktable）和流星检测基准（在手工确认的序列上测召回率）见 [benchmarks/README.md](benchmarks/README.md)（英文）。
 
 ## 目录
 
@@ -148,7 +149,7 @@ src/lumora/
   accel/      加速器选择（CPU / CUDA / MPS / DirectML）
 docs/         调研、架构、路线图、许可证清单
 tests/        合成输入、性质测试、金标图回归（tests/golden）
-benchmarks/   速度基准、真实 RAW 画质基准（照片只留在本地）
+benchmarks/   速度基准、真实 RAW 画质基准、流星检测基准（照片只留在本地）
 ```
 
 ## 许可证
