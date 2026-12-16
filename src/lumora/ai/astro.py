@@ -255,13 +255,20 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
     else:
         mask = sky_mask_from_motion(fs)
 
+    split = mask is not None and bool((mask > 0.5).any()) and not bool((mask > 0.5).all())
+    skylines: list[dict[str, Any]] = []
+
     def stack(sub: list[np.ndarray], ref: int) -> dict[str, np.ndarray]:
-        return stack_sky_and_ground(sub, mask, ref, plan.method, plan.kappa, device=device)
+        # each (partial) stack follows its own skyline, so a frame mask stays region-exact
+        out = dict(stack_sky_and_ground(sub, mask, ref, plan.method, plan.kappa, device=device))
+        if split:
+            out["composite"], report = blend_sky_and_ground(out["sky"], out["ground"], mask)
+            skylines.append(report)
+        return out
 
     masks = {keep.index(i): m for i, m in (frame_masks or {}).items() if i in keep}
     layers: dict[str, Any] = dict(stack_with_frame_masks(stack, fs, keep.index(plan.reference),
                                                          masks))
-    if mask is not None and (mask > 0.5).any() and not (mask > 0.5).all():
-        layers["composite"], layers["skyline"] = blend_sky_and_ground(
-            layers["sky"], layers["ground"], mask)
+    if skylines:
+        layers["skyline"] = skylines[0]  # the full stack's
     return layers
