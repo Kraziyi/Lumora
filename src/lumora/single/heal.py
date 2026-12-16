@@ -1,0 +1,161 @@
+"""Heal / remove: dust spots, wires, stray twigs (issue #126), and sensor dust detection.
+
+A `HealSpot` is a spot (one point) or a stroke (a polyline), with a radius as a fraction of
+the image width. Healing copies texture from a nearby source (given, or the best match
+around the hole) and corrects it with a smooth membrane so its brightness and colour blend
+into the surroundings, like a healing brush. It runs on the whole source image before the
+tiled render (dust sits on the sensor, so before lens corrections), so tiles agree.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import cv2
+import numpy as np
+
+from lumora.core.color import luminance
+from lumora.core.params import HealSpot
+
+__all__ = ["HealSpot", "heal", "detect_sensor_dust"]
+
+
+def _hole(shape: tuple[int, int], pts: list[tuple[int, int]], r: int) -> np.ndarray:
+    m = np.zeros(shape, np.uint8)
+    for p in pts:
+        cv2.circle(m, p, r, 255, -1)
+    for a, b in zip(pts, pts[1:], strict=False):
+        cv2.line(m, a, b, 255, 2 * r + 1)
+    return m
+
+
+def _pieces(pts: list[tuple[int, int]], step: float) -> list[list[tuple[int, int]]]:
+    """Cut a stroke into pieces of about `step` pixels; each is healed in turn, so a long
+    wire can copy from the part already healed next to it."""
+    if len(pts) == 1:
+        return [pts]
+    dense = []
+    for a, b in zip(pts, pts[1:], strict=False):
+        n = max(1, int(np.ceil(np.hypot(b[0] - a[0], b[1] - a[1]) / step)))
+        dense += [(round(a[0] + (b[0] - a[0]) * i / n), round(a[1] + (b[1] - a[1]) * i / n))
+                  for i in range(n)]
+    dense.append(pts[-1])
+    return [dense[i:i + 2] for i in range(len(dense) - 1)]
+
+
+def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, int],
+                 r: int, avoid: np.ndarray) -> tuple[int, int]:
+    """Offset whose surroundings best match the hole's surroundings."""
+    h, w = img.shape[:2]
+    y0, y1, x0, x1 = box
+    ring = cv2.dilate(hole[y0:y1, x0:x1], np.ones((2 * r + 1,) * 2, np.uint8)) > 0
+    ring &= hole[y0:y1, x0:x1] == 0
+    # compare shading and colour, not texture grain: copied texture is corrected only by
+    # a smooth membrane, so the source must match the hole's low frequencies
+    low = cv2.GaussianBlur(img, (0, 0), max(1.0, r / 2))
+    tgt = low[y0:y1, x0:x1]
+    best, best_cost = (0, 0), np.inf
+    for dist in (2.5 * r, 3.5 * r, 5 * r):
+        for k in range(16):
+            a = 2 * np.pi * k / 16
+            dx, dy = int(round(dist * np.cos(a))), int(round(dist * np.sin(a)))
+            if not (0 <= y0 + dy and y1 + dy <= h and 0 <= x0 + dx and x1 + dx <= w):
+                continue
+            if avoid[y0 + dy:y1 + dy, x0 + dx:x1 + dx][hole[y0:y1, x0:x1] > 0].any():
+                continue
+            src = low[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
+            cost = float(((src[ring] - tgt[ring]) ** 2).mean()) * (1 + 0.02 * dist / r)
+            if cost < best_cost:
+                best, best_cost = (dx, dy), cost
+    return best
+
+
+def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
+    """Heal `spots` on linear float32 `img` (returns `img` itself when there are none)."""
+    if not spots:
+        return img
+    out = np.array(img, np.float32, copy=True)
+    h, w = out.shape[:2]
+    holes = []
+    for s in spots:
+        r = max(2, int(round(s.radius * w * 1.2)))
+        pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
+        for piece in _pieces(pts, 3 * r):
+            holes.append((s, r, piece, _hole((h, w), piece, r)))
+    pending = np.zeros((h, w), np.int32)  # holes not healed yet are no source
+    for *_, m in holes:
+        pending += m > 0
+    for s, r, _pts, hole in holes:
+        avoid = pending > 0
+        pending -= hole > 0
+        ys, xs = np.nonzero(hole)
+        if not len(ys):
+            continue
+        pad = 2 * r + 2
+        y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + pad + 1)
+        x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + pad + 1)
+        if s.source is not None:
+            dx, dy = int(round(s.source[0] * w)), int(round(s.source[1] * h))
+        else:
+            dx, dy = _best_offset(out, hole, (y0, y1, x0, x1), r, avoid)
+        sy0, sy1 = np.clip([y0 + dy, y1 + dy], 0, h)
+        sx0, sx1 = np.clip([x0 + dx, x1 + dx], 0, w)
+        ty0, tx0 = sy0 - dy, sx0 - dx  # the part of the box with a valid source
+        ty1, tx1 = sy1 - dy, sx1 - dx
+        tgt = out[ty0:ty1, tx0:tx1]
+        src = out[sy0:sy1, sx0:sx1]
+        m = hole[ty0:ty1, tx0:tx1]
+        sel = m > 0
+        # Low-frequency correction from a wide rim (a narrow one would copy the rim's
+        # texture into the hole), then a soft edge so the seam does not show.
+        known = (~sel).astype(np.float32)
+        sig = max(2.0, float(r))
+        d = (tgt - src) * known[..., None]
+        fill = cv2.GaussianBlur(d, (0, 0), sig) / np.maximum(
+            cv2.GaussianBlur(known, (0, 0), sig), 1e-6)[..., None]
+        healed = np.maximum(src + fill, 0)
+        alpha = np.maximum(cv2.GaussianBlur(sel.astype(np.float32), (0, 0), max(1.0, r / 4)),
+                           cv2.erode(m, np.ones((3, 3), np.uint8)) > 0)[..., None]
+        tgt[:] = tgt + (healed - tgt) * alpha
+    return out
+
+
+def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 640,
+                       threshold: float = 0.06) -> list[HealSpot]:
+    """Dark soft spots at the same place in (nearly) every frame of a folder.
+
+    Scene content differs between frames, dust does not: a spot must be darker than its
+    smooth neighbourhood in all but at most one frame (all of them when there are fewer
+    than 4). Textured areas are ignored, as dust only shows (and only matters) where the
+    picture is smooth, e.g. the sky.
+    """
+    if not frames:
+        return []
+    h, w = frames[0].shape[:2]
+    s = min(1.0, max_side / max(h, w))
+    size = (max(1, round(w * s)), max(1, round(h * s)))
+    dark = []
+    for f in frames:
+        y = luminance(np.asarray(f, np.float32))
+        if s < 1:
+            y = cv2.resize(y, size, interpolation=cv2.INTER_AREA)
+        fine = cv2.GaussianBlur(y, (0, 0), 1.5)
+        bg = np.maximum(cv2.GaussianBlur(fine, (0, 0), 10), 1e-4)
+        texture = cv2.GaussianBlur(np.abs(y - fine) / bg, (0, 0), 4)
+        # only smooth areas count: in texture a soft spot cannot be told from the scene
+        dark.append(np.where(texture < 0.03, 1 - fine / bg, 0))
+    dark = np.stack(dark)
+    need = len(frames) - 1 if len(frames) >= 4 else len(frames)
+    hits = ((dark > threshold).sum(axis=0) >= need) & (np.median(dark, axis=0) > threshold)
+    n, _, stats, cents = cv2.connectedComponentsWithStats(hits.astype(np.uint8))
+    out = []
+    sw, sh = size
+    for i in range(1, n):
+        area = stats[i, cv2.CC_STAT_AREA]
+        if area < 3:
+            continue
+        rad = 1.5 * np.sqrt(area / np.pi) / sw
+        out.append(HealSpot(points=[(float((cents[i][0] + 0.5) / sw),
+                                     float((cents[i][1] + 0.5) / sh))],
+                            radius=float(min(max(rad, 1.5 / sw), 0.25)), by="detect"))
+    return out

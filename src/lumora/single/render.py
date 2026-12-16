@@ -308,6 +308,10 @@ def render(img: np.ndarray, params: EditParams,
     """
     img = np.asarray(img, np.float32)
     p = params
+    if p.heal:
+        from lumora.single.heal import heal
+
+        img = heal(img, p.heal)
     if masks and p.lens != type(p.lens)():
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}
     h, w = img.shape[:2]
