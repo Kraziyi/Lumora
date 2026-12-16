@@ -35,6 +35,7 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 | --- | --- | --- | --- |
 | meta | `list_tools` | 列出所有工具、输入 schema、分类和决策点 | — |
 | meta | `list_ai_tasks` | 列出可交给 AI 的决定 | — |
+| meta | `get_task_spec` | 某个 AI 任务的说明和答案 schema 及其 spec_id（prepare_* 只返回 spec_id，每次对话按 id 读一次） | — |
 | meta | `list_film_stocks` | 胶片模拟 id | — |
 | meta | `ai_config` | 内置模型链（按顺序）、预览能否离开本机、来自哪些配置文件；不调用任何模型 | — |
 | project | `list_groups` | 项目里的分组 | — |
