@@ -158,6 +158,11 @@ def test_stack_astro_tool_with_rule_plan(night_files, tmp_path):
     assert res["decided_by"] == "rule" and res["plan"]["exclude"] == [2]
     assert out.exists() and (tmp_path / "stack_sky.tif").exists()
     assert (tmp_path / "stack_ground.tif").exists()
+    # numbers for the AI (#73): one of the frames was rejected, stars stay round
+    m = res["metrics"]
+    assert m["merge"]["frames"] == len(night_files) and m["merge"]["rejected_pct"] > 0
+    assert m["stars"]["stars"] > 0 and "fwhm_growth" in m["stars"]
+    assert not any("elongated" in c for c in res["checks"]), res["checks"]
 
 
 def test_prepare_then_stack_astro_with_an_ai_plan(night_files, tmp_path):

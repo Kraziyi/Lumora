@@ -8,6 +8,11 @@ meteor brightness. Each meteor keeps the brightness it was captured with relativ
 others; per-meteor gains are the photographer's alone (`composite_meteors(overrides=)`) and a
 plan cannot set them. The rule fallback includes every meteor reviewed with confidence >= 0.5,
 lighten blend, brightness 1.
+
+Filters (#62) narrow the included meteors: shower members only (radiant offset), minimum
+length and signal-to-noise, labels to leave out, at most N brightest. Each filter value
+the photographer sets is locked: a plan's value for it is ignored. Every dropped meteor
+gets a reason. Defaults drop nothing.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
+from lumora.multi.meteor_filters import CompositeFilters
 
 MIN_CONFIDENCE = 0.5
 
@@ -32,10 +38,16 @@ class CompositeCandidate(BaseModel):
     confidence: float
     length_px: float
     center: tuple[float, float] = Field(..., description="(x, y) in 0..1 of the image")
+    snr: float = 0.0
+    flux: float = 0.0
+    radiant_offset_deg: float | None = None
+    direction_ok: bool | None = None
 
 
 class CompositeRequest(BaseModel):
     candidates: list[CompositeCandidate]
+    locked_filters: dict[str, Any] = Field({}, description="Filter values the photographer "
+                                           "set; they override the plan")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -50,22 +62,31 @@ class CompositePlan(BaseModel):
     brightness: float = Field(1.0, ge=0.3, le=2.0,
                               description="One scale for every meteor; their captured "
                                           "brightness ratios are kept")
+    filters: CompositeFilters = Field(default_factory=CompositeFilters)
     reason: str = ""
 
 
 SYSTEM = """You decide which meteors go into a meteor-shower composite.
 The image is an overview of the base image (auto-stretched) with every detected streak
 outlined and numbered: green = reviewed as a meteor, red = reviewed as something else.
-For each candidate you get its id, number, frame, review label and confidence, length and
-position. Decide:
+For each candidate you get its id, number, frame, review label and confidence, length,
+position, snr (peak over noise), flux (brightness summed along the streak) and, when the
+radiant is known, radiant_offset_deg and direction_ok. Decide:
 - include: ids of meteors to composite. Usually every real meteor; drop doubtful ones,
   ones that cross the foreground, or very faint ones if they only add clutter. Include a
   non-meteor only if the photographer asks for it.
 - blend: "lighten" (classic, natural), "screen" (softer), "add" (strongest).
 - brightness: 0.3..2.0, 1 = as captured. One scale applied equally to every meteor, so
   faint meteors stay fainter than bright ones; you cannot set per-meteor brightness.
+- filters (optional, null = not set): shower_only (keep only members: radiant offset within
+  radiant_tolerance_deg, default 10, and not crossing the radiant), min_length_px, min_snr,
+  max_count (brightest N), exclude_labels. Use them for a clean shower image when the
+  photographer asks for it. Values the photographer locked override yours.
 Answer with one JSON object only:
-{"include": [id], "blend": "lighten"|"screen"|"add", "brightness": float, "reason": str}"""
+{"include": [id], "blend": "lighten"|"screen"|"add", "brightness": float,
+ "filters": {"shower_only": bool|null, "radiant_tolerance_deg": float|null,
+  "min_length_px": float|null, "min_snr": float|null, "max_count": int|null,
+  "exclude_labels": [str]|null}, "reason": str}"""
 
 
 class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
@@ -77,6 +98,8 @@ class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
 
     def message(self, req: CompositeRequest) -> tuple[str, list[bytes]]:
         lines = [f"{len(req.candidates)} candidates."]
+        if req.locked_filters:
+            lines.append(f"Filters locked by the photographer: {json.dumps(req.locked_filters)}")
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         lines += [json.dumps(c.model_dump()) for c in req.candidates]
@@ -127,18 +150,86 @@ def overview_jpeg(base: np.ndarray, streaks: Sequence, labels: dict[str, str],
 
 
 def build_composite_request(base: np.ndarray, streaks: Sequence, review,
-                            prompt: str | None = None) -> CompositeRequest:
-    """Package reviewed streaks (`review`: lumora.ai.meteor.MeteorReview) for a model."""
+                            prompt: str | None = None, measured: Sequence | None = None,
+                            locked_filters: dict[str, Any] | None = None) -> CompositeRequest:
+    """Package reviewed streaks (`review`: lumora.ai.meteor.MeteorReview) for a model.
+    `measured`: the review request's MeteorCandidates (radiant offset, snr)."""
     verdicts = {v.id: v for v in review.verdicts}
+    meas = {c.id: c for c in measured or []}
     h, w = base.shape[:2]
     cands = []
     for n, s in enumerate(streaks, 1):
         v = verdicts.get(s.id)
         cx, cy = s.center
+        m = meas.get(s.id)
         cands.append(CompositeCandidate(
             id=s.id, number=n, frame=s.frame, label=v.label if v else "unsure",
             confidence=v.confidence if v else 0.0, length_px=s.length_px,
-            center=(round(cx / w, 3), round(cy / h, 3))))
+            center=(round(cx / w, 3), round(cy / h, 3)), snr=s.snr, flux=s.flux,
+            radiant_offset_deg=m.radiant_offset_deg if m else None,
+            direction_ok=m.direction_ok if m else None))
     labels = {c.id: c.label for c in cands}
     return CompositeRequest(candidates=cands, prompt=prompt,
+                            locked_filters=dict(locked_filters or {}),
                             thumbnails=[overview_jpeg(base, streaks, labels)])
+
+
+def select_meteors(include: Sequence[str], candidates: Sequence[CompositeCandidate],
+                   filters: dict[str, Any], include_ids: Sequence[str] = (),
+                   exclude_ids: Sequence[str] = ()
+                   ) -> tuple[list[str], list[dict[str, str]], list[str]]:
+    """Apply effective `filters` to the plan's `include`. The photographer's `include_ids`
+    are always kept and `exclude_ids` always dropped. Returns (kept ids in candidate order,
+    dropped [{id, reason}], warnings)."""
+    by_id = {c.id: c for c in candidates}
+    unknown = sorted((set(include_ids) | set(exclude_ids)) - set(by_id))
+    if unknown:
+        raise ValueError(f"unknown candidate ids {unknown}")
+    both = sorted(set(include_ids) & set(exclude_ids))
+    if both:
+        raise ValueError(f"ids both included and excluded: {both}")
+    forced, banned = set(include_ids), set(exclude_ids)
+    wanted = set(include) | forced
+    kept: list[CompositeCandidate] = []
+    dropped: list[dict[str, str]] = []
+    warnings: list[str] = []
+    no_radiant = False
+    tol = filters["radiant_tolerance_deg"]
+    for c in candidates:
+        if c.id not in wanted:
+            continue
+        if c.id in banned:
+            dropped.append({"id": c.id, "reason": "user_excluded"})
+            continue
+        if c.id in forced:
+            kept.append(c)
+            continue
+        reason = None
+        if c.label in filters["exclude_labels"]:
+            reason = "label"
+        elif c.length_px < filters["min_length_px"]:
+            reason = "too_short"
+        elif c.snr < filters["min_snr"]:
+            reason = "too_faint"
+        elif filters["shower_only"]:
+            if c.radiant_offset_deg is None:
+                no_radiant = True
+            elif c.radiant_offset_deg > tol:
+                reason = "off_radiant"
+            elif c.direction_ok is False:
+                reason = "wrong_direction"
+        if reason:
+            dropped.append({"id": c.id, "reason": reason})
+        else:
+            kept.append(c)
+    if no_radiant:
+        warnings.append("shower_only: the radiant is unknown for some meteors (no plate "
+                        "solution and too few streak lines); they were kept")
+    cap = filters["max_count"]
+    free = [c for c in kept if c.id not in forced]
+    room = None if cap is None else max(0, cap - (len(kept) - len(free)))
+    if room is not None and len(free) > room:
+        top = {c.id for c in sorted(free, key=lambda c: -c.flux)[:room]}
+        dropped += [{"id": c.id, "reason": "max_count"} for c in free if c.id not in top]
+        kept = [c for c in kept if c.id in forced or c.id in top]
+    return [c.id for c in kept], dropped, warnings

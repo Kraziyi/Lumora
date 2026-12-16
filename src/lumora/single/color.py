@@ -23,6 +23,7 @@ from lumora.core.params import (
     WhiteBalanceParams,
 )
 from lumora.single.filters import smoothstep
+from lumora.single.gamut import CEILING, KNEE, scale_chroma, soft_knee
 
 DEFAULT_AS_SHOT = (5500.0, 0.0)
 HSL_CENTERS = {"red": 0.0, "orange": 30.0, "yellow": 60.0, "green": 120.0, "aqua": 180.0,
@@ -49,7 +50,8 @@ def apply_white_balance(img: np.ndarray, p: WhiteBalanceParams,
 
 
 def apply_color(img: np.ndarray, p: ColorParams) -> np.ndarray:
-    """Relative temperature/tint nudge, then saturation and vibrance around luminance."""
+    """Relative temperature/tint nudge, then saturation and vibrance around luminance, with
+    soft gamut compression instead of clipping (lumora.single.gamut)."""
     out = img
     if p.temperature_shift or p.tint_shift:
         out = apply_matrix(out, relative_shift_matrix(p.temperature_shift, p.tint_shift))
@@ -59,7 +61,8 @@ def apply_color(img: np.ndarray, p: ColorParams) -> np.ndarray:
     chroma = out - y
     sat = _channel_max(np.abs(chroma)) / np.maximum(y, 1e-6)
     vib = p.vibrance * (1 - np.clip(sat, 0, 1))
-    return (y + chroma * (1.0 + p.saturation + vib)).astype(np.float32, copy=False)
+    # chroma scale at constant luminance, rolled off softly near the gamut edge (#63)
+    return scale_chroma(y, chroma, 1.0 + p.saturation + vib)
 
 
 _HUE_BINS = 3600
@@ -102,7 +105,12 @@ def apply_hsl(img: np.ndarray, p: HSLParams) -> np.ndarray:
     idx = (h * np.float32(_HUE_BINS / 360.0)).astype(np.int32) % _HUE_BINS
     if np.any(t_hue):
         hsv[..., 0] = (h + t_hue[idx]) % 360.0
-    hsv[..., 1] = np.clip(s * (1.0 + t_sat[idx]), 0, 1)
+    # more saturation rolls off softly towards 1 instead of clipping (#63)
+    s_new = np.maximum(s * (1.0 + t_sat[idx]), 0)
+    top = np.maximum(np.float32(CEILING), s)
+    knee = np.minimum(np.maximum(np.float32(KNEE), s), top - 1e-3)
+    hsv[..., 1] = np.where(s_new > s, np.maximum(soft_knee(s_new, knee, top), s),
+                           np.minimum(s_new, 1.0))
     rgb = srgb_to_linear(cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)).astype(np.float32, copy=False)
     if np.any(t_lum):
         rgb *= np.exp2(t_lum[idx] * s)[..., None]

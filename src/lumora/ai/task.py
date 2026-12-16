@@ -53,6 +53,9 @@ def extract_json(text: str) -> Any:
         raise TaskError(f"invalid JSON: {e}") from e
 
 
+CONFIDENCE_THRESHOLD = 0.6
+
+
 class AITask(ABC, Generic[R, Out]):
     name: str = "task"
     output: type[Out]
@@ -71,6 +74,13 @@ class AITask(ABC, Generic[R, Out]):
     @abstractmethod
     def fallback(self, req: R) -> Out:
         """Deterministic rule-based answer, used when no model is available."""
+
+    def confidence(self, req: R, out: Out) -> float | None:
+        """How sure the rule answer `out` is for `req`, 0..1 (None: not measured).
+
+        Below CONFIDENCE_THRESHOLD the step still runs on the rule answer, but the result
+        says so, so an AI looks at that step (issue #74)."""
+        return None
 
     def dump(self, req: R) -> tuple[dict[str, Any], list[bytes]]:
         """Serialise a request (JSON data + images) so an external agent can answer it later."""
@@ -113,6 +123,7 @@ def list_tasks() -> list[str]:
 def _load_builtin() -> None:
     import lumora.ai.answer  # noqa: F401
     import lumora.ai.astro  # noqa: F401
+    import lumora.ai.background  # noqa: F401
     import lumora.ai.emission  # noqa: F401
     import lumora.ai.focus  # noqa: F401
     import lumora.ai.framing  # noqa: F401

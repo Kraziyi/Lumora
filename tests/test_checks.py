@@ -1,0 +1,119 @@
+"""Metrics and checks on executing tools (issue #73): each synthetic fixture with a known
+defect fires the matching check, clean fixtures fire none, results stay small and the
+numbers are deterministic."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from lumora.ai.checks import (
+    THRESHOLDS,
+    alignment_residual,
+    geometry_metrics,
+    mask_metrics,
+    measure,
+    region_metrics,
+    run_checks,
+    star_metrics,
+    tone_metrics,
+)
+from lumora.core.io import to_display
+from tests.synthetic import gradient_sky_scene, star_field
+from tests.test_level import seascape, tilt
+
+
+def _fires(checks: list[str], word: str) -> bool:
+    return any(word in c for c in checks)
+
+
+def _sky_mask(h: int, w: int, horizon: float = 0.5) -> np.ndarray:
+    m = np.zeros((h, w), np.float32)
+    m[: int(h * horizon)] = 1.0
+    return m
+
+
+def test_blown_sky_fires_and_a_clean_scene_does_not():
+    img = gradient_sky_scene()
+    h, w = img.shape[:2]
+    clean = to_display(img)
+    sky = _sky_mask(h, w, 0.4)
+    ok = measure(tone=tone_metrics(clean), regions=region_metrics(clean, sky))
+    assert ok["checks"] == []
+    blown = clean.copy()
+    blown[: int(h * 0.3)] = 1.0
+    bad = measure(tone=tone_metrics(blown, parent=clean), regions=region_metrics(blown, sky))
+    assert _fires(bad["checks"], "sky highlights clipped")
+    assert _fires(bad["checks"], "highlights clipped")
+    assert bad["metrics"]["tone"]["delta"]["highlights_clipped_pct"] > 1
+
+
+def _stack(shift: int = 0) -> tuple[np.ndarray, list[np.ndarray]]:
+    base = star_field(160, 200, n=80, seed=1)
+    frames = [base + np.random.default_rng(i).normal(0, 0.002, base.shape).astype(np.float32)
+              for i in range(6)]
+    if shift:
+        frames[2] = np.roll(frames[2], shift, axis=1)
+    return np.mean(frames, axis=0), frames
+
+
+def test_misaligned_frame_fires_and_an_aligned_stack_does_not():
+    good, frames = _stack()
+    ok = measure(stars=star_metrics(good, frames[0]))
+    assert ok["checks"] == [], ok
+    assert alignment_residual(frames[0], frames[1:]) <= THRESHOLDS["alignment_residual_px"][0]
+
+    bad, bad_frames = _stack(shift=3)
+    m = star_metrics(bad, bad_frames[0])
+    m["alignment_residual_px"] = alignment_residual(bad_frames[0], bad_frames[1:])
+    checks = run_checks({"stars": m})
+    assert _fires(checks, "stars elongated") or _fires(checks, "wider")
+    assert _fires(checks, "alignment residual")
+    assert 2.5 <= m["alignment_residual_px"] <= 3.5
+
+
+def test_tilted_horizon_fires_and_a_level_one_does_not():
+    flat = seascape()
+    assert run_checks(geometry_metrics(flat)) == []
+    tilted = tilt(flat, 2.0)
+    m = geometry_metrics(tilted)
+    assert 1.5 <= m["tilt_deg"] <= 2.5
+    assert _fires(run_checks(m), "horizon tilted")
+
+
+def test_heavy_crop_fires():
+    m = geometry_metrics(seascape(), rotate_deg=5.0, crop=(0.1, 0.1, 0.6, 0.6))
+    assert m["frame_lost_pct"] > 30 and _fires(run_checks(m), "lost to rotate/crop")
+    assert "frame_lost_pct" not in geometry_metrics(seascape())
+
+
+def test_leaking_mask_fires_and_a_clean_mask_does_not():
+    h, w = 200, 300
+    clean = _sky_mask(h, w)
+    assert run_checks(mask_metrics(clean)) == []
+    leak = clean.copy()
+    # the mask spills half-heartedly into the ground over 10 % of the image
+    leak[int(h * 0.5):int(h * 0.6)] = 0.5
+    m = mask_metrics(leak)
+    assert 9 <= m["mask_uncertain_pct"] <= 11
+    assert _fires(run_checks(m), "mask uncertain")
+    assert _fires(run_checks(mask_metrics(np.zeros((h, w), np.float32))), "covers only")
+
+
+def test_metrics_stay_small():
+    img = gradient_sky_scene()
+    good, frames = _stack()
+    d = to_display(img)
+    res = measure(tone=tone_metrics(d, parent=d * 0.9),
+                  regions=region_metrics(d, _sky_mask(*img.shape[:2], 0.4)),
+                  stars=star_metrics(good, frames[0]))
+    assert len(json.dumps(res["metrics"])) <= 600, len(json.dumps(res["metrics"]))
+
+
+def test_metrics_are_deterministic():
+    img = to_display(gradient_sky_scene())
+    good, frames = _stack()
+    a = [tone_metrics(img), star_metrics(good, frames[0]), geometry_metrics(tilt(seascape(), 2))]
+    b = [tone_metrics(img), star_metrics(good, frames[0]), geometry_metrics(tilt(seascape(), 2))]
+    assert json.dumps(a) == json.dumps(b)

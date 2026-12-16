@@ -34,11 +34,27 @@ def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
               answer({"tone": {"contrast": 0.3}}, {"tone": {"exposure_ev": -0.2}}),
               "--by", "claude-chat", "--out", out).json()
     assert res["head"] == "n1" and out.is_file()
+    # numbers first: the AI looks at the images only when a check fires (#73)
+    assert {"p50", "highlights_clipped_pct", "delta"} <= set(res["metrics"]["tone"])
+    assert isinstance(res["checks"], list)
 
     req2 = cli("ai", "prepare", photo, "--prompt", "warmer").json()
     res2 = cli("ai", "submit", req2["request"], answer({"color": {"temperature_shift": 0.3}}),
                "--by", "claude-chat").json()
     assert res2["head"] == "n2" and res2["nodes"][0]["parent"] == "n1"
+
+    # a plan that pushes saturation into clipping is scaled back and says so (#63)
+    req3 = cli("ai", "prepare", photo, "--prompt", "much more saturated").json()
+    res3 = cli("ai", "submit", req3["request"], answer(
+        {"color": {"saturation": 1.0, "vibrance": 1.0},
+         "hsl": {b: {"saturation": 1.0} for b in ("red", "orange", "yellow", "green",
+                                                  "aqua", "blue", "purple", "magenta")}}),
+        "--by", "claude-chat").json()
+    assert res3["head"] == "n3"
+    assert res3["clamped"] and "color.saturation" in res3["clamped"][0]["fields"]
+    assert any(w.startswith("clamped ") for w in res3["warnings"])
+    assert _session(photo).node("n3").params.color.saturation < 1.0
+    cli("ai", "undo", photo)
 
     final = tmp_path / "final.jpg"
     cli("ai", "render", photo, final, "--max-side", "100")
@@ -172,8 +188,42 @@ def test_j6_merge_then_grade(cli, tmp_path):
     assert capture.get("camera") == "Synthetic"
 
 
+def test_j6_night_focus_stack_then_grade(cli, tmp_path):
+    """A night pair (moved stars, a lamp and a person in one frame) focus-stacked with masks
+    through a prepared request, refused when the frames do not line up, then graded."""
+    from lumora.ai.frames import save_mask
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import night_focus_pair
+
+    frames, t = night_focus_pair()
+    files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]
+    ground, shared, person = (str(save_mask(t[k], tmp_path / f"{k}.png"))
+                              for k in ("ground", "shared", "subject"))
+    areas = {"align": {"path": ground}, "exposure": {"path": shared},
+             "take": [{"frame": 0, "path": ground, "invert": True},
+                      {"frame": 1, "path": person}]}
+    req = cli("tool", "run", "prepare_focus", json.dumps(
+        {"files": files, "areas": areas})).json()["request"]
+    out = tmp_path / "night.tif"
+    res = cli("tool", "run", "stack_focus", json.dumps(
+        {"request": req, "plan": {"reference": 1}, "output_path": str(out)})).json()
+    assert res["warnings"] == [] and res["alignment"][0]["residual_px"] < 1
+    mask = t["subject"] > 0.5  # frame 1 is the reference: its person is untouched
+    np.testing.assert_array_equal(read_image(out).data[mask], frames[1][mask])
+    assert cli("ai", "prepare", out).json()["request"]
+
+    other = write_linear_tiff(night_focus_pair(parallax=4.0)[0][1], tmp_path / "moved.tif")
+    bad = tmp_path / "bad.tif"
+    res = cli("tool", "run", "stack_focus", json.dumps(
+        {"files": [files[0], str(other)], "areas": areas, "output_path": str(bad)}),
+        check=False).json()
+    assert res["rejected"] and "does not align" in res["reason"] and not bad.exists()
+
+
 @pytest.mark.parametrize("case", ["missing", "corrupt", "bad_json", "bad_request",
                                   "bad_tool_args"])
+
+
 def test_j7_errors_are_one_line(cli, photo, tmp_path, case):
     if case == "missing":
         r = cli("ai", "prepare", tmp_path / "nope.dng", check=False)
@@ -247,7 +297,8 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
 
 def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
     """A night landscape with a light-pollution dome: the CLI tool corrects the sky, leaves
-    the ground untouched, and reports where; a frame with no sky is left alone (#77)."""
+    the ground untouched, and reports where; a frame with no sky is left alone (#77); a
+    stack's background is removed from the sky only (#64)."""
     from lumora.core.io import read_image, write_linear_tiff
     from tests.synthetic import night_landscape
 
@@ -258,11 +309,24 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
         {"input_path": str(src), "output_path": str(out), "save_layers": True})).json()
     assert res["sky"]["source"] == "auto" and res["warnings"] == []
     assert res["foreground"]["mean_change_pct"] < 1.0
+    assert {"sky", "ground"} <= set(res["metrics"]["regions"])
+    assert res["metrics"]["mask"]["mask_coverage_pct"] > 30
+    assert isinstance(res["checks"], list)
     assert (tmp_path / "clean_mask.png").is_file()
     got = read_image(out).data
     low = slice(int(0.8 * img.shape[0]), None)
     np.testing.assert_array_equal(got[low], img[low])
     assert not np.array_equal(got[:100], img[:100])
+
+    # fade the faint stars only: the brightest stay as they are, and so does the ground
+    faded = cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src), "output_path": str(tmp_path / "faded.tif"), "plan": {
+            "remove_gradient": False, "star_reduction": 0.7, "keep_bright_stars": 0.05}})).json()
+    stars = faded["star_reduction"]
+    assert 0 < stars["kept"] < stars["stars"] and 0 < stars["footprint_pct"] < 60
+    got = read_image(tmp_path / "faded.tif").data
+    np.testing.assert_array_equal(got[low], img[low])
+    assert (got <= img).all() and not np.array_equal(got, img)
 
     # optional H-alpha step on the cleaned sky, with a guide image and the sky mask
     guide = tmp_path / "guide.png"
@@ -281,8 +345,20 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
         {"input_path": str(out), "output_path": str(tmp_path / "starless.tif")})).json()
     starless = read_image(sep["output_path"]).data
     stars = read_image(sep["stars_path"]).data
-    np.testing.assert_allclose(starless + stars, got, atol=1e-4)
+    np.testing.assert_allclose(starless + stars, read_image(out).data, atol=1e-4)
     assert 0 < sep["star_flux_pct"] < 50
+    # a stack with a dome in one corner: remove_background flattens the sky only (#64)
+    from tests.synthetic import background_scene
+
+    scene = background_scene(ground=0.01, band=0.0)
+    stack = write_linear_tiff(scene["image"], tmp_path / "stack.tif")
+    bg = cli("tool", "run", "remove_background", json.dumps(
+        {"input_path": str(stack), "output_path": str(tmp_path / "stack_clean.tif"),
+         "plan": {"horizon": [[0, 0.8], [1, 0.8]]}, "preview": None})).json()
+    assert bg["removed"] and bg["residual_gradient_pct"]["after"] < 5
+    ground = slice(200, None)  # the foreground below the horizon's feather
+    np.testing.assert_array_equal(read_image(tmp_path / "stack_clean.tif").data[ground],
+                                  scene["image"][ground])
 
     flat = np.full((120, 160, 3), 0.02, np.float32)
     src2 = write_linear_tiff(flat, tmp_path / "flat.tif")
@@ -294,7 +370,8 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
 
 def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
     """Meteor detection with the user's own plate solution (.wcs): the shower radiant is
-    placed and every candidate gets its radiant offset (#79)."""
+    placed and every candidate gets its radiant offset (#79); a shower-only composite keeps
+    just the members (#62)."""
     from lumora.core.io import write_linear_tiff
     from tests.synthetic import shower_sequence
     from tests.test_radiant import _gem_wcs_and_radiant
@@ -310,6 +387,15 @@ def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
     offsets = {c["frame"] - 1: c["radiant_offset_deg"] for c in info["candidates"]}
     assert [offsets[k] <= 15 for k in range(len(segs))] == member
 
+    # a shower-only composite keeps the members and says why each sporadic was dropped (#62)
+    base = write_linear_tiff(np.median(np.stack(frames), axis=0), tmp_path / "base.tif")
+    comp = cli("tool", "run", "composite_meteors", json.dumps(
+        {"review_request": info["request"], "base_path": str(base), "preview": None,
+         "output_path": str(tmp_path / "shower.tif"),
+         "filters": {"shower_only": True, "radiant_tolerance_deg": 15}})).json()
+    assert len(comp["included"]) == sum(member)
+    assert [d["reason"] for d in comp["dropped"]] == ["off_radiant"] * (len(member) - sum(member))
+    assert comp["locked_filters"] == ["radiant_tolerance_deg", "shower_only"]
 
 def test_j13_compute_device(cli, tmp_path):
     """`lumora doctor` shows the default device; stack_astro reports the device it used and
@@ -329,3 +415,50 @@ def test_j13_compute_device(cli, tmp_path):
         {"files": files, "output_path": str(tmp_path / "x.tif"), "device": "gpu0"}),
         check=False)
     assert bad.code != 0 and "unknown device" in bad.err and not (tmp_path / "x.tif").exists()
+
+
+def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
+    """Stacking an untracked night with a tree in front of the sky: the composite takes the
+    tree from the as-shot stack instead of the star-registered sky, and reports the
+    skyline (#66)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.test_skyline import _windy_tree_night
+
+    frames, _, tree = _windy_tree_night()
+    files = [str(write_linear_tiff(f, tmp_path / f"t{i}.tif")) for i, f in enumerate(frames)]
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(out), "save_layers": True,
+         "plan": {"reference": 4, "method": "median", "horizon": [[0, 0.62], [1, 0.62]]},
+         "preview": None})).json()
+    assert set(res["skyline"]) >= {"horizon_step_px", "band_px", "occluder_pct",
+                                   "seam_contrast_pct"}
+    assert res["skyline"]["occluder_pct"] > 0
+    comp = read_image(out).data
+    ground = read_image(tmp_path / "stack_ground.tif").data
+    np.testing.assert_allclose(comp[tree], ground[tree], atol=1e-6)
+
+def test_j15_astro_stack_self_check_and_frame_mask(cli, tmp_path):
+    """Stacking a night with a wrong exposure, a bumped tripod and a car light: the rule
+    plan rejects those frames with a reason each; a frame mask hides the car light in its
+    own frame only, so that frame stays in the stack (#83)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.test_frame_checks import _bad_night
+
+    frames, _ = _bad_night()
+    files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(out), "preview": None})).json()
+    reasons = {int(k): v for k, v in res["plan"]["exclude_reasons"].items()}
+    assert sorted(reasons) == [2, 4, 6] and "tripod" in reasons[4]
+    assert read_image(out).data.shape == frames[0].shape
+
+    light = [[[0.15, 0.8], [0.45, 0.8], [0.45, 1.0], [0.15, 1.0]]]
+    plan = {**res["plan"], "exclude": [2, 4], "exclude_reasons": {}}
+    res2 = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(tmp_path / "masked.tif"), "plan": plan,
+         "frame_masks": [{"frame": 6, "polygons": light}], "preview": None})).json()
+    assert res2["plan"]["exclude"] == [2, 4]
+    lit = read_image(out).data[195:235, 70:110].mean()
+    assert abs(read_image(tmp_path / "masked.tif").data[195:235, 70:110].mean() - lit) < 0.01
