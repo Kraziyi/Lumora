@@ -389,3 +389,28 @@ def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
     comp = read_image(out).data
     ground = read_image(tmp_path / "stack_ground.tif").data
     np.testing.assert_allclose(comp[tree], ground[tree], atol=1e-6)
+
+def test_j15_astro_stack_self_check_and_frame_mask(cli, tmp_path):
+    """Stacking a night with a wrong exposure, a bumped tripod and a car light: the rule
+    plan rejects those frames with a reason each; a frame mask hides the car light in its
+    own frame only, so that frame stays in the stack (#83)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.test_frame_checks import _bad_night
+
+    frames, _ = _bad_night()
+    files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(out), "preview": None})).json()
+    reasons = {int(k): v for k, v in res["plan"]["exclude_reasons"].items()}
+    assert sorted(reasons) == [2, 4, 6] and "tripod" in reasons[4]
+    assert read_image(out).data.shape == frames[0].shape
+
+    light = [[[0.15, 0.8], [0.45, 0.8], [0.45, 1.0], [0.15, 1.0]]]
+    plan = {**res["plan"], "exclude": [2, 4], "exclude_reasons": {}}
+    res2 = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(tmp_path / "masked.tif"), "plan": plan,
+         "frame_masks": [{"frame": 6, "polygons": light}], "preview": None})).json()
+    assert res2["plan"]["exclude"] == [2, 4]
+    lit = read_image(out).data[195:235, 70:110].mean()
+    assert abs(read_image(tmp_path / "masked.tif").data[195:235, 70:110].mean() - lit) < 0.01
