@@ -27,6 +27,8 @@ Lumora 的每个能力都是注册表里的一个工具（`lumora/agent/tools.py
 
 流星是两步决定：`detect_meteors` → AI 审核（`meteor_review`）→ `prepare_meteor_composite` → AI 定合成方案（`meteor_composite_plan`）→ `composite_meteors`。任何一步不回答都用规则。
 
+`stack_astro` 分开叠天空和地景时（#66），合成沿着真实的天际线走：地平线以上一小段（`band_px`，默认长边的 1%）以及站在地上、比附近天空暗的东西（树、杆子、建筑，在天际线以上长边 15% 的范围内找，必须和地面连着）都用按拍摄原样叠的那一层，再平滑过渡到按星点配准的天空。这样风吹的树冠、被蒙版算成天空的树不会跟着星空转出暗色拖影和黑洞，边缘也没有亮边；那一段天空来自同一批帧、同一时间段，亮度和颜色一致，只是星点略有拖线。地面（蒙版以下）就是原样叠加层，逐位不变；计划给的地平线仍然优先。结果里的 `skyline`：`horizon_step_px`（相邻列天际线最大跳变）、`band_px`、`occluder_pct`（因为有遮挡物而用原样层的天空比例）、`seam_contrast_pct`（过渡区两层背景差，接近 0 表示没有接缝）。全景拼接时地景的接缝和曝光匹配还没做。
+
 延时：`prepare_timelapse` → AI 定计划 → `plan_timelapse`（返回关键帧和 prompt）→ AI 逐个关键帧 `prepare_edit`/`submit_edit` → `render_timelapse`（读各关键帧的编辑历史并插值）。
 
 ## 现有工具

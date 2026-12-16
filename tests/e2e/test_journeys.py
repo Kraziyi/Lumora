@@ -355,3 +355,23 @@ def test_j13_compute_device(cli, tmp_path):
         {"files": files, "output_path": str(tmp_path / "x.tif"), "device": "gpu0"}),
         check=False)
     assert bad.code != 0 and "unknown device" in bad.err and not (tmp_path / "x.tif").exists()
+def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
+    """Stacking an untracked night with a tree in front of the sky: the composite takes the
+    tree from the as-shot stack instead of the star-registered sky, and reports the
+    skyline (#66)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.test_skyline import _windy_tree_night
+
+    frames, _, tree = _windy_tree_night()
+    files = [str(write_linear_tiff(f, tmp_path / f"t{i}.tif")) for i, f in enumerate(frames)]
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"files": files, "output_path": str(out), "save_layers": True,
+         "plan": {"reference": 4, "method": "median", "horizon": [[0, 0.62], [1, 0.62]]},
+         "preview": None})).json()
+    assert set(res["skyline"]) >= {"horizon_step_px", "band_px", "occluder_pct",
+                                   "seam_contrast_pct"}
+    assert res["skyline"]["occluder_pct"] > 0
+    comp = read_image(out).data
+    ground = read_image(tmp_path / "stack_ground.tif").data
+    np.testing.assert_allclose(comp[tree], ground[tree], atol=1e-6)

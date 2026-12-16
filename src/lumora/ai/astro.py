@@ -180,7 +180,12 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
 def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
                   device: str | None = None) -> dict[str, np.ndarray]:
     """Stack `frames` as `plan` says. `device`: see `lumora.accel.device.compute_device`."""
+def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan) -> dict[str, Any]:
+    """{'sky', 'ground', 'composite'} layers, plus 'skyline' (a report) when sky and ground
+    are stacked separately: the composite follows the real skyline (lumora.multi.skyline),
+    taking trees and poles standing against the sky from the as-shot stack."""
     from lumora.multi.astro_stack import sky_mask_from_motion, stack_sky_and_ground
+    from lumora.multi.skyline import blend_sky_and_ground
 
     keep = [i for i in range(len(frames)) if i not in set(plan.exclude)]
     fs = [frames[i] for i in keep]
@@ -193,3 +198,9 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
         mask = sky_mask_from_motion(fs)
     return stack_sky_and_ground(fs, mask, keep.index(plan.reference), plan.method, plan.kappa,
                                 device=device)
+    layers: dict[str, Any] = dict(stack_sky_and_ground(fs, mask, keep.index(plan.reference),
+                                                       plan.method, plan.kappa))
+    if mask is not None and (mask > 0.5).any() and not (mask > 0.5).all():
+        layers["composite"], layers["skyline"] = blend_sky_and_ground(
+            layers["sky"], layers["ground"], mask)
+    return layers
