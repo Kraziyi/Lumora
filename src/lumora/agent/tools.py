@@ -677,6 +677,36 @@ def measure_level_tool(inp: ImageInput) -> dict[str, Any]:
     return estimate_level(load(Path(inp.input_path), half_size=True).data)
 
 
+class MasksInput(BaseModel):
+    input_path: str
+    output_dir: str = Field(..., description="Folder for one 16-bit PNG per mask")
+    names: list[str] | None = Field(None, description="Default: every mask available")
+    models: bool = Field(False, description="Use (and on first use download) the mask "
+                                            "models of lumora[masks]; default rules or "
+                                            "already-downloaded models")
+
+
+@tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
+      "foreground, subject) and depth (0 near, 1 far), as PNGs, with what decided each "
+      "(model or rule). Plans use them as local targets or {type: named|depth}.",
+      MasksInput, category="single")
+def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
+    import cv2
+    import numpy as np
+
+    from lumora.core.raw import load
+    from lumora.masks.semantic import compute_masks
+
+    ms = compute_masks(load(Path(inp.input_path), half_size=True).data, inp.names,
+                       backend="model" if inp.models else "auto")
+    out = Path(inp.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for k, m in ms.masks.items():
+        p = out / f"{k}.png"
+        cv2.imwrite(str(p), (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
+        paths[k] = str(p)
+    return {"masks": paths, "decided_by": ms.decided_by}
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")
@@ -1269,6 +1299,40 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     result["next"] = {"tool": "prepare_edit", "input_path": result["output_path"],
                       "prompt": plan.grading_prompt}
     return result
+
+
+# ---- star separation ------------------------------------------------------------------------
+
+class SeparateStarsInput(BaseModel):
+    input_path: str
+    output_path: str = Field(..., description="Starless layer")
+    stars_path: str | None = Field(None, description="Star layer (default <out>_stars)")
+    fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
+    linear: bool = True
+
+
+@tool("separate_stars", "Split a night-sky image into a starless layer and a star layer "
+      "(classical white top-hat, no model), with starless + stars == input. Use it to look at "
+      "or export the layers; to grade the nebula without touching the stars, set "
+      "`stars.separate` in the edit instead (prepare_edit/submit_edit), which also gives the "
+      "stars their own brightness, saturation and reduction. Returns both paths and the "
+      "share of the light in the star layer.", SeparateStarsInput, category="astro")
+def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
+    from lumora.ai.frames import load_frames
+    from lumora.core.io import write_output
+    from lumora.single.stars import separate_stars
+
+    img = load_frames([inp.input_path])[0].data
+    starless, stars = separate_stars(img, inp.fwhm_px)
+    out = Path(inp.output_path)
+    sp = Path(inp.stars_path) if inp.stars_path else out.with_name(
+        f"{out.stem}_stars{out.suffix}")
+    total = float(img.sum()) or 1.0
+    return {"output_path": str(write_output(starless, out, linear=inp.linear,
+                                            source=inp.input_path)),
+            "stars_path": str(write_output(stars, sp, linear=inp.linear,
+                                           source=inp.input_path)),
+            "star_flux_pct": round(100.0 * float(stars.sum()) / total, 3)}
 
 
 # ---- emission nebulae (H-alpha) ------------------------------------------------------------

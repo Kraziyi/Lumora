@@ -109,6 +109,10 @@ your job; Lumora adds no contrast of its own.
 white_balance.temperature_k is absolute (null = as shot), so start from the as-shot value \
 (e.g. 4300 K as shot -> 4800 K is warmer). For a creative tint on top, or inside a local \
 adjustment, use color.temperature_shift / tint_shift instead.
+- Night skies: when you push nebula or Milky Way colour (saturation, HSL, colour grading, \
+local colour), set stars.separate true so the grade works on a starless sky and the stars \
+keep their own colour and size; stars.brightness, stars.saturation and stars.reduction then \
+act on the stars only.
 - Targets "sky"/"foreground"/"ground" without a named mask are only a soft gradient at \
 scene.horizon_y: fine for a gentle sky darkening, wrong across mountains, trees or a bright \
 horizon. For a tighter sky selection give a MaskSpec that intersects the gradient with a \
@@ -146,8 +150,9 @@ available_masks; "sky", "foreground" and "ground" also work without a mask if yo
 scene.horizon_y. Otherwise use a parametric MaskSpec, for example
 {{"components": [{{"shape": {{"type": "linear", "x0": 0.5, "y0": 0.0, "x1": 0.5, "y1": 0.5}}}}]}}
 (linear: 1 at (x0, y0) fading to 0 at (x1, y1); also "radial" cx, cy, rx, ry, feather; \
-"luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; coordinates are 0..1 \
-from the top-left).
+"luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; "named" name (one of \
+available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); coordinates are \
+0..1 from the top-left).
 
 Editable parameters (path: type [range] default - meaning):
 {{guide}}

@@ -485,3 +485,29 @@ def shower_sequence(radiant_xy: tuple[float, float], n_members: int = 10,
         segs.append((p0[0], p0[1], p1[0], p1[1]))
         member.append(bool(is_m))
     return frames, segs, member
+
+
+def landscape_scene(h: int = 120, w: int = 160, seed: int = 0
+                    ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Gradient sky, a textured mountain ridge across the whole width and a lake below that
+    mirrors the sky (blue, so colour alone cannot tell sky from water).
+
+    Returns the linear image and boolean truth masks "sky", "mountain" and "water".
+    """
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    y = yy / (h - 1)
+    ridge = 0.38 + 0.08 * np.sin(xx[0] / w * 2 * np.pi * 1.5 + seed) \
+        + 0.04 * np.sin(xx[0] / w * 2 * np.pi * 4.3)
+    shore = 0.68
+    sky_t = (y < ridge[None, :])
+    water_t = y >= shore
+    mountain_t = ~sky_t & ~water_t
+    sky = np.dstack([0.25 + 0.35 * y, 0.35 + 0.30 * y, 0.70 + 0.15 * y])
+    tex = rng.uniform(0.04, 0.16, (h, w, 1)).astype(np.float32)
+    rock = tex * np.array([0.9, 0.85, 0.6], np.float32)
+    mirror_y = np.clip(2 * shore - y, 0, 1)  # reflection of the sky, darker and rippled
+    refl = np.dstack([0.25 + 0.35 * mirror_y, 0.35 + 0.30 * mirror_y, 0.70 + 0.15 * mirror_y])
+    refl = refl * (0.7 + 0.05 * np.sin(yy * 1.7)[..., None])
+    img = np.where(sky_t[..., None], sky, np.where(water_t[..., None], refl, rock))
+    return img.astype(np.float32), {"sky": sky_t, "mountain": mountain_t, "water": water_t}

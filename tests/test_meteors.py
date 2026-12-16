@@ -387,6 +387,60 @@ def test_composite_keeps_measured_flux_ratios_across_exposures(blend):
         assert sums[2] / sums[0] == pytest.approx(4.0, rel=0.05)
 
 
+def _known_light(peak, seed, noise=0.004):
+    """A streak of known light on a noisy sky: (frames, mask, streak, its true light per
+    channel inside the streak mask). The stars stand still, so the neighbour median removes
+    them and only the noise is left; the frame is large enough that the streak does not
+    shift the frame's own sky level."""
+    from lumora.multi.meteors import Streak, streak_mask
+
+    frames, mask = night_sequence(n=6, h=240, w=320, noise=noise, seed=seed, n_stars=200,
+                                  rot_deg=0.0, shift=(0.0, 0.0))
+    (p0, p1), clean = METEOR, frames[3]
+    frames[3] = add_streak(clean, p0, p1, peak=peak, width=3)
+    s = Streak("m", 3, *p0, *p1, length_px=69.5, width_px=3.0, straightness=1.0, peak=peak)
+    light = (frames[3] - clean) * streak_mask(s, mask.shape)[..., None]
+    return frames, mask, s, light.sum(axis=(0, 1))
+
+
+@pytest.mark.parametrize("peak", [0.1, 0.03])
+def test_noise_is_not_counted_as_meteor_light(peak):
+    # regression: only the positive half of the noise was kept, so the fainter the meteor
+    # the brighter it came out (7 % too bright at peak 0.1, 27 % at 0.03)
+    from lumora.core.color import luminance
+    from lumora.multi.meteors import composite_meteors_report
+
+    measured, added = [], []
+    for seed in range(8):  # the mean over skies: one sky's own noise is not a bias
+        frames, mask, s, true = _known_light(peak, seed)
+        base = np.mean(frames[:3], axis=0)
+        out, (m,) = composite_meteors_report(base, frames, [s], mask, blend="add")
+        measured.append(m.flux / float(luminance(true[None, None])[0, 0]))
+        added.append((out - base).sum(axis=(0, 1)) / (true * m.gain))
+    assert np.mean(measured) == pytest.approx(1.0, abs=0.04)
+    np.testing.assert_allclose(np.mean(added, axis=0), 1.0, atol=0.05)  # every channel
+
+
+def test_meteor_light_keeps_the_unclipped_sum_and_never_grows():
+    from lumora.multi.meteors import meteor_light
+
+    rng = np.random.default_rng(0)
+    smask = np.zeros((40, 60), np.float32)
+    smask[10:30, 10:50] = 0.7
+    res = rng.normal(0, 0.01, (40, 60, 3)).astype(np.float32)
+    res[18:22, 15:45] += np.array([0.05, 0.02, 0.1], np.float32)
+    light = meteor_light(res, smask)
+    clipped = np.clip(res, 0, None) * smask[..., None]
+    np.testing.assert_allclose(light.sum((0, 1)), (res * smask[..., None]).sum((0, 1)),
+                               rtol=1e-4)
+    assert (light >= 0).all() and (light <= clipped).all()
+    # nothing to correct: the pixels are returned as they are
+    np.testing.assert_array_equal(meteor_light(clipped, smask), clipped * smask[..., None])
+    # no light above the sky: nothing is added, and nothing is divided by zero
+    assert not meteor_light(-np.abs(res), smask).any()
+    assert not meteor_light(res - 1.0, smask).any()
+
+
 def test_global_brightness_scales_every_meteor_equally():
     from lumora.multi.meteors import composite_meteors_report
 
@@ -415,7 +469,9 @@ def test_composite_adds_only_the_source_frame_pixels_inside_the_streak():
     lv = {j: float(np.median(luminance(frames[j])[mask > 0.5])) for j in range(len(frames))}
     src = frames[4]
     bg = np.median(np.stack([frames[j] * (lv[4] / lv[j]) for j in _neighbours(4, 8, 2)]), 0)
-    meteor = np.clip(src - bg, 0, None) * streak_mask(s, (h, w))[..., None]
+    light = (src - bg) * streak_mask(s, (h, w))[..., None]
+    meteor = np.clip(light, 0, None)  # one factor per channel: the sum with the noise's
+    meteor = meteor * (light.sum(axis=(0, 1)) / meteor.sum(axis=(0, 1)))  # negative half
     warp = register_sky(base, src, mask)
     expected = cv2.warpAffine(meteor * m.gain * m.scale, warp, (w, h),
                               flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
