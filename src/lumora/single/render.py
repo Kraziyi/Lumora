@@ -8,6 +8,9 @@ linear light until the display-space steps):
   3. exposure, base look       base look = camera-profile-like curve for RAW files
   4. noise reduction           before anything that amplifies noise
   5. presence                  dehaze, clarity, texture
+     (star separation: with `stars.separate` the image is split into a starless and a star
+      layer before clarity/texture; steps 5-10 grade the starless sky, the stars follow
+      only the global tone and curve plus their own controls and are added back after 10)
   6. tone                      contrast, highlights, shadows, whites, blacks
   7. tone curve                point curves in display space
   8. colour                    temperature/tint nudge, saturation, vibrance
@@ -33,6 +36,7 @@ from typing import Any
 
 import numpy as np
 
+from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import rasterize
 from lumora.single.base import apply_base
@@ -41,6 +45,7 @@ from lumora.single.detail import apply_presence, dehaze, reduce_noise, sharpen
 from lumora.single.effects import apply_effects
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
+from lumora.single.stars import separate_stars, star_halo, star_noise
 from lumora.single.tone import apply_curve, apply_tone
 
 __all__ = ["render", "render_global_color", "apply_tone", "apply_color"]
@@ -117,9 +122,10 @@ def _noise_halo(p: EditParams) -> int:
 
 
 def _late_halo(p: EditParams, h: int, w: int) -> int:
-    """Context needed by local adjustments, film and sharpening (after global presence)."""
+    """Context needed by star separation, local adjustments, film and sharpening (after
+    global presence)."""
     diag = float(np.hypot(h, w))
-    px = 0.0
+    px = float(star_halo(p.stars.fwhm_px)) if p.stars.separate else 0.0
     for adj in p.local:
         px += 3 * adj.feather_px + _presence_halo(adj.presence, diag)
         for comp in getattr(adj.mask, "components", []):
@@ -149,19 +155,44 @@ def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.nd
     return out
 
 
+def _star_tone(starless: np.ndarray, stars: np.ndarray, p: EditParams) -> np.ndarray:
+    """The star layer after the global tone and curve and its own controls:
+    T(starless + stars) - T(starless), so a tone-only edit renders as without separation."""
+    tone = p.tone.model_copy(update={"exposure_ev": 0.0})
+    with_stars = apply_curve(apply_tone(starless + stars, tone), p.curve)
+    stars = with_stars - apply_curve(apply_tone(starless, tone), p.curve)
+    sp = p.stars
+    if sp.saturation:
+        y = luminance(stars)[..., None]
+        stars = y + (stars - y) * np.float32(1.0 + sp.saturation)
+    gain = (2.0 ** sp.brightness) * (1.0 - sp.reduction)
+    if gain != 1.0:
+        stars = stars * np.float32(gain)
+    return stars.astype(np.float32, copy=False)
+
+
 def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
           meta: dict[str, Any] | None, seed: int,
-          trim: tuple[int, int, int, int] = (0, 0, 0, 0)) -> np.ndarray:
+          trim: tuple[int, int, int, int] = (0, 0, 0, 0),
+          noise: float | None = None) -> np.ndarray:
     """Steps 5b-12: clarity/texture, tone ... sharpening. TRIM: context no longer needed
-    after clarity/texture, cut away before the cheaper steps run (tiles only)."""
+    after clarity/texture, cut away before the cheaper steps run (tiles only). NOISE: the
+    star threshold measured on the whole image (tiles only)."""
+    stars = None
+    if p.stars.separate:
+        img, stars = separate_stars(img, p.stars.fwhm_px, noise=noise)
     out = apply_presence(img, p.presence.model_copy(update={"dehaze": 0.0}))
     top, bottom, left, right = trim
     if any(trim):
         out = out[top:out.shape[0] - bottom, left:out.shape[1] - right]
+        if stars is not None:
+            stars = stars[top:stars.shape[0] - bottom, left:stars.shape[1] - right]
         reg = _REGION.get()
         if reg is not None:
             _REGION.set(Region(reg.full_h, reg.full_w, reg.y0 + top, reg.x0 + left,
                                reg.fields, reg.analysis, reg.wanted))
+    if stars is not None:
+        stars = _star_tone(out, stars, p)
     out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}))
     out = apply_curve(out, p.curve)
     out = apply_color(out, p.color)
@@ -175,6 +206,8 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
             continue
         local = _apply_local(out, adj, f"local{i}")
         out = out + (local - out) * m[..., None]
+    if stars is not None:
+        out = out + stars
 
     if p.film.stock or p.film.lut:
         from lumora.single.film import apply_film
@@ -321,11 +354,12 @@ def render(img: np.ndarray, params: EditParams,
         trim = (max(0, ty - y0 - late_pad), max(0, y1 - ty1 - late_pad),
                 max(0, tx - x0 - late_pad), max(0, x1 - tx1 - late_pad))
         with region(Region(h, w, y0, x0, fields)):
-            out = _late(src[y0:y1, x0:x1], p, masks, meta, seed, trim=trim)
+            out = _late(src[y0:y1, x0:x1], p, masks, meta, seed, trim=trim, noise=noise)
         return out, y0 + trim[0], x0 + trim[2]
 
     pre = np.empty((h, w, 3), np.float32)
     _tiled(img, pre, early, pad1, size)
+    noise = star_noise(pre, p.stars.fwhm_px) if p.stars.separate else None
     _tiled(pre, pre, late, pad2, size)
 
     g, e = p.geometry, p.effects

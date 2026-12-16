@@ -1230,6 +1230,40 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     return result
 
 
+# ---- star separation ------------------------------------------------------------------------
+
+class SeparateStarsInput(BaseModel):
+    input_path: str
+    output_path: str = Field(..., description="Starless layer")
+    stars_path: str | None = Field(None, description="Star layer (default <out>_stars)")
+    fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
+    linear: bool = True
+
+
+@tool("separate_stars", "Split a night-sky image into a starless layer and a star layer "
+      "(classical white top-hat, no model), with starless + stars == input. Use it to look at "
+      "or export the layers; to grade the nebula without touching the stars, set "
+      "`stars.separate` in the edit instead (prepare_edit/submit_edit), which also gives the "
+      "stars their own brightness, saturation and reduction. Returns both paths and the "
+      "share of the light in the star layer.", SeparateStarsInput, category="astro")
+def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
+    from lumora.ai.frames import load_frames
+    from lumora.core.io import write_output
+    from lumora.single.stars import separate_stars
+
+    img = load_frames([inp.input_path])[0].data
+    starless, stars = separate_stars(img, inp.fwhm_px)
+    out = Path(inp.output_path)
+    sp = Path(inp.stars_path) if inp.stars_path else out.with_name(
+        f"{out.stem}_stars{out.suffix}")
+    total = float(img.sum()) or 1.0
+    return {"output_path": str(write_output(starless, out, linear=inp.linear,
+                                            source=inp.input_path)),
+            "stars_path": str(write_output(stars, sp, linear=inp.linear,
+                                           source=inp.input_path)),
+            "star_flux_pct": round(100.0 * float(stars.sum()) / total, 3)}
+
+
 # ---- emission nebulae (H-alpha) ------------------------------------------------------------
 
 class EmissionGuide(BaseModel):

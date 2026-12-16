@@ -276,6 +276,14 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
     assert ha["decided_by"] == "user" and len(ha["clip_pct"]) == 3
     np.testing.assert_array_equal(read_image(tmp_path / "ha.tif").data[low], img[low])
 
+    # star separation (#65): the two layers add back to the cleaned image
+    sep = cli("tool", "run", "separate_stars", json.dumps(
+        {"input_path": str(out), "output_path": str(tmp_path / "starless.tif")})).json()
+    starless = read_image(sep["output_path"]).data
+    stars = read_image(sep["stars_path"]).data
+    np.testing.assert_allclose(starless + stars, got, atol=1e-4)
+    assert 0 < sep["star_flux_pct"] < 50
+
     flat = np.full((120, 160, 3), 0.02, np.float32)
     src2 = write_linear_tiff(flat, tmp_path / "flat.tif")
     res2 = cli("tool", "run", "process_milky_way", json.dumps(
