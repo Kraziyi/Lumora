@@ -9,6 +9,15 @@ tested tolerance, not bit for bit:
   speed; Apple GPUs have none), so a sample that lies exactly on the kappa * sigma
   boundary can be kept on one path and rejected on the other.
 
+`warp_rows` and `downscale_area` move the sky stack's alignment to the device too: frames
+(float16 or float32) are copied as they are and widened there, then warped with bilinear
+sampling and reflected borders like `cv2.warpAffine(..., BORDER_REFLECT)`. OpenCV rounds
+sample positions to 1/32 px, the device does not, so the two differ by a small fraction of
+the local gradient.
+
+Device names are torch's ('cuda', 'mps', ...), plus 'torch-cpu': the torch code on the
+CPU, for parity checks without a GPU.
+
 torch is optional (`lumora[ml]`); nothing here is imported unless a device is requested.
 """
 
@@ -29,6 +38,65 @@ def resolve_device(device: str | None) -> str:
 
         return torch_device()
     return device
+
+
+def torch_name(device: str) -> str:
+    return "cpu" if device == "torch-cpu" else device
+
+
+def to_device(a: np.ndarray, device: str) -> Any:
+    """NumPy array -> float32 tensor on `device`, copied in its own dtype (float16 stays
+    float16 on the way) and widened there."""
+    import torch
+
+    x = torch.from_numpy(np.ascontiguousarray(a))
+    if a.dtype not in (np.float16, np.float32):
+        x = x.float()
+    dev = torch_name(device)
+    if dev != "cpu":
+        x = x.pin_memory().to(dev, non_blocking=True) if dev == "cuda" else x.to(dev)
+    return x.float()
+
+
+def warp_rows(src: np.ndarray, warp: np.ndarray, out_h: int, out_w: int,
+              device: str) -> Any:
+    """`cv2.warpAffine(src, warp, (out_w, out_h), INTER_LINEAR | WARP_INVERSE_MAP,
+    BORDER_REFLECT)` on `device`: an out_h x out_w x C float32 tensor. `warp` maps output
+    pixel coordinates to `src` coordinates."""
+    import torch
+    import torch.nn.functional as F
+
+    x = to_device(src, device)
+    if x.ndim == 2:
+        x = x[..., None]
+    hs, ws = x.shape[:2]
+    dev = x.device
+    ys = torch.arange(out_h, device=dev, dtype=torch.float32)[:, None]
+    xs = torch.arange(out_w, device=dev, dtype=torch.float32)[None, :]
+    m = [float(v) for v in np.asarray(warp, np.float64).ravel()]
+    sx = m[0] * xs + m[1] * ys + m[2]
+    sy = m[3] * xs + m[4] * ys + m[5]
+    # align_corners=False reflects about -0.5 and size - 0.5: OpenCV's BORDER_REFLECT
+    grid = torch.stack(((2 * sx + 1) / ws - 1, (2 * sy + 1) / hs - 1), dim=-1)[None]
+    with torch.no_grad():
+        out = F.grid_sample(x.permute(2, 0, 1)[None], grid, mode="bilinear",
+                            padding_mode="reflection", align_corners=False)
+    out = out[0].permute(1, 2, 0)
+    return out if src.ndim == 3 else out[..., 0]
+
+
+def downscale_area(img: np.ndarray, size: tuple[int, int], device: str) -> np.ndarray:
+    """Area downscale to size = (width, height) on `device` (like cv2.INTER_AREA); returns
+    a float32 NumPy array. Saves converting a float16 frame on the CPU."""
+    import torch
+    import torch.nn.functional as F
+
+    x = to_device(img, device)
+    chw = x.permute(2, 0, 1)[None] if x.ndim == 3 else x[None, None]
+    with torch.no_grad():
+        out = F.interpolate(chw, size=(size[1], size[0]), mode="area")[0]
+    out = out.permute(1, 2, 0) if x.ndim == 3 else out[0]
+    return out.to("cpu").numpy().astype(np.float32, copy=False)
 
 
 def _median(x: Any) -> Any:
@@ -60,18 +128,12 @@ def _sigma_clip(x: Any, kappa: float, iters: int = 3) -> Any:
     return torch.where(mask, x, zero).sum(0) / cnt
 
 
-def combine_block(block: np.ndarray, method: str, kappa: float, device: str) -> np.ndarray:
-    """Combine an N x rows x ... float16/float32 block on `device` in float32; returns a
-    float32 NumPy array."""
+def combine_block(block: Any, method: str, kappa: float, device: str) -> np.ndarray:
+    """Combine an N x rows x ... block (float16/float32 NumPy array, or a tensor already on
+    the device) in float32; returns a float32 NumPy array."""
     import torch
 
-    # float16 blocks (compact sequences) are copied as float16 and widened on the device
-    x = torch.from_numpy(np.ascontiguousarray(block))
-    if block.dtype not in (np.float16, np.float32):
-        x = x.float()
-    if device != "cpu":
-        x = x.pin_memory().to(device, non_blocking=True) if device == "cuda" else x.to(device)
-    x = x.float()
+    x = to_device(block, device) if isinstance(block, np.ndarray) else block.float()
     with torch.no_grad():
         if method == "sigma_clip":
             out = _sigma_clip(x, kappa)

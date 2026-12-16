@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import Literal
+from typing import Any, Literal
 
 import cv2
 import numpy as np
@@ -223,19 +223,29 @@ def _star_image(img: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
     return cv2.GaussianBlur(s, (0, 0), 1.5)
 
 
+def _area(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    return cv2.resize(img.astype(np.float32, copy=False), size, interpolation=cv2.INTER_AREA)
+
+
 def register_sky(ref: np.ndarray, mov: np.ndarray, sky_mask: np.ndarray | None = None,
-                 max_side: int = 2000) -> np.ndarray:
-    """2x3 rigid warp mapping reference coordinates to `mov` (use WARP_INVERSE_MAP)."""
-    ref = ref.astype(np.float32, copy=False)
-    mov = mov.astype(np.float32, copy=False)
+                 max_side: int = 2000,
+                 downscale: Callable[[np.ndarray, tuple[int, int]], np.ndarray] = _area
+                 ) -> np.ndarray:
+    """2x3 rigid warp mapping reference coordinates to `mov` (use WARP_INVERSE_MAP).
+
+    Registration runs on frames downscaled to `max_side` with `downscale(img, (w, h))`
+    (float32 area average; a GPU version saves converting float16 frames on the CPU)."""
     h, w = ref.shape[:2]
     s = min(1.0, max_side / max(h, w))
     if s < 1.0:
         size = (round(w * s), round(h * s))
-        ref = cv2.resize(ref, size, interpolation=cv2.INTER_AREA)
-        mov = cv2.resize(mov, size, interpolation=cv2.INTER_AREA)
+        ref = downscale(ref, size)
+        mov = downscale(mov, size)
         if sky_mask is not None:
             sky_mask = cv2.resize(sky_mask, size, interpolation=cv2.INTER_AREA)
+    else:
+        ref = ref.astype(np.float32, copy=False)
+        mov = mov.astype(np.float32, copy=False)
     a, b = _star_image(ref, sky_mask), _star_image(mov, sky_mask)
     win = cv2.createHanningWindow((a.shape[1], a.shape[0]), cv2.CV_32F)
     (dx, dy), _ = cv2.phaseCorrelate(a, b, win)
@@ -420,28 +430,59 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
     Registration is measured on whole frames, but each frame is warped strip by strip while
     stacking, so no registered copy of the sequence is ever held in memory. Frames may be
     float16 (`lumora.ai.frames.load_compact`): each strip reads only the source rows its
-    warp needs and converts them to float32."""
+    warp needs and converts them to float32.
+
+    With a GPU `device` the downscale for registration, the warp and the stack all run on
+    the device (`lumora.accel.stack`); only the registration itself (on <= 2000 px
+    images) stays on the CPU. Results match the CPU path within a tested tolerance."""
+    from lumora.accel.stack import resolve_device
+
     ref = frames[ref_index]
     h, w = ref.shape[:2]
     m = np.ones((h, w), np.float32) if sky_mask is None else sky_mask.astype(np.float32)
-    ref32 = ref.astype(np.float32, copy=False)
-    warps = [None if i == ref_index else register_sky(ref32, f, m)
-             for i, f in enumerate(frames)]
-    del ref32
+    dev = resolve_device(device)
+    on_device = dev != "cpu" and method != "mean"
+    if on_device:
+        from lumora.accel.stack import downscale_area, to_device, warp_rows
 
-    def fetch(y0: int, y1: int, dtype: type) -> np.ndarray:
-        # Warped strips are always float32: casting them back to float16 for the GPU copy
-        # would round every sample a second time (measured: 4x the CPU/GPU difference).
-        out = np.empty((len(frames), y1 - y0, *ref.shape[1:]), np.float32)
+        def small(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+            return downscale_area(img, size, dev)
+
+        warps = [None if i == ref_index else register_sky(ref, f, m, downscale=small)
+                 for i, f in enumerate(frames)]
+    else:
+        ref32 = ref.astype(np.float32, copy=False)
+        warps = [None if i == ref_index else register_sky(ref32, f, m)
+                 for i, f in enumerate(frames)]
+        del ref32
+
+    def fetch(y0: int, y1: int, dtype: type) -> Any:
+        rows = y1 - y0
+        if on_device:
+            import torch
+
+            parts = []
+            for f, warp in zip(frames, warps, strict=True):
+                if warp is None:
+                    parts.append(to_device(f[y0:y1], dev))
+                    continue
+                sw = _strip_warp(warp, y0)
+                b0, b1 = _source_rows(sw, 0, rows, w, h)
+                sw[1, 2] -= b0
+                parts.append(warp_rows(f[b0:b1], sw, rows, w, dev))
+            return torch.stack(parts)
+        # Warped strips are float32 here: casting them back to float16 would round every
+        # sample a second time.
+        out = np.empty((len(frames), rows, *ref.shape[1:]), np.float32)
         for i, (f, warp) in enumerate(zip(frames, warps, strict=True)):
             if warp is None:
                 out[i] = f[y0:y1]
                 continue
             sw = _strip_warp(warp, y0)
-            b0, b1 = _source_rows(sw, 0, y1 - y0, w, h)
+            b0, b1 = _source_rows(sw, 0, rows, w, h)
             sw[1, 2] -= b0
             out[i] = cv2.warpAffine(f[b0:b1].astype(np.float32, copy=False), sw,
-                                    (w, y1 - y0), flags=cv2.INTER_LINEAR
+                                    (w, rows), flags=cv2.INTER_LINEAR
                                     | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
         return out
 

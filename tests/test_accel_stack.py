@@ -89,3 +89,89 @@ def test_float16_blocks_are_widened_on_the_device(method):
     exp = _cpu(s.astype(np.float32), method)
     assert got.dtype == np.float32
     assert np.abs(got - exp).max() < 1e-3
+
+
+# ---- alignment on the device ---------------------------------------------------------------
+
+def _smooth(h=60, w=80, seed=1):
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    small = rng.random((h // 4, w // 4, 3)).astype(np.float32)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float16])
+@pytest.mark.parametrize("warp", [
+    [[1, 0, 1.3], [0, 1, -0.6]],                       # shift
+    [[0.9998, -0.0175, 2.0], [0.0175, 0.9998, -1.0]],  # 1 degree, reaches the borders
+    [[1, 0, -4.7], [0, 1, 6.2]],                       # far past the borders: reflection
+])
+def test_warp_rows_matches_opencv(dtype, warp):
+    import cv2
+
+    from lumora.accel.stack import warp_rows
+
+    src = _smooth().astype(dtype)
+    m = np.array(warp, np.float64)
+    exp = cv2.warpAffine(src.astype(np.float32), m, (80, 60), flags=cv2.INTER_LINEAR
+                         | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
+    got = warp_rows(src, m, 60, 80, "torch-cpu").numpy()
+    diff = np.abs(got - exp)
+    assert got.shape == exp.shape and got.dtype == np.float32
+    assert diff.max() < 0.02 and diff.mean() < 2e-3
+
+
+def test_warp_rows_of_a_band_matches_the_whole_frame():
+    import cv2
+
+    from lumora.accel.stack import warp_rows
+
+    src = _smooth()
+    m = np.array([[0.9998, -0.0175, 2.0], [0.0175, 0.9998, 20.0]])
+    exp = cv2.warpAffine(src, m, (80, 60), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                         borderMode=cv2.BORDER_REFLECT)[10:30]
+    sm = m.copy()
+    sm[:, 2] += sm[:, 1] * 10  # output rows from 10
+    sm[1, 2] -= 25             # source band from row 25
+    got = warp_rows(src[25:], sm, 20, 80, "torch-cpu").numpy()
+    assert np.abs(got - exp).max() < 0.02
+
+
+def test_downscale_area_matches_opencv_for_integer_factors():
+    import cv2
+
+    from lumora.accel.stack import downscale_area
+
+    src = _smooth(60, 90)
+    exp = cv2.resize(src, (30, 20), interpolation=cv2.INTER_AREA)
+    got = downscale_area(src.astype(np.float16), (30, 20), "torch-cpu")
+    np.testing.assert_allclose(got, exp, atol=2e-3)
+
+
+@pytest.mark.parametrize("half", [False, True])
+def test_sky_and_ground_with_alignment_on_the_device_matches_cpu(half):
+    from lumora.multi.astro_stack import stack_sky_and_ground
+    from tests.synthetic import night_sequence
+
+    frames, mask = night_sequence(n=6, noise=0.004)
+    if half:
+        frames = [f.astype(np.float16) for f in frames]
+    exp = stack_sky_and_ground(frames, mask, 2)
+    got = stack_sky_and_ground(frames, mask, 2, device="torch-cpu", strip_mb=0.05)
+    for k in ("sky", "ground", "composite"):
+        diff = np.abs(got[k] - exp[k])
+        assert diff.mean() < 2e-4 and diff.max() < 0.05, (k, diff.mean(), diff.max())
+
+
+def test_register_sky_with_a_device_downscale_matches_opencv():
+    from lumora.accel.stack import downscale_area
+    from lumora.multi.astro_stack import register_sky
+    from tests.synthetic import night_sequence
+
+    frames, mask = night_sequence(n=4, h=300, w=400, horizon=False, noise=0.002)
+    exp = register_sky(frames[0], frames[3], mask, max_side=200)
+    got = register_sky(frames[0].astype(np.float16), frames[3].astype(np.float16), mask,
+                       max_side=200,
+                       downscale=lambda im, size: downscale_area(im, size, "torch-cpu"))
+    assert np.abs(got - exp).max() < 0.05
