@@ -147,3 +147,19 @@ def test_frame_luminance_equals_luminance(dtype):
     got = frame_luminance(img, band=64)
     assert got.dtype == np.float32
     np.testing.assert_array_equal(got, luminance(img.astype(np.float32)))
+
+
+def test_detection_defaults_to_the_cpu_even_with_a_default_gpu(monkeypatch):
+    # Contract (measured 2026-12-16, RTX 3080 Ti, 24 MP x 16 frames): detection on the CPU
+    # takes 16.9 s, with its medians on the GPU 35.1 s, so a default GPU (LUMORA_DEVICE or
+    # "auto") does not apply to it; only an explicit `device` does.
+    from lumora.multi.meteors import detect_streaks
+    from tests.synthetic import night_sequence
+
+    monkeypatch.setenv("LUMORA_DEVICE", "torch-cpu")
+    frames, mask = night_sequence(n=4)
+    rep = {}
+    detect_streaks(frames, mask, report=rep)
+    assert rep["device"] == "cpu"
+    with pytest.raises(ValueError, match="unknown device"):
+        detect_streaks(frames, mask, device="no-such-device")

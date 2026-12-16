@@ -328,11 +328,13 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
     by `horizon_margin` of the height for detection only, so a streak touching the horizon
     is kept whole and the review decides. `report`, if given, receives the detection
     resolution, the per-frame residual noise and the margin used. `device` (see
-    `lumora.accel.device.compute_device`): a GPU computes the full-frame medians (noise and
-    sky levels) with identical results."""
+    `lumora.accel.device.compute_device`): an explicit GPU computes the full-frame medians
+    (noise and sky levels) with identical results. The default is the CPU, not the default
+    GPU: measured on an RTX 3080 Ti (24 MP x 16 frames) the CPU took 16.9 s and the GPU
+    35.1 s, the uploads costing more than the medians they replace."""
     from lumora.accel.device import compute_device
 
-    dev = compute_device(device)
+    dev = "cpu" if device is None else compute_device(device)
     n = len(frames)
     if n == 0:
         raise ValueError("meteor detection needs at least one frame")

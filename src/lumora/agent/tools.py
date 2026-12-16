@@ -1501,8 +1501,8 @@ class DetectMeteorsInput(BaseModel):
     horizon_margin: float = Field(0.03, ge=0.0, le=0.2,
                                   description="Widen the sky mask by this fraction of the "
                                               "height for detection only")
-    device: str | None = Field(None, description="auto / cpu / cuda / mps; default "
-                               "LUMORA_DEVICE, else the GPU when there is one")
+    device: str | None = Field(None, description="auto / cpu / cuda / mps; default cpu "
+                               "(faster than a GPU for detection; results are identical)")
     plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
                               "astrometry.net, installed by the user) to place the radiant "
                               "and measure each streak's radiant_offset_deg")
@@ -1537,7 +1537,8 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
     from lumora.multi.astro_stack import sky_mask_from_motion
     from lumora.multi.meteors import detect_streaks, to_candidates
 
-    device = compute_device(inp.device)  # fail before reading any frame
+    # fail before reading any frame; the default is the CPU (see detect_streaks)
+    device = "cpu" if inp.device is None else compute_device(inp.device)
     stream = StreamFrames(inp.files)
     thumbs, full_shape = [], None
     for f in stream:  # pass 1: small copies for the sky mask only
