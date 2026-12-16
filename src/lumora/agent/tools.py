@@ -687,6 +687,7 @@ class MeteorCandidateInput(BaseModel):
     peak_brightness: float = 0.5
     brightness_profile: list[float] = []
     radiant_offset_deg: float | None = None
+    direction_ok: bool | None = None
 
 
 class ReviewMeteorsInput(BaseModel):
@@ -1162,9 +1163,10 @@ class PrepareMilkyWayInput(BaseModel):
       "answer schema, the photo stretched and the sky background that gradient removal "
       "would subtract. Decide, then call process_milky_way with the request and plan.",
       PrepareMilkyWayInput, category="astro",
-      decision=Decision("Gradient removal (degree, strength), star reduction, horizon and "
-                        "the prompt for the grading step.", "milky_way_plan",
-                        "remove gradient above 10 %; reduce stars 0.3 when dense"))
+      decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
+                        "horizon and the prompt for the grading step.", "milky_way_plan",
+                        "remove gradient above 10 %; remove 70 % of a dome above 25 %; "
+                        "reduce stars 0.3 when dense; nothing without a sky"))
 def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.frames import load_frames, requests_root
@@ -1189,15 +1191,20 @@ class ProcessMilkyWayInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("process_milky_way", "Clean up a Milky Way / night-sky image: remove the sky gradient "
-      "(light pollution, airglow) above the horizon and optionally reduce stars. Plan from a "
-      "prepare_milky_way request, given directly, from a built-in provider, or the rule "
-      "fallback. Returns a stretched preview, the state record and `next`: the prepare_edit "
-      "call that grades the result with the plan's grading prompt. save_layers also writes "
-      "<out>_background and <out>_stars.",
+@tool("process_milky_way", "Clean up a Milky Way / night-sky image, sky only: remove a "
+      "light-pollution dome near the horizon and the sky gradient (light pollution, airglow) "
+      "and optionally reduce stars. The sky comes from the plan's horizon or is detected; "
+      "foreground outside the feathered mask is left bit-exact, and with no sky found nothing "
+      "is corrected and `warnings` says so. Plan from a prepare_milky_way request, given "
+      "directly, from a built-in provider, or the rule fallback. Returns `sky` (source, "
+      "sky_pct, corrected_pct), `foreground` (mean change %, chroma shift), `warnings`, a "
+      "stretched preview, the state record and `next`: the prepare_edit call that grades the "
+      "result with the plan's grading prompt. save_layers also writes <out>_background, "
+      "<out>_stars and <out>_mask.png.",
       ProcessMilkyWayInput, category="astro",
-      decision=Decision("Gradient removal (degree, strength), star reduction, horizon and "
-                        "the prompt for the grading step.", "milky_way_plan", "rule plan"))
+      decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
+                        "horizon and the prompt for the grading step.", "milky_way_plan",
+                        "rule plan"))
 def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     from lumora.ai.frames import load_frames
     from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request, execute_milky_way
@@ -1223,8 +1230,12 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     out = Path(inp.output_path)
     result: dict[str, Any] = {
         "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),
-        "decided_by": by, "plan": plan.model_dump()}
+        "decided_by": by, "plan": plan.model_dump(), **layers["report"]}
     if inp.save_layers:
+        from lumora.ai.frames import save_mask
+
+        result["mask_path"] = str(save_mask(layers["mask"], out.with_name(
+            f"{out.stem}_mask.png")))
         for name in ("background", "stars"):
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
@@ -1235,6 +1246,156 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     result["next"] = {"tool": "prepare_edit", "input_path": result["output_path"],
                       "prompt": plan.grading_prompt}
     return result
+
+
+# ---- emission nebulae (H-alpha) ------------------------------------------------------------
+
+class EmissionGuide(BaseModel):
+    guide: Literal["none", "file", "survey"] = Field(
+        "none", description="Where H-alpha may be boosted: none (the whole sky), file (a "
+        "0..1 weight image aligned with the photo) or survey (a HEALPix NESTED Galactic "
+        "H-alpha map reprojected with a plate solution; only its shape is used)")
+    guide_path: str | None = Field(None, description="guide=file: weight image (PNG/TIFF)")
+    survey_path: str | None = Field(
+        None, description="guide=survey: .npy or .fits HEALPix map, e.g. NASA LAMBDA "
+        "lambda_halpha_fwhm06_0512.fits (Finkbeiner 2003); downloaded by the user")
+    plate: dict[str, float] | None = Field(
+        None, description="guide=survey: ra_deg, dec_deg, deg_per_px, rotation_deg, cx, cy, "
+        "optional k1, norm_px, parity")
+    horizon: list[list[float]] | None = Field(
+        None, description="Horizon polyline [[x, y], ...] in 0..1; nothing below changes")
+    mask_path: str | None = Field(None, description="Sky mask PNG (e.g. process_milky_way's "
+                                                    "<out>_mask.png); nothing outside changes")
+    exclude_low: float = Field(0.0, ge=0.0, le=0.9, description="Leave this fraction of the "
+                               "image height above the horizon alone (lit low cloud, dome)")
+
+
+class PrepareEmissionInput(EmissionGuide):
+    input_path: str
+    prompt: str | None = None
+
+
+def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
+    """(guide weight | None, guide source, sky mask | None) for an image of `shape`."""
+    from lumora.ai.frames import read_mask
+
+    guide = None
+    if g.guide == "file":
+        if not g.guide_path:
+            raise ValueError("guide=file needs guide_path")
+        guide = read_mask(Path(g.guide_path), shape)
+    elif g.guide == "survey":
+        if not (g.survey_path and g.plate):
+            raise ValueError("guide=survey needs survey_path and plate")
+        from lumora.single.emission import load_survey, survey_guide
+
+        guide = survey_guide(load_survey(g.survey_path), g.plate, shape)
+    sky = None
+    if g.mask_path:
+        sky = read_mask(Path(g.mask_path), shape)
+    elif g.horizon:
+        from lumora.ai.astro import horizon_to_mask
+
+        h, w = shape
+        sky = horizon_to_mask(g.horizon, h, w, feather_px=max(1.0, max(h, w) / 400))
+    return guide, g.guide, sky
+
+
+@tool("prepare_emission_nebulae", "Start an AI decision on whether and how strongly to bring "
+      "out faint H-alpha emission nebulae (optional step, off by default). Returns "
+      "instructions, the red-excess SNR inside the guide, the answer schema, the photo "
+      "stretched and the denoised red-excess map. Decide, then call enhance_emission_nebulae "
+      "with the request and plan.", PrepareEmissionInput, category="astro",
+      decision=Decision("H-alpha strength (0 = off .. 8).", "emission_nebulae",
+                        "off without a guide or below SNR 3, else 4"))
+def prepare_emission_tool(inp: PrepareEmissionInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.emission import EMISSION_TASK, build_emission_request
+    from lumora.ai.frames import load_frames, requests_root
+
+    img = load_frames([inp.input_path], half_size=True)[0].data
+    guide, source, sky = _emission_inputs(inp, img.shape[:2])
+    req = build_emission_request(img, guide, source, sky, inp.exclude_low, inp.prompt)
+    ctx = {"input_path": str(Path(inp.input_path).resolve()),
+           **inp.model_dump(exclude={"input_path", "prompt"})}
+    d = external.prepare(EMISSION_TASK, req, requests_root([inp.input_path]), context=ctx)
+    return external.describe(d, include_spec=False)
+
+
+class EnhanceEmissionInput(EmissionGuide):
+    input_path: str | None = None
+    output_path: str
+    strength: float | None = Field(None, ge=0.0, le=8.0, description="Set by the user: wins "
+                                   "over any plan (0 = off)")
+    request: str | None = None
+    plan: dict[str, Any] | None = None
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    g_ratio: float = Field(0.10, ge=0.0, le=0.5, description="Green added per unit of red "
+                           "(hue: deep red, not magenta)")
+    b_ratio: float = Field(0.12, ge=0.0, le=0.5, description="Blue added per unit of red")
+    save_layers: bool = False
+    linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
+
+
+@tool("enhance_emission_nebulae", "Optional H-alpha step on linear sky data, after "
+      "process_milky_way and before grading or meteor compositing: boosts the photo's own "
+      "red excess over the continuum where the guide says emission exists (no survey pixel "
+      "is ever written into the image), inside the sky. Strength from the user (`strength`, "
+      "locked), a prepare_emission_nebulae request and plan, a built-in provider, or the "
+      "rule (off without a guide). Returns strength, snr, clip_pct per channel, hue_deg of "
+      "the boosted region and warnings (past 6.5 or above the SNR the result looks "
+      "airbrushed). save_layers also writes <out>_added.", EnhanceEmissionInput,
+      category="astro",
+      decision=Decision("H-alpha strength (0 = off .. 8).", "emission_nebulae",
+                        "off without a guide or below SNR 3, else 4"))
+def enhance_emission_tool(inp: EnhanceEmissionInput) -> dict[str, Any]:
+    from lumora.ai.emission import EMISSION_TASK, EmissionPlan, build_emission_request
+    from lumora.ai.frames import load_frames
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+    from lumora.single.emission import enhance_emission
+
+    g: EmissionGuide = inp
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            src = inp.input_path or ctx["input_path"]
+            g = EmissionGuide.model_validate({k: ctx[k] for k in EmissionGuide.model_fields
+                                              if k in ctx})
+            img = load_frames([src])[0].data
+            guide, source, sky = _emission_inputs(g, img.shape[:2])
+        else:
+            if not inp.input_path:
+                raise ValueError("give input_path or a prepared request")
+            src = inp.input_path
+            img = load_frames([src])[0].data
+            guide, source, sky = _emission_inputs(g, img.shape[:2])
+            if inp.strength is not None:
+                plan, by = EmissionPlan(strength=inp.strength, reason="user"), "user"
+            else:
+                req = build_emission_request(img, guide, source, sky, g.exclude_low)
+                plan, by = _decide(EMISSION_TASK, req, inp.plan, inp.provider,
+                                   inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    if inp.request and inp.strength is not None:  # a user's strength is locked
+        plan, by = EmissionPlan(strength=inp.strength, reason="user"), "user"
+    out_img, added, rep = enhance_emission(img, plan.strength, guide, sky, inp.g_ratio,
+                                           inp.b_ratio, g.exclude_low)
+    out = Path(inp.output_path)
+    result: dict[str, Any] = {
+        "output_path": str(write_output(out_img, out, linear=inp.linear, source=src)),
+        "decided_by": by, "plan": plan.model_dump(), "guide": source, **rep}
+    if inp.save_layers:
+        p = out.with_name(f"{out.stem}_added{out.suffix}")
+        result["added_path"] = str(write_output(added, p, linear=inp.linear, source=src))
+    return _with_preview(result, "enhance_emission_nebulae", out_img, out, inp.preview,
+                         {"input_path": str(src), "guide": source},
+                         {"g_ratio": inp.g_ratio, "b_ratio": inp.b_ratio,
+                          "exclude_low": g.exclude_low}, stretch_default=True)
 
 
 # ---- star trails -------------------------------------------------------------------------
@@ -1340,46 +1501,179 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
 
 class DetectMeteorsInput(BaseModel):
     files: list[str]
-    shower: str | None = None
-    max_side: int = 2400
+    shower: str | None = Field(None, description="Shower name or IMO code (geminids, GEM); "
+                               "default: the one active at the capture time")
+    max_side: int | None = Field(
+        None, description="Detect on frames downscaled to this size; default (null) is full "
+                          "resolution, which finds faint, short meteors a downscale loses")
     sensitivity: float = 5.0
+    background_path: str | None = Field(
+        None, description="Background image (e.g. the stack) to detect against; needed for "
+                          "a single frame, optional otherwise")
+    horizon_margin: float = Field(0.03, ge=0.0, le=0.2,
+                                  description="Widen the sky mask by this fraction of the "
+                                              "height for detection only")
+    plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
+                              "astrometry.net, installed by the user) to place the radiant "
+                              "and measure each streak's radiant_offset_deg")
+    solver: str | None = Field(None, description="astap or astrometry; default: the first "
+                               "installed")
+    wcs_path: str | None = Field(None, description="A .wcs file from your own plate solve "
+                                 "of this frame (instead of plate_solve)")
+    fov_deg: float | None = Field(None, gt=0, description="Field width hint for the solver")
+    capture_time: str | None = Field(None, description="UTC capture time (ISO 8601) when "
+                                     "EXIF has none; picks the shower and its radiant drift")
 
 
 @tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
-      "sequence and prepare a review: returns the candidates with their measurements, "
-      "instructions, the answer schema and one stretched crop per candidate. Label each "
+      "sequence of any length (a single frame needs background_path) and prepare a review: "
+      "returns the candidates with their measurements, instructions, the answer schema and "
+      "one stretched crop per candidate, plus `detection` (resolution, per-frame noise, "
+      "candidates per pass). Detection runs at full resolution, tile by tile. Label each "
       "candidate, then call prepare_meteor_composite (or composite_meteors) with this "
       "request and your review.", DetectMeteorsInput, category="astro",
       decision=Decision("What each streak is: meteor, plane, satellite or noise.",
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
+    from collections.abc import Sequence
+
+    import numpy as np
+
     from lumora.ai import external
-    from lumora.ai.frames import downscale, load_frames, requests_root, save_mask
+    from lumora.ai.frames import StreamFrames, downscale, requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
+    from lumora.core.raw import load
     from lumora.multi.astro_stack import sky_mask_from_motion
     from lumora.multi.meteors import detect_streaks, to_candidates
 
-    small, scale = [], 1.0
-    for f in inp.files:
-        full = load_frames([f])[0].data
-        scale = min(1.0, inp.max_side / max(full.shape[:2]))
-        small.append(downscale(full, inp.max_side))
-    mask = sky_mask_from_motion(small)
-    streaks = detect_streaks(small, mask, k=inp.sensitivity)
+    stream = StreamFrames(inp.files)
+    thumbs, full_shape = [], None
+    for f in stream:  # pass 1: small copies for the sky mask only
+        full_shape = f.shape[:2]
+        thumbs.append(downscale(f, 1024))
+    h, w = full_shape
+    scale = 1.0 if inp.max_side is None else min(1.0, inp.max_side / max(h, w))
+
+    class _Frames(Sequence):  # pass 2: frames at the detection size, loaded on demand
+        def __len__(self):
+            return len(stream)
+
+        def __getitem__(self, i):
+            img = stream[i]
+            return img if scale >= 1.0 else downscale(img, inp.max_side)
+
+    frames = _Frames()
+    background = None
+    if inp.background_path:
+        background = load(Path(inp.background_path)).data
+        if scale < 1.0:
+            background = downscale(background, inp.max_side)
+    mask = sky_mask_from_motion(thumbs) if len(thumbs) >= 2 else np.ones(
+        thumbs[0].shape[:2], np.float32)
+    report: dict[str, Any] = {}
+    streaks = detect_streaks(frames, mask, k=inp.sensitivity, background=background,
+                             horizon_margin=inp.horizon_margin, report=report)
     total = len(streaks)
     streaks = sorted(streaks, key=lambda s: -(s.peak * s.length_px))[:MAX_PER_REQUEST]
     streaks.sort(key=lambda s: (s.frame, s.x0))
-    req = MeteorReviewRequest(candidates=to_candidates(streaks, small), shower=inp.shower)
+    req = MeteorReviewRequest(candidates=to_candidates(streaks, frames), shower=inp.shower)
+    radiant = None
+    if inp.plate_solve or inp.wcs_path:
+        radiant = _shower_radiant(inp, thumbs, mask, streaks, scale, (h, w))
+        for c, fit in zip(req.candidates, radiant.pop("fits"), strict=True):
+            if fit is not None:
+                c.radiant_offset_deg, c.direction_ok = fit.offset_deg, fit.direction_ok
+        req.shower = req.shower or radiant.get("shower")
     full_streaks = [s.scaled(1 / scale).to_dict() for s in streaks]
     d = external.prepare(METEOR_REVIEW, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "streaks": full_streaks,
         "sky_mask": "sky_mask.png"})
     save_mask(mask, d / "sky_mask.png")
     info = external.describe(d, include_spec=False)
-    info["candidates"] = [{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
-                                             "straightness")} for s in full_streaks]
+    info["candidates"] = [{**{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
+                                                 "straightness")},
+                           "radiant_offset_deg": c.radiant_offset_deg,
+                           "direction_ok": c.direction_ok}
+                          for s, c in zip(full_streaks, req.candidates, strict=True)]
     info["detected"] = total
+    info["detection"] = {**report, "scale": round(scale, 5)}
+    info["radiant"] = radiant
     return info
+
+
+def _shower_radiant(inp: DetectMeteorsInput, thumbs, mask, streaks, scale: float,
+                    full_shape: tuple[int, int]) -> dict[str, Any]:
+    """Place the shower radiant (plate solution or WCS file; else where the streak lines
+    meet) and measure each streak against it. Returns the report plus 'fits'."""
+    from datetime import datetime
+
+    import numpy as np
+
+    from lumora.core.exif import read_exif
+    from lumora.core.wcs import Wcs
+    from lumora.engines.platesolve import pick_solver, solve_image
+    from lumora.multi.radiant import (
+        active_showers,
+        find_shower,
+        line_radiant,
+        offset_px,
+        radiant_at,
+        radiant_offset,
+    )
+
+    warnings: list[str] = []
+    when = None
+    if inp.capture_time:
+        when = datetime.fromisoformat(inp.capture_time)
+    else:
+        when = read_exif(Path(inp.files[0])).get("captured_at")
+        if when is not None:
+            warnings.append("capture time from EXIF (camera clock, time zone unknown)")
+    shower = find_shower(inp.shower) if inp.shower else None
+    if shower is None and when is not None:
+        active = active_showers(when)
+        shower = active[0] if active else None
+    if shower is None:
+        warnings.append("no shower: give `shower` or a capture time inside a shower's "
+                        "activity")
+    dw = round(full_shape[1] * scale)  # detection width: streaks are in these pixels
+    wcs, source = None, None
+    try:
+        if inp.wcs_path:
+            w = Wcs.read(inp.wcs_path)
+            wcs, source = w.scaled(dw / w.width), "wcs_file"
+        else:
+            solver = pick_solver(inp.solver)
+            wcs, err = solve_image(np.median(np.stack(thumbs), axis=0), solver, mask,
+                                   inp.fov_deg)
+            if wcs is not None:
+                wcs, source = wcs.scaled(dw / wcs.width), "plate_solve"
+            if err:
+                warnings.append(err)
+    except (OSError, ValueError) as e:
+        warnings.append(f"WCS unusable: {e}")
+    segs = [(s.x0, s.y0, s.x1, s.y1) for s in streaks]
+    out: dict[str, Any] = {"shower": shower.code if shower else None, "source": None,
+                           "warnings": warnings}
+    if wcs is not None and shower is not None:
+        ra, dec = radiant_at(shower, when)
+        x, y, front = wcs.world_to_pixel(ra, dec)
+        out.update(source=source, ra=round(ra, 3), dec=round(dec, 3),
+                   in_front=bool(front))
+        if front:
+            out.update(x=round(float(x) / scale, 1), y=round(float(y) / scale, 1))
+        out["fits"] = [radiant_offset(wcs, s, (ra, dec)) for s in segs]
+        return out
+    pt = line_radiant(segs)
+    if pt is None:
+        warnings.append("radiant unknown: fewer than 3 streaks point back to one place")
+        out["fits"] = [None] * len(segs)
+        return out
+    warnings.append("using the radiant where the streak lines meet (image plane, less "
+                    "exact than a plate solution)")
+    out.update(source="lines", x=round(pt[0] / scale, 1), y=round(pt[1] / scale, 1))
+    out["fits"] = [offset_px(s, pt) for s in segs]
+    return out
 
 
 def _review_and_streaks(review_request: str, review: dict[str, Any] | None):
@@ -1435,14 +1729,22 @@ class CompositeMeteorsInput(BaseModel):
     base_path: str | None = None
     provider: str | None = None
     decided_by: str = "external-agent"
+    meteor_gains: dict[str, float] | None = Field(
+        None, description="Per-meteor brightness the photographer set by hand (id -> gain, "
+                          "0..4, 1 = as captured). Only from the user, never from a plan; "
+                          "it replaces the plan's global brightness for that meteor.")
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
 
 @tool("composite_meteors", "Blend the chosen meteors onto a base image (usually the "
-      "stack_astro result), each registered to it on the stars. Plan from a "
+      "stack_astro result), each registered to it on the stars, from its own frame's "
+      "pixels at the brightness it was captured with (frames normalised to the base "
+      "exposure). Plan from a "
       "prepare_meteor_composite request, or from review_request (+ review, else rules) and "
-      "base_path with a direct plan, a built-in provider or the rule fallback.",
+      "base_path with a direct plan, a built-in provider or the rule fallback. Returns "
+      "per-meteor photometry: measured flux, flux in the output and whether the ratio "
+      "between meteors was kept.",
       CompositeMeteorsInput, category="astro",
       decision=Decision("Which meteors to composite, blend mode and brightness.",
                         "meteor_composite_plan", "rule plan"))
@@ -1452,7 +1754,7 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
     from lumora.core.raw import load
-    from lumora.multi.meteors import composite_meteors
+    from lumora.multi.meteors import composite_meteors_report
 
     try:
         if inp.request:
@@ -1473,14 +1775,20 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     frames = LazyFrames(det["files"])
     mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
-    out = composite_meteors(base, frames, streaks, mask, include=plan.include,
-                            blend=plan.blend, brightness=plan.brightness)
+    try:
+        out, report = composite_meteors_report(
+            base, frames, streaks, mask, include=plan.include, blend=plan.blend,
+            brightness=plan.brightness, overrides=inp.meteor_gains)
+    except ValueError as e:
+        return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=base_path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
-              "included": list(plan.include)}
+              "included": list(plan.include), "meteor_gains": dict(inp.meteor_gains or {}),
+              "meteors": [m.to_dict() for m in report]}
     return _with_preview(result, "composite_meteors", out, path, inp.preview,
                          {"review_request": str(review_request),
-                          "base_path": str(base_path)}, {},
+                          "base_path": str(base_path)},
+                         {"meteor_gains": dict(inp.meteor_gains or {})},
                          stretch_default=True)
 
 

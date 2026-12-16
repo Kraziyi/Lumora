@@ -61,11 +61,12 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | Task | The AI decides | Status |
 | --- | --- | --- |
 | `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
-| `meteor_review` | meteor vs plane vs satellite vs noise, shower membership | done |
+| `meteor_review` | meteor vs plane vs satellite vs noise, shower membership (radiant offset measured from an optional plate solve with ASTAP or astrometry.net, or from where the streak lines meet) | done |
 | `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals) and crop box and aspect; fields you set by hand stay locked | done |
-| `milky_way_plan` | light-pollution gradient removal, star reduction, prompt for the grading step | done |
+| `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
+| `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction, prompt for the grading step | done |
 | `timelapse_plan` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
 | `cull_judgement`, `grouping_review`, panorama, `qa_review` | aesthetics and best-of-burst, ambiguous groups, panorama projection and crop, final quality check | planned |
 

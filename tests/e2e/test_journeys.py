@@ -243,3 +243,61 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     auto_out = tmp_path / "auto"
     cli("ai", "auto", *files[1:], "--out-dir", auto_out, "--local-only")
     assert sorted(p.name for p in auto_out.iterdir()) == ["f1.tif", "f2.tif"]
+
+
+def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
+    """A night landscape with a light-pollution dome: the CLI tool corrects the sky, leaves
+    the ground untouched, and reports where; a frame with no sky is left alone (#77)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import night_landscape
+
+    img, sky, _ = night_landscape()
+    src = write_linear_tiff(img, tmp_path / "night.tif")
+    out = tmp_path / "clean.tif"
+    res = cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src), "output_path": str(out), "save_layers": True})).json()
+    assert res["sky"]["source"] == "auto" and res["warnings"] == []
+    assert res["foreground"]["mean_change_pct"] < 1.0
+    assert (tmp_path / "clean_mask.png").is_file()
+    got = read_image(out).data
+    low = slice(int(0.8 * img.shape[0]), None)
+    np.testing.assert_array_equal(got[low], img[low])
+    assert not np.array_equal(got[:100], img[:100])
+
+    # optional H-alpha step on the cleaned sky, with a guide image and the sky mask
+    guide = tmp_path / "guide.png"
+    from lumora.ai.frames import save_mask
+
+    save_mask(np.ones(img.shape[:2], np.float32), guide)
+    ha = cli("tool", "run", "enhance_emission_nebulae", json.dumps(
+        {"input_path": str(out), "output_path": str(tmp_path / "ha.tif"), "guide": "file",
+         "guide_path": str(guide), "mask_path": str(tmp_path / "clean_mask.png"),
+         "strength": 4.0})).json()
+    assert ha["decided_by"] == "user" and len(ha["clip_pct"]) == 3
+    np.testing.assert_array_equal(read_image(tmp_path / "ha.tif").data[low], img[low])
+
+    flat = np.full((120, 160, 3), 0.02, np.float32)
+    src2 = write_linear_tiff(flat, tmp_path / "flat.tif")
+    res2 = cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src2), "output_path": str(tmp_path / "flat_out.tif")})).json()
+    assert res2["sky"]["source"] == "none" and res2["warnings"]
+    np.testing.assert_array_equal(read_image(tmp_path / "flat_out.tif").data, flat)
+
+
+def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
+    """Meteor detection with the user's own plate solution (.wcs): the shower radiant is
+    placed and every candidate gets its radiant offset (#79)."""
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import shower_sequence
+    from tests.test_radiant import _gem_wcs_and_radiant
+
+    wcs, rxy = _gem_wcs_and_radiant()
+    frames, segs, member = shower_sequence(rxy, n_members=4, n_sporadic=1)
+    files = [str(write_linear_tiff(f, tmp_path / f"m{i}.tif")) for i, f in enumerate(frames)]
+    (tmp_path / "night.wcs").write_bytes(wcs.to_header())
+    info = cli("tool", "run", "detect_meteors", json.dumps(
+        {"files": files, "shower": "geminids", "wcs_path": str(tmp_path / "night.wcs"),
+         "capture_time": "2026-12-14T02:00:00"})).json()
+    assert info["radiant"]["source"] == "wcs_file" and info["radiant"]["shower"] == "GEM"
+    offsets = {c["frame"] - 1: c["radiant_offset_deg"] for c in info["candidates"]}
+    assert [offsets[k] <= 15 for k in range(len(segs))] == member
