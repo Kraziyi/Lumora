@@ -150,8 +150,9 @@ available_masks; "sky", "foreground" and "ground" also work without a mask if yo
 scene.horizon_y. Otherwise use a parametric MaskSpec, for example
 {{"components": [{{"shape": {{"type": "linear", "x0": 0.5, "y0": 0.0, "x1": 0.5, "y1": 0.5}}}}]}}
 (linear: 1 at (x0, y0) fading to 0 at (x1, y1); also "radial" cx, cy, rx, ry, feather; \
-"luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; coordinates are 0..1 \
-from the top-left).
+"luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; "named" name (one of \
+available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); coordinates are \
+0..1 from the top-left).
 
 Editable parameters (path: type [range] default - meaning):
 {{guide}}
