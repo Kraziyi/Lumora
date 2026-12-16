@@ -649,7 +649,24 @@ class EditSession:
             else:
                 res["images"] = [str(self.preview(n)) for n in new]
                 res["compare"] = str(self.compare(finals[0], base))
+            res.update(self.measure(finals[0], base))
         return res
+
+    def measure(self, node_id: str | None = None, against: str | None = None
+                ) -> dict[str, Any]:
+        """{"metrics", "checks"} of a state (lumora.ai.checks): tone (with the change from
+        `against`, default its parent), remaining horizon tilt and frame lost to geometry.
+        Measured on a small render; look at the image only when `checks` is not empty."""
+        from lumora.ai.checks import ANALYSIS_SIDE, geometry_metrics, measure, tone_metrics
+
+        n = self.node(node_id)
+        ref = against or n.parent
+        disp = self._display(n.params, ANALYSIS_SIDE)
+        parent = self._display(self.node(ref).params, ANALYSIS_SIDE) if ref else None
+        g = n.params.geometry
+        fr = self.frame().data
+        return measure(tone=tone_metrics(disp, parent),
+                       geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2]))
 
     # ---- the person's actions ---------------------------------------------------------
 

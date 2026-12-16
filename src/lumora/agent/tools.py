@@ -266,7 +266,9 @@ class SubmitEditInput(BaseModel):
       "(rejected answers return the reason, so fix and resubmit), adds the new states to the "
       "photo's edit tree (one per stage or variant), returns their previews and a before/"
       "after image, and renders output_path if given (max_side, e.g. 1024, for a fast "
-      "check of a large RAW).", SubmitEditInput,
+      "check of a large RAW). Also returns `metrics` (tone and its change, horizon tilt, "
+      "frame lost to crop) and `checks`: look at the images only when `checks` is not "
+      "empty, or for the final review.", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.edit import submit_edit
@@ -812,9 +814,20 @@ def _state(tool_name: str, inputs: dict[str, Any], params: dict[str, Any], decid
             "plan": plan, "outputs": outputs}
 
 
+def _measure(img, **groups: dict[str, Any]) -> dict[str, Any]:
+    """{"metrics", "checks"} for an executing tool's result (lumora.ai.checks): tone of the
+    result plus the tool's own groups (stars, regions, mask, merge)."""
+    from lumora.ai.checks import _small, measure, tone_metrics
+    from lumora.core.io import to_display
+
+    return measure(tone=tone_metrics(to_display(_small(img))), **groups)
+
+
 def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
                   opts: PreviewOpts | None, inputs: dict[str, Any], params: dict[str, Any],
-                  stretch_default: bool = False) -> dict[str, Any]:
+                  stretch_default: bool = False,
+                  metrics: dict[str, Any] | None = None) -> dict[str, Any]:
+    result.update(_measure(img, **(metrics or {})))
     pv = _preview(img, out, opts, stretch_default)
     outputs = {k: v for k, v in result.items() if k.endswith("_path") and isinstance(v, str)}
     if pv:
@@ -831,6 +844,9 @@ def _with_preview(result: dict[str, Any], tool_name: str, img, out: Path,
 
 
 # ---- multi-image tools ----------------------------------------------------------------
+# Every executing tool returns `metrics` (tone of the result, plus stars, regions, mask or
+# merge numbers where it has them) and `checks`, one-line warnings past the thresholds in
+# lumora.ai.checks: the AI looks at the preview only when `checks` is not empty.
 # Pattern shared by every multi-image tool: `prepare_<x>` writes a request folder for an
 # external AI (thumbnails + measurements + answer schema); `<x>` executes with a plan that
 # comes from that request, from the caller directly, from a built-in provider, or from the
@@ -1105,9 +1121,18 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
                                                       source=src))
+    import numpy as np
+
+    from lumora.ai.checks import star_metrics
+
+    ref = np.asarray(frames[min(max(plan.reference, 0), len(frames) - 1)], np.float32)
+    merge = {"frames": len(frames),
+             "rejected_pct": round(100.0 * len(set(plan.exclude)) / max(len(frames), 1), 1)}
     return _with_preview(result, "stack_astro", layers["composite"], out, inp.preview,
                          {"files": [str(p) for p in paths]},
-                         {"save_layers": inp.save_layers}, stretch_default=True)
+                         {"save_layers": inp.save_layers}, stretch_default=True,
+                         metrics={"stars": star_metrics(layers["composite"], ref),
+                                  "merge": merge})
 
 
 # ---- panorama ----------------------------------------------------------------------------
@@ -1289,9 +1314,18 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
                                                       source=src))
+    import numpy as np
+
+    from lumora.ai.checks import mask_metrics, region_metrics
+    from lumora.core.io import to_display
+
+    groups: dict[str, Any] = {}
+    if layers["mask"] is not None and float(np.max(layers["mask"])) > 0:
+        groups = {"regions": region_metrics(to_display(layers["result"]), layers["mask"]),
+                  "mask": mask_metrics(layers["mask"])}
     result = _with_preview(result, "process_milky_way", layers["result"], out, inp.preview,
                            {"input_path": str(src)}, {"save_layers": inp.save_layers},
-                           stretch_default=True)
+                           stretch_default=True, metrics=groups)
     result["next"] = {"tool": "prepare_edit", "input_path": result["output_path"],
                       "prompt": plan.grading_prompt}
     return result

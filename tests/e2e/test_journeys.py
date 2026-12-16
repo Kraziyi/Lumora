@@ -34,6 +34,9 @@ def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
               answer({"tone": {"contrast": 0.3}}, {"tone": {"exposure_ev": -0.2}}),
               "--by", "claude-chat", "--out", out).json()
     assert res["head"] == "n1" and out.is_file()
+    # numbers first: the AI looks at the images only when a check fires (#73)
+    assert {"p50", "highlights_clipped_pct", "delta"} <= set(res["metrics"]["tone"])
+    assert isinstance(res["checks"], list)
 
     req2 = cli("ai", "prepare", photo, "--prompt", "warmer").json()
     res2 = cli("ai", "submit", req2["request"], answer({"color": {"temperature_shift": 0.3}}),
@@ -274,6 +277,9 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
         {"input_path": str(src), "output_path": str(out), "save_layers": True})).json()
     assert res["sky"]["source"] == "auto" and res["warnings"] == []
     assert res["foreground"]["mean_change_pct"] < 1.0
+    assert {"sky", "ground"} <= set(res["metrics"]["regions"])
+    assert res["metrics"]["mask"]["mask_coverage_pct"] > 30
+    assert isinstance(res["checks"], list)
     assert (tmp_path / "clean_mask.png").is_file()
     got = read_image(out).data
     low = slice(int(0.8 * img.shape[0]), None)
