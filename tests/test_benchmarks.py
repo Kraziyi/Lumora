@@ -138,3 +138,104 @@ def test_stats_counts_clipping_and_crushing():
     s = metrics.stats(img)
     assert s["clipped_pct"] == pytest.approx(20)
     assert s["crushed_pct"] == pytest.approx(80)
+
+
+# --- meteors -------------------------------------------------------------------------------
+
+def _truth(**kw):
+    from benchmarks.meteors.truth import TruthSet
+
+    return TruthSet.model_validate({"name": "t", **kw})
+
+
+def _det(file, x0, y0, x1, y1, **kw):
+    from benchmarks.meteors.score import Detection
+
+    return Detection(file, x0, y0, x1, y1, length_px=float(np.hypot(x1 - x0, y1 - y0)), **kw)
+
+
+def test_meteor_score_counts_known_recall_and_precision():
+    from benchmarks.meteors.score import score
+
+    files = [f"f{i}.tif" for i in range(6)]
+    truth = _truth(meteors=[
+        {"file": "f1.tif", "x0": 10, "y0": 10, "x1": 110, "y1": 10, "label": "shower"},
+        {"file": "f2.tif", "x0": 50, "y0": 50, "x1": 50, "y1": 90, "label": "shower"},
+        {"file": "f3.tif", "x0": 0, "y0": 0, "x1": 300, "y1": 300, "label": "sporadic"},
+        {"file": "f4.tif"},  # frame only
+    ])
+    dets = [
+        _det("f1.tif", 20, 12, 100, 12),          # hit (shorter, close, same direction)
+        _det("f2.tif", 50, 55, 90, 55),           # wrong direction: miss + false positive
+        _det("f4.tif", 1, 1, 30, 30, peak=0.3),   # frame-only hit
+        _det("f5.tif", 1, 1, 30, 30, label="plane"),  # false positive
+        _det("f0.tif", 10, 10, 20, 20, label="noise"),  # false positive, wrong angle
+    ]
+    res = score(truth, dets, files)
+    assert (res.truth, res.detected, res.matched) == (4, 5, 2)
+    assert res.recall == 0.5 and res.precision == 0.4
+    assert res.recall_by_label == {"shower": [1, 2], "sporadic": [0, 1], "unlabelled": [1, 1]}
+    assert res.recall_by_length["50-150px"] == [1, 1] and res.recall_by_length[">=400px"] == [0, 1]
+    assert res.false_positives_by_label == {"unreviewed": 1, "plane": 1, "noise": 1}
+    assert [m["file"] for m in res.missed] == ["f2.tif", "f3.tif"]
+
+
+def test_meteor_score_adjacent_frame_and_one_to_one():
+    from benchmarks.meteors.score import score
+
+    files = ["a", "b", "c"]
+    truth = _truth(meteors=[{"file": "b", "x0": 0, "y0": 0, "x1": 100, "y1": 0}])
+    two = [_det("c", 10, 1, 90, 1), _det("b", 10, 2, 90, 2)]
+    res = score(truth, two, files)
+    assert res.matched == 1 and res.precision == 0.5
+    assert res.false_positives[0]["file"] == "c"  # the same-frame detection wins
+    assert score(truth, [_det("c", 10, 1, 90, 1)], files, frame_tol=0).matched == 0
+
+
+def test_meteor_score_incomplete_truth_reports_recall_only():
+    from benchmarks.meteors.score import score
+
+    truth = _truth(complete=False, meteors=[{"file": "a"}])
+    res = score(truth, [_det("a", 0, 0, 9, 9), _det("a", 50, 0, 60, 9)], ["a"])
+    assert res.recall == 1.0 and res.precision is None and res.false_positives == []
+
+
+def test_meteor_truth_errors_are_one_line(tmp_path):
+    from benchmarks.meteors.truth import TruthError, load_truth
+
+    cases = {
+        "bad.json": "{not json",
+        "half.json": json.dumps({"name": "x", "meteors": [{"file": "a", "x0": 1}]}),
+        "extra.json": json.dumps({"name": "x", "meteors": [{"file": "a", "colour": 1}]}),
+        "files.json": json.dumps({"name": "x", "files": ["a"], "meteors": [{"file": "b"}]}),
+    }
+    for name, text in cases.items():
+        (tmp_path / name).write_text(text)
+        with pytest.raises(TruthError) as e:
+            load_truth(tmp_path / name)
+        assert "\n" not in str(e.value) and name in str(e.value)
+    with pytest.raises(TruthError, match="no such file"):
+        load_truth(tmp_path / "missing.json")
+
+
+def test_meteor_benchmark_runs_on_a_synthetic_sequence(tmp_path):
+    from benchmarks.meteors import run
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import shower_sequence
+
+    frames, segs, member = shower_sequence((-200.0, -150.0), n_members=4, n_sporadic=1)
+    files = [write_linear_tiff(f, tmp_path / f"m{i:02d}.tif").name for i, f in enumerate(frames)]
+    meteors = [{"file": files[k + 1], "x0": s[0], "y0": s[1], "x1": s[2], "y1": s[3],
+                "label": "shower" if m else "sporadic"}
+               for k, (s, m) in enumerate(zip(segs, member, strict=True))]
+    (tmp_path / run.TRUTH_NAME).write_text(json.dumps(
+        {"version": 1, "name": "synthetic", "meteors": meteors}))
+    out = tmp_path / "score.json"
+    hist = tmp_path / "hist.jsonl"
+    assert run.main([str(tmp_path), "--out", str(out), "--history", str(hist)]) == 0
+    res = json.loads(out.read_text())
+    assert res["truth"] == 5 and res["recall"] == 1.0 and res["precision"] == 1.0
+    assert res["runtime_s"] >= 0
+    assert json.loads(hist.read_text().splitlines()[0])["recall"] == 1.0
+    (tmp_path / "broken.json").write_text("[]")
+    assert run.main([str(tmp_path), "--truth", str(tmp_path / "broken.json")]) == 2
