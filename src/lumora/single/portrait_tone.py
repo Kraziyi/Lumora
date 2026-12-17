@@ -1,0 +1,137 @@
+"""Portrait tonal measurements (issue #153): what a retoucher reads off a portrait before
+shaping it, as numbers for the AI and the rule checks. Measures only.
+
+    m = measure_portrait_tone(img, masks)   # None without "face" and "skin" masks
+
+- skin_zone p5/p50/p95: skin luminance in Zone System units (zone V = 18 % grey, one zone
+  per stop);
+- lighting_ratio_ev / key_side: lit vs shadow half of the face (split along the face's own
+  axis), in stops, and which image side the key light is on;
+- skin_clipped_pct / largest_hotspot_pct_of_face: shine (clipped pixels on the face, not
+  counting eyes, brows and teeth);
+- skin_unevenness_ev (mid-frequency blotches, what dodge & burn evens) and skin_texture_ev
+  (fine detail such as pores, which retouching should keep), both scaled to the face so a
+  preview and the full image agree;
+- separation_ev: skin vs. the background away from the face.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import cv2
+import numpy as np
+
+from lumora.core.color import luminance
+from lumora.core.io import to_display
+
+CLIP = 0.995
+SKIN_CLIPPED_WARN_PCT = 0.5
+ZONE_RANGE = (4.0, 7.5)
+
+
+def _zone(y: np.ndarray) -> np.ndarray:
+    return 5.0 + np.log2(np.maximum(y, 1e-6) / 0.18)
+
+
+def _nblur(x: np.ndarray, m: np.ndarray, sigma: float) -> np.ndarray:
+    """Blur of x inside mask m only (normalised convolution)."""
+    num = cv2.GaussianBlur(x * m, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
+    den = cv2.GaussianBlur(m, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
+    return num / np.maximum(den, 1e-6)
+
+
+def _axis(face: np.ndarray) -> tuple[float, float, float, float]:
+    """Centroid and unit vector across the face (pointing to the image right)."""
+    mo = cv2.moments(face.astype(np.float32))
+    cx, cy = mo["m10"] / mo["m00"], mo["m01"] / mo["m00"]
+    a, b, c = mo["mu20"] / mo["m00"], mo["mu11"] / mo["m00"], mo["mu02"] / mo["m00"]
+    theta = 0.5 * np.arctan2(2 * b, a - c)  # major axis (down the face)
+    ux, uy = -np.sin(theta), np.cos(theta)  # minor axis: across the face
+    if ux < 0:
+        ux, uy = -ux, -uy
+    return cx, cy, float(ux), float(uy)
+
+
+def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
+                          ) -> dict[str, Any] | None:
+    if not masks or "face" not in masks or "skin" not in masks:
+        return None
+    img = np.asarray(img, np.float32)
+    h, w = img.shape[:2]
+
+    def get(k):
+        m = masks.get(k)
+        if m is None:
+            return np.zeros((h, w), np.float32)
+        m = np.asarray(m, np.float32)
+        return m if m.shape == (h, w) else cv2.resize(m, (w, h), interpolation=cv2.INTER_AREA)
+
+    face, skin = get("face") > 0.5, get("skin") > 0.5
+    if face.sum() < 50 or skin.sum() < 50:
+        return None
+    y = luminance(img).astype(np.float32)
+    fs = float(np.sqrt(face.sum()))
+    zones = _zone(y[skin])
+    p5, p50, p95 = np.percentile(zones, [5, 50, 95])
+
+    cx, cy, ux, uy = _axis(face)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    lx = (xx - cx) * ux + (yy - cy) * uy
+    core = face & skin
+    left, right = core & (lx < -0.1 * fs), core & (lx > 0.1 * fs)
+    ratio = 0.0
+    if left.sum() > 10 and right.sum() > 10:
+        ratio = float(np.log2(np.median(y[left]) / max(float(np.median(y[right])), 1e-6)))
+    key = "even" if abs(ratio) < 0.25 else ("left" if ratio > 0 else "right")
+
+    features = np.maximum.reduce([get("eyes"), get("brows"), get("teeth")]) > 0.3
+    region = face & ~features
+    disp = to_display(img)
+    clipped = (disp.max(axis=2) >= CLIP) & region
+    clipped_pct = 100.0 * float(clipped.sum()) / max(float(region.sum()), 1.0)
+    largest = 0
+    if clipped.any():
+        n, _, stats, _ = cv2.connectedComponentsWithStats(clipped.astype(np.uint8), 8)
+        largest = int(stats[1:, cv2.CC_STAT_AREA].max()) if n > 1 else 0
+    hotspot_pct = 100.0 * largest / max(float(face.sum()), 1.0)
+
+    ly = np.log2(np.maximum(y, 1e-6))
+    r = max(1, int(round(0.04 * fs)))
+    inner = cv2.erode(skin.astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
+    m = skin.astype(np.float32)
+    fine = _nblur(ly, m, max(0.6, 0.02 * fs))
+    coarse = _nblur(ly, m, max(1.5, 0.12 * fs))
+    if inner.sum() > 20:
+        uneven = float((fine - coarse)[inner].std())
+        texture = float((ly - fine)[inner].std())
+    else:
+        uneven = texture = 0.0
+
+    near = cv2.dilate((face | skin).astype(np.uint8),
+                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
+                                                (2 * int(0.3 * fs) + 1,) * 2)) > 0
+    bg = ~near
+    separation = 0.0
+    if bg.sum() > 20:
+        separation = float(np.log2(np.median(y[skin]) / max(float(np.median(y[bg])), 1e-6)))
+
+    warnings = []
+    if clipped_pct > SKIN_CLIPPED_WARN_PCT:
+        warnings.append(f"{clipped_pct:.1f}% of the face is clipped (shine)")
+    if not ZONE_RANGE[0] <= p50 <= ZONE_RANGE[1]:
+        warnings.append(f"skin sits at zone {p50:.1f}, outside {ZONE_RANGE[0]:g}-"
+                        f"{ZONE_RANGE[1]:g}")
+    return {
+        "faces_area_pct": round(100.0 * float(face.sum()) / (h * w), 2),
+        "skin_zone": {"p5": round(float(p5), 2), "p50": round(float(p50), 2),
+                      "p95": round(float(p95), 2)},
+        "lighting_ratio_ev": round(abs(ratio), 3),
+        "key_side": key,
+        "skin_clipped_pct": round(clipped_pct, 2),
+        "largest_hotspot_pct_of_face": round(hotspot_pct, 2),
+        "skin_unevenness_ev": round(uneven, 4),
+        "skin_texture_ev": round(texture, 4),
+        "separation_ev": round(separation, 3),
+        "warnings": warnings,
+    }
