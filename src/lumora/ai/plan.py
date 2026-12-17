@@ -39,6 +39,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "calibration": None,
     "retouch": None,
     "mono": None,
+    "backdrop": None,
     "stars": None,
     "detail": None,
     "effects": None,

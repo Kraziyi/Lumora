@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from lumora.masks.spec import MaskSpec
 
@@ -261,6 +261,26 @@ class RetouchParams(BaseModel):
         "lit. Needs the 'face' mask"))
     skin_highlight_rolloff: float = Field(0.0, ge=0, le=1, description=(
         "Soft shoulder for bright skin (display values above 0.72). Needs the 'skin' mask"))
+    sclera_whitening: float = Field(0.0, ge=0, le=1, description=(
+        "Take redness out of the whites of the eyes (lightness and catchlights kept). "
+        "Needs the 'eyes' mask"))
+
+
+class BackdropParams(BaseModel):
+    """Even a studio / seamless backdrop (issue #159): inside `mask`, everything coarser
+    than `detail_radius` (wrinkles, scuffs, uneven light) is replaced by a smooth quadratic
+    fit of the backdrop; finer grain stays."""
+
+    mask: str | MaskSpec | None = None
+    amount: float = Field(0.0, ge=0, le=1)
+    detail_radius: float = Field(0.004, gt=0, le=0.02, description="Fraction of the diagonal")
+
+    @model_validator(mode="after")
+    def _needs_mask(self) -> BackdropParams:
+        if self.amount > 0 and self.mask is None:
+            raise ValueError("backdrop.amount > 0 needs a mask (e.g. a colour range of the "
+                             "backdrop)")
+        return self
 
 
 class MonoParams(BaseModel):
@@ -347,6 +367,7 @@ class EditParams(BaseModel):
     selective_color: SelectiveColorParams = SelectiveColorParams()
     mono: MonoParams = MonoParams()
     retouch: RetouchParams = RetouchParams()
+    backdrop: BackdropParams = BackdropParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []
