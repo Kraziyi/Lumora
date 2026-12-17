@@ -43,7 +43,7 @@ class GradingRequest:
     exif: dict[str, Any] = field(default_factory=dict)
     genre_hint: str | None = None
     previous_plan: dict[str, Any] | None = None  # refine mode: the plan being checked
-    # Multi-turn editing (docs/ai-contract.md). Defaults keep single-shot requests unchanged.
+    # Multi-turn editing (docs/ai-core.md). Defaults keep single-shot requests unchanged.
     request_kind: RequestKind = "edit"
     n_variants: int = 3
     locks: list[str] = field(default_factory=list)  # dotted EditParams paths the AI must keep

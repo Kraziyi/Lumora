@@ -1,1 +1,1 @@
-"""Core data types shared by every module: images, metadata, edit parameters, projects."""
+"""Core data types shared by every module: images, metadata, edit parameters."""

@@ -7,7 +7,7 @@ through it) and MCP clients (`lumora mcp`).
 Each tool states its category and, when the tool involves a judgement call, its AI decision
 point: what has to be decided, which AI task (lumora.ai.task) answers it if there is one,
 and the deterministic rule used when no model is involved. Tools themselves never call a
-model; the brain lives outside (see docs/orchestration.md and docs/tools.md).
+model; the brain lives outside (see docs/architecture.md and docs/tools.md).
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 CATEGORIES = {
     "meta": "Discover tools and AI tasks",
-    "project": "Projects and groups of files",
     "single": "Single-image rendering and analysis",
     "ai": "AI decision requests, submission and edit history",
     "multi": "Multi-image merges: HDR, focus stacking, panorama",
@@ -155,22 +154,6 @@ def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
 from lumora.core.params import EditParams  # noqa: E402
 from lumora.multi.frame_checks import FrameMask  # noqa: E402
 from lumora.multi.meteor_filters import CompositeFilters  # noqa: E402
-
-
-class ListInput(BaseModel):
-    project_root: str
-
-
-@tool("list_groups", "List groups in a project with kind, file count and current params.",
-      ListInput, category="project")
-def list_groups(inp: ListInput) -> list[dict[str, Any]]:
-    from pathlib import Path
-
-    from lumora.core.project import Project
-
-    proj = Project.open(Path(inp.project_root))
-    return [{"id": g.id, "kind": g.kind, "files": len(g.files),
-             "params": g.current().model_dump()} for g in proj.groups]
 
 
 class RenderInput(BaseModel):
@@ -820,7 +803,7 @@ def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
 # ---- intermediate previews and state records ---------------------------------------------
 # Every executing tool can write a small sRGB preview next to its output and returns a
 # `state` record, so a person (or the AI) sees the intermediate result before the next
-# prompt, and a session can store the step (see docs/ai-contract.md).
+# prompt, and a session can store the step (see docs/ai-core.md).
 
 class PreviewOpts(BaseModel):
     max_side: int = 1600

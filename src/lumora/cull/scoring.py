@@ -1,6 +1,6 @@
 """Technical quality scores. Cheap, deterministic, no ML.
 
-Aesthetic / learned scores are added in phase 1 (see docs/roadmap.md); avoid pyiqa models
+Aesthetic / learned scores are added in phase 1 (see issue #5); avoid pyiqa models
 in shipped builds (PolyForm Noncommercial).
 """
 
