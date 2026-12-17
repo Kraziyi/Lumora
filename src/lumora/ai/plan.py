@@ -34,12 +34,15 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "color": None,
     "hsl": None,
     "grading": None,
+    "selective_color": None,
+    "calibration": None,
+    "retouch": None,
     "stars": None,
     "detail": None,
     "effects": None,
     "film": {"stock", "strength", "grain", "halation"},
 }
-ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail")
+ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail", "selective_color")
 
 # Semantic targets a model may name. Names with a matching mask in the request are used
 # directly; "sky"/"foreground" fall back to a gradient at the model's horizon estimate.

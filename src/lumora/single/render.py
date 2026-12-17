@@ -45,6 +45,12 @@ from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_no
 from lumora.single.effects import apply_effects
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
+from lumora.single.skin_colour import (
+    apply_calibration,
+    apply_selective_color,
+    even_halo,
+    even_skin_colour,
+)
 from lumora.single.stars import separate_stars, star_halo, star_noise
 from lumora.single.tone import apply_curve, apply_tone
 
@@ -71,6 +77,7 @@ def _apply_local(img: np.ndarray, adj: LocalAdjustment, key: str = "local") -> n
     out = apply_curve(out, adj.curve)
     out = apply_color(out, adj.color)
     out = apply_hsl(out, adj.hsl)
+    out = apply_selective_color(out, adj.selective_color)
     return apply_detail(out, adj.detail)
 
 
@@ -81,6 +88,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     Used to bake a look into a 3D LUT.
     """
     out = apply_white_balance(img, params.white_balance, meta)
+    out = apply_calibration(out, params.calibration)
     out = out * np.float32(2.0 ** params.tone.exposure_ev)
     out = apply_base(out, params.base, meta)
     out = apply_tone(out, params.tone.model_copy(update={"exposure_ev": 0.0}))
@@ -88,6 +96,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_color(out, params.color)
     out = apply_hsl(out, params.hsl)
     out = apply_grading(out, params.grading)
+    out = apply_selective_color(out, params.selective_color)
     if params.film.stock or params.film.lut:
         from lumora.single.film import apply_film
 
@@ -147,16 +156,20 @@ def _late_halo(p: EditParams, h: int, w: int) -> int:
     if p.film.stock and p.film.halation > 0:
         px += 3 * 12 + 8
     px += _sharpen_px(p.detail)
+    if p.retouch.skin_color_evening > 0:
+        px += even_halo(diag)
     return _ceil(px)
 
 
 def _needs_analysis(p: EditParams) -> bool:
-    return bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
+    return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
+            or p.retouch.skin_color_evening > 0)
 
 
 def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.ndarray:
     """Steps 2-5a: white balance, exposure, base look, noise reduction, dehaze."""
     out = apply_white_balance(img, p.white_balance, meta)
+    out = apply_calibration(out, p.calibration)
     out = out * np.float32(2.0 ** p.tone.exposure_ev)
     out = apply_base(out, p.base, meta)
     if p.detail.noise_luminance or p.detail.noise_color:
@@ -209,6 +222,8 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_color(out, p.color)
     out = apply_hsl(out, p.hsl)
     out = apply_grading(out, p.grading)
+    out = apply_selective_color(out, p.selective_color)
+    out = even_skin_colour(out, masks, p.retouch.skin_color_evening)
 
     base = out
     for i, adj in enumerate(p.local):
@@ -277,6 +292,8 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
     small = apply_lens(small, p.lens)
     wanted = {"dehaze:global"} if p.presence.dehaze else set()
     wanted |= {f"dehaze:local{i}" for i, a in enumerate(p.local) if a.presence.dehaze}
+    if p.retouch.skin_color_evening > 0 and masks and "skin" in masks:
+        wanted |= {"skin_even"}
     reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted))
     try:
         with region(reg):
