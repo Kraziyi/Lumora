@@ -1,0 +1,14 @@
+id = "landscape/hdr-bracket"
+title = "HDR from a bracket"
+zh = "包围曝光 HDR"
+aliases = ["hdr", "bracket", "bracketed", "exposure blend", "包围曝光", "包围", "合成hdr"]
+includes = ["landscape/general"]
+composes_with = ["landscape/panorama", "landscape/sunset-backlit"]
+grading = "The merge is linear and flat; bring back a natural tone curve; avoid the halo/grunge HDR look."
+
+[[steps]]
+id = "merge"
+need = "must"
+stage = 20
+tools = ["merge_hdr"]
+why = "deghosted linear merge; prepare_hdr only when the result warns"

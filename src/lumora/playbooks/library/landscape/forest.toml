@@ -1,0 +1,8 @@
+id = "landscape/forest"
+title = "Forest and greenery"
+zh = "森林、植物"
+aliases = ["forest", "woods", "trees", "foliage", "autumn", "森林", "树林", "秋色", "植物"]
+includes = ["landscape/general"]
+composes_with = ["landscape/fog"]
+grading = "Tame overly saturated greens (shift yellow-green toward warmer or deeper green); keep highlights on leaves from clipping; local contrast for structure."
+pitfalls = ["neon greens from too much saturation or vibrance"]

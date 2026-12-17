@@ -1,0 +1,111 @@
+"""Guide fragments (#165): data validity, lookup from the person's words, composition,
+overrides, token size. No genre logic in code."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from lumora import playbooks
+from lumora.agent.tools import REGISTRY, run_tool
+
+FRAGS, PROBLEMS = playbooks.load()
+
+
+def tok(obj) -> int:
+    return round(len(json.dumps(obj, ensure_ascii=False)) / 3.5)
+
+
+def test_builtin_library_is_valid():
+    assert not PROBLEMS
+    for f in FRAGS.values():
+        for inc in (*f.includes, *f.composes_with):
+            assert inc in FRAGS, (f.id, inc)
+        for s in f.steps:
+            missing = [t for t in s["tools"] if t not in REGISTRY]
+            assert not missing or s.get("status") == "planned", (f.id, s["id"], missing)
+        assert f.id.startswith("base/") or (f.zh and f.aliases), f.id
+
+
+@pytest.mark.parametrize("fid", sorted(FRAGS))
+def test_every_fragment_composes_in_order(fid):
+    out = playbooks.compose(FRAGS, [fid], available=set(REGISTRY))
+    assert "conflicts" not in out, out
+    assert all(t in REGISTRY for s in out["steps"] for t in s["tools"])
+
+
+def test_index_is_small():
+    idx = run_tool("guide", {})
+    assert len(idx["index"]) >= 20
+    assert tok(idx) <= 1000
+
+
+@pytest.mark.parametrize("query,want", [
+    ("人像特写", "portrait/close-up"), ("close-up portrait", "portrait/close-up"),
+    ("流星雨合成", "astro/meteor-shower"), ("把银河堆栈一下", "astro/milky-way"),
+    ("海景慢门", "landscape/seascape"), ("环境人像", "portrait/environmental"),
+    ("star trails over a lighthouse", "astro/star-trails"),
+])
+def test_lookup_from_the_persons_words(query, want):
+    assert run_tool("guide", {"query": query})["ids"][0] == want
+
+
+def test_lookup_without_match_suggests_nothing():
+    assert run_tool("guide", {"query": "xyzzy"}) == {"ids": [], "candidates": []}
+
+
+def test_milky_way_and_meteors_compose_without_duplicates():
+    out = run_tool("guide", {"ids": ["astro/milky-way", "astro/meteor-shower"]})
+    ids = [s["id"] for s in out["steps"]]
+    assert ids.count("stack_sky") == 1 and ids.count("grade") == 1
+    assert ids.index("stack_sky") < ids.index("composite") < ids.index("grade")
+    assert ids.index("milky_way") < ids.index("grade")
+    assert tok(out) <= 1200
+
+
+def test_planned_tools_are_not_offered():
+    out = run_tool("guide", {"ids": ["portrait/close-up"]})
+    assert all("skin_retouch" not in s["tools"] for s in out["steps"])
+    assert any(p.startswith("retouch") for p in out["planned"])
+    assert out["grading"] and out["pitfalls"]
+
+
+def test_unknown_id_is_an_error():
+    with pytest.raises(ValueError, match="unknown guide fragment"):
+        run_tool("guide", {"ids": ["astro/nope"]})
+
+
+def test_after_conflict_is_reported():
+    frags = {"x": playbooks.Fragment.parse({"id": "x", "title": "X", "steps": [
+        {"id": "a", "need": "must", "stage": 90, "tools": ["prepare_edit"]},
+        {"id": "b", "need": "must", "stage": 10, "tools": ["merge_hdr"], "after": ["a"]}]})}
+    assert playbooks.compose(frags, ["x"])["conflicts"] == ["b must come after a"]
+
+
+def test_folder_override_replaces_and_bad_file_is_reported(tmp_path):
+    d = tmp_path / ".lumora" / "playbooks"
+    d.mkdir(parents=True)
+    (d / "mine.toml").write_text('id = "portrait/close-up"\ntitle = "Mine"\nzh = "我的"\n'
+                                 'aliases = ["特写"]\ngrading = "my own look"\n',
+                                 encoding="utf-8")
+    (d / "broken.toml").write_text('id = "x"\nnot toml [', encoding="utf-8")
+    out = run_tool("guide", {"ids": ["portrait/close-up"], "folder": str(tmp_path)})
+    assert out["grading"] == ["portrait/close-up: my own look"]
+    assert len(out["problems"]) == 1 and "broken.toml" in out["problems"][0]
+
+
+def test_unknown_fragment_key_is_rejected():
+    with pytest.raises(ValueError, match="unknown keys"):
+        playbooks.Fragment.parse({"id": "x", "title": "X", "applies_when": {}})
+
+
+def test_no_genre_logic_in_code():
+    """Adding a sub-genre is adding a TOML file: genre names never appear in the code."""
+    code = "\n".join(p.read_text(encoding="utf-8")
+                     for p in Path(playbooks.__file__).parent.glob("*.py"))
+    code = re.sub(r'""".*?"""', "", code, flags=re.S)  # docstrings may give examples
+    for word in ("portrait", "astro", "landscape", "bird", "meteor", "milky", "人像"):
+        assert word not in code.lower(), word

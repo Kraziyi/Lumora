@@ -1,0 +1,8 @@
+id = "astro/nightscape-single"
+title = "Single-frame nightscape"
+zh = "单张星空"
+aliases = ["nightscape", "single frame", "night sky", "starry sky", "单张星空", "单张", "星空", "夜空"]
+includes = ["base/night"]
+composes_with = ["astro/meteor-shower"]
+grading = "Noise matters most: moderate exposure lift, luminance noise reduction, little clarity; keep the sky a natural dark blue-grey."
+pitfalls = ["no stack: do not push shadows as far as a stacked image"]
