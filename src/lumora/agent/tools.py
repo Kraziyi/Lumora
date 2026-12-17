@@ -790,14 +790,21 @@ def auto_tone_tool(inp: AutoToneInput) -> dict[str, Any]:
 
 
 class ListToolsInput(BaseModel):
+    names: list[str] | None = None
     category: str | None = None
 
 
-@tool("list_tools", "List Lumora's tools with their input schema, category and AI decision "
-      "point (what must be decided, by which AI task, and the rule fallback).",
+@tool("list_tools", "Look up Lumora's tools. With `names` (or `category`): their full input "
+      "schema, category and AI decision point (what must be decided, by which AI task, and "
+      "the rule fallback). With no arguments: a short index of every tool (name, category, "
+      "one-line summary). Any tool can be called by name without looking it up first.",
       ListToolsInput, category="meta")
 def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
-    return catalog(inp.category)
+    from lumora.agent.disclosure import describe, index
+
+    if inp.names is None and inp.category is None:
+        return index(exclude=frozenset())
+    return describe(inp.names, inp.category)
 
 
 # ---- intermediate previews and state records ---------------------------------------------

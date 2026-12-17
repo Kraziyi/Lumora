@@ -41,6 +41,7 @@ def _text(res) -> dict:
 
 
 def test_j2_mcp_round_trip(cli, photo, tmp_path):
+    from lumora.agent.disclosure import CORE
     from lumora.agent.tools import REGISTRY
     from tests.e2e.conftest import plan_answer
 
@@ -49,11 +50,21 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
     async def journey(s):
         tools = {t.name: t for t in (await s.list_tools()).tools}
         print("J2: listed tools")
-        assert set(tools) == set(REGISTRY)
+        assert set(tools) == CORE  # lazy tool loading (#163): the rest is indexed
+        index = tools["list_tools"].description
+        assert all(f"- {n}:" in index for n in set(REGISTRY) - CORE)
         for name, t in tools.items():  # every tool advertises its real arguments
             want = set(REGISTRY[name].input_model.model_json_schema().get("properties", {}))
             # plus the MCP-level `images` policy (#72)
             assert set(t.inputSchema.get("properties", {})) == want | {"images"}, name
+
+        # an unlisted tool is callable by name, and can be described on demand
+        assert "warm-negative" in (await s.call_tool("list_film_stocks", {})).content[0].text
+        info = _text(await s.call_tool("list_tools", {"names": ["detect_meteors"]}))
+        assert info[0]["input_schema"] == REGISTRY["detect_meteors"].input_model.model_json_schema()
+        bad = await s.call_tool("detect_meteor", {})
+        assert bad.isError and "detect_meteors" in bad.content[0].text
+        print("J2: lazy tools")
 
         prep = await s.call_tool("prepare_edit", {"input_path": str(photo)})
         req = _text(prep)["request"]

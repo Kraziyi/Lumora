@@ -10,6 +10,19 @@ registry:
 | CLI (Claude in a chat uses this) | `lumora tool list`, `lumora tool schema NAME`, `lumora tool run NAME '{"...": ...}'` or `lumora tool run NAME @args.json` |
 | MCP (Claude Code / Desktop / other agents) | `lumora mcp` |
 
+## Lazy tool loading (#163)
+
+Listing every tool with its full input schema cost ~37k tokens before the agent saw a photo.
+`lumora mcp` therefore lists only the core editing tools in full (`prepare_edit`,
+`submit_edit`, `edit_log`, `edit_checkout`, `edit_tweak`, `undo_edit`, `edit_render`,
+`get_task_spec`, `list_tools`, about 3.6k tokens). The description of `list_tools` indexes
+every other tool in one line each, grouped by category. The agent calls `list_tools` with
+`names` (or `category`) for full schemas, or calls any tool by name directly; arguments are
+validated either way and a misspelt name gets the closest match. `list_tools` with no
+arguments returns the short index. Set `LUMORA_MCP_TOOLS=all` for clients that need every
+tool listed up front. The core set lives in `lumora/agent/disclosure.py`; a new tool needs
+nothing extra, its index line is the first sentence of its description.
+
 ## Rules
 
 - Tools are deterministic and never call a model. Where a judgement is needed the tool

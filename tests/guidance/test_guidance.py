@@ -78,15 +78,24 @@ def test_recorded_trace_round_trip(tmp_path):
 pytest.importorskip("mcp")
 
 
-def test_model_alone_baseline():
-    """Today an MCP client reads every tool schema before it sees a photo. This pins the
-    order of magnitude (~35k tokens on 4eeb6ed) so the improvement in #163 is visible; it
-    is not a regression guard, new tools may still grow it until #163 lands."""
-    assert mcp_startup_tokens() > 20_000
+def test_model_alone_baseline(monkeypatch):
+    """Listing every tool schema (what MCP clients read before #163, and still with
+    LUMORA_MCP_TOOLS=all) costs ~37k tokens. Pinned as an order of magnitude so the gain of
+    the guide layer stays visible; not a regression guard."""
+    assert baseline_tokens(monkeypatch) > 20_000
 
 
-@pytest.mark.xfail(strict=True, reason="#163: small core tool list, describe_tools on demand")
-def test_target_startup_tokens():
+def baseline_tokens(monkeypatch) -> int:
+    monkeypatch.setenv("LUMORA_MCP_TOOLS", "all")
+    try:
+        return mcp_startup_tokens()
+    finally:
+        monkeypatch.delenv("LUMORA_MCP_TOOLS")
+
+
+def test_startup_tokens(monkeypatch):
+    """#163: only the core tools are listed in full; the rest is a one-line index."""
+    monkeypatch.delenv("LUMORA_MCP_TOOLS", raising=False)
     assert mcp_startup_tokens() <= 4_000
 
 
@@ -111,8 +120,8 @@ def guided_trace(sc: Scenario, intent: str) -> Trace:
 
 @pytest.mark.xfail(strict=True, reason="#165: guide tool and fragment library")
 @pytest.mark.parametrize("lang", [0, 1], ids=["en", "zh"])
-def test_target_guided_agent(lang):
-    baseline = mcp_startup_tokens()
+def test_target_guided_agent(lang, monkeypatch):
+    baseline = baseline_tokens(monkeypatch)
     for sc in SCENARIOS:
         s = score(sc, guided_trace(sc, sc.intent[lang]))
         assert s.perfect, (sc.id, s)
