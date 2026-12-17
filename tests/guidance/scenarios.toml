@@ -1,0 +1,132 @@
+# Guidance evaluation scenarios (#162). The person states the intent; the AI has to find the
+# tools. `must` tools are needed for a correct result, `should` tools are good practice,
+# `order` pairs mean "first call of A comes before first call of B", `forbidden` tools do not
+# belong to this kind of photo. `planned` names steps whose tools do not exist yet (portrait
+# #160, birds #122); they are ignored until a tool of that name is registered.
+# Intents come in English and Chinese because the owner writes in Chinese.
+
+[[scenario]]
+id = "nightscape-single"
+intent = ["single-frame night sky over a lake, clean noise, neutral stars", "单张星空，降噪，星点颜色自然"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+should = ["detect_sensor_dust"]
+order = [["prepare_edit", "submit_edit"]]
+forbidden = ["stack_astro", "stitch_panorama", "merge_hdr", "stack_focus", "composite_meteors"]
+
+[[scenario]]
+id = "milky-way-stack"
+intent = ["stack these 20 Milky Way frames and grade the core", "银河堆栈后调色，突出银心"]
+inputs = "sequence"
+must = ["stack_astro", "process_milky_way", "prepare_edit", "submit_edit"]
+should = ["remove_background"]
+order = [["stack_astro", "process_milky_way"], ["process_milky_way", "prepare_edit"]]
+forbidden = ["stack_star_trails", "merge_hdr", "stack_focus", "stitch_panorama"]
+
+[[scenario]]
+id = "meteor-shower"
+intent = ["Geminids: composite every meteor onto the stacked sky", "双子座流星雨，把流星合成到堆栈后的星空上"]
+inputs = "sequence"
+must = ["stack_astro", "detect_meteors", "review_meteors", "composite_meteors", "prepare_edit", "submit_edit"]
+should = ["prepare_meteor_composite"]
+order = [["detect_meteors", "review_meteors"], ["review_meteors", "composite_meteors"],
+         ["stack_astro", "composite_meteors"], ["composite_meteors", "prepare_edit"]]
+forbidden = ["stack_star_trails", "merge_hdr", "stack_focus"]
+
+[[scenario]]
+id = "star-trails"
+intent = ["star trails from 300 frames, keep the ground sharp", "300 张拍星轨，地景要清楚"]
+inputs = "sequence"
+must = ["stack_star_trails", "prepare_edit", "submit_edit"]
+order = [["stack_star_trails", "prepare_edit"]]
+forbidden = ["stack_astro", "merge_hdr", "stack_focus", "stitch_panorama"]
+
+[[scenario]]
+id = "timelapse-holy-grail"
+intent = ["day-to-night timelapse, smooth exposure and colour", "日转夜延时，曝光和颜色过渡平滑"]
+inputs = "sequence"
+must = ["prepare_timelapse", "plan_timelapse", "render_timelapse"]
+should = ["prepare_edit"]
+order = [["plan_timelapse", "render_timelapse"]]
+forbidden = ["stack_astro", "stack_star_trails", "composite_meteors"]
+
+[[scenario]]
+id = "hdr-landscape"
+intent = ["merge this 3-shot bracket of a canyon at sunrise", "三张包围曝光合成 HDR，日出峡谷"]
+inputs = "bracket"
+must = ["merge_hdr", "prepare_edit", "submit_edit"]
+order = [["merge_hdr", "prepare_edit"]]
+forbidden = ["stack_astro", "stack_focus", "detect_meteors", "separate_stars"]
+
+[[scenario]]
+id = "panorama"
+intent = ["stitch this 6-frame mountain panorama", "6 张接片，雪山全景"]
+inputs = "set"
+must = ["stitch_panorama", "prepare_edit", "submit_edit"]
+order = [["stitch_panorama", "prepare_edit"]]
+forbidden = ["stack_astro", "merge_hdr", "stack_focus", "detect_meteors"]
+
+[[scenario]]
+id = "seascape-long-exposure"
+intent = ["long-exposure seascape, silky water, keep the rocks crisp", "海景慢门，水面丝滑，礁石清晰"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+should = ["measure_level", "detect_sensor_dust"]
+forbidden = ["stack_astro", "separate_stars", "detect_meteors", "stack_star_trails"]
+
+[[scenario]]
+id = "fog-forest"
+intent = ["misty forest, keep the fog soft, do not dehaze it away", "雾中森林，保留雾气的柔和感"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+forbidden = ["stack_astro", "separate_stars", "detect_meteors"]
+
+[[scenario]]
+id = "snow"
+intent = ["snowy ridge, snow must stay white, deep blue shadows", "雪山，雪要白，阴影偏蓝"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+forbidden = ["stack_astro", "separate_stars", "detect_meteors"]
+
+[[scenario]]
+id = "backlit-sunset"
+intent = ["backlit sunset over grass, warm but not orange everywhere", "逆光日落草地，暖但不要整片发橙"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+should = ["compute_masks"]
+forbidden = ["stack_astro", "separate_stars", "detect_meteors"]
+
+[[scenario]]
+id = "portrait-close-up"
+intent = ["portrait close-up, natural skin, no reshaping", "人像特写，皮肤自然，不要液化"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+should = ["compute_masks"]
+planned = ["skin retouch (#51)", "dodge and burn (#154)", "skin colour balance (#156)"]
+forbidden = ["stack_astro", "separate_stars", "detect_meteors", "stack_star_trails", "remove_background"]
+
+[[scenario]]
+id = "portrait-environmental"
+intent = ["environmental portrait in a street, subject should pop from the background", "环境人像，人物和背景要有分离"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+should = ["compute_masks"]
+planned = ["subject/background separation metrics (#153)"]
+forbidden = ["stack_astro", "separate_stars", "detect_meteors", "remove_background"]
+
+[[scenario]]
+id = "bird-perched"
+intent = ["perched kingfisher, sharp eye, clean background", "停枝翠鸟，眼睛清晰，背景干净"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit"]
+should = ["compute_masks"]
+planned = ["bird and eye masks (#118)", "subject-aware denoise (#120)"]
+forbidden = ["stack_astro", "separate_stars", "detect_meteors", "stitch_panorama"]
+
+[[scenario]]
+id = "bird-in-flight"
+intent = ["egret in flight, pick the sharpest frame of the burst and grade it", "白鹭飞版，从连拍里挑最清楚的一张再调色"]
+inputs = "burst"
+must = ["prepare_edit", "submit_edit"]
+planned = ["eye-focus burst culling (#119)"]
+forbidden = ["stack_astro", "merge_hdr", "stack_focus", "stitch_panorama"]
