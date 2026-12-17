@@ -40,6 +40,14 @@ from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import grow_px, rasterize
 from lumora.single.base import apply_base
+from lumora.single.blend import (
+    REGRAIN_HALO,
+    apply_gradient_map,
+    band_halo,
+    band_limit,
+    blend,
+    regrain,
+)
 from lumora.single.cleanup import backdrop_halo, even_backdrop, whiten_sclera
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
@@ -100,6 +108,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_hsl(out, params.hsl)
     out = apply_mono(out, params.mono)
     out = apply_grading(out, params.grading)
+    out = apply_gradient_map(out, params.gradient_map)
     out = apply_selective_color(out, params.selective_color)
     if params.film.stock or params.film.lut:
         from lumora.single.film import apply_film
@@ -154,6 +163,10 @@ def _late_halo(p: EditParams, h: int, w: int,
     for adj in p.local:
         px += 3 * adj.feather_px + _presence_halo(adj.presence, diag)
         px += _denoise_px(adj.detail) + _sharpen_px(adj.detail)
+        if adj.band != "all":
+            px += band_halo(adj.band_radius, diag)
+        if adj.regrain:
+            px += REGRAIN_HALO
         px += grow_px(adj.mask, w)
         for comp in getattr(adj.mask, "components", []):
             for st in getattr(comp.shape, "strokes", []) or []:
@@ -235,6 +248,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_hsl(out, p.hsl)
     out = apply_mono(out, p.mono)
     out = apply_grading(out, p.grading)
+    out = apply_gradient_map(out, p.gradient_map)
     out = apply_selective_color(out, p.selective_color)
     out = even_skin_colour(out, masks, p.retouch.skin_color_evening)
 
@@ -244,6 +258,9 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         if m is None:
             continue
         local = _apply_local(out, adj, f"local{i}")
+        local = band_limit(out, local, adj.band, adj.band_radius)
+        local = regrain(out, local, adj.regrain, salt=1000 + i)
+        local = blend(out, local, adj.blend)
         out = out + (local - out) * m[..., None]
     out = apply_dodge_burn(out, masks, p.retouch)
     out = apply_editorial(out, masks, p.retouch)
