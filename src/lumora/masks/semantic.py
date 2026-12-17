@@ -39,6 +39,7 @@ class MaskSet:
     masks: dict[str, np.ndarray] = field(default_factory=dict)
     decided_by: dict[str, str] = field(default_factory=dict)
     faces: list[Face] = field(default_factory=list)
+    face_detection: dict | None = None  # {"ran", "by", "found", "reason"} when asked
 
     @property
     def names(self) -> list[str]:
@@ -163,6 +164,21 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
     return out
 
 
+def face_detection_info(by: str, found: int) -> dict:
+    """Why a photo has (or has no) portrait masks, for tools and the AI (#183)."""
+    if by == "disabled":
+        reason = "face detection is off (backend 'rule')"
+    elif by == "none":
+        reason = ("the face detector's model is not downloaded; run compute_masks with "
+                  "models: true (or backend 'model') once to fetch it (230 KB)")
+    elif found == 0:
+        reason = "no face found"
+    else:
+        reason = f"{found} face{'s' if found != 1 else ''} found"
+    return {"ran": by not in ("none", "disabled"), "by": by, "found": found,
+            "reason": reason}
+
+
 def _portrait(img: np.ndarray, want: set[str], backend: Backend, faces: list[Face] | None,
               out: MaskSet) -> dict[str, np.ndarray]:
     from lumora.masks.portrait import detect_faces, portrait_masks
@@ -172,6 +188,9 @@ def _portrait(img: np.ndarray, want: set[str], backend: Backend, faces: list[Fac
     else:
         by = "given"
     out.faces = list(faces)
+    out.face_detection = face_detection_info(by, len(out.faces))
+    if by in ("none", "disabled"):
+        by = "rule"
     masks = portrait_masks(img, out.faces, tuple(k for k in PORTRAIT_NAMES if k in want))
     for k in masks:
         out.decided_by[k] = by

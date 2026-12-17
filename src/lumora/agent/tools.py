@@ -384,6 +384,9 @@ class SyncInput(BaseModel):
     only: list[str] | None = Field(
         None, description="Sections to copy (default: all but geometry, lens and local)")
     exclude: list[str] | None = Field(None, description="Sections to leave out")
+    match_skin: bool = Field(False, description=(
+        "Then fine-tune each target's white balance shifts so the skin matches the source's "
+        "colour (same person across a set; needs faces)"))
 
 
 @tool("edit_sync", "Sync settings: copy sections of one photo's current edit (tone, colour, "
@@ -394,7 +397,8 @@ def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
     from lumora.ai.batch import sync
 
     try:
-        return {"synced": sync(inp.source, inp.targets, inp.only, inp.exclude)}
+        return {"synced": sync(inp.source, inp.targets, inp.only, inp.exclude,
+                               match_skin=inp.match_skin)}
     except (KeyError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
 
@@ -707,12 +711,13 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
         paths[k] = str(p)
     faces = [{"box": [round(v, 4) for v in f.box], "score": round(f.score, 3)}
              for f in ms.faces]
-    return {"masks": paths, "decided_by": ms.decided_by, "faces": faces}
+    return {"masks": paths, "decided_by": ms.decided_by, "faces": faces,
+            "face_detection": ms.face_detection}
 @tool("measure_portrait_tone", "Tonal numbers of a portrait (issue #153): skin zone "
       "(p5/p50/p95, zone V = 18% grey), lighting ratio and key-light side, shine (clipped "
       "share, largest hotspot), skin unevenness vs. texture, subject/background separation, "
       "and warnings. Null when no face is found (needs the face detector, see "
-      "compute_masks). Measurement only.", ImageInput, category="single")
+      "compute_masks; `reason` says why). Measurement only.", ImageInput, category="single")
 def measure_portrait_tone_tool(inp: ImageInput) -> dict[str, Any]:
     from lumora.core.raw import load
     from lumora.masks.semantic import compute_masks
@@ -720,7 +725,11 @@ def measure_portrait_tone_tool(inp: ImageInput) -> dict[str, Any]:
 
     img = load(Path(inp.input_path), half_size=True).data
     ms = compute_masks(img, ["face", "skin", "eyes", "brows", "teeth"])
-    return {"faces": len(ms.faces), "portrait": measure_portrait_tone(img, ms.masks)}
+    out = {"faces": len(ms.faces), "portrait": measure_portrait_tone(img, ms.masks),
+           "face_detection": ms.face_detection}
+    if out["portrait"] is None:
+        out["reason"] = ms.face_detection["reason"]
+    return out
 
 
 @tool("portrait_looks", "Editorial portrait tonal recipes (high-key beauty, low-key "
@@ -760,10 +769,9 @@ def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
                        backend="model" if inp.models else "auto")
     r = detect_blemishes(img, ms.masks, ms.faces, inp.sensitivity,
                          include_moles=not inp.keep_moles)
-    out = {"faces": len(ms.faces), **r.to_json()}
+    out = {"faces": len(ms.faces), **r.to_json(), "face_detection": ms.face_detection}
     if not ms.faces:
-        out["notes"] = ["no face found: the face detector's model is not downloaded "
-                        "(pass models: true) or there is no face"]
+        out["notes"] = [ms.face_detection["reason"]]
     return out
 
 
@@ -790,10 +798,10 @@ def detect_stray_hairs_tool(inp: StrayHairInput) -> dict[str, Any]:
     ms = compute_masks(img, ["face", "skin", "eyes", "brows", "lips", "teeth"],
                        backend="model" if inp.models else "auto")
     out = {"faces": len(ms.faces), **detect_stray_hairs(img, ms.masks, ms.faces,
-                                                        inp.sensitivity).to_json()}
+                                                        inp.sensitivity).to_json(),
+           "face_detection": ms.face_detection}
     if not ms.faces:
-        out["notes"] = ["no face found: the face detector's model is not downloaded "
-                        "(pass models: true) or there is no face"]
+        out["notes"] = [ms.face_detection["reason"]]
     return out
 
 

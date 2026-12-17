@@ -12,7 +12,10 @@ shaping it, as numbers for the AI and the rule checks. Measures only.
 - skin_unevenness_ev (mid-frequency blotches, what dodge & burn evens) and skin_texture_ev
   (fine detail such as pores, which retouching should keep), both scaled to the face so a
   preview and the full image agree;
-- separation_ev: skin vs. the background away from the face.
+- separation_ev: skin vs. the background away from the face;
+- skin_colour (issue #136): median CIELAB hue angle, chroma and lightness of the skin and
+  which way it leans ("green" or "magenta") when outside the usual skin hue range, as
+  evidence for white balance and grading.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from lumora.core.color import luminance
 from lumora.core.io import to_display
 
 CLIP = 0.995
+SKIN_HUE_RANGE = (35.0, 72.0)  # CIELAB hue angle of skin across skin types, D65
 SKIN_CLIPPED_WARN_PCT = 0.5
 ZONE_RANGE = (4.0, 7.5)
 
@@ -51,6 +55,31 @@ def _axis(face: np.ndarray) -> tuple[float, float, float, float]:
     if ux < 0:
         ux, uy = -ux, -uy
     return cx, cy, float(ux), float(uy)
+
+
+def measure_skin(img: np.ndarray, skin: np.ndarray) -> dict[str, Any] | None:
+    """Median colour of the skin (mask > 0.5) of linear working-space `img`."""
+    from lumora.core.color import rgb_to_lab
+
+    img = np.asarray(img, np.float32)
+    h, w = img.shape[:2]
+    m = np.asarray(skin, np.float32)
+    if m.shape != (h, w):
+        m = cv2.resize(m, (w, h), interpolation=cv2.INTER_AREA)
+    sel = m > 0.5
+    if sel.sum() < 50:
+        return None
+    lab = rgb_to_lab(img[sel][None])[0]
+    a, b = float(np.median(lab[:, 1])), float(np.median(lab[:, 2]))
+    hue = float(np.degrees(np.arctan2(b, a))) % 360
+    lean = None
+    if hue > SKIN_HUE_RANGE[1] and hue < 200:
+        lean = "green"
+    elif hue < SKIN_HUE_RANGE[0] or hue >= 200:
+        lean = "magenta"
+    return {"hue_deg": round(hue, 1), "chroma": round(float(np.hypot(a, b)), 2),
+            "lightness": round(float(np.median(lab[:, 0])), 1),
+            "lab_ab": [round(a, 2), round(b, 2)], "lean": lean}
 
 
 def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
@@ -116,7 +145,12 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
     if bg.sum() > 20:
         separation = float(np.log2(np.median(y[skin]) / max(float(np.median(y[bg])), 1e-6)))
 
+    colour = measure_skin(img, skin.astype(np.float32))
     warnings = []
+    if colour and colour["lean"]:
+        warnings.append(f"skin leans {colour['lean']} (hue {colour['hue_deg']:.0f} degrees, "
+                        f"usual {SKIN_HUE_RANGE[0]:g}-{SKIN_HUE_RANGE[1]:g}): check white "
+                        "balance / tint")
     if clipped_pct > SKIN_CLIPPED_WARN_PCT:
         warnings.append(f"{clipped_pct:.1f}% of the face is clipped (shine)")
     if not ZONE_RANGE[0] <= p50 <= ZONE_RANGE[1]:
@@ -133,5 +167,6 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
         "skin_unevenness_ev": round(uneven, 4),
         "skin_texture_ev": round(texture, 4),
         "separation_ev": round(separation, 3),
+        "skin_colour": colour,
         "warnings": warnings,
     }

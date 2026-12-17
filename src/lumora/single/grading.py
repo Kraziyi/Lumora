@@ -16,7 +16,7 @@ _ANALYSIS_PIXELS = 250_000
 EV_MIN, EV_MAX = -3.0, 2.0  # never turn a night scene into day
 
 
-def _analysis_luminance(img: np.ndarray) -> np.ndarray:
+def _analysis_luminance(img: np.ndarray, flat: bool = True) -> np.ndarray:
     """Luminance of a ~0.25 MP copy, so results do not depend on resolution."""
     import cv2
 
@@ -27,22 +27,43 @@ def _analysis_luminance(img: np.ndarray) -> np.ndarray:
     if k > 1:
         img = cv2.resize(img, (max(1, int(w / k)), max(1, int(h / k))),
                          interpolation=cv2.INTER_AREA)
-    return np.maximum(luminance(img), 0).ravel()
+    y = np.maximum(luminance(img), 0)
+    return y.ravel() if flat else y
 
 
-def auto_tone(img: np.ndarray, target_mid: float = 0.18) -> EditParams:
+SKIN_ZONE_TARGET = 5.7  # lit skin: between zone V (18 % grey) and VI
+SKIN_WEIGHT = 0.8  # how much the skin, rather than the whole scene, sets exposure
+
+
+def auto_tone(img: np.ndarray, target_mid: float = 0.18,
+              skin: np.ndarray | None = None) -> EditParams:
     """Per-image exposure, highlights and shadows from the luminance histogram.
 
     Exposure brings the robust log-average luminance (the scene "key") to middle grey,
     clamped to [EV_MIN, EV_MAX]. Highlights are pulled down when the brightest 0.5 % would
     exceed display white; shadows are lifted when the darkest 5 % would be nearly black.
     Returns EditParams with only `tone` set, so it can be merged into any edit.
+
+    skin: a portrait's skin mask (any resolution). Exposure then mostly puts the median skin
+    at SKIN_ZONE_TARGET instead of the scene's key to middle grey, so a face against a
+    bright sky or a dark room is exposed for the face (issue #183).
     """
-    y = _analysis_luminance(img)
+    y2 = _analysis_luminance(img, flat=False)
+    y = y2.ravel()
     lo, hi = np.percentile(y, [1, 99])
     core = y[(y >= lo) & (y <= hi)]
     log_avg = float(np.exp(np.mean(np.log(np.maximum(core, 1e-5))))) if core.size else 0.18
-    ev = float(np.clip(np.log2(target_mid / max(log_avg, 1e-6)), EV_MIN, EV_MAX))
+    ev = float(np.log2(target_mid / max(log_avg, 1e-6)))
+    if skin is not None:
+        import cv2
+
+        m = cv2.resize(np.asarray(skin, np.float32), y2.shape[::-1],
+                       interpolation=cv2.INTER_AREA).ravel() > 0.5
+        if m.sum() >= 50:
+            skin_y = float(np.median(y[m]))
+            ev_skin = float(np.log2(0.18 * 2 ** (SKIN_ZONE_TARGET - 5) / max(skin_y, 1e-6)))
+            ev = SKIN_WEIGHT * ev_skin + (1 - SKIN_WEIGHT) * ev
+    ev = float(np.clip(ev, EV_MIN, EV_MAX))
     gain = 2.0**ev
     p_hi = float(np.percentile(y, 99.5)) * gain
     p_lo = float(np.percentile(y, 5)) * gain

@@ -62,6 +62,7 @@ from lumora.single.skin_colour import (
     apply_selective_color,
     even_halo,
     even_skin_colour,
+    protect_skin,
 )
 from lumora.single.stars import separate_stars, star_halo, star_noise
 from lumora.single.tone import apply_curve, apply_tone
@@ -247,11 +248,13 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}))
     out = apply_curve(out, p.curve)
     out = apply_color(out, p.color)
+    looks_from = out
     out = apply_hsl(out, p.hsl)
     out = apply_mono(out, p.mono)
     out = apply_grading(out, p.grading)
     out = apply_gradient_map(out, p.gradient_map)
     out = apply_selective_color(out, p.selective_color)
+    out = protect_skin(looks_from, out, masks, p.protect.skin)
     out = even_skin_colour(out, masks, p.retouch.skin_color_evening)
     out = soften_under_eyes(out, masks, p.retouch.under_eye)
 
@@ -277,7 +280,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     if p.film.stock or p.film.lut:
         from lumora.single.film import apply_film
 
-        out = apply_film(out, p.film, seed=seed)
+        out = protect_skin(out, apply_film(out, p.film, seed=seed), masks, p.protect.skin)
     if p.detail.sharpen_amount:
         out = sharpen(out, p.detail.sharpen_amount, p.detail.sharpen_radius,
                       p.detail.sharpen_masking)

@@ -5,12 +5,19 @@ AI task is involved: the chosen sections of the source's HEAD replace the same s
 each target's HEAD, as a new `sync` state. Fields the photographer locked on a target are
 kept. Framing (`geometry`), lens corrections and local masks are per photo and are left out
 unless named in `only`.
+
+`match_skin` (issue #136) keeps one person's skin the same colour across a set: after the
+sync, each target's relative white balance (color.temperature_shift / tint_shift) is
+fine-tuned so the median skin colour (CIELAB a, b) matches the source's. It needs faces on
+the photos (the face detector); without them the target is left as synced, with a note.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from lumora.ai.plan import changed_paths, is_locked
 from lumora.ai.session import EditSession
@@ -29,14 +36,90 @@ def _sections(only: list[str] | None, exclude: list[str] | None) -> list[str]:
     return [s for s in chosen if s not in (exclude or [])]
 
 
+MATCH_SIDE = 384
+MATCH_STEPS = 4
+
+
+def skin_ab(session: EditSession, params: EditParams) -> tuple[float, float] | None:
+    """Median CIELAB (a, b) of the skin of `session`'s photo rendered with `params`."""
+    import cv2
+
+    from lumora.core.color import rgb_to_lab, srgb_to_work
+    from lumora.core.image import srgb_to_linear
+
+    masks = session.masks()
+    if "skin" not in masks or not session.faces():
+        return None
+    disp = session._display(params, MATCH_SIDE)
+    lin = srgb_to_work(srgb_to_linear(np.clip(disp, 0, 1)))
+    h, w = lin.shape[:2]
+    m = cv2.resize(np.asarray(masks["skin"], np.float32), (w, h),
+                   interpolation=cv2.INTER_AREA) > 0.5
+    if m.sum() < 30:
+        return None
+    lab = rgb_to_lab(lin[m][None])[0]
+    return float(np.median(lab[:, 1])), float(np.median(lab[:, 2]))
+
+
+def match_skin_colour(session: EditSession, params: EditParams,
+                      ref: tuple[float, float]) -> tuple[EditParams, dict[str, Any]]:
+    """Adjust color.temperature_shift / tint_shift so the skin's (a, b) meets `ref`."""
+    from lumora.ai.plan import is_locked
+
+    locks = session.state.locks
+    names = [k for k in ("temperature_shift", "tint_shift")
+             if not is_locked(f"color.{k}", locks)]
+    cur = skin_ab(session, params)
+    if cur is None:
+        return params, {"matched": False, "note": "no face/skin found on this photo"}
+    if not names:
+        return params, {"matched": False, "note": "white balance shifts are locked"}
+    start = float(np.hypot(cur[0] - ref[0], cur[1] - ref[1]))
+
+    def with_x(p: EditParams, x: np.ndarray) -> EditParams:
+        c = p.color.model_dump()
+        for k, v in zip(names, x, strict=True):
+            c[k] = float(np.clip(v, -1, 1))
+        return p.model_copy(update={"color": type(p.color)(**c)})
+
+    x = np.array([getattr(params.color, k) for k in names], np.float64)
+    best, best_d = params, start
+    for _ in range(MATCH_STEPS):
+        p0 = with_x(params, x)
+        f0 = np.subtract(skin_ab(session, p0), ref)
+        d0 = float(np.hypot(*f0))
+        if d0 < best_d:
+            best, best_d = p0, d0
+        if d0 < 0.5:
+            break
+        jac = []
+        for i in range(len(names)):
+            dx = np.zeros_like(x)
+            dx[i] = 0.05
+            jac.append((np.subtract(skin_ab(session, with_x(params, x + dx)), ref) - f0)
+                       / 0.05)
+        jac = np.array(jac).T  # 2 x n
+        step, *_ = np.linalg.lstsq(jac, -f0, rcond=None)
+        x = np.clip(x + step, -1, 1)
+    p_last = with_x(params, x)
+    d_last = float(np.hypot(*np.subtract(skin_ab(session, p_last), ref)))
+    if d_last < best_d:
+        best, best_d = p_last, d_last
+    return best, {"matched": True, "skin_delta_ab": [round(start, 2), round(best_d, 2)],
+                  "fields": {f"color.{k}": round(getattr(best.color, k), 3) for k in names}}
+
+
 def sync(source: Path | str, targets: list[Path | str], only: list[str] | None = None,
-         exclude: list[str] | None = None) -> list[dict[str, Any]]:
-    """Copy the chosen sections of SOURCE's HEAD onto each target as a `sync` state."""
+         exclude: list[str] | None = None, match_skin: bool = False
+         ) -> list[dict[str, Any]]:
+    """Copy the chosen sections of SOURCE's HEAD onto each target as a `sync` state;
+    with `match_skin`, then match each target's skin colour to the source's."""
     sections = _sections(only, exclude)
     src = EditSession.open(source)
     if src.state.head is None:
         raise ValueError(f"{Path(source).name} has no edits to sync")
     src_params = src.current().model_dump(mode="json")
+    ref = skin_ab(src, src.current()) if match_skin else None
     out = []
     for target in targets:
         if Path(target).resolve() == Path(source).resolve():
@@ -60,13 +143,22 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
                         a, b = a[k], b[k]
                     a[leaf] = b[leaf]
                 params = EditParams.model_validate(tmp)
+            skin_info = None
+            if match_skin:
+                if ref is None:
+                    skin_info = {"matched": False, "note": "no face/skin found on the source"}
+                else:
+                    params, skin_info = match_skin_colour(t, params, ref)
             node = t.add_node("sync", params, by="user",
                               label=f"synced {', '.join(sections)} from {Path(source).name}",
                               extra={"from": str(source), "node": src.state.head,
                                      "sections": sections, "kept_locked": kept})
             node.changed = changed_paths(before, params)
-        out.append({"image": str(target), "node": node.id, "changed": node.changed[:20],
-                    "kept_locked": kept})
+        item = {"image": str(target), "node": node.id, "changed": node.changed[:20],
+                "kept_locked": kept}
+        if skin_info is not None:
+            item["skin"] = skin_info
+        out.append(item)
     return out
 
 

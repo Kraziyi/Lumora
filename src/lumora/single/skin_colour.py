@@ -28,6 +28,7 @@ from lumora.single.filters import (
     gaussian,
     image_scale,
     sample_resized,
+    smoothstep,
 )
 
 # ---- selective colour ----------------------------------------------------------------------
@@ -168,3 +169,33 @@ def even_skin_colour(img: np.ndarray, masks: dict[str, np.ndarray] | None,
     y0, y1 = luminance(img), luminance(out)
     out *= (y0 / np.maximum(y1, 1e-6))[..., None]
     return out.astype(np.float32, copy=False)
+
+
+# ---- skin protection (#136) ---------------------------------------------------------------
+
+def skin_hue_weight(img: np.ndarray) -> np.ndarray:
+    """0..1: how skin-like each pixel's colour is (CIELAB hue 25-80 degrees, moderate
+    chroma, not dark), for protection when there is no 'skin' mask."""
+    from lumora.core.color import rgb_to_lab
+
+    lab = rgb_to_lab(np.asarray(img, np.float32))
+    hue = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
+    chroma = np.hypot(lab[..., 1], lab[..., 2])
+    w = smoothstep(hue, 15.0, 30.0) * (1.0 - smoothstep(hue, 75.0, 90.0))
+    w *= smoothstep(chroma, 5.0, 10.0) * (1.0 - smoothstep(chroma, 45.0, 60.0))
+    w *= smoothstep(lab[..., 0], 15.0, 25.0)
+    return w.astype(np.float32)
+
+
+def protect_skin(before: np.ndarray, after: np.ndarray,
+                 masks: dict[str, np.ndarray] | None, amount: float) -> np.ndarray:
+    """Take `amount` of the change from `before` to `after` back off the skin."""
+    if amount <= 0:
+        return after
+    h, w = after.shape[:2]
+    if masks and "skin" in masks:
+        m = np.clip(sample_resized(np.asarray(masks["skin"], np.float32), h, w), 0, 1)
+    else:
+        m = skin_hue_weight(before)
+    k = (np.float32(amount) * m)[..., None]
+    return (after + (before - after) * k).astype(np.float32, copy=False)

@@ -98,8 +98,9 @@ def test_tool_without_detector_weights_reports_no_face(tmp_path, monkeypatch):
     src = tmp_path / "p.tif"
     write_tiff16(img, src)
     monkeypatch.setattr(portrait, "yunet_path", lambda: tmp_path / "missing.onnx")
-    assert run_tool("measure_portrait_tone", {"input_path": str(src)}) == {
-        "faces": 0, "portrait": None}
+    out = run_tool("measure_portrait_tone", {"input_path": str(src)})
+    assert out["faces"] == 0 and out["portrait"] is None
+    assert out["face_detection"]["ran"] is False and out["reason"]  # #183: says why
     weights = tmp_path / "y.onnx"
     weights.write_bytes(b"x")
     monkeypatch.setattr(portrait, "yunet_path", lambda: weights)

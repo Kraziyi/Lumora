@@ -383,13 +383,20 @@ class EditSession:
             return self.root
         from lumora.single.grading import auto_tone, merge_auto_tone
 
-        params = merge_auto_tone(EditParams(), auto_tone(self.frame().data))  # outside the lock
+        img = self.frame().data
+        skin = None
+        if self.faces():  # portraits: expose for the skin (#183)
+            from lumora.masks.portrait import portrait_masks
+
+            skin = portrait_masks(img, self.faces(), ("skin",)).get("skin")
+        params = merge_auto_tone(EditParams(), auto_tone(img, skin=skin))  # outside the lock
         with self.transaction():
             if self.root is not None:
                 return self.root
             root = self._add(Node(id="", kind="root", by="rule", at=datetime.now(),
                                   params=params,
-                                  label="neutral start with per-image auto exposure"))
+                                  label="neutral start with per-image auto exposure"
+                                  + (" (exposed for the skin)" if skin is not None else "")))
             self.state.head = root.id
         return root
 
@@ -407,14 +414,17 @@ class EditSession:
         if self._masks is None:
             from lumora.masks.semantic import compute_masks
 
-            ms = compute_masks(self.frame().data)
+            ms = compute_masks(self.frame().data, faces=self._faces)
             self._masks, self._faces = ms.masks, list(ms.faces or [])
         return self._masks
 
     def faces(self) -> list:
         """Faces found on the photo (empty without the face detector's weights)."""
-        self.masks()
-        return list(self._faces or [])
+        if self._faces is None:
+            from lumora.masks.portrait import detect_faces
+
+            self._faces = list(detect_faces(self.frame().data)[0])
+        return list(self._faces)
 
     def blemishes(self, sensitivity: float, keep_moles: bool = True):
         """Blemishes on the faces of the source frame (lumora.single.blemish), cached."""
@@ -478,7 +488,8 @@ class EditSession:
     def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
         from lumora.masks.render import named_in
 
-        if any(named_in(la.mask) for la in params.local) or params.retouch != RetouchParams():
+        if (any(named_in(la.mask) for la in params.local) or params.retouch != RetouchParams()
+                or params.protect.skin > 0):
             return self.masks()
         return None
 
@@ -764,7 +775,7 @@ class EditSession:
                                 "Leave them as they are.")
         planned, clamped = self._guard_colour(base.params, planned)
         planned, light = self._guard_light(base.params, planned)
-        clamped = clamped + light
+        clamped = clamped + light + self._luminance_reports(base.params, planned)
         if clamped:
             res["clamped"] = clamped
         self.state.pending_clarify = None
@@ -827,6 +838,21 @@ class EditSession:
                 reports.append({"variant": label or None, **rep})
             out.append((label, plan, stages))
         return out, reports
+
+    def _luminance_reports(self, before: EditParams, planned: list) -> list:
+        """Highlight clipping caused by tone changes, reported apart from colour (#182)."""
+        from lumora.ai.color_guard import GUARD_SIDE, luminance_clipping, tone_changes
+
+        reports = []
+        for label, _plan, stages in planned:
+            name, params, warnings = stages[-1]
+            if not tone_changes(before, params):
+                continue
+            rep = luminance_clipping(before, params, lambda p: self._display(p, GUARD_SIDE))
+            if rep is not None:
+                warnings.append(rep["reason"])
+                reports.append({"variant": label or None, **rep})
+        return reports
 
     def _guard_colour(self, before: EditParams, planned: list) -> tuple[list, list]:
         """Scale back raised saturation that clips colours (lumora.ai.color_guard)."""
