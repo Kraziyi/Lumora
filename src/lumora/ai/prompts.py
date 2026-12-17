@@ -62,6 +62,11 @@ def parameter_guide() -> str:
     lines.append("film.stock ids: " + ", ".join(sorted(STOCKS)))
     lines.append("curve points are [input, output] pairs in display (sRGB-encoded) space, "
                  "0..1, monotone; [] means identity.")
+    lines.append("selective_color.<family>.<ink>: Photoshop Selective Color (families reds, "
+                 "yellows, greens, cyans, blues, magentas, whites, neutrals, blacks; inks "
+                 "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "
+                 "yellows. calibration: primary hue/saturation (red_hue + turns skin "
+                 "toward yellow). retouch.skin_color_evening needs the 'skin' mask.")
     lines.append("Local adjustment fields (inside local[].adjustments): "
                  + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
     return "\n".join(lines)
