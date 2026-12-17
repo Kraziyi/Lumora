@@ -231,7 +231,7 @@ class EditSession:
         self._frame = None
         self._masks: dict[str, np.ndarray] | None = None
         self._faces: list | None = None
-        self._blemish_cache: dict[tuple[float, bool], Any] = {}
+        self._blemish_cache: dict[tuple, Any] = {}
         self._depth = 0
 
     @contextmanager
@@ -367,9 +367,10 @@ class EditSession:
         return self.state.turns
 
     def _add(self, node: Node) -> Node:
-        if node.params.retouch.blemish_removal > 0 or any(
-                hs.by == "blemish" for hs in node.params.heal):
-            self._resolve_blemishes(node)
+        r = node.params.retouch
+        if r.blemish_removal > 0 or r.stray_hair_removal > 0 or any(
+                hs.by in ("blemish", "hair") for hs in node.params.heal):
+            self._resolve_auto_heal(node)
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
@@ -426,36 +427,53 @@ class EditSession:
                 include_moles=not keep_moles)
         return self._blemish_cache[key]
 
-    def _resolve_blemishes(self, node: Node) -> None:
-        """Turn retouch.blemish_removal into heal spots (by="blemish") on the source frame.
+    def stray_hairs(self, sensitivity: float):
+        """Stray hairs near the faces of the source frame (lumora.single.stray_hair)."""
+        from lumora.single.stray_hair import detect_stray_hairs
 
-        Spots are inherited unchanged while the setting stays as the parent had it, and
+        key = ("hair", round(float(sensitivity), 4))
+        if key not in self._blemish_cache:
+            self._blemish_cache[key] = detect_stray_hairs(
+                self.frame().data, self.masks(), self.faces(), sensitivity)
+        return self._blemish_cache[key]
+
+    def _resolve_auto_heal(self, node: Node) -> None:
+        """Turn retouch.blemish_removal / stray_hair_removal into heal entries (by
+        "blemish" / "hair") found on the source frame.
+
+        Entries are inherited unchanged while the setting stays as the parent had it, and
         detected again when it changes; at 0 they are removed.
         """
-        p = node.params
-        want, keep = p.retouch.blemish_removal, p.retouch.keep_moles
-        have = [hs for hs in p.heal if hs.by == "blemish"]
-        if want <= 0:
-            if have:
-                node.params = p.model_copy(update={
-                    "heal": [hs for hs in p.heal if hs.by != "blemish"]})
-            return
         parent = self.state.nodes.get(node.parent) if node.parent else None
-        if parent is not None and have:
-            pr = parent.params.retouch
-            if (pr.blemish_removal, pr.keep_moles) == (want, keep) and have == [
-                    hs for hs in parent.params.heal if hs.by == "blemish"]:
-                return
-        found = self.blemishes(want, keep)
-        node.params = p.model_copy(update={
-            "heal": [hs for hs in p.heal if hs.by != "blemish"] + list(found.spots)})
-        if not self.faces():
-            node.warnings = [*node.warnings, "retouch.blemish_removal: no face was found "
-                             "(face detection needs its model: compute_masks with "
-                             "models: true downloads it), so nothing was healed"]
-        elif not found.spots:
-            node.warnings = [*node.warnings, "retouch.blemish_removal: no blemish found at "
-                             "this strength"]
+        for by, field, label in (("blemish", "blemish_removal", "blemish"),
+                                 ("hair", "stray_hair_removal", "stray hair")):
+            p = node.params
+            want = getattr(p.retouch, field)
+            have = [hs for hs in p.heal if hs.by == by]
+            if want <= 0:
+                if have:
+                    node.params = p.model_copy(update={
+                        "heal": [hs for hs in p.heal if hs.by != by]})
+                continue
+            if parent is not None and have:
+                pr, cr = parent.params.retouch, p.retouch
+                same = getattr(pr, field) == want and (
+                    by != "blemish" or pr.keep_moles == cr.keep_moles)
+                if same and have == [hs for hs in parent.params.heal if hs.by == by]:
+                    continue
+            if by == "blemish":
+                found = self.blemishes(want, p.retouch.keep_moles).spots
+            else:
+                found = self.stray_hairs(want).strokes
+            node.params = p.model_copy(update={
+                "heal": [hs for hs in p.heal if hs.by != by] + list(found)})
+            if not self.faces():
+                node.warnings = [*node.warnings, f"retouch.{field}: no face was found "
+                                 "(face detection needs its model: compute_masks with "
+                                 "models: true downloads it), so nothing was healed"]
+            elif not found:
+                node.warnings = [*node.warnings, f"retouch.{field}: no {label} found at "
+                                 "this strength"]
 
     def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
         from lumora.masks.render import named_in

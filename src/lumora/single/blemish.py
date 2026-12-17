@@ -91,12 +91,15 @@ def _face_iod(face) -> tuple[np.ndarray, np.ndarray, float]:
 
 
 def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Sequence,
-                     sensitivity: float = 0.5, include_moles: bool = False) -> BlemishResult:
+                     sensitivity: float = 0.5, include_moles: bool = False,
+                     include_body: bool = True) -> BlemishResult:
     """Blemishes on the skin of each face in linear working-space `img`.
 
     masks: needs "skin" (from `compute_masks`); "eyes", "brows", "lips", "teeth" are kept
            clear when present. Masks of another resolution are resized.
     faces: `lumora.masks.portrait.Face` list (landmarks normalised to the image).
+    include_body: also the skin away from the faces (neck, shoulders, arms), at the scale
+           of the largest face; reported with face = -1.
     """
     img = np.asarray(img, np.float32)
     h, w = img.shape[:2]
@@ -106,16 +109,30 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         res.notes.append("no face or no skin mask: nothing to look at")
         return res
     thr = threshold_for(sensitivity)
+    skin_full = np.asarray(skin_full, np.float32)
+    if skin_full.shape != (h, w):
+        skin_full = cv2.resize(skin_full, (w, h), interpolation=cv2.INTER_LINEAR)
+    regions = []  # (face index or -1 for the body, box, iod_px, face or None)
+    body = skin_full.copy()
+    sizes = []
     for fi, face in enumerate(faces):
         el, er, iod_n = _face_iod(face)
         iod_px = iod_n * w
+        mid = (el + er) / 2 * (w, h)
+        box = (int(max(0, mid[0] - 1.8 * iod_px)), int(min(w, mid[0] + 1.8 * iod_px)),
+               int(max(0, mid[1] - 1.6 * iod_px)), int(min(h, mid[1] + 3.0 * iod_px)))
+        body[box[2]:box[3], box[0]:box[1]] = 0
         if iod_px < MIN_IOD:
             res.notes.append(f"face {fi}: too small ({iod_px:.0f} px between the eyes) to "
                              "tell blemishes from pixels")
             continue
-        mid = (el + er) / 2 * (w, h)
-        x0, x1 = int(max(0, mid[0] - 1.8 * iod_px)), int(min(w, mid[0] + 1.8 * iod_px))
-        y0, y1 = int(max(0, mid[1] - 1.6 * iod_px)), int(min(h, mid[1] + 3.0 * iod_px))
+        sizes.append(iod_px)
+        regions.append((fi, box, iod_px, face))
+    if include_body and sizes and (body > 0.5).sum() > 0.05 * sum(s * s for s in sizes):
+        ys, xs = np.nonzero(body > 0.5)
+        regions.append((-1, (int(xs.min()), int(xs.max()) + 1, int(ys.min()),
+                             int(ys.max()) + 1), max(sizes), None))
+    for fi, (x0, x1, y0, y1), iod_px, face in regions:
         if x1 - x0 < 8 or y1 - y0 < 8:
             continue
         crop = img[y0:y1, x0:x1]
@@ -131,7 +148,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
 
         c = cv2.resize(crop, size, interpolation=cv2.INTER_AREA) if s < 1 else crop.copy()
         iod = iod_px * s
-        skin = np.clip(sub(skin_full), 0, 1)
+        skin = np.clip(sub(skin_full if face is not None else body), 0, 1)
         # a blemish's own colour may fall out of the skin mask: close holes of spot size
         close = max(3, int(round(SIZE_RANGE[1] * iod * 1.5)) | 1)
         skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, cv2.getStructuringElement(
@@ -142,20 +159,24 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                 feat = np.maximum(feat, sub(masks[k]))
         grow = max(3, int(round(0.08 * iod)) | 1)
         feat = cv2.dilate((feat > 0.25).astype(np.uint8), np.ones((grow, grow), np.uint8))
-        # nostrils: dark, round, on skin; keep clear of the area under the nose tip
-        nose = np.array(face.landmarks["nose"]) * (w, h)
-        mouth = (np.array(face.landmarks["mouth_left"]) + np.array(
-            face.landmarks["mouth_right"])) / 2 * (w, h)
-        nc = ((nose + 0.45 * (mouth - nose)) - (x0, y0)) * (sx, sy)
-        ax = (int(round(0.32 * iod)), int(round(0.2 * iod)))
-        dv = (er - el) * (w, h)
-        roll = float(np.degrees(np.arctan2(dv[1], dv[0])))
-        cv2.ellipse(feat, (int(round(nc[0])), int(round(nc[1]))), ax, roll, 0, 360, 1, -1)
+        if face is not None:
+            # nostrils: dark, round, on skin; keep clear of the area under the nose tip
+            el, er, _ = _face_iod(face)
+            nose = np.array(face.landmarks["nose"]) * (w, h)
+            mouth = (np.array(face.landmarks["mouth_left"]) + np.array(
+                face.landmarks["mouth_right"])) / 2 * (w, h)
+            nc = ((nose + 0.45 * (mouth - nose)) - (x0, y0)) * (sx, sy)
+            ax = (int(round(0.32 * iod)), int(round(0.2 * iod)))
+            dv = (er - el) * (w, h)
+            roll = float(np.degrees(np.arctan2(dv[1], dv[0])))
+            cv2.ellipse(feat, (int(round(nc[0])), int(round(nc[1]))), ax, roll, 0, 360, 1,
+                        -1)
         m = skin * (1 - feat.astype(np.float32))
         er_k = max(3, int(round(0.05 * iod)) | 1)
         valid = cv2.erode((m > 0.6).astype(np.uint8), np.ones((er_k, er_k), np.uint8)) > 0
         if valid.sum() < 50:
-            res.notes.append(f"face {fi}: no skin found to look at")
+            if face is not None:
+                res.notes.append(f"face {fi}: no skin found to look at")
             continue
 
         y = np.log(np.maximum(luminance(c), 1e-5)).astype(np.float32)
