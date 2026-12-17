@@ -42,6 +42,7 @@ class GradingRequest:
     available_masks: list[str] = field(default_factory=list)
     exif: dict[str, Any] = field(default_factory=dict)
     genre_hint: str | None = None
+    guidance: list[str] = field(default_factory=list)  # guide fragment hints (#167)
     previous_plan: dict[str, Any] | None = None  # refine mode: the plan being checked
     # Multi-turn editing (docs/ai-core.md). Defaults keep single-shot requests unchanged.
     request_kind: RequestKind = "edit"

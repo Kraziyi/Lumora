@@ -114,6 +114,50 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
     return content
 
 
+PROMPT_START = "lumora_start"
+RESOURCE_PREFIX = "lumora://guide/"
+
+
+def prompt_list() -> list[Any]:
+    import mcp.types as types
+
+    return [types.Prompt(name=PROMPT_START, description="How to start any Lumora job: "
+                         "intent -> guide -> tools -> checks (#167).")]
+
+
+def prompt_text(name: str) -> str:
+    from lumora.playbooks import START
+
+    if name != PROMPT_START:
+        raise ValueError(f"unknown prompt {name!r}")
+    return START
+
+
+def resource_list() -> list[Any]:
+    """Every guide fragment as a readable Markdown resource."""
+    import mcp.types as types
+
+    from lumora import playbooks
+
+    frags, _ = playbooks.load()
+    return [types.Resource(uri=RESOURCE_PREFIX + f.id, name=f.id, mimeType="text/markdown",
+                           description=f.title + (f" / {f.zh}" if f.zh else ""))
+            for f in sorted(frags.values(), key=lambda f: f.id)]
+
+
+def resource_text(uri: str) -> str:
+    from lumora import playbooks
+    from lumora.agent.tools import REGISTRY
+
+    if not uri.startswith(RESOURCE_PREFIX):
+        raise ValueError(f"unknown resource {uri!r}")
+    fid = uri[len(RESOURCE_PREFIX):]
+    frags, _ = playbooks.load()
+    if fid not in frags:
+        raise ValueError(f"unknown guide fragment {fid!r}")
+    return playbooks.to_markdown(frags[fid], playbooks.compose(frags, [fid], set(REGISTRY)))
+
+
 def build_server() -> Any:
     from mcp.server.lowlevel import Server
 
@@ -128,6 +172,26 @@ def build_server() -> Any:
         # Run in the event loop like FastMCP does: with anyio worker threads the server
         # did not exit when the client closed stdin on Windows (J2 hung in CI).
         return call(name, arguments)
+
+    @server.list_prompts()
+    async def _list_prompts():
+        return prompt_list()
+
+    @server.get_prompt()
+    async def _get_prompt(name: str, arguments: dict[str, str] | None):
+        import mcp.types as types
+
+        return types.GetPromptResult(description="Start a Lumora job", messages=[
+            types.PromptMessage(role="user", content=types.TextContent(
+                type="text", text=prompt_text(name)))])
+
+    @server.list_resources()
+    async def _list_resources():
+        return resource_list()
+
+    @server.read_resource()
+    async def _read_resource(uri):
+        return resource_text(str(uri))
 
     return server
 

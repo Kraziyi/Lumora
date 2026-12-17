@@ -99,6 +99,7 @@ class SessionState(BaseModel):
     turns: int = 0
     next_id: int = 0
     pending_clarify: dict[str, Any] | None = None
+    guide: list[str] = []  # guide fragment ids chosen for this photo (#167)
 
 
 def _parse_value(current: Any, value: Any) -> Any:
@@ -493,13 +494,35 @@ class EditSession:
             taste=self._taste(),
             history=[Turn(n.prompt, n.plan.intent if n.plan else "")
                      for n in self.path(node.id) if n.kind in ("ai", "variant")],
-            genre_hint=genre_hint, max_side=max_side,
+            genre_hint=genre_hint, guidance=self._guidance(genre_hint), max_side=max_side,
             base=root.params if node.id != root.id else None,
             request_kind=kind, n_variants=n_variants, locks=list(self.state.locks),
             path=path, feedback=feedback)
 
     def _taste(self) -> str:
         return read_taste(self.image.parent)
+
+    def set_guide(self, ids: list[str]) -> list[str]:
+        """Remember the guide fragments chosen for this photo; later turns reuse them."""
+        from lumora import playbooks
+
+        frags, _ = playbooks.load(self.image.parent)
+        playbooks.compose(frags, ids)  # unknown ids raise here, before anything is saved
+        with self.transaction():
+            self.state.guide = list(ids)
+        return self.state.guide
+
+    def _guidance(self, genre_hint: str | None) -> list[str]:
+        """Grading hints and pitfalls of the chosen fragments (or of the fragments a genre
+        hint names), capped so they stay a few hundred tokens."""
+        from lumora import playbooks
+
+        frags, _ = playbooks.load(self.image.parent)
+        ids = self.state.guide or (playbooks.lookup(frags, genre_hint)["ids"]
+                                   if genre_hint else [])
+        if not ids:
+            return []
+        return playbooks.grading_hints(playbooks.compose(frags, ids))
 
     # ---- AI turns ---------------------------------------------------------------------
 

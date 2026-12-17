@@ -168,7 +168,10 @@ No built-in agents and no orchestration layer (owner decision, 2026-12-17): the 
 states the direction, the AI picks the tools. To make that cheap, MCP lists only the core
 editing tools and indexes the rest (`list_tools`, #163), and `guide` serves composable
 fragments that map an intent to ordered steps, tools, grading hints and pitfalls (#165, see
-tools.md). Scenarios and a scorer in `tests/guidance/` measure step coverage and tokens.
+tools.md). The chosen fragments' grading hints go into every grading request of that photo;
+MCP serves a `lumora_start` prompt and the fragments as resources, and `lumora skill export`
+writes the same content as a Claude Skill (#167). Scenarios and a scorer in
+`tests/guidance/` measure step coverage and tokens.
 
 ## 6. Providers and configuration
 
