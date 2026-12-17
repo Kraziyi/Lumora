@@ -1,0 +1,34 @@
+id = "astro/deep-sky"
+title = "Nebula and deep sky (tracked)"
+zh = "深空、星云"
+aliases = ["nebula", "deep sky", "h-alpha", "emission", "星云", "深空", "红色星云"]
+includes = ["base/night", "base/sequence"]
+grading = "H-alpha reads deep red, not magenta; prefer local masks over global saturation; separate stars before stretching nebula colour."
+
+[[steps]]
+id = "stack_sky"
+need = "must"
+stage = 20
+tools = ["stack_astro"]
+
+[[steps]]
+id = "background"
+need = "must"
+stage = 50
+tools = ["remove_background"]
+after = ["stack_sky"]
+
+[[steps]]
+id = "emission"
+need = "should"
+stage = 52
+tools = ["enhance_emission_nebulae"]
+why = "strengthen H-alpha regions"
+after = ["background"]
+
+[[steps]]
+id = "stars"
+need = "should"
+stage = 54
+tools = ["separate_stars"]
+why = "starless layer for nebula work"

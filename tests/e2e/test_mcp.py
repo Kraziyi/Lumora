@@ -65,6 +65,11 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         bad = await s.call_tool("detect_meteor", {})
         assert bad.isError and "detect_meteors" in bad.content[0].text
         print("J2: lazy tools")
+        found = _text(await s.call_tool("guide", {"query": "人像特写，皮肤自然"}))
+        steps = _text(await s.call_tool("guide", {"ids": found["ids"]}))["steps"]
+        assert found["ids"][0] == "portrait/close-up"
+        assert any("prepare_edit" in st["tools"] for st in steps)
+        print("J2: guide")
 
         prep = await s.call_tool("prepare_edit", {"input_path": str(photo)})
         req = _text(prep)["request"]

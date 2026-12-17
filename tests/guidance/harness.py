@@ -34,6 +34,7 @@ class Scenario:
     order: tuple[tuple[str, str], ...] = ()
     forbidden: tuple[str, ...] = ()
     planned: tuple[str, ...] = ()
+    guide: str = ""
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Scenario:
@@ -44,7 +45,7 @@ class Scenario:
                    must=tuple(d["must"]), should=tuple(d.get("should", ())),
                    order=tuple((a, b) for a, b in d.get("order", ())),
                    forbidden=tuple(d.get("forbidden", ())),
-                   planned=tuple(d.get("planned", ())))
+                   planned=tuple(d.get("planned", ())), guide=d.get("guide", ""))
 
     def tools(self) -> set[str]:
         """Every tool name the scenario refers to."""

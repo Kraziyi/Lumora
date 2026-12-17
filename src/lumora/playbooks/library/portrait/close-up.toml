@@ -1,0 +1,23 @@
+id = "portrait/close-up"
+title = "Portrait close-up, headshot"
+zh = "人像特写"
+aliases = ["close-up", "closeup", "headshot", "beauty", "特写", "大头", "人像特写", "面部"]
+includes = ["base/every-photo"]
+composes_with = ["portrait/backlit"]
+grading = "Natural retouching only, no reshaping. Skin tone first (white balance from skin, even red/yellow), then light: soft highlight roll-off, gentle dodge and burn; keep pore texture; eyes and teeth bright but not white."
+pitfalls = ["global saturation turns skin orange", "smoothing without texture looks plastic"]
+
+[[steps]]
+id = "masks"
+need = "should"
+stage = 60
+tools = ["compute_masks"]
+why = "subject mask; face, skin and feature masks come with the portrait masks (#51)"
+
+[[steps]]
+id = "retouch"
+need = "should"
+stage = 70
+tools = ["skin_retouch"]
+status = "planned"
+why = "blemish healing and texture-preserving smoothing (#51)"

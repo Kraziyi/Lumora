@@ -1,0 +1,198 @@
+"""Guide fragments (#165): how a photographer would process a kind of shot, as data.
+
+The person states the intent ("portrait close-up, natural skin", "流星雨合成"); the AI reads
+the short index, picks fragments, and gets the ordered steps, the Lumora tools for each step,
+grading hints and pitfalls. Lumora never classifies a photo here and no genre appears in
+this code: a fragment is a TOML file in `library/<area>/<name>.toml`, and adding a sub-genre
+is adding a file.
+
+Fragment fields: id, title, zh (Chinese title), aliases (English and Chinese terms used by
+`lookup`), includes (fragments always merged in, e.g. "base/every-photo"), composes_with
+(fragments that are often combined with this one), steps, grading, pitfalls, notes.
+A step: id, need ("must" | "should" | "optional"), stage (sort key: 10 cleanup,
+20 merge/stack, 30 detect, 40 composite, 50 night-sky processing, 60 masks, 80 grade,
+90 export), tools, why, after (step ids that must come first), status ("planned" = the
+tools do not exist yet; never offered as a step, listed under `planned`).
+
+Same id in a later source replaces the built-in fragment: the user's
+`<config dir>/lumora/playbooks/` and then the photo folder's `.lumora/playbooks/`.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+LIBRARY = Path(__file__).with_name("library")
+NEEDS = ("must", "should", "optional")
+FIELDS = {"id", "title", "zh", "aliases", "includes", "composes_with", "steps", "grading",
+          "pitfalls", "notes"}
+STEP_FIELDS = {"id", "need", "stage", "tools", "why", "after", "status"}
+
+
+@dataclass(frozen=True)
+class Fragment:
+    id: str
+    title: str
+    zh: str = ""
+    aliases: tuple[str, ...] = ()
+    includes: tuple[str, ...] = ()
+    composes_with: tuple[str, ...] = ()
+    steps: tuple[dict[str, Any], ...] = ()
+    grading: str = ""
+    pitfalls: tuple[str, ...] = ()
+    notes: str = ""
+    source: str = field(default="", compare=False)
+
+    @classmethod
+    def parse(cls, data: dict[str, Any], source: str = "") -> Fragment:
+        unknown = set(data) - FIELDS
+        if unknown:
+            raise ValueError(f"{source}: unknown keys {sorted(unknown)}")
+        for key in ("id", "title"):
+            if not isinstance(data.get(key), str) or not data[key]:
+                raise ValueError(f"{source}: `{key}` is required")
+        steps = []
+        for s in data.get("steps", []):
+            bad = set(s) - STEP_FIELDS
+            if bad or not s.get("id") or not s.get("tools") or s.get("need") not in NEEDS:
+                raise ValueError(f"{source}: step {s.get('id')!r} needs id, tools and need "
+                                 f"in {NEEDS}" + (f"; unknown keys {sorted(bad)}" if bad else ""))
+            steps.append({"stage": 50, "after": [], "why": "", **s})
+        return cls(id=data["id"], title=data["title"], zh=data.get("zh", ""),
+                   aliases=tuple(data.get("aliases", ())),
+                   includes=tuple(data.get("includes", ())),
+                   composes_with=tuple(data.get("composes_with", ())), steps=tuple(steps),
+                   grading=data.get("grading", "").strip(),
+                   pitfalls=tuple(data.get("pitfalls", ())), notes=data.get("notes", "").strip(),
+                   source=source)
+
+
+def _user_dir() -> Path:
+    from lumora.ai.config import user_config_path
+
+    return user_config_path().parent / "playbooks"
+
+
+def _read_dir(root: Path, out: dict[str, Fragment], problems: list[str]) -> None:
+    if not root.is_dir():
+        return
+    for path in sorted(root.rglob("*.toml")):
+        try:
+            frag = Fragment.parse(tomllib.loads(path.read_text(encoding="utf-8")), str(path))
+        except (ValueError, tomllib.TOMLDecodeError) as e:
+            problems.append(f"{path}: {e}")
+            continue
+        out[frag.id] = frag
+
+
+def load(folder: Path | str | None = None) -> tuple[dict[str, Fragment], list[str]]:
+    """All fragments (built-in, then user, then folder overrides) and the problems found in
+    override files, which are skipped. A broken built-in fragment raises."""
+    frags: dict[str, Fragment] = {}
+    builtin_problems: list[str] = []
+    _read_dir(LIBRARY, frags, builtin_problems)
+    if builtin_problems:
+        raise ValueError("; ".join(builtin_problems))
+    problems: list[str] = []
+    _read_dir(_user_dir(), frags, problems)
+    if folder is not None:
+        from lumora.core.state import state_dir
+
+        _read_dir(state_dir(folder) / "playbooks", frags, problems)
+    return frags, problems
+
+
+def index(frags: dict[str, Fragment]) -> list[str]:
+    """One line per fragment: `id: title / 中文`."""
+    return [f"{f.id}: {f.title}" + (f" / {f.zh}" if f.zh else "")
+            for f in sorted(frags.values(), key=lambda f: f.id) if not f.id.startswith("base/")]
+
+
+def _terms(f: Fragment) -> list[str]:
+    return [t.lower() for t in (f.title, f.zh, *f.aliases) if t]
+
+
+def lookup(frags: dict[str, Fragment], query: str) -> dict[str, Any]:
+    """Rank fragments by the aliases found in `query` (each occurrence counts its length, so
+    longer and repeated terms count most) and
+    suggest a selection: the best match plus matched fragments it composes with."""
+    q = query.lower()
+    ranked = []
+    for f in frags.values():
+        if f.id.startswith("base/"):
+            continue
+        hits = [t for t in _terms(f) if t in q]
+        if hits:
+            ranked.append((sum(len(t) * q.count(t) for t in hits), f.id, hits))
+    ranked.sort(key=lambda r: (-r[0], r[1]))
+    ids: list[str] = []
+    if ranked:
+        best = frags[ranked[0][1]]
+        ids = [best.id] + [fid for _, fid, _ in ranked[1:] if fid in best.composes_with]
+    return {"ids": ids,
+            "candidates": [{"id": fid, "score": s, "matched": h} for s, fid, h in ranked[:5]]}
+
+
+def _expand(frags: dict[str, Fragment], ids: list[str]) -> list[Fragment]:
+    seen: list[str] = []
+
+    def visit(fid: str) -> None:
+        if fid in seen:
+            return
+        if fid not in frags:
+            raise ValueError(f"unknown guide fragment {fid!r}")
+        for inc in frags[fid].includes:
+            visit(inc)
+        seen.append(fid)
+
+    for fid in ids:
+        visit(fid)
+    return [frags[f] for f in seen]
+
+
+def compose(frags: dict[str, Fragment], ids: list[str],
+            available: set[str] | None = None) -> dict[str, Any]:
+    """Merge fragments (and their includes) into one ordered step list. A step id that
+    appears again replaces the earlier step (a specific fragment refines the base one).
+    Steps whose tools are not all in `available`, or marked planned, go to `planned`."""
+    parts = _expand(frags, ids)
+    steps: dict[str, dict[str, Any]] = {}
+    source: dict[str, str] = {}
+    for f in parts:
+        for s in f.steps:
+            steps[s["id"]] = s
+            source[s["id"]] = f.id
+    ready, planned = [], []
+    for s in sorted(steps.values(), key=lambda s: s["stage"]):
+        missing = [t for t in s["tools"] if available is not None and t not in available]
+        if s.get("status") == "planned" or missing:
+            planned.append(f"{s['id']}: {s['why'] or ', '.join(s['tools'])}")
+            continue
+        step = {"id": s["id"], s["need"]: True, "tools": list(s["tools"])}
+        if s["why"]:
+            step["why"] = s["why"]
+        if s["after"]:
+            step["after"] = list(s["after"])
+        step["from"] = source[s["id"]]
+        ready.append(step)
+    position = {s["id"]: i for i, s in enumerate(ready)}
+    conflicts = [f"{s['id']} must come after {a}" for s in ready for a in s.get("after", [])
+                 if a in position and position[a] > position[s["id"]]]
+    out: dict[str, Any] = {"ids": [f.id for f in parts], "steps": ready}
+    grading = [f"{f.id}: {f.grading}" for f in parts if f.grading]
+    if grading:
+        out["grading"] = grading
+    pitfalls = [p for f in parts for p in f.pitfalls]
+    if pitfalls:
+        out["pitfalls"] = pitfalls
+    notes = [f"{f.id}: {f.notes}" for f in parts if f.notes]
+    if notes:
+        out["notes"] = notes
+    if planned:
+        out["planned"] = planned
+    if conflicts:
+        out["conflicts"] = conflicts
+    return out

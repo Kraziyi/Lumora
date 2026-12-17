@@ -1,0 +1,27 @@
+id = "astro/timelapse"
+title = "Timelapse, day to night"
+zh = "延时摄影、日转夜"
+aliases = ["timelapse", "time-lapse", "holy grail", "day to night", "延时", "延时摄影", "日转夜", "圣杯"]
+includes = ["base/sequence"]
+grading = "Grade a few keyframes (day, golden, blue, night) and let Lumora interpolate; keep exposure ramp smooth rather than each frame perfect."
+
+[[steps]]
+id = "plan"
+need = "must"
+stage = 20
+tools = ["prepare_timelapse", "plan_timelapse"]
+why = "keyframes, ramp, deflicker and stabilisation"
+
+[[steps]]
+id = "grade"
+need = "should"
+stage = 80
+tools = ["prepare_edit", "submit_edit"]
+why = "grade each keyframe"
+
+[[steps]]
+id = "render"
+need = "must"
+stage = 90
+tools = ["render_timelapse"]
+after = ["plan"]

@@ -1,0 +1,4 @@
+id = "base/sequence"
+title = "Frame sequences"
+zh = "序列帧"
+notes = "Deterministic steps (align, stack, deflicker) run on rules by default; look again only where a result reports a warning or low confidence."

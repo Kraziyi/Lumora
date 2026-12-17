@@ -1,0 +1,30 @@
+id = "astro/milky-way"
+title = "Milky Way, stacked"
+zh = "银河（堆栈）"
+aliases = ["milky way", "galactic core", "core", "银河", "银心", "银河拱桥"]
+includes = ["base/night", "base/sequence"]
+composes_with = ["astro/meteor-shower", "landscape/panorama"]
+grading = "Bring out dust lanes with local contrast on the core; colour the core warm and the outer arms neutral; keep the foreground natural, lit only as much as the scene allows."
+
+[[steps]]
+id = "stack_sky"
+need = "must"
+stage = 20
+tools = ["stack_astro"]
+why = "sky registered and ground stacked separately; prepare_astro_stack only when it warns"
+
+[[steps]]
+id = "background"
+need = "should"
+stage = 50
+tools = ["remove_background"]
+why = "remove gradients and light-pollution domes from the sky only"
+after = ["stack_sky"]
+
+[[steps]]
+id = "milky_way"
+need = "must"
+stage = 55
+tools = ["process_milky_way"]
+why = "star separation, core contrast and colour, then hands off to grading"
+after = ["stack_sky"]
