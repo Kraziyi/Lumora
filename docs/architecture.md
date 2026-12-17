@@ -1,42 +1,102 @@
-# 架构
+# Architecture
 
-2026-12-12 重新设计：Lumora 是一个为 AI 直接使用而设计的摄影后期工具集（见 [ai-core.md](ai-core.md)、[orchestration.md](orchestration.md)）。所有需要判断的环节（调色、银河、流星、叠加、选片、合成、延时）都定义为 AI 任务；确定性工具负责测量和执行，规则默认值只做兜底。界面 app 以后单独建 repo。
+Lumora is a photo post-processing toolkit designed for AI to use directly (owner decision,
+2026-12-12). Every step that needs judgement (grading, Milky Way processing, meteors,
+stacking, culling, merges, timelapse) is an AI task; deterministic tools measure and
+execute, and rule-based defaults are only the fallback. A graphical app will live in a
+separate repository and use Lumora as its engine. The AI side is described in
+[ai-core.md](ai-core.md), every tool in [tools.md](tools.md).
+
+## Layers
 
 ```
-大脑         对话里的 Claude、Claude Code 等 agent、以后的 app（单独 repo）+ 云端模型、
-             内置 provider（批处理）、规则兜底 —— 都不属于本 repo 的核心
-     │       经 CLI（lumora ai …）或 MCP（lumora mcp）
+Brain          Claude in a chat, Claude Code or another agent, a future app + cloud model,
+(not in repo)  built-in providers for batch runs, rule fallback
+     │         via the CLI (lumora ai …, lumora tool …) or MCP (lumora mcp)
+     ▼
+Tool registry  lumora/agent/tools.py: every capability is a Tool (JSON in, JSON out,
+               category, optional Decision = AI task + rule fallback); served unchanged by
+               the CLI, MCP (lumora/agent/mcp_server.py) and Python (run_tool)
      │
-AI 接口层    prepare / submit 请求文件夹（任何 AI 都能回答）、编辑历史（见 orchestration.md）
+AI interface   lumora/ai: AITask contract (instructions, inputs, answer schema, check,
+               rule fallback) + run_task; request folders (external.prepare/submit) any AI
+               can answer; EditPlan -> apply_plan (whitelist, clamping, masks) -> EditParams;
+               EditSession: per-image state tree with HEAD, locks, ratings, taste notes
      │
-AI 任务契约  ai/task.py：AITask（说明 + 输入 + 输出 schema + 校验 + 规则兜底）+ run_task
-             任务：grading（→ EditPlan → EditParams；auto / prompt / 自检）、meteor_review、
-             以后 stack_plan、milky_way_plan、cull_judgement、merge_plan、timelapse_plan…
-             可选内置 provider：Claude、OpenAI 兼容（GPT、Gemini、Ollama、LM Studio、vLLM）、
-             自训练模型（#14）
+Judgement      ingest/ grouping, cull/ technical scores + XMP, masks/ semantic masks + depth,
+helpers        ai/checks.py metrics and thresholds
      │
-判断层       分组 ingest/、选片 cull/（技术分 + 以后的模型审美判断）、AI 蒙版 masks/
+Execution      single/ parametric renderer (EditParams, deterministic, tiled);
+(hands)        multi/ HDR, focus stacking, astro stacking, panorama, star trails, meteors;
+               timelapse/ keyframes, deflicker, holy grail, stabilisation, video
      │
-执行层       single/ 参数化渲染器（EditParams，确定性、可复现）；multi/、timelapse/
-（手）
-     │
-开源基座     rawpy, OpenCV, astropy, photutils, astroalign, BiRefNet, SAM 2, psd-tools
-             外部进程: Siril, darktable-cli, enfuse, focus-stack, ffmpeg
-             加速: CPU 为基准；PyTorch (CUDA/MPS)、ONNX Runtime (CUDA/CoreML/DirectML)
+Foundations    rawpy, OpenCV, astropy, photutils, ONNX Runtime models (masks, depth);
+               external processes via engines/: Siril, darktable-cli, enfuse, focus-stack,
+               ffmpeg, ASTAP / astrometry.net; accel/: CPU baseline, PyTorch CUDA/MPS/ROCm
 ```
 
-## 数据约定
-- `Frame.data`：线性 float32 RGB（Rec.2020 工作空间），`H x W x 3`，HDR 允许 >1。
-- `EditParams`（core/params.py）：调色的唯一出口。默认值全是恒等变换；模型和规则只改字段值。可 `lerp`。
-- `EditPlan`（ai/plan.py）：模型的输出。场景分析 + 要改的字段 + 局部调整 + 理由 + 置信度，版本号 `lumora.edit_plan/1`。
-- `Project`（core/project.py）：组 + 每组编辑历史（来源：ai-base / prompt / user / preset），可撤销；以后同时保存每步的 EditPlan。
+## Who decides
 
-## Agent 协议
-- 每个能力在 `agent/tools.py` 注册为 `Tool`；`grade_image` 是调色入口（auto 或带 prompt）。
-- 同一注册表经 `lumora mcp` 暴露，外部 agent（Claude Desktop、Claude Code 等）也能调用；将来可与 Photoshop 本地 MCP 协同。
-- 模型只拿到缩小的预览、统计、参数、EXIF 摘要和偏好笔记，不上传原片。
+| Scenario | Brain | Entry point |
+| --- | --- | --- |
+| Editing in a Claude conversation (priority) | Claude in the chat | CLI `lumora ai prepare` / `submit`: Claude reads the preview, writes the plan |
+| Claude Code, Claude Desktop, other agents | the agent | MCP (`lumora mcp`); previews come back as images |
+| Future app | the cloud model the app calls | the app prepares the same request and submits the same answer |
+| Batch / offline | built-in provider or rules | `lumora ai auto`, `[ai] mode` in `config.toml`; rules when nothing is configured |
 
-## 跨平台原则
-- 一套代码，macOS / Windows / Linux 行为一致；CPU 路径是正确性基准。
-- 加速器只是可选后端，结果必须在测试容差内与 CPU 一致。
-- 本地模型通过 OpenAI 兼容接口接入（Ollama、LM Studio、vLLM 三平台都有），云端模型通过各自 SDK。
+Whatever the source, a decision goes through the same task's `check` and `apply_plan`,
+lands in the same session tree and records who made it.
+
+## Rules
+
+- The AI sees only a downscaled preview (≤1024 px, no metadata), statistics, parameters
+  and an EXIF summary. Never originals, GPS, file paths, lens or LUT-file control.
+- A request is bound to the edit state it was prepared from. If the state changed before
+  the answer arrives, the answer becomes a branch, current locks apply and HEAD stays put.
+  A request can be answered once.
+- Deterministic steps (align, stack, rotate, stitch, masks, deflicker) run automatically by
+  rules with a confidence; the AI is asked for aesthetics, flagged anomalies and a
+  start/end check (`[ai] mode`: off / auto / review / ai, see tools.md).
+- Built-in providers (Claude, OpenAI-compatible) are optional, for unattended runs and as a
+  reference for the app. This repo has no GUI and no built-in chat orchestration.
+
+## Data conventions
+
+- `Frame.data`: linear float32 RGB in the working space (Rec.2020 primaries, D65),
+  `H x W x 3`, HDR values > 1 allowed. Long stacking sequences are held as float16
+  (`lumora.ai.frames.load_compact`) and converted strip by strip.
+- `EditParams` (`core/params.py`): the only output of grading. Every default is an
+  identity; models and rules only change field values. Interpolable with `lerp`.
+- `EditPlan` (`ai/plan.py`, `lumora.edit_plan/1`) and the answer envelope
+  (`ai/answer.py`, `lumora.answer/2`): what a model writes.
+- `EditSession` (`ai/session.py`): the only edit-state model. Stored in
+  `<photo dir>/.lumora/sessions/<file name>/`, or under `$LUMORA_HOME` / `--state-dir`
+  (`lumora.core.state`). Multi-image tool results become `merge` nodes in the output's
+  session. Legacy `.lumora/edits/*.json` histories are migrated on first open.
+- Multi-image outputs are linear float32 TIFFs (`core/io.write_output`) that read back
+  bit-exact; JPEG/TIFF exports carry an sRGB ICC profile and EXIF.
+
+## Code map
+
+| Module | Contents |
+| --- | --- |
+| `ai/task.py` | `AITask`, `run_task`, task registry |
+| `ai/external.py`, `ai/request.py` | request folders: `prepare`, `load`, `submit`, `describe`; spec ids |
+| `ai/session.py` | `EditSession`: nodes, HEAD, stages and variants, tweaks and locks, strength, ratings, previews, compare, concurrency lock |
+| `ai/answer.py`, `ai/plan.py` | `edit` task, answer envelope, `EditPlan`, `apply_plan` |
+| `ai/edit.py` | thin wrappers: `prepare_edit`, `submit_edit`, `edit_with_providers`, `undo_edit`, `render_current` |
+| `ai/<task>.py` | one module per AI task (astro, hdr, focus, panorama, milky_way, meteor, timelapse, framing, …) |
+| `ai/providers/` | optional built-in providers: Claude, OpenAI-compatible, rule, scripted |
+| `ai/config.py`, `ai/checks.py` | model chain and AI mode; metrics and check thresholds |
+| `agent/tools.py`, `agent/mcp_server.py` | tool registry and MCP server |
+| `cli.py` | `lumora ai …`, `lumora tool …`, `lumora mcp`, `doctor`, `cull`, `edit`, … |
+
+## Cross-platform
+
+- One codebase, identical behaviour on macOS, Windows and Linux; the CPU path is the
+  reference for correctness.
+- Accelerators are optional backends (`lumora/accel`). Accelerated steps use the GPU by
+  default when there is one (`device`, then `LUMORA_DEVICE`, then auto) and must match the
+  CPU output within tested tolerances. Tests pin `LUMORA_DEVICE=cpu`.
+- Local models connect through OpenAI-compatible endpoints (Ollama, LM Studio, vLLM);
+  cloud models through their SDKs.

@@ -17,7 +17,7 @@ Storage: `<state dir>/sessions/<file name>/session.json` (state dir: `<photo fol
 or a folder under $LUMORA_HOME, see lumora.core.state), previews under
 `nodes/<id>/`, request folders under `requests/`. Originals are never touched. A linear
 history from `.lumora/edits/<file name>.json` (v1) is migrated on first open.
-See docs/ai-contract.md.
+See docs/ai-core.md.
 """
 
 from __future__ import annotations

@@ -9,7 +9,7 @@ AI (Claude in a chat, Claude Code, a built-in provider, a future app calling a c
 reads the photo, decides, and drives the tools; Lumora prepares what the AI sees, validates
 its answers, keeps the edit history and executes deterministically. Rule-based defaults are
 the fallback when no AI is available. This repo is tools only: no GUI app (that will be a
-separate repo using this one as its engine). Design: docs/ai-core.md, docs/orchestration.md. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
+separate repo using this one as its engine). Design: docs/architecture.md, docs/ai-core.md; tool reference: docs/tools.md. Owner communicates in Chinese. All code, comments, docstrings and commit messages must be
 in English. The README exists in English (README.md) and Chinese (README.zh-CN.md) with a
 language switch link at the top; keep both in sync whenever either changes.
 
@@ -110,4 +110,4 @@ uv sync --frozen --extra dev --extra raw --extra agent && uv run pytest -q && uv
 1. Put RAW files in `samples/raw/<date>/`.
 2. `lumora doctor`, then `lumora cull samples/raw/<date> --write-xmp`.
 3. Compare against the reference pipeline github.com/Wang-Zhiping/geminids-2025-processing
-   and record timings and issues in `docs/phase0-notes.md`.
+   and record timings and issues in issue #1.

@@ -4,7 +4,7 @@
 
 **一个为 AI 直接使用而设计的摄影后期工具集。** AI（对话里的 Claude、Claude Code、本地模型，或者以后调用云端模型的 app）读懂照片内容，决定怎么修，再驱动 Lumora 的工具去修。Lumora 负责四件事：准备 AI 需要看的材料、提供表达决定的精确“词汇”、校验和记录编辑历史，以及确定性、可复现的风光、银河、流星雨、星空叠加、延时摄影工具。支持 macOS、Windows、Linux。
 
-> 状态：早期开发。AI 任务接口、编辑计划流程、参数化编辑器和基础蒙版可用；分组、选片、多图合成、延时有基础实现。设计见 [docs/ai-core.md](docs/ai-core.md)、[docs/orchestration.md](docs/orchestration.md)。
+> 状态：早期开发。AI 任务接口、多轮编辑会话、参数化编辑器（含语义蒙版、修复和局部细节）、HDR / 景深 / 全景 / 星空叠加 / 星轨 / 流星工具和延时可用；选片还比较基础。文档（英文）：[架构](docs/architecture.md)、[AI 核心](docs/ai-core.md)、[工具](docs/tools.md)、[许可证](docs/licenses.md)。计划都在 GitHub issue 里：选片流程 #50、风光 #123、拍鸟 #122、GPU 覆盖 #144。
 
 ## AI 怎样用 Lumora 修一张照片
 
@@ -23,7 +23,7 @@
 
 - **AI 是大脑，Lumora 是手。** 每个判断都是一个 *AI 任务*，有说明、答案 schema 和规则兜底：现在有调色、流星/飞机判定，接下来是叠加选帧、银河处理方案、选片、合成参数、延时关键帧。
 - **谁都可以当大脑。** 同一个请求文件夹和 schema，既可以给对话里的 Claude、Claude Code 或任何通过 MCP（`lumora mcp`）、命令行接入的 agent 使用，也可以通过内置 provider 无人值守批处理（`lumora ai auto`：Claude API，以及 GPT、Gemini、Ollama、LM Studio 等 OpenAI 兼容接口）。完全没有 AI 时，回退到规则默认做法。
-- **人始终在回路里。** 每次编辑是一棵状态树（`lumora ai log`）：中间状态看得见，可以从任何状态继续，AI 尊重人的手动修改和锁定，什么都不会被删除。见 [docs/ai-contract.md](docs/ai-contract.md)。
+- **人始终在回路里。** 每次编辑是一棵状态树（`lumora ai log`）：中间状态看得见，可以从任何状态继续，AI 尊重人的手动修改和锁定，什么都不会被删除。见 [docs/ai-core.md](docs/ai-core.md)。
 - **AI 改参数，不改像素。** 决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
 - **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。
 - **只做工具。** 图形界面 app（拖入照片、调用云端模型）以后放在单独的 repo，以本工具集为引擎。
@@ -49,9 +49,18 @@ lumora tool run render_image @args.json   # 用 JSON 参数调用任意工具
 lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code
 ```
 
-在 Claude Code 里使用（需要 `agent` extra）：`claude mcp add lumora -- lumora mcp`（`lumora` 不在
-`PATH` 上时写完整路径）。Claude Desktop 在配置里加
-`{"mcpServers": {"lumora": {"command": "/path/to/lumora", "args": ["mcp"]}}}`。
+### 在 Claude Code 或 Claude Desktop 里使用
+
+```bash
+uv sync --extra agent --extra raw            # 在克隆的 repo 里（按需加 masks、heif、ml）
+claude mcp add lumora -- /完整路径/.venv/bin/lumora mcp
+```
+
+Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整路径/lumora",
+"args": ["mcp"]}}}`。之后直接用自然语言说（“修一下 IMG_1234.ARW，偏冷一点，天空干净”），agent 会调
+`prepare_edit`、看预览、再用 `submit_edit` 提交。为了省 token，每个任务的说明每次对话只发一次
+（`get_task_spec`），每张图只发一次（`images: auto`），见
+[docs/ai-core.md](docs/ai-core.md#5-token-budget-70)。
 
 ### AI 任务
 
@@ -66,7 +75,8 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | `milky_way_plan` | 只在天空去光污染（地平线光罩和梯度，地景不动）、星点缩小（所有星，或只缩小暗星）、下一步调色的 prompt | 已实现 |
 | `background_plan` | 叠加图、全景、合成图的背景提取：能跟住角落光罩的平滑曲面、除掉暗角、银河核心不参与取样；只改天空 | 已实现 |
 | `timelapse_plan` | 关键帧与分段意图、昼夜亮度过渡、去闪烁、稳定 | 已实现 |
-| `cull_judgement`、`grouping_review`、全景、`qa_review` | 审美与连拍择优、模糊分组裁决、全景投影与裁切、成片自检 | 计划 |
+| `panorama_plan` | 投影方式、剔除哪些帧、波形校正、融合方式、曝光补偿、裁切 | 已实现 |
+| `cull_judgement`、`grouping_review`、`qa_review` | 审美与连拍择优、模糊分组裁决、成片自检 | 计划（#50、#4、#32） |
 
 ## 模块
 
@@ -74,8 +84,8 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 | --- | --- | --- |
 | **AI 接口** | AI 任务与规则兜底、外部 AI 的准备/提交流程、编辑计划与校验、每张图的编辑历史、可选的内置 provider | `lumora/ai` |
 | Agent / MCP | 所有能力都是工具，经 MCP 和命令行提供 | `lumora/agent` |
-| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
-| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；AI 天空、地景、主体、人物、深度（规划中） | `lumora/masks` |
+| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、蒙版内局部细节、修复与传感器灰尘去除、星点层控制、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
+| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；语义蒙版（天空、水、植被、山体、前景、主体）和深度：装 `masks` 扩展时用 ONNX 模型，否则用规则给出天空、前景和深度 | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 技术打分、星点质量、AI 判断（规划中）、写回 XMP 星级 | `lumora/cull` |
 | 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
@@ -86,7 +96,7 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 
 一套代码，在 macOS、Windows、Linux 上行为一致。默认路径是纯 Python + NumPy/OpenCV（CPU），AI 模型通过 PyTorch / ONNX Runtime 运行在可用的加速器上（CUDA、Apple MPS、DirectML 或 CPU）。各平台专属加速（Apple Silicon 的 MLX / Core ML、NVIDIA 的 TensorRT 等）以后作为可选后端加入，且结果必须与 CPU 路径一致。
 
-GPU 加速：装了 `ml` 扩展（对应显卡的 PyTorch：NVIDIA 用 CUDA，AMD 用 ROCm，Apple Silicon 用 MPS）时，可加速的步骤（目前是星空叠加）默认在 GPU 上跑，结果与 CPU 路径在测试容差内一致。设 `LUMORA_DEVICE=cpu` 走精确的 CPU 路径，设 `cuda` / `mps` 则强制要求 GPU；`lumora doctor` 会显示默认设备。2400 万像素 16 帧的天地分离叠加，RTX 3080 Ti 比 12 核 CPU 快约 3.6 倍，单看 sigma 裁剪快约 12 倍。流星检测除非显式给 `device`，否则在 CPU 上跑：实测 CPU 更快（24 MP × 16 帧 16.9 秒对 35.1 秒）。
+GPU 加速：装了 `ml` 扩展（对应显卡的 PyTorch：NVIDIA 用 CUDA，AMD 用 ROCm，Apple Silicon 用 MPS）时，可加速的步骤（目前是星空叠加，其他工具见 #144）默认在 GPU 上跑，结果与 CPU 路径在测试容差内一致。设 `LUMORA_DEVICE=cpu` 走精确的 CPU 路径，设 `cuda` / `mps` 则强制要求 GPU；`lumora doctor` 会显示默认设备。2400 万像素 16 帧的天地分离叠加，RTX 3080 Ti 比 12 核 CPU 快约 3.6 倍，单看 sigma 裁剪快约 12 倍。流星检测除非显式给 `device`，否则在 CPU 上跑：实测 CPU 更快（24 MP × 16 帧 16.9 秒对 35.1 秒）。
 
 ## 快速开始
 
@@ -136,18 +146,18 @@ lumora bake-lut look.json --out look.cube              # 把色彩部分导出�
 
 ```
 src/lumora/
-  core/       Frame、EditParams、项目与编辑历史、RAW/EXIF/TIFF/PSD 读写
+  core/       Frame、EditParams、色彩、RAW/EXIF/ICC/TIFF/HEIF 读写、状态目录
   ingest/     拍摄分组
   cull/       打分与 XMP
   multi/      对齐、HDR、景深、星空叠加、全景、星轨
-  ai/         AI 任务、外部 AI 准备/提交、编辑计划、编辑历史、可选 provider
+  ai/         AI 任务、外部 AI 准备/提交、编辑计划、编辑会话、检查、可选 provider
   single/     渲染器、规则自动调色、梯度去除、降噪、胶片
   masks/      蒙版接口与模型
   timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出
-  agent/      工具注册表、prompt、MCP 服务
+  agent/      工具注册表、MCP 服务
   engines/    外部 CLI 封装
   accel/      加速器选择（CPU / CUDA / MPS / DirectML）
-docs/         调研、架构、路线图、许可证清单
+docs/         架构、AI 核心、工具说明、许可证清单
 tests/        合成输入、性质测试、金标图回归（tests/golden）
 benchmarks/   速度基准、真实 RAW 画质基准、流星检测基准（照片只留在本地）
 ```

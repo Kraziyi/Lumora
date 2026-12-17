@@ -9,7 +9,7 @@ and feedback, and answers with one of
 - `clarify`: one question with options, when the request is ambiguous.
 
 `message` and `suggestions` are shown to the photographer. A bare `EditPlan` JSON object is
-still accepted and treated as `kind: "plan"`. See docs/ai-contract.md.
+still accepted and treated as `kind: "plan"`. See docs/ai-core.md.
 """
 
 from __future__ import annotations

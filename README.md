@@ -4,7 +4,7 @@
 
 **A photo post-processing toolkit designed for AI to use directly.** An AI (Claude in a chat, Claude Code, a local model, or a future app calling a cloud model) reads what is in a photo, decides how to edit it, and drives Lumora's tools to do it. Lumora supplies what the AI needs to see, a precise vocabulary for its decisions, validation, an edit history, and deterministic, reproducible tools for landscape, Milky Way, meteor-shower, star-stacking and timelapse work on macOS, Windows and Linux.
 
-> Status: early development. The AI task interface, the edit-plan workflow, the parametric editor and basic masks work; grouping, culling, multi-image merges and timelapse have baseline implementations. Design: [docs/ai-core.md](docs/ai-core.md), [docs/orchestration.md](docs/orchestration.md) (Chinese).
+> Status: early development. The AI task interface, multi-turn edit sessions, the parametric editor (with semantic masks, healing and local detail), HDR / focus / panorama / astro / star-trail / meteor tools and timelapse work; culling is still basic. Docs: [architecture](docs/architecture.md), [AI core](docs/ai-core.md), [tools](docs/tools.md), [licences](docs/licenses.md). Plans live in GitHub issues: culling workflow #50, landscape #123, birds #122, GPU coverage #144.
 
 ## How an AI edits a photo with Lumora
 
@@ -26,7 +26,7 @@
 
 - **The AI is the brain, Lumora is the hands.** Every judgement is an *AI task* with instructions, an answer schema and a rule-based fallback: grading today, meteor-vs-plane review today, and frame selection, Milky Way processing plans, culling, merges and timelapse keyframes next.
 - **Any AI can be the brain.** The same request folder and schema work for Claude in a conversation, Claude Code or any agent over MCP (`lumora mcp`) or the CLI, and for headless batch runs through built-in providers (`lumora ai auto`: Claude API, OpenAI-compatible endpoints such as GPT, Gemini, Ollama, LM Studio). With no AI at all, rule-based defaults take over.
-- **People stay in the loop.** Each edit is a tree of states (`lumora ai log`). Intermediate states are visible, any state can be continued from, manual changes and locks are respected by the AI, and nothing is ever deleted. See [docs/ai-contract.md](docs/ai-contract.md).
+- **People stay in the loop.** Each edit is a tree of states (`lumora ai log`). Intermediate states are visible, any state can be continued from, manual changes and locks are respected by the AI, and nothing is ever deleted. See [docs/ai-core.md](docs/ai-core.md).
 - **AI changes parameters, not pixels.** Decisions land in `EditParams`, so they can be inspected, adjusted by hand, undone, exported as a LUT and interpolated across timelapse keyframes.
 - **Private by default.** The AI only sees a downscaled preview (≤1024 px, no metadata), numbers and parameters, never the original file or GPS.
 - **Tools only.** A graphical app (drag photos in, it asks a cloud model) will live in a separate repository and use this toolkit as its engine.
@@ -52,9 +52,19 @@ lumora tool run render_image @args.json   # call any tool with JSON arguments
 lumora mcp                           # the same tools for Claude Desktop / Claude Code
 ```
 
-Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lumora mcp`
-(with the full path to `lumora` if it is not on `PATH`). For Claude Desktop add
-`{"mcpServers": {"lumora": {"command": "/path/to/lumora", "args": ["mcp"]}}}` to its config.
+### Use it from Claude Code or Claude Desktop
+
+```bash
+uv sync --extra agent --extra raw            # in the cloned repo (add masks, heif, ml as needed)
+claude mcp add lumora -- /full/path/to/.venv/bin/lumora mcp
+```
+
+For Claude Desktop add `{"mcpServers": {"lumora": {"command": "/full/path/to/lumora",
+"args": ["mcp"]}}}` to its config. Then ask in plain words ("grade IMG_1234.ARW, cooler,
+keep the sky clean"); the agent calls `prepare_edit`, looks at the preview, and answers with
+`submit_edit`. To keep token use low the server sends each task's instructions once per
+conversation (`get_task_spec`) and each image once (`images: auto`); see
+[docs/ai-core.md](docs/ai-core.md#5-token-budget-70).
 
 ### AI tasks
 
@@ -69,7 +79,8 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction (all stars, or only the faint ones), prompt for the grading step | done |
 | `background_plan` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
 | `timelapse_plan` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
-| `cull_judgement`, `grouping_review`, panorama, `qa_review` | aesthetics and best-of-burst, ambiguous groups, panorama projection and crop, final quality check | planned |
+| `panorama_plan` | projection, frames to drop, wave correction, blend, exposure compensation, crop | done |
+| `cull_judgement`, `grouping_review`, `qa_review` | aesthetics and best-of-burst, ambiguous groups, final quality check | planned (#50, #4, #32) |
 
 ## Modules
 
@@ -77,8 +88,8 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 | --- | --- | --- |
 | **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
 | Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
-| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
-| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); AI sky, ground, subject, people, depth (planned) | `lumora/masks` |
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, healing and sensor-dust removal, star layer controls, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
+| Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth from ONNX models with the `masks` extra, rule-based sky/foreground/depth without it | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Technical scores, star quality, AI judgement (planned), XMP ratings | `lumora/cull` |
 | Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
@@ -89,7 +100,7 @@ Use it from Claude Code (needs the `agent` extra): `claude mcp add lumora -- lum
 
 One codebase with identical behaviour on macOS, Windows and Linux. The default path is pure Python + NumPy/OpenCV on CPU, and AI models run through PyTorch / ONNX Runtime on whatever accelerator is present (CUDA, Apple MPS, DirectML, or CPU). Platform-specific acceleration (MLX / Core ML on Apple Silicon, TensorRT on NVIDIA, etc.) comes later as optional backends that must produce the same results as the CPU path.
 
-GPU acceleration: with the `ml` extra (PyTorch built for your GPU: CUDA on NVIDIA, ROCm on AMD, MPS on Apple Silicon), accelerated steps (astro stacking today) run on the GPU by default; results match the CPU path within tested tolerances. Set `LUMORA_DEVICE=cpu` for the exact CPU path, or `cuda` / `mps` to require a GPU; `lumora doctor` shows the default. On a 24 MP, 16-frame sky/ground stack an RTX 3080 Ti is about 3.6x faster than a 12-core CPU, sigma clipping alone about 12x. Meteor detection stays on the CPU unless you pass `device`: there the CPU measured faster (16.9 s vs 35.1 s for 24 MP x 16 frames).
+GPU acceleration: with the `ml` extra (PyTorch built for your GPU: CUDA on NVIDIA, ROCm on AMD, MPS on Apple Silicon), accelerated steps (astro stacking today; other tools are tracked in #144) run on the GPU by default; results match the CPU path within tested tolerances. Set `LUMORA_DEVICE=cpu` for the exact CPU path, or `cuda` / `mps` to require a GPU; `lumora doctor` shows the default. On a 24 MP, 16-frame sky/ground stack an RTX 3080 Ti is about 3.6x faster than a 12-core CPU, sigma clipping alone about 12x. Meteor detection stays on the CPU unless you pass `device`: there the CPU measured faster (16.9 s vs 35.1 s for 24 MP x 16 frames).
 
 ## Quick start
 
@@ -157,18 +168,18 @@ under 1 GB of memory, and a 100 MP file needs a small multiple of its own size.
 
 ```
 src/lumora/
-  core/       Frame, EditParams, project & edit history, RAW/EXIF/TIFF/PSD I/O
+  core/       Frame, EditParams, colour, RAW/EXIF/ICC/TIFF/HEIF I/O, state directory
   ingest/     shoot grouping
   cull/       scoring and XMP
   multi/      alignment, HDR, focus stacking, astro stacking, panorama, star trails
-  ai/         AI tasks, prepare/submit for external AIs, edit plans, history, optional providers
+  ai/         AI tasks, prepare/submit for external AIs, edit plans, edit sessions, checks, optional providers
   single/     renderer, rule-based auto grade, gradient removal, denoise, film
   masks/      mask interfaces and models
   timelapse/  deflicker, holy grail, keyframes, ffmpeg export
-  agent/      tool registry, prompting, MCP server
+  agent/      tool registry, MCP server
   engines/    external CLI wrappers
   accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
-docs/         research, architecture, roadmap, licence inventory
+docs/         architecture, AI core, tool reference, licence inventory
 tests/        synthetic inputs, property tests, golden-image regression (tests/golden)
 benchmarks/   speed, real-RAW quality and meteor detection benchmarks (photos stay local)
 ```
