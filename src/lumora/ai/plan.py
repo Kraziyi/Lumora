@@ -333,6 +333,56 @@ def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[st
         raise PlanError(f"{where}: {e}") from e
 
 
+# ---- heal ------------------------------------------------------------------------------
+
+MAX_AI_HEAL = 200  # spots per plan
+MAX_AI_HEAL_RADIUS = 0.03  # of the image width: blemishes, stray hairs, lint; not objects
+MAX_AI_STROKE_POINTS = 24
+
+
+def _sanitize_heal(value: Any, warnings: list[str]) -> list[dict[str, Any]] | None:
+    """`adjustments.heal` from a model: the complete list of the model's own heal spots
+    (replacing the ones it placed before; the photographer's and detected ones stay).
+    Points are clamped into the frame, radii to MAX_AI_HEAL_RADIUS, the source is always
+    chosen automatically. None when the plan has no `heal`."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        warnings.append("adjustments.heal: must be a list of spots; ignored")
+        return None
+    out: list[dict[str, Any]] = []
+    for i, v in enumerate(value):
+        where = f"adjustments.heal[{i}]"
+        if len(out) >= MAX_AI_HEAL:
+            warnings.append(f"adjustments.heal: more than {MAX_AI_HEAL} spots; the rest "
+                            "ignored (use retouch.blemish_removal for many blemishes)")
+            break
+        if not isinstance(v, dict):
+            warnings.append(f"{where}: not an object; ignored")
+            continue
+        pts = v.get("points")
+        if pts is None and "x" in v and "y" in v:
+            pts = [[v["x"], v["y"]]]
+        try:
+            pts = [(float(np.clip(float(x), 0, 1)), float(np.clip(float(y), 0, 1)))
+                   for x, y in pts][:MAX_AI_STROKE_POINTS]
+            r = float(v.get("radius", 0.006))
+        except (TypeError, ValueError):
+            warnings.append(f"{where}: points must be [[x, y], ...] in 0..1; ignored")
+            continue
+        if not pts or not np.isfinite(r) or r <= 0:
+            warnings.append(f"{where}: no points or no radius; ignored")
+            continue
+        if r > MAX_AI_HEAL_RADIUS:
+            warnings.append(f"{where}.radius: {r:g} clamped to {MAX_AI_HEAL_RADIUS}")
+            r = MAX_AI_HEAL_RADIUS
+        if v.get("source") is not None:
+            warnings.append(f"{where}.source: chosen automatically; ignored")
+        kind = "stroke" if len(pts) > 1 else "spot"
+        out.append({"type": kind, "points": pts, "radius": r, "source": None, "by": "ai"})
+    return out
+
+
 # ---- apply ----------------------------------------------------------------------------
 
 def apply_plan(current: EditParams, plan: EditPlan, available_masks: set[str] | None = None,
@@ -379,6 +429,7 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
                 adjustments[section] = value
 
     patch: dict[str, Any] = {}
+    ai_heal = _sanitize_heal(adjustments.pop("heal", None), warnings)
     for section, value in adjustments.items():
         if section not in ALLOWED_GLOBAL:
             warnings.append(f"adjustments.{section}: not editable by a model; ignored")
@@ -415,6 +466,9 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
                 la = la.model_copy(update={"amount": la.amount * strength})
             local.append(la)
     merged["local"] = [la.model_dump() for la in local]
+    if ai_heal is not None:
+        keep = [hs for hs in merged["heal"] if hs["by"] != "ai"]
+        merged["heal"] = keep + ([] if strength <= 0 else ai_heal)
     _cap_hue(base, merged, warnings)
 
     try:

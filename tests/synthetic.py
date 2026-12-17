@@ -671,13 +671,17 @@ def landscape_scene(h: int = 120, w: int = 160, seed: int = 0
 
 def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth: bool = False,
                    seed: int = 0, light_ev: float | None = None, blotches: float = 0.0,
-                   hotspot: bool = False) -> tuple[np.ndarray, dict]:
+                   hotspot: bool = False, blemishes: int = 0, mole: bool = False,
+                   wrinkle: bool = False, pores: float = 0.0) -> tuple[np.ndarray, dict]:
     """A head-and-shoulders "portrait": grey-blue wall, dark hair, skin-coloured face and neck,
     darker shirt, eyes (white sclera, dark iris), brows, red lips and, with `open_mouth`,
     white teeth. The face may be rolled by `roll_deg` (clockwise in the image).
     `light_ev`: key light from the image left, the left half of the skin that many stops
     brighter than the right (default: a soft 8 % falloff). `blotches`: amplitude (stops) of
     mid-frequency blotches on the skin. `hotspot`: a clipped shine spot on the forehead.
+    `blemishes`: that many small dark or red spots (acne, marks) on cheeks, forehead and chin;
+    `mole`: one dark sharp-edged mole on the left cheek; `wrinkle`: a thin dark crease line
+    on the forehead; `pores`: amplitude of fine skin texture (relative).
 
     Returns the linear working-space image and a truth dict: boolean masks "skin", "face",
     "eyes", "brows", "lips", "teeth" and "background", and "landmarks" (normalised (x, y) of
@@ -732,6 +736,46 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
         shade = shade * 2.0 ** (blotches * b / max(float(b.std()), 1e-6))
     skin_rgb = col(0.86, 0.66, 0.54)[None, None] * shade[..., None]
     img = np.where(skin[..., None], skin_rgb, img)
+    # blemishes etc. use their own generator so the other arguments keep their pixels
+    rng2 = np.random.default_rng(seed + 7919)
+    spots: list[tuple[float, float, float, str]] = []  # (x, y) normalised, sigma px, kind
+    free = skin & ~ell(-0.5, -0.1, 0.45, 0.35) & ~ell(0.5, -0.1, 0.45, 0.35) \
+        & ~ell(0, 1.05, 0.6, 0.3) & ~ell(0, 0.6, 0.3, 0.25) & ~ell(-0.62, 0.55, 0.15, 0.15)
+    free &= ell(0, 0.42, 0.85, 1.25)  # not right at the face edge
+    tries = 0
+    while len(spots) < blemishes and tries < 2000:
+        tries += 1
+        x0, y0 = rng2.uniform(-0.8, 0.8), rng2.uniform(-0.75, 1.5)
+        px, py = pt(x0, y0)
+        ix, iy = int(px * w), int(py * h)
+        if not (0 <= ix < w and 0 <= iy < h) or not free[iy, ix]:
+            continue
+        if any(np.hypot(px - q[0], py - q[1]) * w < 0.15 * iod for q in spots):
+            continue
+        sig = float(rng2.uniform(0.012, 0.022) * iod)
+        spots.append((px, py, sig, "red" if len(spots) % 2 else "dark"))
+    for px, py, sig, kind in spots:
+        bump = np.exp(-((xx - px * w) ** 2 + (yy - py * h) ** 2) / (2 * sig * sig))
+        if kind == "dark":
+            gain = np.stack([1 - 0.3 * bump] * 3, -1)
+        else:
+            gain = np.stack([1 - 0.05 * bump, 1 - 0.25 * bump, 1 - 0.2 * bump], -1)
+        img = np.where(skin[..., None], img * gain, img)
+    mole_at = None
+    if mole:
+        mole_at = pt(-0.62, 0.55)
+        disk = ell(-0.62, 0.55, 0.035, 0.035)
+        img[disk] = img[disk] * 0.35
+    crease = np.zeros_like(skin)
+    if wrinkle:
+        crease = (np.abs(ly + 0.62) < 0.75 / iod) & (np.abs(lx) < 0.35)
+        img[crease] = img[crease] * 0.8
+    if pores:
+        import cv2
+
+        g = cv2.GaussianBlur(rng2.normal(0, 1, (h, w)).astype(np.float32), (0, 0), 0.7)
+        g /= max(float(g.std()), 1e-6)
+        img = np.where(skin[..., None], img * (1 + pores * g)[..., None], img)
     img[brows] = col(0.25, 0.17, 0.12)
     img[eyes] = col(0.92, 0.92, 0.9)
     img[iris] = col(0.25, 0.18, 0.12)
@@ -746,4 +790,4 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     return np.clip(img, 0, None).astype(np.float32), {
         "skin": skin_t, "face": face, "eyes": eyes, "brows": brows, "lips": lips & ~teeth,
         "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks,
-        "shine": shine}
+        "shine": shine, "blemishes": spots, "mole": mole_at, "wrinkle": crease}

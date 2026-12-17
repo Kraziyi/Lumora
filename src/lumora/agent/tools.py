@@ -734,6 +734,67 @@ def portrait_looks_tool(inp: NoInput) -> dict[str, Any]:
     return {"recipes": describe()}
 
 
+class BlemishInput(BaseModel):
+    input_path: str
+    sensitivity: float = Field(0.5, ge=0, le=1, description="Higher finds fainter spots")
+    keep_moles: bool = True
+    models: bool = Field(False, description="Download the face detector on first use")
+
+
+@tool("detect_blemishes", "Find blemishes (acne, red marks, small dark spots) on the skin of "
+      "each face, per face at its own scale; moles are listed apart and kept. Returns the "
+      "spots and the heal entries that would remove them. To remove them in an edit, set "
+      "retouch.blemish_removal (the same detection, re-run when it changes) or list spots "
+      "in a plan's heal. Measurement only.", BlemishInput, category="single",
+      decision=Decision("Which spots to heal: the AI's plan (retouch.blemish_removal "
+                        "strength, keep_moles, extra heal spots) or the photographer.",
+                        "edit", "nothing is removed unless a plan or the photographer "
+                        "asks"))
+def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
+    from lumora.core.raw import load
+    from lumora.masks.semantic import compute_masks
+    from lumora.single.blemish import detect_blemishes
+
+    img = load(Path(inp.input_path), half_size=True).data
+    ms = compute_masks(img, ["face", "skin", "eyes", "brows", "lips", "teeth"],
+                       backend="model" if inp.models else "auto")
+    r = detect_blemishes(img, ms.masks, ms.faces, inp.sensitivity,
+                         include_moles=not inp.keep_moles)
+    out = {"faces": len(ms.faces), **r.to_json()}
+    if not ms.faces:
+        out["notes"] = ["no face found: the face detector's model is not downloaded "
+                        "(pass models: true) or there is no face"]
+    return out
+
+
+class CloseupInput(BaseModel):
+    input_path: str
+    node: str | None = Field(None, description="State to show (default HEAD)")
+    max_side: int = Field(768, ge=256, le=2048)
+    mark: bool = Field(False, description="Circle every heal spot (yellow: blemishes "
+                                          "found, cyan: the AI's, magenta: by hand)")
+
+
+@tool("edit_face_closeups", "Close-up of each face in a state of a photo's edit (default "
+      "HEAD) at up to max_side px, to check skin, blemishes, eyes and teeth at a resolution "
+      "the whole-frame preview lacks (geometry and vignette left out). Empty when no face "
+      "was found.", CloseupInput, category="ai")
+def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    try:
+        paths = s.closeups(inp.node, inp.max_side, inp.mark)
+    except KeyError as e:
+        return {"rejected": True, "reason": str(e)}
+    out: dict[str, Any] = {"node": inp.node or s.state.head, "faces": len(s.faces()),
+                           "images": [str(p) for p in paths]}
+    if not paths:
+        out["notes"] = ["no face found (the face detector's model is downloaded by "
+                        "compute_masks with models: true)"]
+    return out
+
+
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")
