@@ -39,7 +39,7 @@ from lumora.core.color import luminance, rgb_to_lab
 from lumora.core.io import to_display
 
 PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "nose", "lips", "teeth",
-                  "cheekbones", "jaw", "forehead")
+                  "cheekbones", "jaw", "forehead", "person", "background", "hair", "clothes")
 LANDMARKS = ("eye_left", "eye_right", "nose", "mouth_left", "mouth_right")  # image left/right
 
 Backend = Literal["auto", "rule", "model"]
@@ -306,8 +306,13 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     guide = cv2.cvtColor(to_display(np.asarray(img, np.float32)), cv2.COLOR_RGB2GRAY) \
         if s < 1 else None
     out = {}
+    from lumora.masks.person import PERSON_NAMES, person_masks
+
+    wanted_person = [k for k in names if k in PERSON_NAMES]
+    if wanted_person:
+        out.update(person_masks(img, faces, acc["skin"], wanted_person))
     for k in names:
-        if k not in acc:
+        if k not in acc or k in PERSON_NAMES:
             continue
         m = acc[k].astype(np.float32)
         if s < 1:

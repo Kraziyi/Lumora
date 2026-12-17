@@ -82,6 +82,10 @@ def parameter_guide() -> str:
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")
+    lines.append("Portraits: grade the person and the background apart. Keep global "
+                 "colour changes small; put the backdrop's look in local[target "
+                 "'background'] and the subject's in local[target 'person'] (also 'hair', "
+                 "'clothes'); never let a backdrop look shift skin.")
     lines.append("protect.skin 0..1 keeps HSL/grading/film looks off the skin; "
                  "stats.portrait.skin_colour.lean says when skin leans green or magenta "
                  "(fix white balance tint first).")

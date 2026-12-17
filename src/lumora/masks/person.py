@@ -1,0 +1,135 @@
+"""Person / background separation for portraits, without a segmentation model.
+
+Grading a portrait well means grading the person and the background apart: a look that
+suits the backdrop (teal shadows, a cooler sky, more contrast) rarely suits skin and
+clothes. Segmentation models that do this well are mostly non-commercial, so this builds
+the split from what the face detector already gives:
+
+1. Seeds from each face, in the face's own frame (interocular distance units): the inner
+   face is certainly the person; the head with its hair, the neck and a torso widening
+   below it are probably the person; everything else is probably background, and far
+   away from every face certainly background.
+2. OpenCV's GrabCut (colour models of both sides plus a contrast-sensitive smoothness
+   term, BSD licence) refines the split at about 512 px.
+3. Only parts connected to a face are kept; the edge is softened and upsampled guided by
+   the full-resolution image, so hair edges follow the photo.
+
+Masks: "person", "background" (1 - person), "hair" (the person around and above the face
+that is not skin) and "clothes" (the person below the head that is not skin).
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from lumora.core.io import to_display
+
+PERSON_NAMES = ("person", "background", "hair", "clothes")
+WORK_SIDE = 512
+ITERATIONS = 4
+
+
+def _poly(f, pts: list[tuple[float, float]]) -> np.ndarray:
+    return np.array([f.to_image(x, y) for x, y in pts], np.float32).round().astype(np.int32)
+
+
+def _ellipse_mask(shape, f, x0, y0, rx, ry) -> np.ndarray:
+    m = np.zeros(shape, np.uint8)
+    t = np.linspace(0, 2 * np.pi, 48)
+    pts = _poly(f, [(x0 + rx * np.cos(a), y0 + ry * np.sin(a)) for a in t])
+    cv2.fillPoly(m, [pts], 1)
+    return m > 0
+
+
+def _seeds(shape: tuple[int, int], faces: list) -> tuple[np.ndarray, list]:
+    from lumora.masks.portrait import _frame
+
+    h, w = shape
+    gc = np.full((h, w), cv2.GC_PR_BGD, np.uint8)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32) + 0.5
+    near = np.zeros((h, w), bool)
+    frames, cores = [], []
+    for face in faces:
+        f = _frame(face.landmarks, w, h)
+        frames.append(f)
+        lx, ly = f.local(xx, yy)
+        near |= np.hypot(lx, (ly - 3.0) / 1.6) < 7.0
+        head = _ellipse_mask((h, w), f, 0.0, 0.15, 1.5, 1.95)
+        body = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(body, [_poly(f, [(-0.8, 1.3), (0.8, 1.3), (1.2, 1.9), (3.6, 2.25),
+                                      (4.2, 9.0), (-4.2, 9.0), (-3.6, 2.25), (-1.2, 1.9)])], 1)
+        gc[head | (body > 0)] = cv2.GC_PR_FGD
+        core = _ellipse_mask((h, w), f, 0.0, 0.35, 0.72, 0.95)
+        chest = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(chest, [_poly(f, [(-0.35, 1.6), (0.35, 1.6), (0.45, 2.9),
+                                       (-0.45, 2.9)])], 1)
+        cores.append(core)
+        gc[core | (chest > 0)] = cv2.GC_FGD  # under the chin is the person
+    gc[~near] = cv2.GC_BGD
+    return gc, cores
+
+
+def person_masks(img: np.ndarray, faces: list, skin: np.ndarray | None = None,
+                 names=PERSON_NAMES) -> dict[str, np.ndarray]:
+    """Person / background / hair / clothes masks (H x W float32 in [0, 1]) of linear
+    working-space `img` for `faces` (`lumora.masks.portrait.Face`); {} without faces."""
+    from lumora.masks.portrait import _frame
+    from lumora.masks.semantic import guided_upsample
+
+    if not faces:
+        return {}
+    img = np.asarray(img, np.float32)
+    h, w = img.shape[:2]
+    s = min(1.0, WORK_SIDE / max(h, w))
+    sw, sh = max(8, round(w * s)), max(8, round(h * s))
+    small = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA) if s < 1 else img
+    bgr = np.ascontiguousarray((np.clip(to_display(small), 0, 1) * 255 + 0.5)
+                               .astype(np.uint8)[..., ::-1])
+    gc, cores = _seeds((sh, sw), faces)
+    if (gc == cv2.GC_PR_BGD).sum() + (gc == cv2.GC_BGD).sum() < 50:
+        person = (gc != cv2.GC_BGD).astype(np.float32)
+    else:
+        bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
+        try:
+            cv2.grabCut(bgr, gc, None, bgd, fgd, ITERATIONS, cv2.GC_INIT_WITH_MASK)
+        except cv2.error:
+            pass  # one side has no colour model: keep the seeds
+        fg = ((gc == cv2.GC_FGD) | (gc == cv2.GC_PR_FGD)).astype(np.uint8)
+        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        fg = cv2.morphologyEx(cv2.morphologyEx(fg, cv2.MORPH_OPEN, k), cv2.MORPH_CLOSE, k)
+        n, lab = cv2.connectedComponents(fg, connectivity=8)
+        keep = np.zeros(n, bool)
+        for core in cores:
+            keep[np.unique(lab[core & (fg > 0)])] = True
+        keep[0] = False
+        person = keep[lab].astype(np.float32)
+    person = cv2.GaussianBlur(person, (0, 0), 0.8)
+    out: dict[str, np.ndarray] = {}
+    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) + 0.5
+    head = np.zeros((sh, sw), np.float32)
+    face_geo = np.zeros((sh, sw), np.float32)
+    for face in faces:
+        f = _frame(face.landmarks, sw, sh)
+        lx, ly = f.local(xx, yy)
+        head = np.maximum(head, (np.hypot(lx / 1.7, (ly - 0.1) / 2.1) < 1).astype(np.float32))
+        face_geo = np.maximum(face_geo, ((np.hypot(lx / 0.95, (ly - 0.42) / 1.35) < 1)
+                                         | (ly > 1.0)).astype(np.float32))
+    sk = np.zeros((sh, sw), np.float32) if skin is None else cv2.resize(
+        np.asarray(skin, np.float32), (sw, sh), interpolation=cv2.INTER_AREA)
+    not_skin = 1.0 - np.clip(sk * 1.5, 0, 1)
+    parts = {"person": person, "background": 1.0 - person,
+             "hair": person * head * (1 - face_geo) * not_skin,
+             "clothes": person * (1 - cv2.dilate(head, np.ones((3, 3), np.uint8)))
+             * not_skin}
+    guide = None
+    if s < 1:
+        guide = cv2.cvtColor(to_display(img), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    for k in names:
+        if k not in parts:
+            continue
+        m = parts[k].astype(np.float32)
+        if guide is not None:
+            m = guided_upsample(m, guide)
+        out[k] = np.clip(m, 0, 1).astype(np.float32)
+    return out
