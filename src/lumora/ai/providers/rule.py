@@ -63,6 +63,10 @@ class RuleBasedProvider(GradingProvider):
         # A touch of vibrance and clarity, the usual landscape starting point.
         adjustments.setdefault("color", {})["vibrance"] = 0.1
         adjustments["presence"] = {"clarity": 0.1}
+        # Portraits (#155): only heal obvious shine; no smoothing or sculpting by rule.
+        portrait = request.stats.get("portrait") or {}
+        if portrait.get("skin_clipped_pct", 0) > 0.5:
+            adjustments["retouch"] = {"shine_reduction": 0.5}
         return EditPlan(
             scene=SceneAnalysis(genre=genre, description="rule-based: no scene understanding"),
             intent="neutral base grade from image statistics",

@@ -43,6 +43,7 @@ from lumora.single.base import apply_base
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
 from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
+from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
@@ -96,6 +97,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_curve(out, params.curve)
     out = apply_color(out, params.color)
     out = apply_hsl(out, params.hsl)
+    out = apply_mono(out, params.mono)
     out = apply_grading(out, params.grading)
     out = apply_selective_color(out, params.selective_color)
     if params.film.stock or params.film.lut:
@@ -163,6 +165,8 @@ def _late_halo(p: EditParams, h: int, w: int,
         px += even_halo(diag)
     if p.retouch.micro_dodge_burn > 0:
         px += micro_halo(masks, w)
+    if p.retouch.shine_reduction > 0:
+        px += shine_halo(masks, w)
     return _ceil(px)
 
 
@@ -226,6 +230,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_curve(out, p.curve)
     out = apply_color(out, p.color)
     out = apply_hsl(out, p.hsl)
+    out = apply_mono(out, p.mono)
     out = apply_grading(out, p.grading)
     out = apply_selective_color(out, p.selective_color)
     out = even_skin_colour(out, masks, p.retouch.skin_color_evening)
@@ -238,6 +243,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         local = _apply_local(out, adj, f"local{i}")
         out = out + (local - out) * m[..., None]
     out = apply_dodge_burn(out, masks, p.retouch)
+    out = apply_editorial(out, masks, p.retouch)
     if stars is not None:
         out = out + stars
 

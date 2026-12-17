@@ -37,6 +37,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "selective_color": None,
     "calibration": None,
     "retouch": None,
+    "mono": None,
     "stars": None,
     "detail": None,
     "effects": None,
@@ -268,6 +269,22 @@ def horizon_mask(horizon_y: float, softness: float = 0.08) -> MaskSpec:
         shape=LinearGradientMask(x0=0.5, y0=y0, x1=0.5, y1=y1))])
 
 
+SKIN_PRESENCE_MIN = {"clarity": -0.3, "texture": -0.5}  # skin never turns to wax (#155)
+
+
+def _clamp_skin_presence(clean: dict[str, Any], warnings: list[str], where: str
+                         ) -> dict[str, Any]:
+    pres = clean.get("presence")
+    if not isinstance(pres, dict):
+        return clean
+    for k, lo in SKIN_PRESENCE_MIN.items():
+        if k in pres and pres[k] < lo:
+            warnings.append(f"{where}.presence.{k}: {pres[k]:g} on skin clamped to {lo:g} "
+                            "(keeps pores; lower turns skin to wax)")
+            pres[k] = lo
+    return clean
+
+
 def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[str],
                   warnings: list[str], where: str) -> LocalAdjustment | None:
     adj = {k: v for k, v in edit.adjustments.items()}
@@ -300,6 +317,8 @@ def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[st
             warnings.append(f"{where}: no mask for target '{name}'; local edit dropped "
                             f"(available masks: {have})")
             return None
+    if mask == "skin":
+        clean = _clamp_skin_presence(clean, warnings, where)
     try:
         return LocalAdjustment(mask=mask, invert=invert, feather_px=edit.feather_px,
                                amount=edit.amount, **clean)

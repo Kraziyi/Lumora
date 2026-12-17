@@ -239,6 +239,28 @@ class RetouchParams(BaseModel):
         "kept); 1 removes most of them. Needs the 'skin' and 'face' masks"))
     dodge_burn: list[DodgeBurn] = Field(default_factory=list, description=(
         "Macro dodge & burn: sculpt with light along the face's planes, never reshape"))
+    shine_reduction: float = Field(0.0, ge=0, le=1, description=(
+        "Tame oily hotspots on the face toward the surrounding skin colour, keeping them "
+        "lit. Needs the 'face' mask"))
+    skin_highlight_rolloff: float = Field(0.0, ge=0, le=1, description=(
+        "Soft shoulder for bright skin (display values above 0.72). Needs the 'skin' mask"))
+
+
+class MonoParams(BaseModel):
+    """Black-and-white conversion with a per-hue mixer (issue #155), like Lightroom's B&W
+    panel: each weight brightens (+) or darkens (-) that hue's grey by up to one stop,
+    scaled by saturation. All weights 0 is plain luminance. Colour grading after it tones
+    the result."""
+
+    enabled: bool = False
+    red: float = Field(0.0, ge=-1, le=1)
+    orange: float = Field(0.0, ge=-1, le=1)
+    yellow: float = Field(0.0, ge=-1, le=1)
+    green: float = Field(0.0, ge=-1, le=1)
+    aqua: float = Field(0.0, ge=-1, le=1)
+    blue: float = Field(0.0, ge=-1, le=1)
+    purple: float = Field(0.0, ge=-1, le=1)
+    magenta: float = Field(0.0, ge=-1, le=1)
 
 
 class LocalAdjustment(BaseModel):
@@ -295,6 +317,7 @@ class EditParams(BaseModel):
     hsl: HSLParams = HSLParams()
     grading: ColorGradingParams = ColorGradingParams()
     selective_color: SelectiveColorParams = SelectiveColorParams()
+    mono: MonoParams = MonoParams()
     retouch: RetouchParams = RetouchParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()

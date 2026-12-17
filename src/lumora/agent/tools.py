@@ -715,6 +715,17 @@ def measure_portrait_tone_tool(inp: ImageInput) -> dict[str, Any]:
     return {"faces": len(ms.faces), "portrait": measure_portrait_tone(img, ms.masks)}
 
 
+@tool("portrait_looks", "Editorial portrait tonal recipes (high-key beauty, low-key "
+      "dramatic, matte editorial, clean commercial, B&W editorial): each a partial plan "
+      "(adjustments) and target ranges for measure_portrait_tone. Pick or blend from the "
+      "photographer's request, then check the result against the targets.", NoInput,
+      category="ai")
+def portrait_looks_tool(inp: NoInput) -> dict[str, Any]:
+    from lumora.ai.portrait_looks import describe
+
+    return {"recipes": describe()}
+
+
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")
