@@ -22,10 +22,13 @@ import numpy as np
 
 from lumora.core.color import luminance
 from lumora.core.image import linear_to_srgb
+from lumora.masks.portrait import PORTRAIT_NAMES, Face
 
 # Names a plan may use. "depth" is continuous (0 near, 1 far); select ranges of it with
 # `DepthRangeMask`. "subject" needs a model (SAM 2 / BiRefNet, shared with #118).
-MASK_NAMES = ("sky", "water", "vegetation", "mountain", "foreground", "subject", "depth")
+# Portrait names (lumora.masks.portrait) exist only when the photo has a face.
+MASK_NAMES = ("sky", "water", "vegetation", "mountain", "foreground", "subject", "depth",
+              *PORTRAIT_NAMES)
 RULE_NAMES = ("sky", "foreground", "depth")
 
 Backend = Literal["auto", "rule", "model"]
@@ -35,6 +38,7 @@ Backend = Literal["auto", "rule", "model"]
 class MaskSet:
     masks: dict[str, np.ndarray] = field(default_factory=dict)
     decided_by: dict[str, str] = field(default_factory=dict)
+    faces: list[Face] = field(default_factory=list)
 
     @property
     def names(self) -> list[str]:
@@ -108,12 +112,13 @@ def depth_rule(sky: np.ndarray) -> np.ndarray:
 # ---- entry point -----------------------------------------------------------------------
 
 def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
-                  backend: Backend = "auto") -> MaskSet:
+                  backend: Backend = "auto", faces: list[Face] | None = None) -> MaskSet:
     """Named masks for linear working-space `img`, at its resolution.
 
     backend: "rule" never loads a model; "model" downloads weights on first use (needs
     `lumora[masks]`); "auto" uses models whose weights are already cached, else rules.
     names: limit to these (default: everything the backends can give).
+    faces: use these faces instead of detecting them (portrait masks).
     """
     from lumora.masks import models
 
@@ -126,6 +131,11 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
     out = MaskSet()
 
     small: dict[str, np.ndarray] = {}
+    if want & set(PORTRAIT_NAMES):
+        out.masks.update(_portrait(img, want, backend, faces, out))
+        want -= set(PORTRAIT_NAMES)
+        if not want:
+            return out
     if backend != "rule":
         for m in models.available(download=backend == "model"):
             if want & set(m.provides) - set(small):
@@ -147,7 +157,22 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
         out.masks["depth"] = depth_rule(out.masks["sky"])
         out.decided_by["depth"] = "rule"
     for k in list(out.masks):
-        if k not in want:
+        if k not in want and k not in PORTRAIT_NAMES:
             del out.masks[k]
             out.decided_by.pop(k, None)
     return out
+
+
+def _portrait(img: np.ndarray, want: set[str], backend: Backend, faces: list[Face] | None,
+              out: MaskSet) -> dict[str, np.ndarray]:
+    from lumora.masks.portrait import detect_faces, portrait_masks
+
+    if faces is None:
+        faces, by = detect_faces(img, backend)
+    else:
+        by = "given"
+    out.faces = list(faces)
+    masks = portrait_masks(img, out.faces, tuple(k for k in PORTRAIT_NAMES if k in want))
+    for k in masks:
+        out.decided_by[k] = by
+    return masks

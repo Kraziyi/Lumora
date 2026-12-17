@@ -667,3 +667,69 @@ def landscape_scene(h: int = 120, w: int = 160, seed: int = 0
     refl = refl * (0.7 + 0.05 * np.sin(yy * 1.7)[..., None])
     img = np.where(sky_t[..., None], sky, np.where(water_t[..., None], refl, rock))
     return img.astype(np.float32), {"sky": sky_t, "mountain": mountain_t, "water": water_t}
+
+
+def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth: bool = False,
+                   seed: int = 0) -> tuple[np.ndarray, dict]:
+    """A head-and-shoulders "portrait": grey-blue wall, dark hair, skin-coloured face and neck,
+    darker shirt, eyes (white sclera, dark iris), brows, red lips and, with `open_mouth`,
+    white teeth. The face may be rolled by `roll_deg` (clockwise in the image).
+
+    Returns the linear working-space image and a truth dict: boolean masks "skin", "face",
+    "eyes", "brows", "lips", "teeth" and "background", and "landmarks" (normalised (x, y) of
+    "eye_left", "eye_right" (image left/right), "nose", "mouth_left", "mouth_right").
+    """
+    from lumora.core.color import srgb_to_work
+    from lumora.core.image import srgb_to_linear
+
+    def col(r, g, b):
+        return srgb_to_work(srgb_to_linear(np.array([[[r, g, b]]], np.float32)))[0, 0]
+
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    s = min(h, w)
+    cx, cy = 0.5 * w, 0.42 * h  # eye midpoint
+    iod = 0.2 * s
+    a = np.radians(roll_deg)
+    ux, uy = np.cos(a), np.sin(a)  # along the eyes (image right)
+    vx, vy = -np.sin(a), np.cos(a)  # down the face
+    # face-local coordinates in units of the interocular distance
+    lx = ((xx - cx) * ux + (yy - cy) * uy) / iod
+    ly = ((xx - cx) * vx + (yy - cy) * vy) / iod
+
+    def ell(x0, y0, rx, ry):
+        return ((lx - x0) / rx) ** 2 + ((ly - y0) / ry) ** 2 <= 1.0
+
+    def pt(x0, y0):
+        return ((cx + iod * (x0 * ux + y0 * vx)) / w, (cy + iod * (x0 * uy + y0 * vy)) / h)
+
+    face = ell(0, 0.42, 1.0, 1.42)
+    hair = ell(0, 0.0, 1.25, 1.35) & (ly < -0.25) & ~face | (ell(0, -0.35, 1.05, 0.75) & ~face)
+    neck = (np.abs(lx) < 0.55) & (ly > 1.2) & (ly < 2.3)
+    shirt = (ly > 2.1) & (np.abs(lx) < 2.4)
+    eyes = ell(-0.5, 0, 0.22, 0.1) | ell(0.5, 0, 0.22, 0.1)
+    iris = ell(-0.5, 0, 0.08, 0.08) | ell(0.5, 0, 0.08, 0.08)
+    brows = ell(-0.5, -0.3, 0.27, 0.06) | ell(0.5, -0.3, 0.27, 0.06)
+    lips = ell(0, 1.05, 0.38, 0.14)
+    teeth = ell(0, 1.05, 0.28, 0.06) if open_mouth else np.zeros_like(lips)
+
+    img = np.empty((h, w, 3), np.float32)
+    img[:] = col(0.55, 0.6, 0.66)
+    img[hair] = col(0.18, 0.12, 0.08)
+    img[shirt] = col(0.2, 0.25, 0.35)
+    skin = (face | neck) & ~shirt
+    shade = 1.0 - 0.08 * np.clip(lx / 1.2, -1, 1)  # light from the left
+    skin_rgb = col(0.86, 0.66, 0.54)[None, None] * shade[..., None]
+    img = np.where(skin[..., None], skin_rgb, img)
+    img[brows] = col(0.25, 0.17, 0.12)
+    img[eyes] = col(0.92, 0.92, 0.9)
+    img[iris] = col(0.25, 0.18, 0.12)
+    img[lips] = col(0.72, 0.32, 0.34)
+    img[teeth] = col(0.94, 0.93, 0.88)
+    img *= rng.normal(1.0, 0.01, (h, w, 1)).astype(np.float32)
+    skin_t = skin & ~eyes & ~brows & ~lips
+    marks = {"eye_left": pt(-0.5, 0), "eye_right": pt(0.5, 0), "nose": pt(0, 0.6),
+             "mouth_left": pt(-0.33, 1.05), "mouth_right": pt(0.33, 1.05)}
+    return np.clip(img, 0, None).astype(np.float32), {
+        "skin": skin_t, "face": face, "eyes": eyes, "brows": brows, "lips": lips & ~teeth,
+        "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks}

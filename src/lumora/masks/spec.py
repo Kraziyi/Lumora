@@ -84,9 +84,28 @@ class DepthRangeMask(BaseModel):
     feather: float = Field(0.05, ge=0, le=1)
 
 
+Channel = Literal["red", "green", "blue", "luminance", "lab_a", "lab_b"]
+
+
+class ChannelMask(BaseModel):
+    """Select by one channel, or the difference of two (issue #158; the "calculations" /
+    "apply image" technique of retouchers, e.g. red minus blue finds red blotches on skin).
+
+    red/green/blue/luminance are display (sRGB-encoded) values in [0, 1]; lab_a and lab_b
+    are CIELAB a*/b* divided by 100. `lo`/`hi` select a range of the (difference) value.
+    """
+
+    type: Literal["channel"] = "channel"
+    channel: Channel
+    minus: Channel | None = None
+    lo: float = Field(0.0, ge=-1, le=1)
+    hi: float = Field(1.0, ge=-1, le=1)
+    feather: float = Field(0.05, ge=0, le=1)
+
+
 MaskShape = Annotated[
     LinearGradientMask | RadialGradientMask | LuminanceRangeMask | ColorRangeMask | BrushMask
-    | NamedMask | DepthRangeMask,
+    | NamedMask | DepthRangeMask | ChannelMask,
     Field(discriminator="type"),
 ]
 
@@ -104,6 +123,11 @@ class MaskSpec(BaseModel):
     components: list[MaskComponent] = Field(..., min_length=1)
     invert: bool = False
     density: float = Field(1.0, ge=0, le=1)
+    grow: float = Field(0.0, ge=-0.05, le=0.05, description=(
+        "Expand (+) or contract (-) the combined mask, fraction of the image width"))
+    levels: tuple[float, float, float] | None = Field(None, description=(
+        "(black, white, gamma) applied to the combined mask: clip((m - black) / "
+        "(white - black)) ** gamma; tightens or softens a mask's edge"))
 
     @classmethod
     def of(cls, shape: BaseModel, **kw) -> MaskSpec:

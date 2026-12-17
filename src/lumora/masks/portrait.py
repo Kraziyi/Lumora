@@ -1,0 +1,292 @@
+"""Portrait masks: faces, skin and face parts (issues #51 stage 1, #158).
+
+    faces, by = detect_faces(img)        # [] when there is no face; by = "model" | "rule"
+    masks = portrait_masks(img, faces)   # {"skin": H x W float32 in [0, 1], "eyes": ...}
+
+Faces come from YuNet (OpenCV Zoo, MIT; `cv2.FaceDetectorYN` in the core OpenCV package,
+a 230 KB ONNX file downloaded to the cache on first use with backend="model" and used
+whenever cached) or are given. Without the weights no face is found and no portrait mask
+exists (OpenCV 5 dropped the Haar cascades from the main package, and a false face in a
+landscape would be worse than none). Every mask is computed deterministically from the
+five landmarks
+(eyes, nose tip, mouth corners) and the photo's own colours, so it follows head roll and
+needs no segmentation model:
+
+- "face": soft ellipse from hairline to chin; "skin": pixels whose colour matches skin
+  sampled from the face (so neck, ears and hands are included), near a face, without eyes,
+  brows and lips;
+- parts placed in the face's own frame (x along the eyes, y down the face, unit = the
+  distance between the eyes): "eyes", "brows", "under_eyes", "nose", "lips", "teeth"
+  (bright, low-chroma pixels inside the mouth), "cheekbones", "jaw", "forehead".
+
+Hair, person and clothes need a segmentation model and come later (#51). Only shapes of
+light and colour are ever selected here; nothing is reshaped.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import urllib.request
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Literal
+
+import cv2
+import numpy as np
+
+from lumora.core.color import rgb_to_lab
+from lumora.core.io import to_display
+
+PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "nose", "lips", "teeth",
+                  "cheekbones", "jaw", "forehead")
+LANDMARKS = ("eye_left", "eye_right", "nose", "mouth_left", "mouth_right")  # image left/right
+
+Backend = Literal["auto", "rule", "model"]
+
+YUNET_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
+             "face_detection_yunet_2023mar.onnx")
+YUNET_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+DETECT_SIDE = 1280  # faces down to ~2% of the long side
+MASK_SIDE = 1024  # masks are built at most this large, then upsampled
+
+
+@dataclass
+class Face:
+    """A face: box (x, y, w, h) and landmarks (x, y), all normalised to the image."""
+
+    box: tuple[float, float, float, float]
+    landmarks: dict[str, tuple[float, float]]
+    score: float = 1.0
+    source: str = "given"  # "model" (YuNet) | "given"
+    extra: dict = field(default_factory=dict)
+
+    @classmethod
+    def from_landmarks(cls, landmarks: dict[str, tuple[float, float]], score: float = 1.0,
+                       source: str = "given") -> Face:
+        """A face from its five landmarks alone; the box is estimated from them."""
+        g = _frame(landmarks, 1.0, 1.0)
+        corners = [g.to_image(x, y) for x in (-1.0, 1.0) for y in (-0.95, g.chin)]
+        xs, ys = zip(*corners, strict=True)
+        box = (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+        return cls(box=box, landmarks=dict(landmarks), score=score, source=source)
+
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+# ---- detection ---------------------------------------------------------------------------
+
+def _cache_dir() -> Path:
+    return Path(os.environ.get("LUMORA_CACHE") or Path.home() / ".cache" / "lumora")
+
+
+def yunet_path() -> Path:
+    return _cache_dir() / "face_detection_yunet_2023mar.onnx"
+
+
+def _download_yunet() -> Path:
+    p = yunet_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".part")
+    urllib.request.urlretrieve(YUNET_URL, tmp)  # noqa: S310 - fixed https URL
+    digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+    if digest != YUNET_SHA256:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"YuNet download has sha256 {digest}, expected {YUNET_SHA256}")
+    tmp.replace(p)
+    return p
+
+
+def faces_from_yunet(rows: np.ndarray | None, w: int, h: int) -> list[Face]:
+    """YuNet output rows (x, y, w, h, right eye, left eye, nose, right and left mouth
+    corner, score; the subject's right is the image left) -> faces."""
+    out = []
+    for r in np.asarray(rows if rows is not None else [], np.float32).reshape(-1, 15):
+        pts = r[4:14].reshape(5, 2) / np.array([w, h], np.float32)
+        marks = {k: (float(x), float(y)) for k, (x, y) in zip(LANDMARKS, pts, strict=True)}
+        out.append(Face(box=(float(r[0] / w), float(r[1] / h), float(r[2] / w),
+                             float(r[3] / h)), landmarks=marks, score=float(r[14]),
+                        source="model"))
+    return out
+
+
+def _detect_yunet(bgr: np.ndarray, path: Path) -> list[Face]:
+    h, w = bgr.shape[:2]
+    det = cv2.FaceDetectorYN.create(str(path), "", (w, h), 0.7, 0.3, 100)
+    _, rows = det.detect(bgr)
+    return faces_from_yunet(rows, w, h)
+
+
+def detect_faces(img: np.ndarray, backend: Backend = "auto") -> tuple[list[Face], str]:
+    """Faces in linear working-space `img`, largest first, and what found them.
+
+    backend: "model" downloads YuNet on first use; "auto" uses it when cached; "rule"
+    (and "auto" without cached weights) finds no faces: by = "none".
+    """
+    h, w = img.shape[:2]
+    s = min(1.0, DETECT_SIDE / max(h, w))
+    small = img if s >= 1 else cv2.resize(img, (max(1, round(w * s)), max(1, round(h * s))),
+                                          interpolation=cv2.INTER_AREA)
+    bgr = np.ascontiguousarray((np.clip(to_display(small), 0, 1) * 255 + 0.5)
+                               .astype(np.uint8)[..., ::-1])
+    path = yunet_path()
+    if backend == "model" and not path.exists():
+        path = _download_yunet()
+    if backend == "rule" or not path.exists():
+        return [], "none"
+    faces, by = _detect_yunet(bgr, path), "model"
+    faces.sort(key=lambda f: -f.box[2] * f.box[3])
+    return faces, by
+
+
+# ---- face frame ----------------------------------------------------------------------------
+
+@dataclass
+class _Frame:
+    """Face-local coordinates: origin between the eyes, x along the eyes (image right),
+    y down the face, unit = interocular distance; in pixels of a w x h grid."""
+
+    cx: float
+    cy: float
+    iod: float
+    ux: float
+    uy: float
+    nose: tuple[float, float]
+    mouth: tuple[float, float]
+    mouth_half: float
+    chin: float
+
+    def to_image(self, x: float, y: float) -> tuple[float, float]:
+        return (self.cx + self.iod * (x * self.ux - y * self.uy),
+                self.cy + self.iod * (x * self.uy + y * self.ux))
+
+    def local(self, xx: np.ndarray, yy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        dx, dy = xx - self.cx, yy - self.cy
+        return ((dx * self.ux + dy * self.uy) / self.iod,
+                (-dx * self.uy + dy * self.ux) / self.iod)
+
+
+def _frame(marks: dict[str, tuple[float, float]], w: float, h: float) -> _Frame:
+    p = {k: np.array([marks[k][0] * w, marks[k][1] * h], np.float64) for k in LANDMARKS}
+    el, er = p["eye_left"], p["eye_right"]
+    d = er - el
+    iod = max(float(np.hypot(*d)), 1e-6)
+    ux, uy = d / iod
+    c = (el + er) / 2
+    f = _Frame(float(c[0]), float(c[1]), iod, float(ux), float(uy), (0, 0), (0, 0), 0, 0)
+    mouth_l = np.array(f.local(*p["mouth_left"]))
+    mouth_r = np.array(f.local(*p["mouth_right"]))
+    f.nose = tuple(float(v) for v in f.local(*p["nose"]))
+    f.mouth = tuple(float(v) for v in (mouth_l + mouth_r) / 2)
+    f.mouth_half = float(max(abs(mouth_r[0] - mouth_l[0]) / 2, 0.15))
+    f.chin = f.mouth[1] + 0.62
+    return f
+
+
+def _smooth(x, lo, hi):
+    t = np.clip((x - lo) / (hi - lo), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _ellipse(lx, ly, x0, y0, rx, ry, soft=0.25):
+    d = np.sqrt(((lx - x0) / rx) ** 2 + ((ly - y0) / ry) ** 2)
+    return 1.0 - _smooth(d, 1.0 - soft, 1.0 + soft)
+
+
+def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
+    top = -0.95
+    fy0, fry = (top + f.chin) / 2, (f.chin - top) / 2
+    face = _ellipse(lx, ly, 0.0, fy0, 1.0, fry, 0.12)
+    mx, my = f.mouth
+    nx, ny = f.nose
+    both = np.maximum
+    m = {
+        "face": face,
+        "eyes": both(_ellipse(lx, ly, -0.5, 0, 0.27, 0.15), _ellipse(lx, ly, 0.5, 0, 0.27, 0.15)),
+        "brows": both(_ellipse(lx, ly, -0.5, -0.3, 0.32, 0.11),
+                      _ellipse(lx, ly, 0.5, -0.3, 0.32, 0.11)),
+        "under_eyes": both(_ellipse(lx, ly, -0.5, 0.24, 0.26, 0.11),
+                           _ellipse(lx, ly, 0.5, 0.24, 0.26, 0.11)),
+        "nose": _ellipse(lx, ly, nx / 2, (0.12 + ny) / 2 + 0.04, 0.17,
+                         max((ny - 0.12) / 2, 0.1) + 0.1),
+        "lips": _ellipse(lx, ly, mx, my, f.mouth_half + 0.1, 0.19),
+        "cheekbones": both(_ellipse(lx, ly, -0.62, 0.45, 0.28, 0.17),
+                           _ellipse(lx, ly, 0.62, 0.45, 0.28, 0.17)),
+        "forehead": _ellipse(lx, ly, 0.0, -0.62, 0.72, 0.28),
+    }
+    inner = _ellipse(lx, ly, 0.0, fy0, 0.78, fry * 0.8, 0.12)
+    m["jaw"] = face * (1 - inner) * _smooth(ly, my - 0.1, my + 0.25)
+    return m
+
+
+# ---- masks ---------------------------------------------------------------------------------
+
+def _skin_colour(lab: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
+    """Likelihood that each pixel has the sampled skin's colour (Mahalanobis in Lab, with
+    lightness weighted loosely so shading stays skin and dark hair does not)."""
+    px = lab[sample]
+    if len(px) < 20:
+        return None
+    mu = np.median(px, axis=0)
+    cov = np.cov((px - mu).T) + np.diag([16.0, 4.0, 4.0])
+    cov[0, :] *= 2.0
+    cov[:, 0] *= 2.0
+    inv = np.linalg.inv(cov).astype(np.float32)
+    d = (lab - mu.astype(np.float32)).reshape(-1, 3)
+    m2 = np.einsum("ij,jk,ik->i", d, inv, d).reshape(lab.shape[:2])
+    return (1.0 - _smooth(np.sqrt(m2), 2.5, 4.0)).astype(np.float32)
+
+
+def portrait_masks(img: np.ndarray, faces: list[Face],
+                   names: tuple[str, ...] | list[str] | set[str] = PORTRAIT_NAMES
+                   ) -> dict[str, np.ndarray]:
+    """Masks of `names` (H x W float32 in [0, 1]) for `faces` in linear `img`; {} without
+    faces."""
+    if not faces:
+        return {}
+    from lumora.masks.semantic import guided_upsample
+
+    h, w = img.shape[:2]
+    s = min(1.0, MASK_SIDE / max(h, w))
+    sw, sh = max(1, round(w * s)), max(1, round(h * s))
+    small = img if s >= 1 else cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
+    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) + 0.5
+    acc = {k: np.zeros((sh, sw), np.float32) for k in PORTRAIT_NAMES}
+    near = np.zeros((sh, sw), np.float32)
+    lab = rgb_to_lab(np.asarray(small, np.float32))
+    skin_c = np.zeros((sh, sw), np.float32)
+    for face in faces:
+        f = _frame(face.landmarks, sw, sh)
+        lx, ly = f.local(xx, yy)
+        parts = _parts(f, lx, ly)
+        for k, v in parts.items():
+            acc[k] = np.maximum(acc[k], v)
+        feature = np.maximum.reduce([parts["eyes"], parts["brows"], parts["lips"]])
+        core = _ellipse(lx, ly, 0.0, 0.3, 0.7, 0.9, 0.05)
+        sample = (core > 0.5) & (feature < 0.05)
+        like = _skin_colour(lab, sample)
+        if like is not None:
+            skin_c = np.maximum(skin_c, like)
+        r = np.hypot(lx, (ly - 0.6) / 1.6)  # within a few face sizes (neck, hands)
+        near = np.maximum(near, 1.0 - _smooth(r, 3.0, 5.0))
+    mouth = acc["lips"]
+    rel_l = lab[..., 0] - np.percentile(lab[..., 0][mouth > 0.5], 50) if (mouth > 0.5).any() \
+        else np.zeros_like(near)
+    chroma = np.hypot(lab[..., 1], lab[..., 2])
+    acc["teeth"] = mouth * _smooth(rel_l, 6.0, 14.0) * (1.0 - _smooth(chroma, 14.0, 24.0))
+    acc["lips"] = mouth * (1.0 - _smooth(acc["teeth"], 0.2, 0.6))
+    feature = np.maximum.reduce([acc["eyes"], acc["brows"], mouth])
+    acc["skin"] = skin_c * near * (1.0 - feature)
+    guide = cv2.cvtColor(to_display(np.asarray(img, np.float32)), cv2.COLOR_RGB2GRAY) \
+        if s < 1 else None
+    out = {}
+    for k in names:
+        if k not in acc:
+            continue
+        m = acc[k].astype(np.float32)
+        if s < 1:
+            m = guided_upsample(m, guide.astype(np.float32)) if k in ("skin", "teeth") else \
+                cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+        out[k] = np.clip(m, 0, 1).astype(np.float32)
+    return out
