@@ -34,6 +34,7 @@ processes.
 | Depth Anything V2 Base/Large | depth | CC BY-NC 4.0 | **no** |
 | MetDetPy | meteors | MPL-2.0 | yes; modified files must stay open |
 | MediaPipe | faces / people | Apache-2.0 | yes |
+| YuNet face detector (OpenCV Zoo `face_detection_yunet_2023mar.onnx`) | face boxes and five landmarks for portrait masks (`lumora.masks.portrait`, run by OpenCV's `FaceDetectorYN`, downloaded to `~/.cache/lumora` on first use, sha256 checked) | MIT | yes |
 | SpeciesNet (cameratrapai) | species | Apache-2.0 | yes |
 | focus-stack | focus stacking | MIT | yes |
 | Siril, darktable, RawTherapee, GraXpert code | external engines | GPL-3.0 | separate processes only, installed by the user |

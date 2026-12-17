@@ -10,6 +10,40 @@ registry:
 | CLI (Claude in a chat uses this) | `lumora tool list`, `lumora tool schema NAME`, `lumora tool run NAME '{"...": ...}'` or `lumora tool run NAME @args.json` |
 | MCP (Claude Code / Desktop / other agents) | `lumora mcp` |
 
+## Lazy tool loading (#163)
+
+Listing every tool with its full input schema cost ~37k tokens before the agent saw a photo.
+`lumora mcp` therefore lists only the core editing tools in full (`prepare_edit`,
+`submit_edit`, `edit_log`, `edit_checkout`, `edit_tweak`, `undo_edit`, `edit_render`,
+`list_tools`, `guide`, about 3.6k tokens). The description of `list_tools` indexes
+every other tool in one line each, grouped by category. The agent calls `list_tools` with
+`names` (or `category`) for full schemas, or calls any tool by name directly; arguments are
+validated either way and a misspelt name gets the closest match. `list_tools` with no
+arguments returns the short index. Set `LUMORA_MCP_TOOLS=all` for clients that need every
+tool listed up front. The core set lives in `lumora/agent/disclosure.py`; a new tool needs
+nothing extra, its index line is the first sentence of its description.
+
+## Guide (#165)
+
+The person always says what they want ("portrait close-up, natural skin", "流星雨合成"). The
+`guide` tool turns that into Lumora steps without loading every tool or any classifier:
+
+1. `guide {}`: one line per fragment (`astro/meteor-shower: Meteor shower composite / 流星雨合成`), ~350 tokens.
+2. `guide {query: "<the person's words>"}`: ranked fragment ids from English and Chinese
+   aliases, plus a suggested selection (the best match and matched fragments it composes
+   with). Optional; the AI may pick ids itself.
+3. `guide {ids: [...]}`: the fragments and everything they include (`base/every-photo`,
+   `base/night`, …) merged into one ordered step list (`must` / `should` / `optional`, the
+   tools of each step), grading hints, pitfalls; steps whose tools do not exist yet are only
+   listed under `planned`. Typically 250–650 tokens.
+
+Fragments are TOML files in `src/lumora/playbooks/library/<area>/<name>.toml` (format in
+`lumora/playbooks/__init__.py`). A file with the same id in `<config dir>/lumora/playbooks/`
+or in the photo folder's `.lumora/playbooks/` (pass `folder`) replaces the built-in one. Adding
+a sub-genre is adding a file; no genre appears in code (`tests/test_guide.py`). Guidance is
+advice: the AI decides. `tests/guidance/` checks that a scripted agent following the guide
+gets every scenario right, in English and Chinese, at a fraction of the full tool list.
+
 ## Rules
 
 - Tools are deterministic and never call a model. Where a judgement is needed the tool
@@ -61,14 +95,15 @@ not done yet.
 
 | Category | Tool | What it does | AI decision point (task / fallback) |
 | --- | --- | --- | --- |
-| meta | `list_tools` | every tool with input schema, category and decision point | — |
+| meta | `list_tools` | short index of every tool; full schema, category and decision point for `names` or a `category` | — |
+| meta | `guide` | how to process a kind of shot: fragment index, `query` (the person's words) → suggested ids, `ids` → ordered steps with tools, grading hints, pitfalls (see below) | — |
 | meta | `list_ai_tasks` | decisions that can be handed to an AI | — |
 | meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (`prepare_*` return only the id; read it once per conversation) | — |
 | meta | `list_film_stocks` | film simulation ids | — |
 | meta | `ai_config` | built-in model chain in order, whether previews may leave the machine, which config files apply; calls no model | — |
 | single | `render_image` | render edit parameters onto an image and write a new file | — |
 | single | `auto_tone` | exposure, highlights and shadows from the histogram | is itself the rule fallback |
-| single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without the `masks` extra, rules give sky, foreground and depth | — |
+| single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without the `masks` extra, rules give sky, foreground and depth. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`); `faces` lists the boxes. YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
 | single | `detect_sensor_dust` | sensor dust: dark spots fixed in position across a batch (smooth areas such as sky only); returns `EditParams.heal` entries (`by: detect`) to confirm and apply to the batch | — |
 | single | `measure_level` | tilt from the horizon and verticals: straighten angle (`rotate_deg` convention), basis, confidence, horizon height; measures only | — |
 | ai | `prepare_edit` | prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback), previews of the current state and the base, answer schema; `from_node` branches from an older state, `kind: variants` asks for directions | how to edit the photo / `edit` (answer envelope `lumora.answer/2`), fallback `auto_tone` + rule grade |

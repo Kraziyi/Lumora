@@ -67,6 +67,11 @@ def parameter_guide() -> str:
                  "keep only the smooth tone/colour part of the change, high = only texture "
                  "(split at band_radius of the diagonal); regrain re-adds grain removed by "
                  "smoothing. gradient_map.stops are [position 0..1, [r, g, b] sRGB].")
+    lines.append("selective_color.<family>.<ink>: Photoshop Selective Color (families reds, "
+                 "yellows, greens, cyans, blues, magentas, whites, neutrals, blacks; inks "
+                 "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "
+                 "yellows. calibration: primary hue/saturation (red_hue + turns skin "
+                 "toward yellow). retouch.skin_color_evening needs the 'skin' mask.")
     lines.append("Local adjustment fields (inside local[].adjustments): "
                  + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
     return "\n".join(lines)
@@ -164,8 +169,12 @@ scene.horizon_y. Otherwise use a parametric MaskSpec, for example
 {{"components": [{{"shape": {{"type": "linear", "x0": 0.5, "y0": 0.0, "x1": 0.5, "y1": 0.5}}}}]}}
 (linear: 1 at (x0, y0) fading to 0 at (x1, y1); also "radial" cx, cy, rx, ry, feather; \
 "luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; "named" name (one of \
-available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); coordinates are \
-0..1 from the top-left).
+available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); "channel" \
+channel, minus, lo, hi (red/green/blue/luminance 0..1, lab_a/lab_b /100; e.g. red minus blue \
+picks red blotches); coordinates are 0..1 from the top-left). A MaskSpec may add "grow" \
+(+-0.05 of the width) and "levels" [black, white, gamma]. Portrait masks (face, skin, eyes, \
+brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) exist only when the photo \
+has a face: keep portrait edits natural, light and colour only.
 
 Editable parameters (path: type [range] default - meaning):
 {{guide}}

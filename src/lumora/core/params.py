@@ -182,6 +182,62 @@ class GradientMapParams(BaseModel):
         return not self.stops or self.opacity == 0
 
 
+class InkAdjust(BaseModel):
+    cyan: float = Field(0.0, ge=-1, le=1)
+    magenta: float = Field(0.0, ge=-1, le=1)
+    yellow: float = Field(0.0, ge=-1, le=1)
+    black: float = Field(0.0, ge=-1, le=1)
+
+
+SELECTIVE_FAMILIES = ("reds", "yellows", "greens", "cyans", "blues", "magentas", "whites",
+                      "neutrals", "blacks")
+
+
+class SelectiveColorParams(BaseModel):
+    """Photoshop-style Selective Color (issue #156): move cyan/magenta/yellow/black ink
+    within one colour family. `relative` scales the ink a colour already has; `absolute`
+    adds or removes a fixed amount. The retoucher's red/yellow skin balance lives here."""
+
+    reds: InkAdjust = InkAdjust()
+    yellows: InkAdjust = InkAdjust()
+    greens: InkAdjust = InkAdjust()
+    cyans: InkAdjust = InkAdjust()
+    blues: InkAdjust = InkAdjust()
+    magentas: InkAdjust = InkAdjust()
+    whites: InkAdjust = InkAdjust()
+    neutrals: InkAdjust = InkAdjust()
+    blacks: InkAdjust = InkAdjust()
+    mode: Literal["relative", "absolute"] = "relative"
+
+    def is_identity(self) -> bool:
+        return all(getattr(self, f) == InkAdjust() for f in SELECTIVE_FAMILIES)
+
+
+class CalibrationParams(BaseModel):
+    """Primary hue/saturation, like Lightroom's Calibration panel (issue #156): rotates or
+    scales the red, green and blue primaries of the working space while neutrals stay
+    neutral. red_hue +1 turns reds (and skin) toward yellow by about 20 degrees."""
+
+    red_hue: float = Field(0.0, ge=-1, le=1)
+    red_saturation: float = Field(0.0, ge=-1, le=1)
+    green_hue: float = Field(0.0, ge=-1, le=1)
+    green_saturation: float = Field(0.0, ge=-1, le=1)
+    blue_hue: float = Field(0.0, ge=-1, le=1)
+    blue_saturation: float = Field(0.0, ge=-1, le=1)
+
+    def is_identity(self) -> bool:
+        return self == CalibrationParams()
+
+
+class RetouchParams(BaseModel):
+    """Portrait retouching on the portrait masks (issues #51, #154-#156). Natural only:
+    light and colour, never shape."""
+
+    skin_color_evening: float = Field(0.0, ge=0, le=1, description=(
+        "Pull blotchy red/yellow patches of skin toward the surrounding skin colour; "
+        "lightness and texture are kept. Needs the 'skin' mask"))
+
+
 class LocalAdjustment(BaseModel):
     """An adjustment restricted to a mask.
 
@@ -196,6 +252,7 @@ class LocalAdjustment(BaseModel):
     curve: ToneCurve = ToneCurve()
     hsl: HSLParams = HSLParams()
     detail: DetailParams = DetailParams()
+    selective_color: SelectiveColorParams = SelectiveColorParams()
     feather_px: float = 0.0
     invert: bool = False
     amount: float = Field(1.0, ge=0, le=1)
@@ -237,6 +294,7 @@ class EditParams(BaseModel):
     base: BaseParams = BaseParams()
     lens: LensParams = LensParams()
     white_balance: WhiteBalanceParams = WhiteBalanceParams()
+    calibration: CalibrationParams = CalibrationParams()
     tone: ToneParams = ToneParams()
     curve: ToneCurve = ToneCurve()
     presence: PresenceParams = PresenceParams()
@@ -244,6 +302,8 @@ class EditParams(BaseModel):
     hsl: HSLParams = HSLParams()
     grading: ColorGradingParams = ColorGradingParams()
     gradient_map: GradientMapParams = GradientMapParams()
+    selective_color: SelectiveColorParams = SelectiveColorParams()
+    retouch: RetouchParams = RetouchParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []

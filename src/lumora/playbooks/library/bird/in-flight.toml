@@ -1,0 +1,15 @@
+id = "bird/in-flight"
+title = "Bird in flight"
+zh = "飞鸟、飞版"
+aliases = ["in flight", "flight", "flying", "bif", "飞版", "飞鸟", "飞行", "起飞"]
+includes = ["base/every-photo"]
+grading = "Crop for space in front of the bird; recover wing highlights on white birds; clean sky background."
+pitfalls = ["white birds clip easily: recover highlights first"]
+
+[[steps]]
+id = "pick"
+need = "should"
+stage = 15
+tools = ["cull_burst"]
+status = "planned"
+why = "pick the sharpest frame of the burst by eye focus (#119)"

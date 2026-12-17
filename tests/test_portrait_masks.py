@@ -1,0 +1,210 @@
+"""Issues #51 (stage 1) and #158: portrait masks and mask refinement.
+
+Faces come from a detector (YuNet, when its weights are cached) or are given; every mask
+below is computed from the face landmarks and the photo's own skin colour, so these tests
+inject the synthetic portrait's landmarks and need no model.
+"""
+
+import numpy as np
+import pytest
+
+from lumora.masks.portrait import (
+    PORTRAIT_NAMES,
+    Face,
+    faces_from_yunet,
+    portrait_masks,
+)
+from lumora.masks.render import rasterize
+from lumora.masks.semantic import MASK_NAMES, compute_masks
+from lumora.masks.spec import ChannelMask, MaskSpec, NamedMask, RadialGradientMask
+from tests.synthetic import landscape_scene, portrait_scene
+
+
+def _iou(a: np.ndarray, b: np.ndarray) -> float:
+    return float((a & b).sum() / max((a | b).sum(), 1))
+
+
+def _face(truth: dict) -> Face:
+    return Face.from_landmarks(truth["landmarks"], score=1.0, source="given")
+
+
+def _centroid(m: np.ndarray) -> tuple[float, float]:
+    h, w = m.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    s = max(float(m.sum()), 1e-6)
+    return float((m * xx).sum() / s / w), float((m * yy).sum() / s / h)
+
+
+def test_portrait_names_are_mask_names():
+    assert set(PORTRAIT_NAMES) <= set(MASK_NAMES)
+    assert {"face", "skin", "eyes", "brows", "under_eyes", "nose", "lips", "teeth",
+            "cheekbones", "jaw", "forehead"} <= set(PORTRAIT_NAMES)
+
+
+@pytest.mark.parametrize("roll", [0.0, 20.0])
+def test_skin_follows_the_face_colour_and_leaves_features_out(roll):
+    img, truth = portrait_scene(roll_deg=roll)
+    m = portrait_masks(img, [_face(truth)])
+    skin = m["skin"]
+    assert skin.shape == img.shape[:2] and skin.dtype == np.float32
+    assert _iou(skin > 0.5, truth["skin"]) >= 0.85
+    for part in ("eyes", "brows", "lips"):
+        assert skin[truth[part]].mean() < 0.3, part
+    assert skin[truth["background"]].mean() < 0.05
+
+
+@pytest.mark.parametrize("roll", [0.0, 20.0])
+def test_part_masks_sit_on_their_features(roll):
+    img, truth = portrait_scene(roll_deg=roll)
+    lm = truth["landmarks"]
+    m = portrait_masks(img, [_face(truth)])
+    for part in ("eyes", "lips", "brows"):
+        assert m[part][truth[part]].mean() > 0.8, part
+        assert m[part][truth["background"]].max() < 0.05, part
+    # under-eyes below the eyes, brows above, along the face's own vertical axis
+    a = np.radians(roll)
+    down = np.array([-np.sin(a), np.cos(a)])
+    eye_mid = (np.array(lm["eye_left"]) + np.array(lm["eye_right"])) / 2
+    for part, sign in (("under_eyes", 1), ("brows", -1), ("lips", 1), ("forehead", -1)):
+        c = np.array(_centroid(m[part]))
+        assert sign * float((c - eye_mid) @ down) > 0.02, part
+    assert m["face"][truth["face"]].mean() > 0.8
+    for k in PORTRAIT_NAMES:
+        assert m[k].min() >= 0 and m[k].max() <= 1, k
+
+
+def test_teeth_only_when_the_mouth_is_open():
+    img, truth = portrait_scene(open_mouth=True)
+    m = portrait_masks(img, [_face(truth)])
+    assert m["teeth"][truth["teeth"]].mean() > 0.6
+    assert m["teeth"][truth["lips"]].mean() < 0.2
+    assert m["lips"][truth["teeth"]].mean() < 0.3  # whitening teeth never paints lips
+    closed, t2 = portrait_scene(open_mouth=False)
+    assert portrait_masks(closed, [_face(t2)])["teeth"].max() < 0.2
+
+
+def test_no_face_no_portrait_masks():
+    img, _ = landscape_scene()
+    ms = compute_masks(img, backend="rule")
+    assert not set(PORTRAIT_NAMES) & set(ms.masks)
+    assert ms.faces == []
+
+
+def test_compute_masks_with_given_faces():
+    img, truth = portrait_scene()
+    ms = compute_masks(img, names=["skin", "eyes", "sky"], faces=[_face(truth)])
+    assert set(ms.masks) == {"skin", "eyes", "sky"}
+    assert ms.decided_by["skin"] == "given"
+    assert len(ms.faces) == 1
+
+
+def test_yunet_rows_become_faces():
+    # x, y, w, h, right eye (image left), left eye, nose, right mouth corner, left, score
+    row = np.array([[40, 50, 100, 120, 70, 95, 110, 95, 90, 120, 75, 145, 105, 145, 0.93]],
+                   np.float32)
+    (f,) = faces_from_yunet(row, 200, 250)
+    assert f.source == "model" and f.score == pytest.approx(0.93)
+    assert f.landmarks["eye_left"] == pytest.approx((70 / 200, 95 / 250))
+    assert f.landmarks["mouth_right"] == pytest.approx((105 / 200, 145 / 250))
+    assert f.box == pytest.approx((0.2, 0.2, 0.5, 0.48))
+
+
+def test_local_edit_on_skin_tiled_matches_whole():
+    from lumora.core.params import EditParams, LocalAdjustment
+    from lumora.single.render import render
+
+    img, truth = portrait_scene(h=300, w=260)
+    masks = portrait_masks(img, [_face(truth)])
+    p = EditParams(local=[
+        LocalAdjustment(mask="skin", tone={"exposure_ev": 0.3}, feather_px=2),
+        LocalAdjustment(mask=MaskSpec.of(NamedMask(name="eyes"), grow=0.01),
+                        tone={"exposure_ev": 0.2})])
+    whole = render(img, p, masks=masks, tile=0)
+    tiled = render(img, p, masks=masks, tile=96)
+    np.testing.assert_allclose(tiled, whole, atol=1e-4)
+    assert whole[truth["skin"]].mean() > img[truth["skin"]].mean()
+    import cv2
+
+    far = cv2.erode(truth["background"].astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    np.testing.assert_allclose(whole[far], img[far], atol=1e-5)
+
+
+def test_plan_targets_portrait_masks():
+    from lumora.ai.plan import EditPlan, apply_plan
+    from lumora.core.params import EditParams
+
+    plan = EditPlan.model_validate({
+        "scene": {"genre": "portrait"}, "intent": "brighter eyes",
+        "local": [{"target": "eye", "adjustments": {"tone": {"exposure_ev": 0.2}}},
+                  {"target": "dark_circles", "adjustments": {"tone": {"shadows": 0.2}}}]})
+    params, warnings = apply_plan(EditParams(), plan, {"eyes", "under_eyes", "skin"})
+    assert [la.mask for la in params.local] == ["eyes", "under_eyes"]
+
+
+# ---- #158: channel masks and refinement --------------------------------------------------
+
+def test_red_minus_blue_channel_mask_finds_red_blotches():
+    from lumora.core.color import srgb_to_work
+    from lumora.core.image import srgb_to_linear
+
+    def col(r, g, b):
+        return srgb_to_work(srgb_to_linear(np.array([[[r, g, b]]], np.float32)))[0, 0]
+
+    img = np.empty((64, 64, 3), np.float32)
+    img[:] = col(0.86, 0.66, 0.54)
+    spots = np.zeros((64, 64), bool)
+    for y, x in ((12, 15), (40, 22), (30, 48)):
+        yy, xx = np.ogrid[:64, :64]
+        spots |= (yy - y) ** 2 + (xx - x) ** 2 <= 16
+    img[spots] = col(0.84, 0.5, 0.46)
+    m = rasterize(MaskSpec.of(ChannelMask(channel="red", minus="blue", lo=0.36, hi=1.0,
+                                          feather=0.02)), img)
+    assert _iou(m > 0.5, spots) > 0.8
+
+
+def test_grow_moves_the_edge_by_whole_pixels():
+    img = np.zeros((101, 101, 3), np.float32)
+    disc = RadialGradientMask(cx=0.5, cy=0.5, rx=0.2, ry=0.2, feather=0.0)
+    base = rasterize(MaskSpec.of(disc), img) > 0.5
+    w = img.shape[1]
+    for px in (4, -4):
+        m = rasterize(MaskSpec.of(disc, grow=px / w), img) > 0.5
+        r0 = np.sqrt(base.sum() / np.pi)
+        r1 = np.sqrt(m.sum() / np.pi)
+        assert r1 - r0 == pytest.approx(px, abs=1.0)
+
+
+def test_mask_levels():
+    img = np.zeros((8, 256, 3), np.float32)
+    from lumora.masks.spec import LinearGradientMask
+
+    ramp = LinearGradientMask(x0=0.0, y0=0.5, x1=1.0, y1=0.5)
+    raw = rasterize(MaskSpec.of(ramp), img)
+    m = rasterize(MaskSpec.of(ramp, levels=(0.2, 0.8, 2.0)), img)
+    expect = np.clip((raw - 0.2) / 0.6, 0, 1) ** 2.0
+    np.testing.assert_allclose(m, expect, atol=1e-5)
+
+
+def test_compute_masks_tool_reports_faces(tmp_path, monkeypatch):
+    """The detector itself is faked (unit tests load no weights): a cached YuNet file is
+    used by default, and its faces turn into portrait masks and the tool's `faces`."""
+    from lumora.agent.tools import run_tool
+    from lumora.core.io import write_tiff16
+    from lumora.masks import portrait
+
+    img, truth = portrait_scene()
+    src = tmp_path / "portrait.tif"
+    write_tiff16(img, src)
+    weights = tmp_path / "yunet.onnx"
+    weights.write_bytes(b"fake")
+    monkeypatch.setattr(portrait, "yunet_path", lambda: weights)
+    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path: [
+        Face.from_landmarks(truth["landmarks"], score=0.9, source="model")])
+    res = run_tool("compute_masks", {"input_path": str(src), "output_dir": str(tmp_path / "m")})
+    assert {"skin", "eyes", "lips", "sky"} <= set(res["masks"])
+    assert res["decided_by"]["skin"] == "model"
+    assert len(res["faces"]) == 1 and res["faces"][0]["score"] == pytest.approx(0.9)
+    # without cached weights: no faces, no portrait masks, no download
+    monkeypatch.setattr(portrait, "yunet_path", lambda: tmp_path / "missing.onnx")
+    res = run_tool("compute_masks", {"input_path": str(src), "output_dir": str(tmp_path / "n")})
+    assert "skin" not in res["masks"] and res["faces"] == []

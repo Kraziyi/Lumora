@@ -35,18 +35,26 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "hsl": None,
     "grading": None,
     "gradient_map": None,
+    "selective_color": None,
+    "calibration": None,
+    "retouch": None,
     "stars": None,
     "detail": None,
     "effects": None,
     "film": {"stock", "strength", "grain", "halation"},
 }
-ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail")
+ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail", "selective_color")
 
 # Semantic targets a model may name. Names with a matching mask in the request are used
 # directly; "sky"/"foreground" fall back to a gradient at the model's horizon estimate.
 SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountain", "vegetation",
-                    "people", "background")
-TARGET_ALIASES = {"mountains": "mountain", "trees": "vegetation", "ground": "foreground"}
+                    "people", "background", "face", "skin", "eyes", "brows", "under_eyes",
+                    "nose", "lips", "teeth", "cheekbones", "jaw", "forehead")
+TARGET_ALIASES = {"mountains": "mountain", "trees": "vegetation", "ground": "foreground",
+                  "eye": "eyes", "eyebrows": "brows", "brow": "brows", "lip": "lips",
+                  "mouth": "lips", "under_eye": "under_eyes", "dark_circles": "under_eyes",
+                  "cheeks": "cheekbones", "cheekbone": "cheekbones", "chin": "jaw",
+                  "jawline": "jaw", "tooth": "teeth"}
 HORIZON_FALLBACK = {"sky": False, "foreground": True, "ground": True}  # value: invert
 
 

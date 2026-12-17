@@ -132,3 +132,34 @@ def test_every_registered_tool_rejects_unknown_arguments():
     for t in REGISTRY.values():
         with pytest.raises(ValueError, match="unknown argument 'zz_not_a_field'"):
             t({"zz_not_a_field": 1})
+
+
+def test_list_tools_index_and_lookup():
+    """Lazy tool loading (#163): no arguments -> short index of every tool; names or a
+    category -> the full registry info; unknown names suggest the closest tool."""
+    from lumora.agent.disclosure import SUMMARY_WORDS
+
+    idx = run_tool("list_tools", {})
+    assert [e["name"] for e in idx] == list(REGISTRY)
+    for e in idx:
+        assert set(e) == {"name", "category", "summary"} and e["summary"], e
+        assert len(e["summary"].removesuffix(" …").split()) <= SUMMARY_WORDS, e
+    got = run_tool("list_tools", {"names": ["detect_meteors", "merge_hdr"]})
+    assert got == [REGISTRY["detect_meteors"].info(), REGISTRY["merge_hdr"].info()]
+    assert {e["category"] for e in run_tool("list_tools", {"category": "astro"})} == {"astro"}
+    with pytest.raises(ValueError, match="did you mean 'detect_meteors'"):
+        run_tool("list_tools", {"names": ["detect_meteor"]})
+
+
+def test_mcp_lists_core_tools_with_index(monkeypatch):
+    pytest.importorskip("mcp")
+    from lumora.agent.disclosure import CORE
+    from lumora.agent.mcp_server import tool_list
+
+    assert CORE <= set(REGISTRY)
+    monkeypatch.delenv("LUMORA_MCP_TOOLS", raising=False)
+    listed = {t.name: t for t in tool_list()}
+    assert set(listed) == CORE
+    assert all(f"- {n}:" in listed["list_tools"].description for n in set(REGISTRY) - CORE)
+    monkeypatch.setenv("LUMORA_MCP_TOOLS", "all")
+    assert {t.name for t in tool_list()} == set(REGISTRY)

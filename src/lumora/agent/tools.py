@@ -671,13 +671,15 @@ class MasksInput(BaseModel):
     output_dir: str = Field(..., description="Folder for one 16-bit PNG per mask")
     names: list[str] | None = Field(None, description="Default: every mask available")
     models: bool = Field(False, description="Use (and on first use download) the mask "
-                                            "models of lumora[masks]; default rules or "
-                                            "already-downloaded models")
+                                            "models of lumora[masks] and the face detector; "
+                                            "default rules or already-downloaded models")
 
 
 @tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
-      "foreground, subject) and depth (0 near, 1 far), as PNGs, with what decided each "
-      "(model or rule). Plans use them as local targets or {type: named|depth}.",
+      "foreground, subject), depth (0 near, 1 far) and, when it has faces, portrait masks "
+      "(face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead), "
+      "as PNGs, with what decided each and the faces found. Plans use them as local targets "
+      "or {type: named|depth}.",
       MasksInput, category="single")
 def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
     import cv2
@@ -695,7 +697,9 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
         p = out / f"{k}.png"
         cv2.imwrite(str(p), (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
         paths[k] = str(p)
-    return {"masks": paths, "decided_by": ms.decided_by}
+    faces = [{"box": [round(v, 4) for v in f.box], "score": round(f.score, 3)}
+             for f in ms.faces]
+    return {"masks": paths, "decided_by": ms.decided_by, "faces": faces}
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")
@@ -790,14 +794,48 @@ def auto_tone_tool(inp: AutoToneInput) -> dict[str, Any]:
 
 
 class ListToolsInput(BaseModel):
+    names: list[str] | None = None
     category: str | None = None
 
 
-@tool("list_tools", "List Lumora's tools with their input schema, category and AI decision "
-      "point (what must be decided, by which AI task, and the rule fallback).",
+@tool("list_tools", "Look up Lumora's tools. With `names` (or `category`): their full input "
+      "schema, category and AI decision point (what must be decided, by which AI task, and "
+      "the rule fallback). With no arguments: a short index of every tool (name, category, "
+      "one-line summary). Any tool can be called by name without looking it up first.",
       ListToolsInput, category="meta")
 def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
-    return catalog(inp.category)
+    from lumora.agent.disclosure import describe, index
+
+    if inp.names is None and inp.category is None:
+        return index(exclude=frozenset())
+    return describe(inp.names, inp.category)
+
+
+class GuideInput(BaseModel):
+    ids: list[str] | None = None
+    query: str | None = None
+    folder: str | None = None  # photo folder: its .lumora/playbooks overrides built-ins
+
+
+@tool("guide", "How to process a kind of shot with Lumora, from the person's stated intent. "
+      "No arguments: index of guide fragments (id, title). `query` (the person's words, any "
+      "language): suggested fragment ids. `ids`: the merged steps in order (which tools, must "
+      "/ should / optional), grading hints and pitfalls. Advice only: you decide.",
+      GuideInput, category="meta")
+def guide_tool(inp: GuideInput) -> dict[str, Any]:
+    from lumora import playbooks
+
+    frags, problems = playbooks.load(inp.folder)
+    if inp.ids:
+        out = playbooks.compose(frags, inp.ids, available=set(REGISTRY))
+    elif inp.query:
+        out = playbooks.lookup(frags, inp.query)
+    else:
+        out = {"index": playbooks.index(frags),
+               "next": "pick ids for the person's intent (or pass query), then guide {ids}"}
+    if problems:
+        out["problems"] = problems
+    return out
 
 
 # ---- intermediate previews and state records ---------------------------------------------
