@@ -76,6 +76,10 @@ def parameter_guide() -> str:
     lines.append("retouch.shine_reduction tames oily hotspots; retouch.skin_highlight_rolloff "
                  "softens bright skin; mono.enabled with per-hue weights (red/orange lift "
                  "skin) makes B&W. Keep skin presence.clarity >= -0.3, texture >= -0.5.")
+    lines.append("retouch.sclera_whitening takes redness out of the eyes' whites; "
+                 "backdrop {mask: MaskSpec (e.g. a colour range of the backdrop), amount} "
+                 "evens a studio backdrop (wrinkles, uneven light), grain kept. Clothes: a "
+                 "local edit with band low smooths creases.")
     lines.append("Local adjustment fields (inside local[].adjustments): "
                  + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
     return "\n".join(lines)

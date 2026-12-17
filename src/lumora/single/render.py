@@ -42,6 +42,7 @@ from lumora.masks.render import grow_px, rasterize
 from lumora.single.base import apply_base
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
+from lumora.single.cleanup import backdrop_halo, even_backdrop, whiten_sclera
 from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
 from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
@@ -167,12 +168,14 @@ def _late_halo(p: EditParams, h: int, w: int,
         px += micro_halo(masks, w)
     if p.retouch.shine_reduction > 0:
         px += shine_halo(masks, w)
+    px += backdrop_halo(p.backdrop, diag)
     return _ceil(px)
 
 
 def _needs_analysis(p: EditParams) -> bool:
     return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
-            or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0)
+            or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0
+            or p.backdrop.amount > 0)
 
 
 def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.ndarray:
@@ -244,6 +247,8 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         out = out + (local - out) * m[..., None]
     out = apply_dodge_burn(out, masks, p.retouch)
     out = apply_editorial(out, masks, p.retouch)
+    out = whiten_sclera(out, masks, p.retouch.sclera_whitening)
+    out = even_backdrop(out, p.backdrop, masks)
     if stars is not None:
         out = out + stars
 
@@ -308,6 +313,8 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
         wanted |= {"skin_even"}
     if p.retouch.micro_dodge_burn > 0 and masks and {"skin", "face"} <= set(masks):
         wanted |= {"micro_db"}
+    if p.backdrop.amount > 0:
+        wanted |= {"backdrop"}
     reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted))
     try:
         with region(reg):
