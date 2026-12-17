@@ -112,26 +112,42 @@ def index(frags: dict[str, Fragment]) -> list[str]:
 
 
 def _terms(f: Fragment) -> list[str]:
-    return [t.lower() for t in (f.title, f.zh, *f.aliases) if t]
+    return list(dict.fromkeys(t.lower() for t in (f.title, f.zh, *f.aliases) if t))
+
+
+def _ancestors(frags: dict[str, Fragment], fid: str) -> set[str]:
+    out: set[str] = set()
+    todo = list(frags[fid].includes)
+    while todo:
+        i = todo.pop()
+        if i not in out and i in frags:
+            out.add(i)
+            todo.extend(frags[i].includes)
+    return out
 
 
 def lookup(frags: dict[str, Fragment], query: str) -> dict[str, Any]:
     """Rank fragments by the aliases found in `query` (each occurrence counts its length, so
-    longer and repeated terms count most) and
-    suggest a selection: the best match plus matched fragments it composes with."""
+    longer and repeated terms count most) and suggest a selection: the best match plus
+    matched fragments it composes with. A fragment also gets the score of the matched
+    fragments it includes, so "portrait close-up" ranks the close-up fragment above the
+    general one it builds on, while "portrait" alone still finds the general one."""
     q = query.lower()
-    ranked = []
+    own: dict[str, tuple[int, list[str]]] = {}
     for f in frags.values():
         if f.id.startswith("base/"):
             continue
         hits = [t for t in _terms(f) if t in q]
         if hits:
-            ranked.append((sum(len(t) * q.count(t) for t in hits), f.id, hits))
-    ranked.sort(key=lambda r: (-r[0], r[1]))
+            own[f.id] = (sum(len(t) * q.count(t) for t in hits), hits)
+    ranked = sorted(((sc + sum(own[a][0] for a in _ancestors(frags, fid) if a in own), fid, h)
+                     for fid, (sc, h) in own.items()), key=lambda r: (-r[0], r[1]))
     ids: list[str] = []
     if ranked:
         best = frags[ranked[0][1]]
-        ids = [best.id] + [fid for _, fid, _ in ranked[1:] if fid in best.composes_with]
+        covered = _ancestors(frags, best.id)
+        ids = [best.id] + [fid for _, fid, _ in ranked[1:]
+                           if fid in best.composes_with and fid not in covered]
     return {"ids": ids,
             "candidates": [{"id": fid, "score": s, "matched": h} for s, fid, h in ranked[:5]]}
 

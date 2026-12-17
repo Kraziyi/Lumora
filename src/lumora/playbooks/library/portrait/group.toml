@@ -2,7 +2,7 @@ id = "portrait/group"
 title = "Group photo"
 zh = "合影"
 aliases = ["group photo", "group", "family photo", "team photo", "合影", "集体照", "全家福"]
-includes = ["base/every-photo"]
+includes = ["portrait/general"]
 grading = "Consistent skin tones across everyone; even light from edge to edge; no person darker in a corner."
 
 [[steps]]

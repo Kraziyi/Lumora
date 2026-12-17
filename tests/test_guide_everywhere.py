@@ -49,6 +49,11 @@ def test_genre_hint_maps_to_fragments(photo):
     assert hint("astro/meteor-shower") in text
 
 
+def test_bare_genre_hint_gets_portrait_hints(photo):
+    text = message(run_tool("prepare_edit", {"input_path": str(photo), "genre_hint": "portrait"}))
+    assert hint("portrait/general") in text
+
+
 def test_no_guide_no_guide_section(photo):
     assert "Guide for this kind of shot" not in message(
         run_tool("prepare_edit", {"input_path": str(photo)}))

@@ -53,6 +53,20 @@ def test_lookup_from_the_persons_words(query, want):
     assert run_tool("guide", {"query": query})["ids"][0] == want
 
 
+@pytest.mark.parametrize("word", ["portrait", "Portrait", "人像", "人物", "landscape", "风光",
+                                  "bird", "鸟", "astro", "星空", "星野"])
+def test_bare_genre_words_find_a_fragment(word):
+    """genre_hint is often a single word; it must reach some fragment (bug found on real
+    portraits: "portrait" / "人像" found nothing, so grading got no hints)."""
+    assert run_tool("guide", {"query": word})["ids"], word
+
+
+def test_specific_words_still_beat_the_genre_word():
+    assert run_tool("guide", {"query": "人像特写"})["ids"][0] == "portrait/close-up"
+    assert run_tool("guide", {"query": "environmental portrait"})["ids"][0] == \
+        "portrait/environmental"
+
+
 def test_lookup_without_match_suggests_nothing():
     assert run_tool("guide", {"query": "xyzzy"}) == {"ids": [], "candidates": []}
 
