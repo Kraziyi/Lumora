@@ -171,3 +171,61 @@ def test_a_gentle_plan_is_left_alone():
     after = EditParams(color=ColorParams(saturation=0.1))
     kept, rep = guard_saturation(EditParams(), after, _display(img))
     assert rep is None and kept == after
+
+
+# ---- luminance clipping is not saturation's fault (#182) ---------------------------------
+
+def _skin_patch() -> np.ndarray:
+    h, w = 48, 64
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    shade = 0.6 + 0.4 * xx / w
+    skin = srgb_to_work(srgb_to_linear(np.array([[[0.86, 0.66, 0.54]]], np.float32)))
+    return (shade[..., None] * skin * 0.5).astype(np.float32)
+
+
+def test_exposure_clipping_does_not_zero_saturation():
+    from lumora.ai.color_guard import luminance_clipping
+    from lumora.core.params import ToneParams
+
+    img = _skin_patch()
+    before = EditParams()
+    after = EditParams(tone=ToneParams(exposure_ev=2.5), color=ColorParams(saturation=0.2))
+    kept, rep = guard_saturation(before, after, _display(img))
+    assert kept.color.saturation == pytest.approx(0.2)  # exposure clipped, not saturation
+    assert rep is None or "color.saturation" not in rep["fields"]
+    lum = luminance_clipping(before, after, _display(img))
+    assert lum is not None and lum["kind"] == "luminance"
+    assert "tone.exposure_ev" in lum["fields"] and "exposure" in lum["reason"]
+    out = to_display(render(img, kept))
+    sat = (out.max(-1) - out.min(-1)) / np.maximum(out.max(-1), 1e-6)
+    assert float(np.median(sat)) > 0.05  # skin keeps colour
+
+
+def test_saturation_alone_still_scaled_back_and_named():
+    img = _nebula_scene()
+    after = EditParams(color=ColorParams(saturation=1.0, vibrance=1.0),
+                       hsl=HSLParams(red=HSLBand(saturation=1.0)))
+    kept, rep = guard_saturation(EditParams(), after, _display(img))
+    assert rep is not None and rep["kind"] == "chroma"
+    assert "color.saturation" in rep["fields"] and kept.color.saturation < 1.0
+    from lumora.ai.color_guard import luminance_clipping
+
+    assert luminance_clipping(EditParams(), after, _display(img)) is None  # no tone change
+
+
+def test_both_at_once_scale_saturation_only_for_its_own_part():
+    from lumora.ai.color_guard import luminance_clipping
+    from lumora.core.params import ToneParams
+
+    img = _nebula_scene()
+    after = EditParams(tone=ToneParams(exposure_ev=1.5),
+                       color=ColorParams(saturation=1.0, vibrance=1.0))
+    only_sat = EditParams(color=ColorParams(saturation=1.0, vibrance=1.0))
+    kept, rep = guard_saturation(EditParams(), after, _display(img))
+    lum = luminance_clipping(EditParams(), after, _display(img))
+    assert lum is not None and "tone.exposure_ev" in lum["fields"]
+    if rep is not None:
+        assert set(rep["fields"]) <= {"color.saturation", "color.vibrance"}
+    kept_alone, _ = guard_saturation(EditParams(), only_sat, _display(img))
+    # exposure's own clipping does not make the guard take away more saturation
+    assert kept.color.saturation >= kept_alone.color.saturation - 0.05

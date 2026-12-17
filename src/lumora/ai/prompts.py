@@ -78,6 +78,9 @@ def parameter_guide() -> str:
                  "heal: [{points: [[x, y]], radius: <=0.03 of the width}] heals what you "
                  "point at (stray hairs as a stroke of several points, lint, a missed "
                  "spot); it replaces your earlier heal list.")
+    lines.append("protect.skin 0..1 keeps HSL/grading/film looks off the skin; "
+                 "stats.portrait.skin_colour.lean says when skin leans green or magenta "
+                 "(fix white balance tint first).")
     lines.append("retouch.micro_dodge_burn evens skin blotches (light only, pores kept); "
                  "retouch.dodge_burn: [{region: forehead|brows|eyes|under_eyes|nose|"
                  "cheekbones|lips|jaw|face|skin, ev: -0.5..0.5, side: both|left|right}] "

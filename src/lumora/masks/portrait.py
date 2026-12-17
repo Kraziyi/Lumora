@@ -133,7 +133,9 @@ def detect_faces(img: np.ndarray, backend: Backend = "auto") -> tuple[list[Face]
     path = yunet_path()
     if backend == "model" and not path.exists():
         path = _download_yunet()
-    if backend == "rule" or not path.exists():
+    if backend == "rule":
+        return [], "disabled"
+    if not path.exists():
         return [], "none"
     faces, by = _detect_yunet(bgr, path), "model"
     faces.sort(key=lambda f: -f.box[2] * f.box[3])
@@ -286,6 +288,21 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     acc["lips"] = mouth * (1.0 - _smooth(acc["teeth"], 0.2, 0.6))
     feature = np.maximum.reduce([acc["eyes"], acc["brows"], mouth])
     acc["skin"] = skin_c * near * (1.0 - feature)
+    # The face-shaped parts are geometric (from five landmarks); on a profile or a
+    # three-quarter view they reach past the face's outline into the background (#179).
+    # Keep them on the head: skin-coloured pixels plus the features, with holes of feature
+    # size closed and a thin margin.
+    if skin_c.any():
+        iod = max(_frame(fc.landmarks, sw, sh).iod for fc in faces)
+        head = ((skin_c > 0.35) | (feature > 0.3)).astype(np.uint8)
+        k = max(3, int(round(0.45 * iod)) | 1)
+        head = cv2.morphologyEx(head, cv2.MORPH_CLOSE,
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        g = max(3, int(round(0.04 * iod)) | 1)
+        head = cv2.dilate(head, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (g, g)))
+        support = cv2.GaussianBlur(head.astype(np.float32), (0, 0), max(0.6, 0.02 * iod))
+        for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes"):
+            acc[k_] = acc[k_] * support
     guide = cv2.cvtColor(to_display(np.asarray(img, np.float32)), cv2.COLOR_RGB2GRAY) \
         if s < 1 else None
     out = {}
@@ -294,7 +311,8 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
             continue
         m = acc[k].astype(np.float32)
         if s < 1:
-            m = guided_upsample(m, guide.astype(np.float32)) if k in ("skin", "teeth") else \
+            m = guided_upsample(m, guide.astype(np.float32)) if k in ("skin", "teeth",
+                                                                       "face") else \
                 cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
         out[k] = np.clip(m, 0, 1).astype(np.float32)
     return out

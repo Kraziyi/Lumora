@@ -303,6 +303,9 @@ def ai_sync(
     = None,
     exclude: Annotated[str | None, typer.Option(help="Comma-separated sections to skip")]
     = None,
+    match_skin: Annotated[bool, typer.Option(
+        "--match-skin", help="Then match each target's skin colour to the source's")]
+    = False,
 ) -> None:
     """Sync settings: copy SOURCE's current edit onto TARGETS as a new state on each.
     Framing, lens and local masks stay per photo; fields locked on a target are kept."""
@@ -314,7 +317,7 @@ def ai_sync(
     for p in (source, *targets):
         if not p.exists():
             raise FileNotFoundError(2, "file not found", str(p))
-    _echo_json(sync(source, targets, split(only), split(exclude)))
+    _echo_json(sync(source, targets, split(only), split(exclude), match_skin=match_skin))
 
 
 @ai_app.command("export")

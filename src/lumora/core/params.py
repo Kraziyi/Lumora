@@ -272,6 +272,15 @@ class RetouchParams(BaseModel):
         "Needs the 'eyes' mask"))
 
 
+class ProtectParams(BaseModel):
+    """Keep colour looks off the skin (issue #136)."""
+
+    skin: float = Field(0.0, ge=0, le=1, description=(
+        "Take this share of the HSL, colour grading, gradient map, selective colour and "
+        "film look changes back off the skin ('skin' mask, or skin-like hues without it); "
+        "exposure and tone still apply"))
+
+
 class BackdropParams(BaseModel):
     """Even a studio / seamless backdrop (issue #159): inside `mask`, everything coarser
     than `detail_radius` (wrinkles, scuffs, uneven light) is replaced by a smooth quadratic
@@ -376,6 +385,7 @@ class EditParams(BaseModel):
     mono: MonoParams = MonoParams()
     retouch: RetouchParams = RetouchParams()
     backdrop: BackdropParams = BackdropParams()
+    protect: ProtectParams = ProtectParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []

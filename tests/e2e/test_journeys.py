@@ -285,6 +285,9 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     assert len(synced) == 2 and all(s["node"] for s in synced)
     hist = cli("ai", "history", files[2]).out
     assert "sync" in hist
+    # skin matching says why it did nothing on photos without faces (#136)
+    skin = cli("ai", "sync", files[0], files[1], "--only", "tone", "--match-skin").json()
+    assert skin[0]["skin"]["matched"] is False and skin[0]["skin"]["note"]
     out = tmp_path / "export"
     r = cli("ai", "export", *files, "--out-dir", out, "--format", "jpg", "--max-side", "64")
     assert sorted(p.name for p in out.iterdir()) == ["f0.jpg", "f1.jpg", "f2.jpg"]

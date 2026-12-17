@@ -6,6 +6,12 @@ clips colours or sits on the gamut edge beyond the limits (and worse than before
 the saturation fields the plan raised are scaled back towards their previous values until
 the result is within the limits. The answer then reports `clamped` with the fields and the
 reason, so the model can revise. Fields the photographer locked are never touched.
+
+Clipping that the saturation change does not cause is not saturation's fault (issue #182):
+exposure, whites or a curve can push a channel of skin to full scale. The guard compares
+with the plan applied *without* its saturation change, scales saturation back only for the
+clipping saturation adds on top, and `luminance_clipping` reports highlight clipping on its
+own, naming the tone fields the plan changed.
 """
 
 from __future__ import annotations
@@ -101,6 +107,14 @@ def guard_saturation(before: EditParams, after: EditParams,
             _set(d, k, prev + (_get(base, k) - prev) * f)
         return EditParams.model_validate(d)
 
+    # what the plan clips without its saturation change is not saturation's to fix
+    m_zero = color_metrics(display(at(0.0)))
+    m_before = {"clip_pct": [max(x, y) for x, y in zip(m_before["clip_pct"],
+                                                       m_zero["clip_pct"], strict=True)],
+                "oversat_pct": max(m_before["oversat_pct"], m_zero["oversat_pct"])}
+    if not _worse(m_after, m_before):
+        return after, None
+
     lo, hi = 0.0, 1.0
     for _ in range(_STEPS):
         mid = (lo + hi) / 2
@@ -113,6 +127,7 @@ def guard_saturation(before: EditParams, after: EditParams,
     m_out = color_metrics(display(out))
     kept = out.model_dump(mode="json")
     report = {
+        "kind": "chroma",
         "fields": {k: [round(_get(base, k), 3), round(_get(kept, k), 3)] for k in fields},
         "reason": (f"colour clipping {max(m_after['clip_pct']):.2f} % (limit "
                    f"{CLIP_LIMIT_PCT:g} %), gamut edge {m_after['oversat_pct']:.2f} % "
@@ -120,3 +135,51 @@ def guard_saturation(before: EditParams, after: EditParams,
                    f"{lo:.0%} of the change"),
         "metrics": {"proposed": m_after, "kept": m_out, "before": m_before}}
     return out, report
+
+
+# ---- luminance clipping (#182) ----------------------------------------------------------
+
+LUM_CLIP_LIMIT_PCT = 0.5  # pixels with a channel at full scale
+TONE_FIELDS = ("tone.exposure_ev", "tone.whites", "tone.highlights", "tone.contrast",
+               "presence.clarity")
+
+
+def _lum_clip_pct(display: np.ndarray) -> float:
+    d = np.asarray(display, np.float32)
+    return round(100.0 * float(np.mean(d.max(axis=-1) >= 0.999)), 3)
+
+
+def tone_changes(before: EditParams, after: EditParams) -> list[str]:
+    """Tone fields (and curves, local exposure) that `after` raises or changes."""
+    a, b = _local_paths(before), _local_paths(after)
+    out = [k for k in TONE_FIELDS if b.get(k, 0) != a.get(k, 0)]
+    if before.curve != after.curve:
+        out.append("curve")
+    out += sorted(k for k in b if k.startswith("local.") and (
+        k.endswith(".tone.exposure_ev") or k.endswith(".tone.whites"))
+        and b[k] != a.get(k, 0))
+    return out
+
+
+def luminance_clipping(before: EditParams, after: EditParams,
+                       display: Callable[[EditParams], np.ndarray]) -> dict[str, Any] | None:
+    """A report when the plan clips highlights (any channel at full scale) beyond the limit
+    and more than before, naming the tone fields it changed; None otherwise. Nothing is
+    changed: which field to pull back is the model's call."""
+    fields = tone_changes(before, after)
+    if not fields:
+        return None
+    pct = _lum_clip_pct(display(after))
+    if pct <= LUM_CLIP_LIMIT_PCT:
+        return None
+    was = _lum_clip_pct(display(before))
+    if pct <= was + 1e-6:
+        return None
+    vals = _local_paths(after)
+    return {"kind": "luminance",
+            "fields": {k: [vals.get(k), vals.get(k)] if k != "curve" else ["changed"] * 2
+                       for k in fields},
+            "clipped_pct": pct, "before_pct": was,
+            "reason": (f"highlights clip on {pct:.2f} % of the image (was {was:.2f} %, limit "
+                       f"{LUM_CLIP_LIMIT_PCT:g} %) from " + ", ".join(fields) + "; lower "
+                       "exposure or whites, or pull highlights, rather than saturation")}
