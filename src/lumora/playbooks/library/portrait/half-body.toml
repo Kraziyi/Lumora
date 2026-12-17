@@ -2,7 +2,7 @@ id = "portrait/half-body"
 title = "Half-body portrait"
 zh = "半身人像"
 aliases = ["half-body", "half body", "waist up", "半身", "半身人像"]
-includes = ["base/every-photo"]
+includes = ["portrait/general"]
 grading = "Face is still the brightest, sharpest area; balance skin with clothing colours; subtle vignette to hold attention."
 
 [[steps]]

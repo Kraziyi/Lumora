@@ -1,0 +1,32 @@
+id = "portrait/general"
+title = "Portrait"
+zh = "人像"
+aliases = ["portrait", "portraits", "people", "person", "人像", "人物", "肖像", "写真"]
+includes = ["base/every-photo"]
+composes_with = ["portrait/close-up", "portrait/half-body", "portrait/environmental", "portrait/group", "portrait/backlit"]
+grading = "Natural retouching only, no reshaping. Get skin tone right first, then light and contrast; measure the skin zone and lighting ratio instead of judging by eye alone."
+pitfalls = [
+  "local light on the `face` mask of a profile can spill into the background: use the `skin` mask for dodge and burn",
+  "a global look that suits the background can turn skin orange or grey",
+]
+
+[[steps]]
+id = "masks"
+need = "should"
+stage = 60
+tools = ["compute_masks"]
+why = "face, skin and feature masks (needs the face detector); subject versus background"
+
+[[steps]]
+id = "measure"
+need = "should"
+stage = 62
+tools = ["measure_portrait_tone"]
+why = "skin zone, lighting ratio, shine and separation, before and after grading"
+
+[[steps]]
+id = "look"
+need = "optional"
+stage = 70
+tools = ["portrait_looks"]
+why = "editorial tonal recipes with target ranges, when the person asks for a look"
