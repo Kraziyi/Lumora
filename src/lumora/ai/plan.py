@@ -10,14 +10,14 @@ renderer does the rest.
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from annotated_types import Ge, Gt, Le, Lt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from lumora.ai.task import TaskError, extract_json
-from lumora.core.params import EditParams, LocalAdjustment
+from lumora.core.params import BlendMode, EditParams, LocalAdjustment
 from lumora.masks.render import named_in
 from lumora.masks.spec import LinearGradientMask, MaskComponent, MaskSpec
 
@@ -34,6 +34,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "color": None,
     "hsl": None,
     "grading": None,
+    "gradient_map": None,
     "stars": None,
     "detail": None,
     "effects": None,
@@ -84,6 +85,10 @@ class LocalEdit(BaseModel):
     invert: bool = False
     feather_px: float = Field(0.0, ge=0, le=500)
     amount: float = Field(1.0, ge=0, le=1)
+    blend: BlendMode = "normal"
+    band: Literal["all", "low", "high"] = "all"
+    band_radius: float = Field(0.005, gt=0, le=0.03)
+    regrain: float = Field(0.0, ge=0, le=1)
     reason: str = ""
 
     @model_validator(mode="after")
@@ -294,7 +299,8 @@ def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[st
             return None
     try:
         return LocalAdjustment(mask=mask, invert=invert, feather_px=edit.feather_px,
-                               amount=edit.amount, **clean)
+                               amount=edit.amount, blend=edit.blend, band=edit.band,
+                               band_radius=edit.band_radius, regrain=edit.regrain, **clean)
     except ValidationError as e:
         raise PlanError(f"{where}: {e}") from e
 

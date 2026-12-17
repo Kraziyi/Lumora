@@ -165,6 +165,23 @@ class StarParams(BaseModel):
     fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
 
 
+BlendMode = Literal["normal", "luminosity", "color", "soft_light", "overlay", "multiply",
+                    "screen"]
+
+
+class GradientMapParams(BaseModel):
+    """Map luminance to colours (issue #157): `stops` are (position 0..1 of display
+    luminance, sRGB colour), blended onto the image with `blend` at `opacity`. No stops is
+    identity."""
+
+    stops: list[tuple[float, tuple[float, float, float]]] = []
+    opacity: float = Field(1.0, ge=0, le=1)
+    blend: BlendMode = "normal"
+
+    def is_identity(self) -> bool:
+        return not self.stops or self.opacity == 0
+
+
 class LocalAdjustment(BaseModel):
     """An adjustment restricted to a mask.
 
@@ -182,6 +199,16 @@ class LocalAdjustment(BaseModel):
     feather_px: float = 0.0
     invert: bool = False
     amount: float = Field(1.0, ge=0, le=1)
+    # Layer-style controls (issue #157)
+    blend: BlendMode = Field("normal", description=(
+        "How the adjusted layer combines with what is below: luminosity keeps colour "
+        "(curves without saturation shifts), color keeps lightness"))
+    band: Literal["all", "low", "high"] = Field("all", description=(
+        "Keep only the low-frequency (tone/colour) or high-frequency (texture) part of the "
+        "change, split at band_radius"))
+    band_radius: float = Field(0.005, gt=0, le=0.03, description="Fraction of the diagonal")
+    regrain: float = Field(0.0, ge=0, le=1, description=(
+        "Re-add the fine grain the adjustment removed (avoids plastic-looking smoothing)"))
 
 
 class FilmParams(BaseModel):
@@ -216,6 +243,7 @@ class EditParams(BaseModel):
     color: ColorParams = ColorParams()
     hsl: HSLParams = HSLParams()
     grading: ColorGradingParams = ColorGradingParams()
+    gradient_map: GradientMapParams = GradientMapParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []

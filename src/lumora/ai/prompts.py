@@ -62,6 +62,11 @@ def parameter_guide() -> str:
     lines.append("film.stock ids: " + ", ".join(sorted(STOCKS)))
     lines.append("curve points are [input, output] pairs in display (sRGB-encoded) space, "
                  "0..1, monotone; [] means identity.")
+    lines.append("Layer controls of a local edit: blend luminosity = change lightness only "
+                 "(curves without saturation shifts), color = change colour only; band low = "
+                 "keep only the smooth tone/colour part of the change, high = only texture "
+                 "(split at band_radius of the diagonal); regrain re-adds grain removed by "
+                 "smoothing. gradient_map.stops are [position 0..1, [r, g, b] sRGB].")
     lines.append("Local adjustment fields (inside local[].adjustments): "
                  + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
     return "\n".join(lines)
@@ -136,7 +141,9 @@ Answer with one JSON object and nothing else, following this shape:
   "adjustments": {{<section>: {{<field>: value}}}} (only fields you change; absolute values),
   "deltas": {{<section>: {{<field>: number}}}} (optional; added to the current values),
   "local": [{{"target": str, or "mask": MaskSpec, "adjustments": {{...}}, "invert": bool,
-             "feather_px": number, "amount": 0..1, "reason": str}}],
+             "feather_px": number, "amount": 0..1, "blend": "normal" | "luminosity" | \
+"color" | "soft_light" | "overlay" | "multiply" | "screen", "band": "all" | "low" | "high", \
+"band_radius": 0..0.03, "regrain": 0..1, "reason": str}}],
   "remove_local": [int] (indices of current local adjustments to delete),
   "rationale": str (why, briefly),
   "confidence": 0..1

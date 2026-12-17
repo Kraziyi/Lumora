@@ -40,6 +40,14 @@ from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import rasterize
 from lumora.single.base import apply_base
+from lumora.single.blend import (
+    REGRAIN_HALO,
+    apply_gradient_map,
+    band_halo,
+    band_limit,
+    blend,
+    regrain,
+)
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
 from lumora.single.effects import apply_effects
@@ -88,6 +96,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_color(out, params.color)
     out = apply_hsl(out, params.hsl)
     out = apply_grading(out, params.grading)
+    out = apply_gradient_map(out, params.gradient_map)
     if params.film.stock or params.film.lut:
         from lumora.single.film import apply_film
 
@@ -140,6 +149,10 @@ def _late_halo(p: EditParams, h: int, w: int) -> int:
     for adj in p.local:
         px += 3 * adj.feather_px + _presence_halo(adj.presence, diag)
         px += _denoise_px(adj.detail) + _sharpen_px(adj.detail)
+        if adj.band != "all":
+            px += band_halo(adj.band_radius, diag)
+        if adj.regrain:
+            px += REGRAIN_HALO
         for comp in getattr(adj.mask, "components", []):
             for st in getattr(comp.shape, "strokes", []) or []:
                 sigma = st.feather * max(1.0, st.size * w) * 0.5
@@ -209,6 +222,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_color(out, p.color)
     out = apply_hsl(out, p.hsl)
     out = apply_grading(out, p.grading)
+    out = apply_gradient_map(out, p.gradient_map)
 
     base = out
     for i, adj in enumerate(p.local):
@@ -216,6 +230,9 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         if m is None:
             continue
         local = _apply_local(out, adj, f"local{i}")
+        local = band_limit(out, local, adj.band, adj.band_radius)
+        local = regrain(out, local, adj.regrain, salt=1000 + i)
+        local = blend(out, local, adj.blend)
         out = out + (local - out) * m[..., None]
     if stars is not None:
         out = out + stars
