@@ -133,8 +133,17 @@ def build_request(img: np.ndarray, current: EditParams, mode: Mode = "auto",
     if base is not None:
         extra["base_preview_jpeg"] = encode_jpeg(
             to_display(render(small, base, masks=small_masks, meta=meta)))
+    stats = image_stats(display)
+    if small_masks and "face" in small_masks:
+        from lumora.core.color import srgb_to_work
+        from lumora.core.image import srgb_to_linear
+        from lumora.single.portrait_tone import measure_portrait_tone
+
+        portrait = measure_portrait_tone(srgb_to_work(srgb_to_linear(display)), small_masks)
+        if portrait is not None:
+            stats["portrait"] = portrait
     return GradingRequest(
         mode=mode, preview_jpeg=encode_jpeg(display), current=current,
-        stats=image_stats(display), prompt=prompt, history=list(history or []), taste=taste,
+        stats=stats, prompt=prompt, history=list(history or []), taste=taste,
         available_masks=sorted(masks or {}), exif=exif_summary(meta), genre_hint=genre_hint,
         previous_plan=previous_plan, **extra)

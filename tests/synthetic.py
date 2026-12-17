@@ -670,10 +670,14 @@ def landscape_scene(h: int = 120, w: int = 160, seed: int = 0
 
 
 def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth: bool = False,
-                   seed: int = 0) -> tuple[np.ndarray, dict]:
+                   seed: int = 0, light_ev: float | None = None, blotches: float = 0.0,
+                   hotspot: bool = False) -> tuple[np.ndarray, dict]:
     """A head-and-shoulders "portrait": grey-blue wall, dark hair, skin-coloured face and neck,
     darker shirt, eyes (white sclera, dark iris), brows, red lips and, with `open_mouth`,
     white teeth. The face may be rolled by `roll_deg` (clockwise in the image).
+    `light_ev`: key light from the image left, the left half of the skin that many stops
+    brighter than the right (default: a soft 8 % falloff). `blotches`: amplitude (stops) of
+    mid-frequency blotches on the skin. `hotspot`: a clipped shine spot on the forehead.
 
     Returns the linear working-space image and a truth dict: boolean masks "skin", "face",
     "eyes", "brows", "lips", "teeth" and "background", and "landmarks" (normalised (x, y) of
@@ -719,6 +723,13 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     img[shirt] = col(0.2, 0.25, 0.35)
     skin = (face | neck) & ~shirt
     shade = 1.0 - 0.08 * np.clip(lx / 1.2, -1, 1)  # light from the left
+    if light_ev is not None:
+        shade = 2.0 ** (-light_ev / 2 * np.clip(lx / 0.3, -1, 1))
+    if blotches:
+        import cv2
+
+        b = cv2.GaussianBlur(rng.normal(0, 1, (h, w)).astype(np.float32), (0, 0), 0.04 * s)
+        shade = shade * 2.0 ** (blotches * b / max(float(b.std()), 1e-6))
     skin_rgb = col(0.86, 0.66, 0.54)[None, None] * shade[..., None]
     img = np.where(skin[..., None], skin_rgb, img)
     img[brows] = col(0.25, 0.17, 0.12)
@@ -726,10 +737,13 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     img[iris] = col(0.25, 0.18, 0.12)
     img[lips] = col(0.72, 0.32, 0.34)
     img[teeth] = col(0.94, 0.93, 0.88)
+    shine = ell(0.15, -0.55, 0.16, 0.09) if hotspot else np.zeros_like(lips)
+    img[shine] = 1.05
     img *= rng.normal(1.0, 0.01, (h, w, 1)).astype(np.float32)
     skin_t = skin & ~eyes & ~brows & ~lips
     marks = {"eye_left": pt(-0.5, 0), "eye_right": pt(0.5, 0), "nose": pt(0, 0.6),
              "mouth_left": pt(-0.33, 1.05), "mouth_right": pt(0.33, 1.05)}
     return np.clip(img, 0, None).astype(np.float32), {
         "skin": skin_t, "face": face, "eyes": eyes, "brows": brows, "lips": lips & ~teeth,
-        "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks}
+        "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks,
+        "shine": shine}
