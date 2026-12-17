@@ -21,21 +21,32 @@ from typing import Any
 
 def tool_list() -> list[Any]:
     """The MCP tool descriptions: name, description (with the AI decision point) and the
-    JSON schema of the tool's input model."""
-    import mcp.types as types
-
+    JSON schema of the tool's input model. Only the core tools are listed in full; the
+    description of `list_tools` indexes the rest (lazy tool loading, #163)."""
+    from lumora.agent import disclosure
     from lumora.agent.tools import REGISTRY
 
-    out = []
-    for t in REGISTRY.values():
-        desc = t.description
-        if t.decision:
-            task = f" (AI task `{t.decision.task}`)" if t.decision.task else ""
-            desc += f"\n\nAI decision point: {t.decision.what}{task}"
-        schema = t.input_model.model_json_schema()
-        schema.setdefault("properties", {})["images"] = IMAGES_SCHEMA
-        out.append(types.Tool(name=t.name, description=desc, inputSchema=schema))
+    if disclosure.list_all():
+        return [_mcp_tool(t) for t in REGISTRY.values()]
+    out = [_mcp_tool(t) for t in REGISTRY.values() if t.name in disclosure.CORE]
+    for i, t in enumerate(out):
+        if t.name == "list_tools":
+            out[i] = t.model_copy(update={"description": t.description + (
+                "\n\nOther tools (call any by name; pass `names` here for their schemas):\n"
+                + disclosure.index_text())})
     return out
+
+
+def _mcp_tool(t: Any) -> Any:
+    import mcp.types as types
+
+    desc = t.description
+    if t.decision:
+        task = f" (AI task `{t.decision.task}`)" if t.decision.task else ""
+        desc += f"\n\nAI decision point: {t.decision.what}{task}"
+    schema = t.input_model.model_json_schema()
+    schema.setdefault("properties", {})["images"] = IMAGES_SCHEMA
+    return types.Tool(name=t.name, description=desc, inputSchema=schema)
 
 
 # Image budget (#72). Every inline image stays in the agent's context for the rest of the
@@ -77,7 +88,10 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
     from lumora.agent.tools import REGISTRY
 
     if name not in REGISTRY:
-        raise ValueError(f"unknown tool {name!r}")
+        from lumora.agent.disclosure import closest
+
+        hint = closest(name)
+        raise ValueError(f"unknown tool {name!r}" + (f"; did you mean {hint!r}?" if hint else ""))
     args = dict(arguments or {})
     policy = args.pop("images", "auto")
     if policy not in ("auto", "none", "all"):
