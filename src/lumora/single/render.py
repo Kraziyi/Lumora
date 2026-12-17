@@ -54,6 +54,7 @@ from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_no
 from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
 from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
+from lumora.single.features import brighten_eyes, soften_under_eyes, whiten_teeth
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
 from lumora.single.skin_colour import (
@@ -188,6 +189,7 @@ def _late_halo(p: EditParams, h: int, w: int,
 def _needs_analysis(p: EditParams) -> bool:
     return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
             or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0
+            or p.retouch.under_eye > 0
             or p.backdrop.amount > 0)
 
 
@@ -251,6 +253,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_gradient_map(out, p.gradient_map)
     out = apply_selective_color(out, p.selective_color)
     out = even_skin_colour(out, masks, p.retouch.skin_color_evening)
+    out = soften_under_eyes(out, masks, p.retouch.under_eye)
 
     base = out
     for i, adj in enumerate(p.local):
@@ -265,6 +268,8 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_dodge_burn(out, masks, p.retouch)
     out = apply_editorial(out, masks, p.retouch)
     out = whiten_sclera(out, masks, p.retouch.sclera_whitening)
+    out = whiten_teeth(out, masks, p.retouch.teeth_whitening)
+    out = brighten_eyes(out, masks, p.retouch.eye_brighten)
     out = even_backdrop(out, p.backdrop, masks)
     if stars is not None:
         out = out + stars
@@ -332,6 +337,8 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
         wanted |= {"micro_db"}
     if p.backdrop.amount > 0:
         wanted |= {"backdrop"}
+    if p.retouch.under_eye > 0 and masks and {"under_eyes", "skin", "face"} <= set(masks):
+        wanted |= {"under_eye"}
     reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted))
     try:
         with region(reg):

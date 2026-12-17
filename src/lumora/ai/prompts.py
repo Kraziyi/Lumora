@@ -77,7 +77,11 @@ def parameter_guide() -> str:
                  "typical, higher = fainter ones too; moles kept unless keep_moles false). "
                  "heal: [{points: [[x, y]], radius: <=0.03 of the width}] heals what you "
                  "point at (stray hairs as a stroke of several points, lint, a missed "
-                 "spot); it replaces your earlier heal list.")
+                 "spot); it replaces your earlier heal list. retouch.stray_hair_removal "
+                 "heals flyaways over a plain backdrop and strands across the skin.")
+    lines.append("Features, never all the way: retouch.under_eye softens dark circles "
+                 "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
+                 "the iris; check them on edit_face_closeups.")
     lines.append("retouch.micro_dodge_burn evens skin blotches (light only, pores kept); "
                  "retouch.dodge_burn: [{region: forehead|brows|eyes|under_eyes|nose|"
                  "cheekbones|lips|jaw|face|skin, ev: -0.5..0.5, side: both|left|right}] "
