@@ -40,9 +40,9 @@ from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import grow_px, rasterize
 from lumora.single.base import apply_base
+from lumora.single.cleanup import backdrop_halo, even_backdrop, whiten_sclera
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
-from lumora.single.cleanup import backdrop_halo, even_backdrop, whiten_sclera
 from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
 from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
