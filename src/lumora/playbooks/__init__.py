@@ -264,7 +264,8 @@ def export_skill(out_dir: Path | str, available: set[str] | None = None) -> list
         if not f.id.startswith("base/"):
             rows.append(f"- [{f.id}](guide/{name}): {f.title}" + (f" / {f.zh}" if f.zh else ""))
     header = SKILL_HEADER.read_text(encoding="utf-8").rstrip()
-    body = (header + "\n\n" + START + "\n\nWithout MCP, run any tool as `lumora tool run NAME '{json}'` "
+    body = (header + "\n\n" + START + "\n\nWithout MCP, run any tool as "
+            "`lumora tool run NAME '{json}'` "
             "(`lumora tool list`, `lumora tool schema NAME`); the guide is "
             "`lumora tool run guide '{\"ids\": [...]}'` or the files below.\n\n"
             "## Guide fragments\n\nRead only the fragments that fit the person's intent; "
