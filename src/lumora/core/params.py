@@ -254,6 +254,19 @@ class RetouchParams(BaseModel):
         "Needs a detected face"))
     keep_moles: bool = Field(True, description=(
         "With blemish_removal: leave moles (much darker, not red) on the face"))
+    stray_hair_removal: float = Field(0.0, ge=0, le=1, description=(
+        "Find and heal stray hairs (flyaways) over a plain backdrop and across the skin "
+        "near each face; higher finds fainter ones. They become heal strokes (by='hair'). "
+        "Needs a detected face"))
+    under_eye: float = Field(0.0, ge=0, le=1, description=(
+        "Soften dark circles and the shadow of bags: the smooth under-eye level and its "
+        "blue/purple cast pulled toward the cheek skin (at most 75 %, texture kept). Needs "
+        "the 'under_eyes' mask"))
+    teeth_whitening: float = Field(0.0, ge=0, le=1, description=(
+        "Take yellow out of the teeth and lift them slightly. Needs the 'teeth' mask"))
+    eye_brighten: float = Field(0.0, ge=0, le=1, description=(
+        "Lift the iris (the darker part of the eyes) by up to 0.35 EV. Needs the 'eyes' "
+        "mask"))
     skin_color_evening: float = Field(0.0, ge=0, le=1, description=(
         "Pull blotchy red/yellow patches of skin toward the surrounding skin colour; "
         "lightness and texture are kept. Needs the 'skin' mask"))
@@ -364,9 +377,10 @@ class HealSpot(BaseModel):
     radius: float = Field(0.01, gt=0, le=0.25, description="Fraction of the image width")
     source: tuple[float, float] | None = Field(
         None, description="Normalised offset (dx, dy) to copy texture from; null = auto")
-    by: Literal["user", "detect", "ai", "blemish"] = Field(
-        "user", description="Who placed it; 'blemish' spots come from "
-                            "retouch.blemish_removal and are re-detected when it changes")
+    by: Literal["user", "detect", "ai", "blemish", "hair"] = Field(
+        "user", description="Who placed it; 'blemish' / 'hair' entries come from "
+                            "retouch.blemish_removal / stray_hair_removal and are detected "
+                            "again when those change")
 
 
 class EditParams(BaseModel):

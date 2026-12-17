@@ -775,6 +775,36 @@ def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
     return out
 
 
+class StrayHairInput(BaseModel):
+    input_path: str
+    sensitivity: float = Field(0.5, ge=0, le=1, description="Higher finds fainter strands")
+    models: bool = Field(False, description="Download the face detector on first use")
+
+
+@tool("detect_stray_hairs", "Find stray hairs (flyaways): thin strands over a plain "
+      "backdrop around each head and across the skin (hair masses, brows and lashes are "
+      "left alone). Returns the strands and the heal strokes that would remove them. To "
+      "remove them in an edit, set retouch.stray_hair_removal or list strokes in a plan's "
+      "heal. Measurement only.", StrayHairInput, category="single",
+      decision=Decision("Which strands to remove: the AI's plan (retouch.stray_hair_removal"
+                        ", extra heal strokes) or the photographer.", "edit",
+                        "nothing is removed unless a plan or the photographer asks"))
+def detect_stray_hairs_tool(inp: StrayHairInput) -> dict[str, Any]:
+    from lumora.core.raw import load
+    from lumora.masks.semantic import compute_masks
+    from lumora.single.stray_hair import detect_stray_hairs
+
+    img = load(Path(inp.input_path), half_size=True).data
+    ms = compute_masks(img, ["face", "skin", "eyes", "brows", "lips", "teeth"],
+                       backend="model" if inp.models else "auto")
+    out = {"faces": len(ms.faces), **detect_stray_hairs(img, ms.masks, ms.faces,
+                                                        inp.sensitivity).to_json(),
+           "face_detection": ms.face_detection}
+    if not ms.faces:
+        out["notes"] = [ms.face_detection["reason"]]
+    return out
+
+
 class CloseupInput(BaseModel):
     input_path: str
     node: str | None = Field(None, description="State to show (default HEAD)")

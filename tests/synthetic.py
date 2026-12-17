@@ -672,7 +672,8 @@ def landscape_scene(h: int = 120, w: int = 160, seed: int = 0
 def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth: bool = False,
                    seed: int = 0, light_ev: float | None = None, blotches: float = 0.0,
                    hotspot: bool = False, blemishes: int = 0, mole: bool = False,
-                   wrinkle: bool = False, pores: float = 0.0) -> tuple[np.ndarray, dict]:
+                   wrinkle: bool = False, pores: float = 0.0, under_eye: float = 0.0,
+                   stray_hairs: int = 0) -> tuple[np.ndarray, dict]:
     """A head-and-shoulders "portrait": grey-blue wall, dark hair, skin-coloured face and neck,
     darker shirt, eyes (white sclera, dark iris), brows, red lips and, with `open_mouth`,
     white teeth. The face may be rolled by `roll_deg` (clockwise in the image).
@@ -681,7 +682,10 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     mid-frequency blotches on the skin. `hotspot`: a clipped shine spot on the forehead.
     `blemishes`: that many small dark or red spots (acne, marks) on cheeks, forehead and chin;
     `mole`: one dark sharp-edged mole on the left cheek; `wrinkle`: a thin dark crease line
-    on the forehead; `pores`: amplitude of fine skin texture (relative).
+    on the forehead; `pores`: amplitude of fine skin texture (relative). `under_eye`:
+    depth of bluish dark circles under the eyes (0.25 = a quarter darker at the centre);
+    `stray_hairs`: that many thin dark hair strands, alternately over the backdrop beside
+    the head and across the face.
 
     Returns the linear working-space image and a truth dict: boolean masks "skin", "face",
     "eyes", "brows", "lips", "teeth" and "background", and "landmarks" (normalised (x, y) of
@@ -770,12 +774,47 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     if wrinkle:
         crease = (np.abs(ly + 0.62) < 0.75 / iod) & (np.abs(lx) < 0.35)
         img[crease] = img[crease] * 0.8
+    circles = np.zeros((h, w), np.float32)
+    if under_eye:
+        for sx_ in (-0.5, 0.5):
+            circles = np.maximum(circles, np.exp(-(((lx - sx_) / 0.2) ** 2
+                                                   + ((ly - 0.24) / 0.08) ** 2)))
+        circles *= skin
+        tint = np.array([1.0, 0.97, 0.88], np.float32) / np.array([0.82, 0.86, 0.98])
+        gain = 1 - under_eye * circles[..., None] * (1 - 0.3 * (tint - tint.mean()))
+        img = img * gain.astype(np.float32)
     if pores:
         import cv2
 
         g = cv2.GaussianBlur(rng2.normal(0, 1, (h, w)).astype(np.float32), (0, 0), 0.7)
         g /= max(float(g.std()), 1e-6)
         img = np.where(skin[..., None], img * (1 + pores * g)[..., None], img)
+    strands: list[list[tuple[float, float]]] = []
+    if stray_hairs:
+        import cv2
+
+        hair_mask = np.zeros((h, w), np.float32)
+        for k in range(stray_hairs):
+            if k % 2 == 0:  # over the backdrop, out from the side of the head
+                side = -1 if k % 4 == 0 else 1
+                y0 = rng2.uniform(-0.6, 0.1)
+                a = (side * 1.22, y0)
+                b = (side * (1.5 + rng2.uniform(0, 0.15)), y0 - 0.25)
+                c = (side * (1.75 + rng2.uniform(0, 0.15)), y0 - 0.1)
+            elif k % 4 == 1:  # across the forehead
+                x0 = rng2.uniform(-0.4, 0.3)
+                a, b, c = (x0, -0.9), (x0 + 0.12, -0.7), (x0 + 0.08, -0.48)
+            else:  # down a cheek
+                x0 = rng2.choice([-0.62, 0.62]) + rng2.uniform(-0.05, 0.05)
+                a, b, c = (x0, 0.3), (x0 + 0.1, 0.55), (x0 + 0.04, 0.8)
+            ts = np.linspace(0, 1, 24)
+            curve = [pt(*(((1 - t) ** 2) * np.array(a) + 2 * (1 - t) * t * np.array(b)
+                         + t * t * np.array(c))) for t in ts]
+            strands.append(curve)
+            pts_px = np.array([[x * w, y * h] for x, y in curve], np.int32)
+            cv2.polylines(hair_mask, [pts_px], False, 1.0, 1, cv2.LINE_AA)
+        hair_mask = np.clip(hair_mask, 0, 1) * 0.75
+        img = img + (col(0.18, 0.12, 0.08)[None, None] - img) * hair_mask[..., None]
     img[brows] = col(0.25, 0.17, 0.12)
     img[eyes] = col(0.92, 0.92, 0.9)
     img[iris] = col(0.25, 0.18, 0.12)
@@ -790,4 +829,5 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     return np.clip(img, 0, None).astype(np.float32), {
         "skin": skin_t, "face": face, "eyes": eyes, "brows": brows, "lips": lips & ~teeth,
         "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks,
-        "shine": shine, "blemishes": spots, "mole": mole_at, "wrinkle": crease}
+        "shine": shine, "blemishes": spots, "mole": mole_at, "wrinkle": crease,
+        "under_eye": circles > 0.3, "hairs": strands}
