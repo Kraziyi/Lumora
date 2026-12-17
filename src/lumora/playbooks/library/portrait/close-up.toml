@@ -5,7 +5,7 @@ aliases = ["close-up", "closeup", "headshot", "beauty", "特写", "大头", "人
 includes = ["portrait/general"]
 composes_with = ["portrait/backlit"]
 grading = "Natural retouching only, no reshaping. Skin tone first (white balance from skin, even red/yellow), then light: soft highlight roll-off, gentle dodge and burn; keep pore texture; eyes and teeth bright but not white."
-pitfalls = ["global saturation turns skin orange", "smoothing without texture looks plastic"]
+pitfalls = ["global saturation turns skin orange", "smoothing without texture looks plastic", "smoothing sliders do not remove spots; they only blur the face"]
 
 [[steps]]
 id = "masks"
@@ -18,6 +18,5 @@ why = "subject mask; face, skin and feature masks come with the portrait masks (
 id = "retouch"
 need = "should"
 stage = 70
-tools = ["skin_retouch"]
-status = "planned"
-why = "blemish healing and texture-preserving smoothing (#51)"
+tools = ["detect_blemishes", "edit_face_closeups"]
+why = "blemishes are healed, not smoothed: retouch.blemish_removal (about 0.5) plus heal spots for what it misses; check on the face close-up (mark: true), then even skin colour and micro dodge & burn"

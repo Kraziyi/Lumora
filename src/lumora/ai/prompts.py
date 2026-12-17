@@ -72,6 +72,12 @@ def parameter_guide() -> str:
                  "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "
                  "yellows. calibration: primary hue/saturation (red_hue + turns skin "
                  "toward yellow). retouch.skin_color_evening needs the 'skin' mask.")
+    lines.append("Blemishes (acne, red marks, spots) are removed by healing, not smoothing: "
+                 "retouch.blemish_removal 0..1 finds and heals them on every face (0.5 "
+                 "typical, higher = fainter ones too; moles kept unless keep_moles false). "
+                 "heal: [{points: [[x, y]], radius: <=0.03 of the width}] heals what you "
+                 "point at (stray hairs as a stroke of several points, lint, a missed "
+                 "spot); it replaces your earlier heal list.")
     lines.append("retouch.micro_dodge_burn evens skin blotches (light only, pores kept); "
                  "retouch.dodge_burn: [{region: forehead|brows|eyes|under_eyes|nose|"
                  "cheekbones|lips|jaw|face|skin, ev: -0.5..0.5, side: both|left|right}] "

@@ -248,6 +248,12 @@ class RetouchParams(BaseModel):
     """Portrait retouching on the portrait masks (issues #51, #154-#156). Natural only:
     light and colour, never shape."""
 
+    blemish_removal: float = Field(0.0, ge=0, le=1, description=(
+        "Find and heal blemishes (acne, red marks, small dark spots) on the skin of every "
+        "face; higher finds fainter ones. The spots become heal entries (by='blemish'). "
+        "Needs a detected face"))
+    keep_moles: bool = Field(True, description=(
+        "With blemish_removal: leave moles (much darker, not red) on the face"))
     skin_color_evening: float = Field(0.0, ge=0, le=1, description=(
         "Pull blotchy red/yellow patches of skin toward the surrounding skin colour; "
         "lightness and texture are kept. Needs the 'skin' mask"))
@@ -349,7 +355,9 @@ class HealSpot(BaseModel):
     radius: float = Field(0.01, gt=0, le=0.25, description="Fraction of the image width")
     source: tuple[float, float] | None = Field(
         None, description="Normalised offset (dx, dy) to copy texture from; null = auto")
-    by: Literal["user", "detect", "ai"] = "user"
+    by: Literal["user", "detect", "ai", "blemish"] = Field(
+        "user", description="Who placed it; 'blemish' spots come from "
+                            "retouch.blemish_removal and are re-detected when it changes")
 
 
 class EditParams(BaseModel):

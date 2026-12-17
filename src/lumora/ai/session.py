@@ -230,6 +230,8 @@ class EditSession:
         self.state = state
         self._frame = None
         self._masks: dict[str, np.ndarray] | None = None
+        self._faces: list | None = None
+        self._blemish_cache: dict[tuple[float, bool], Any] = {}
         self._depth = 0
 
     @contextmanager
@@ -365,6 +367,9 @@ class EditSession:
         return self.state.turns
 
     def _add(self, node: Node) -> Node:
+        if node.params.retouch.blemish_removal > 0 or any(
+                hs.by == "blemish" for hs in node.params.heal):
+            self._resolve_blemishes(node)
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
@@ -401,8 +406,56 @@ class EditSession:
         if self._masks is None:
             from lumora.masks.semantic import compute_masks
 
-            self._masks = compute_masks(self.frame().data).masks
+            ms = compute_masks(self.frame().data)
+            self._masks, self._faces = ms.masks, list(ms.faces or [])
         return self._masks
+
+    def faces(self) -> list:
+        """Faces found on the photo (empty without the face detector's weights)."""
+        self.masks()
+        return list(self._faces or [])
+
+    def blemishes(self, sensitivity: float, keep_moles: bool = True):
+        """Blemishes on the faces of the source frame (lumora.single.blemish), cached."""
+        from lumora.single.blemish import detect_blemishes
+
+        key = (round(float(sensitivity), 4), bool(keep_moles))
+        if key not in self._blemish_cache:
+            self._blemish_cache[key] = detect_blemishes(
+                self.frame().data, self.masks(), self.faces(), sensitivity,
+                include_moles=not keep_moles)
+        return self._blemish_cache[key]
+
+    def _resolve_blemishes(self, node: Node) -> None:
+        """Turn retouch.blemish_removal into heal spots (by="blemish") on the source frame.
+
+        Spots are inherited unchanged while the setting stays as the parent had it, and
+        detected again when it changes; at 0 they are removed.
+        """
+        p = node.params
+        want, keep = p.retouch.blemish_removal, p.retouch.keep_moles
+        have = [hs for hs in p.heal if hs.by == "blemish"]
+        if want <= 0:
+            if have:
+                node.params = p.model_copy(update={
+                    "heal": [hs for hs in p.heal if hs.by != "blemish"]})
+            return
+        parent = self.state.nodes.get(node.parent) if node.parent else None
+        if parent is not None and have:
+            pr = parent.params.retouch
+            if (pr.blemish_removal, pr.keep_moles) == (want, keep) and have == [
+                    hs for hs in parent.params.heal if hs.by == "blemish"]:
+                return
+        found = self.blemishes(want, keep)
+        node.params = p.model_copy(update={
+            "heal": [hs for hs in p.heal if hs.by != "blemish"] + list(found.spots)})
+        if not self.faces():
+            node.warnings = [*node.warnings, "retouch.blemish_removal: no face was found "
+                             "(face detection needs its model: compute_masks with "
+                             "models: true downloads it), so nothing was healed"]
+        elif not found.spots:
+            node.warnings = [*node.warnings, "retouch.blemish_removal: no blemish found at "
+                             "this strength"]
 
     def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
         from lumora.masks.render import named_in
@@ -444,6 +497,76 @@ class EditSession:
             imgs = [self._display(self.node(x).params, max_side) for x in (b, na.id)]
             self._write(_side_by_side(imgs), p)
         return p
+
+    def closeups(self, node_id: str | None = None, max_side: int = 768,
+                 mark: bool = False) -> list[Path]:
+        """sRGB close-ups of each face in a state (default HEAD), at up to `max_side` px.
+
+        For checking skin, eyes and blemishes at a resolution the whole-frame preview does
+        not have. The state is rendered on the face's region of the source (geometry and
+        vignette left out); `mark` circles every heal spot (blemishes found, the AI's and
+        the photographer's) so they can be checked.
+        """
+        import cv2
+
+        from lumora.core.params import EffectsParams, GeometryParams
+        from lumora.single.heal import heal
+        from lumora.single.render import render
+
+        self._ensure_root()
+        n = self.node(node_id)
+        faces = self.faces()
+        if not faces:
+            return []
+        fr = self.frame()
+        src = np.asarray(fr.data, np.float32)
+        h, w = src.shape[:2]
+        healed = heal(src, n.params.heal)
+        params = n.params.model_copy(update={"geometry": GeometryParams(),
+                                             "effects": EffectsParams(), "heal": []})
+        masks = self._masks_for(params)
+        out = []
+        for i, f in enumerate(faces):
+            bx, by, bw, bh = f.box
+            side = max(bw * w, bh * h) * 1.5
+            cx, cy = (bx + bw / 2) * w, (by + bh / 2) * h
+            x0, x1 = int(max(0, cx - side / 2)), int(min(w, cx + side / 2))
+            y0, y1 = int(max(0, cy - side / 2)), int(min(h, cy + side / 2))
+            if x1 - x0 < 8 or y1 - y0 < 8:
+                continue
+            p = self.dir_for(self.image) / "nodes" / n.id / (
+                f"face{i}_{max_side}{'_marked' if mark else ''}.jpg")
+            if not p.exists():
+                crop = healed[y0:y1, x0:x1]
+                sub = None if masks is None else {
+                    k: cv2.resize(np.asarray(v, np.float32), (w, h))[y0:y1, x0:x1]
+                    if v.shape[:2] != (h, w) else v[y0:y1, x0:x1] for k, v in masks.items()}
+                s = min(1.0, max_side / max(x1 - x0, y1 - y0))
+                if s < 1:
+                    size = (max(1, round((x1 - x0) * s)), max(1, round((y1 - y0) * s)))
+                    crop = cv2.resize(crop, size, interpolation=cv2.INTER_AREA)
+                    sub = None if sub is None else {
+                        k: cv2.resize(v, size, interpolation=cv2.INTER_AREA)
+                        for k, v in sub.items()}
+                from lumora.core.io import to_display
+
+                disp = to_display(render(crop, params, masks=sub, meta=fr.exif)).astype(
+                    np.float32)
+                if mark:
+                    disp = np.ascontiguousarray(disp)
+                    colours = {"blemish": (1.0, 0.85, 0.0), "ai": (0.0, 0.9, 1.0)}
+                    for hs in n.params.heal:
+                        r = max(3, int(round(hs.radius * w * s * 1.6)))
+                        c = colours.get(hs.by, (1.0, 0.2, 0.8))
+                        pts = [(int(round((x * w - x0) * s)), int(round((y * h - y0) * s)))
+                               for x, y in hs.points]
+                        for a in pts:
+                            cv2.circle(disp, a, r, c, 1, cv2.LINE_AA)
+                        for a, b in zip(pts, pts[1:], strict=False):
+                            cv2.line(disp, a, b, c, 1, cv2.LINE_AA)
+                self._write(disp, p)
+            out.append(p)
+        return out
 
     def contact_sheet(self, node_ids: list[str], max_side: int = 512) -> Path:
         p = self.dir_for(self.image) / "compare" / ("sheet_" + "_".join(node_ids) + ".jpg")

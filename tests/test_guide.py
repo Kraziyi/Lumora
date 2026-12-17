@@ -81,10 +81,16 @@ def test_milky_way_and_meteors_compose_without_duplicates():
 
 
 def test_planned_tools_are_not_offered():
-    out = run_tool("guide", {"ids": ["portrait/close-up"]})
-    assert all("skin_retouch" not in s["tools"] for s in out["steps"])
-    assert any(p.startswith("retouch") for p in out["planned"])
+    out = run_tool("guide", {"ids": ["portrait/group"]})
+    assert all("cull_group" not in s["tools"] for s in out["steps"])
+    assert any(p.startswith("pick") for p in out["planned"])
     assert out["grading"] and out["pitfalls"]
+
+
+def test_close_up_offers_blemish_healing():
+    out = run_tool("guide", {"ids": ["portrait/close-up"]})
+    tools = {t for s in out["steps"] for t in s["tools"]}
+    assert {"detect_blemishes", "edit_face_closeups"} <= tools
 
 
 def test_unknown_id_is_an_error():

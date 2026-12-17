@@ -25,6 +25,13 @@ tools = ["measure_portrait_tone"]
 why = "skin zone, lighting ratio, shine and separation, before and after grading"
 
 [[steps]]
+id = "cleanup"
+need = "should"
+stage = 66
+tools = ["detect_blemishes", "edit_face_closeups"]
+why = "heal blemishes (retouch.blemish_removal, moles kept) and check faces at full resolution; the whole-frame preview is too small to judge skin"
+
+[[steps]]
 id = "look"
 need = "optional"
 stage = 70
