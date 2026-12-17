@@ -10,14 +10,14 @@ renderer does the rest.
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from annotated_types import Ge, Gt, Le, Lt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from lumora.ai.task import TaskError, extract_json
-from lumora.core.params import EditParams, LocalAdjustment
+from lumora.core.params import BlendMode, EditParams, LocalAdjustment
 from lumora.masks.render import named_in
 from lumora.masks.spec import LinearGradientMask, MaskComponent, MaskSpec
 
@@ -34,9 +34,12 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "color": None,
     "hsl": None,
     "grading": None,
+    "gradient_map": None,
     "selective_color": None,
     "calibration": None,
     "retouch": None,
+    "mono": None,
+    "backdrop": None,
     "stars": None,
     "detail": None,
     "effects": None,
@@ -92,6 +95,10 @@ class LocalEdit(BaseModel):
     invert: bool = False
     feather_px: float = Field(0.0, ge=0, le=500)
     amount: float = Field(1.0, ge=0, le=1)
+    blend: BlendMode = "normal"
+    band: Literal["all", "low", "high"] = "all"
+    band_radius: float = Field(0.005, gt=0, le=0.03)
+    regrain: float = Field(0.0, ge=0, le=1)
     reason: str = ""
 
     @model_validator(mode="after")
@@ -268,6 +275,22 @@ def horizon_mask(horizon_y: float, softness: float = 0.08) -> MaskSpec:
         shape=LinearGradientMask(x0=0.5, y0=y0, x1=0.5, y1=y1))])
 
 
+SKIN_PRESENCE_MIN = {"clarity": -0.3, "texture": -0.5}  # skin never turns to wax (#155)
+
+
+def _clamp_skin_presence(clean: dict[str, Any], warnings: list[str], where: str
+                         ) -> dict[str, Any]:
+    pres = clean.get("presence")
+    if not isinstance(pres, dict):
+        return clean
+    for k, lo in SKIN_PRESENCE_MIN.items():
+        if k in pres and pres[k] < lo:
+            warnings.append(f"{where}.presence.{k}: {pres[k]:g} on skin clamped to {lo:g} "
+                            "(keeps pores; lower turns skin to wax)")
+            pres[k] = lo
+    return clean
+
+
 def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[str],
                   warnings: list[str], where: str) -> LocalAdjustment | None:
     adj = {k: v for k, v in edit.adjustments.items()}
@@ -300,9 +323,12 @@ def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[st
             warnings.append(f"{where}: no mask for target '{name}'; local edit dropped "
                             f"(available masks: {have})")
             return None
+    if mask == "skin":
+        clean = _clamp_skin_presence(clean, warnings, where)
     try:
         return LocalAdjustment(mask=mask, invert=invert, feather_px=edit.feather_px,
-                               amount=edit.amount, **clean)
+                               amount=edit.amount, blend=edit.blend, band=edit.band,
+                               band_radius=edit.band_radius, regrain=edit.regrain, **clean)
     except ValidationError as e:
         raise PlanError(f"{where}: {e}") from e
 

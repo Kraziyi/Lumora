@@ -708,6 +708,32 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
     faces = [{"box": [round(v, 4) for v in f.box], "score": round(f.score, 3)}
              for f in ms.faces]
     return {"masks": paths, "decided_by": ms.decided_by, "faces": faces}
+@tool("measure_portrait_tone", "Tonal numbers of a portrait (issue #153): skin zone "
+      "(p5/p50/p95, zone V = 18% grey), lighting ratio and key-light side, shine (clipped "
+      "share, largest hotspot), skin unevenness vs. texture, subject/background separation, "
+      "and warnings. Null when no face is found (needs the face detector, see "
+      "compute_masks). Measurement only.", ImageInput, category="single")
+def measure_portrait_tone_tool(inp: ImageInput) -> dict[str, Any]:
+    from lumora.core.raw import load
+    from lumora.masks.semantic import compute_masks
+    from lumora.single.portrait_tone import measure_portrait_tone
+
+    img = load(Path(inp.input_path), half_size=True).data
+    ms = compute_masks(img, ["face", "skin", "eyes", "brows", "teeth"])
+    return {"faces": len(ms.faces), "portrait": measure_portrait_tone(img, ms.masks)}
+
+
+@tool("portrait_looks", "Editorial portrait tonal recipes (high-key beauty, low-key "
+      "dramatic, matte editorial, clean commercial, B&W editorial): each a partial plan "
+      "(adjustments) and target ranges for measure_portrait_tone. Pick or blend from the "
+      "photographer's request, then check the result against the targets.", NoInput,
+      category="ai")
+def portrait_looks_tool(inp: NoInput) -> dict[str, Any]:
+    from lumora.ai.portrait_looks import describe
+
+    return {"recipes": describe()}
+
+
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")

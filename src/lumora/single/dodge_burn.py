@@ -1,0 +1,143 @@
+"""Portrait dodge & burn (issue #154): light only, never geometry.
+
+- micro: inside the "skin" mask, the mid-frequency part of log luminance (blotches, small
+  creases, uneven patches, between about 2 % and 12 % of the face size) is reduced by up to
+  85 %, so skin keeps some natural variation; finer detail (pores) and coarser modelling
+  (the shape of the face) are untouched.
+- macro: each `DodgeBurn` multiplies luminance by 2**ev inside a portrait region mask
+  (cheekbones, under_eyes, jaw, ...), optionally on one side of each face only, the total
+  capped at +-0.5 EV.
+
+Every pixel is scaled by one factor, so hue and saturation stay; nothing moves. Scales come
+from the whole-image "face" mask, so a preview and the full image, and every tile, agree.
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import cv2
+import numpy as np
+
+from lumora.core.color import luminance
+from lumora.core.params import RetouchParams
+from lumora.single.filters import (
+    _REGION,
+    AnalysisDone,
+    current_region,
+    sample_resized,
+    smoothstep,
+)
+
+MICRO_MAX = 0.85
+FINE, COARSE = 0.02, 0.12  # of the face size (as skin_unevenness_ev in portrait_tone)
+CAP_EV = 0.5
+SIDE_FIELD = 256
+
+
+def face_size_px(masks: dict[str, np.ndarray] | None, full_w: int) -> float | None:
+    """sqrt(area) of the faces in pixels of an image `full_w` wide."""
+    if not masks or "face" not in masks:
+        return None
+    f = np.asarray(masks["face"])
+    n = int((f > 0.5).sum())
+    if n == 0:
+        return None
+    return float(np.sqrt(n)) * full_w / f.shape[1]
+
+
+def micro_halo(masks: dict[str, np.ndarray] | None, full_w: int) -> float:
+    """Context the fine blur needs; the coarse level is a whole-image field."""
+    fs = face_size_px(masks, full_w)
+    if fs is None:
+        return 0.0
+    return 4 * max(0.6, FINE * fs) + 2
+
+
+def _blur(x: np.ndarray, sigma: float) -> np.ndarray:
+    return cv2.GaussianBlur(x, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
+
+
+def _nblur(x: np.ndarray, m: np.ndarray, sigma: float) -> np.ndarray:
+    return _blur(x * m, sigma) / np.maximum(_blur(m, sigma), 1e-4)
+
+
+def _side_field(face: np.ndarray) -> np.ndarray:
+    """Signed distance across the nearest face (negative = image left), in face sizes, at
+    low resolution."""
+    h, w = face.shape
+    s = min(1.0, SIDE_FIELD / max(h, w))
+    size = (max(1, round(w * s)), max(1, round(h * s)))
+    f = cv2.resize(np.asarray(face, np.float32), size, interpolation=cv2.INTER_AREA) > 0.5
+    n, labels = cv2.connectedComponents(f.astype(np.uint8))
+    yy, xx = np.mgrid[0:size[1], 0:size[0]].astype(np.float32)
+    best = np.full(f.shape, np.inf, np.float32)
+    out = np.zeros(f.shape, np.float32)
+    for k in range(1, n):
+        mo = cv2.moments((labels == k).astype(np.float32))
+        if mo["m00"] < 4:
+            continue
+        cx, cy = mo["m10"] / mo["m00"], mo["m01"] / mo["m00"]
+        a, b, c = mo["mu20"] / mo["m00"], mo["mu11"] / mo["m00"], mo["mu02"] / mo["m00"]
+        t = 0.5 * np.arctan2(2 * b, a - c)
+        ux, uy = -np.sin(t), np.cos(t)
+        if ux < 0:
+            ux, uy = -ux, -uy
+        fs = float(np.sqrt(mo["m00"]))
+        d = np.hypot(xx - cx, yy - cy) / fs
+        lx = ((xx - cx) * ux + (yy - cy) * uy) / fs
+        nearer = d < best
+        best = np.where(nearer, d, best)
+        out = np.where(nearer, lx, out)
+    return out
+
+
+def apply_dodge_burn(img: np.ndarray, masks: dict[str, np.ndarray] | None,
+                     p: RetouchParams) -> np.ndarray:
+    if not p.micro_dodge_burn and not p.dodge_burn:
+        return img
+    h, w = img.shape[:2]
+    full_w = current_region(h, w).full_w
+    ev = np.zeros((h, w), np.float32)
+    if p.micro_dodge_burn:
+        fs = face_size_px(masks, full_w)
+        if fs is None or "skin" not in (masks or {}):
+            warnings.warn("micro_dodge_burn skipped: needs the 'skin' and 'face' masks",
+                          stacklevel=3)
+        else:
+            skin = np.clip(sample_resized(np.asarray(masks["skin"], np.float32), h, w), 0, 1)
+            ly = np.log2(np.maximum(luminance(img), 1e-6)).astype(np.float32)
+            reg = _REGION.get()
+            coarse = reg.fields.get("micro_db") if reg is not None else None
+            if coarse is None:  # whole image: a field, so every tile sees the same values
+                coarse = _nblur(ly, skin, max(1.5, COARSE * fs))
+                if reg is not None and reg.analysis:
+                    reg.fields["micro_db"] = coarse
+                    if reg.wanted <= reg.fields.keys():
+                        raise AnalysisDone
+            else:
+                coarse = sample_resized(coarse, h, w)
+            mid = _nblur(ly, skin, max(0.6, FINE * fs)) - coarse
+            ev -= MICRO_MAX * p.micro_dodge_burn * mid * skin
+    if p.dodge_burn:
+        macro = np.zeros((h, w), np.float32)
+        side = None
+        for d in p.dodge_burn:
+            if not masks or d.region not in masks:
+                warnings.warn(f"dodge_burn on {d.region!r} skipped: no such mask",
+                              stacklevel=3)
+                continue
+            m = np.clip(sample_resized(np.asarray(masks[d.region], np.float32), h, w), 0, 1)
+            if d.side != "both":
+                if "face" not in masks:
+                    warnings.warn("dodge_burn side skipped: no 'face' mask", stacklevel=3)
+                    continue
+                if side is None:
+                    side = sample_resized(_side_field(masks["face"]), h, w)
+                left = 1.0 - smoothstep(side, -0.03, 0.03)
+                m = m * (left if d.side == "left" else 1.0 - left)
+            macro += d.ev * m
+        ev += np.clip(macro, -CAP_EV, CAP_EV)
+    if not ev.any():
+        return img
+    return (img * np.exp2(ev)[..., None]).astype(np.float32, copy=False)

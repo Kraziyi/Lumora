@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from lumora.masks.spec import MaskSpec
 
@@ -165,6 +165,23 @@ class StarParams(BaseModel):
     fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
 
 
+BlendMode = Literal["normal", "luminosity", "color", "soft_light", "overlay", "multiply",
+                    "screen"]
+
+
+class GradientMapParams(BaseModel):
+    """Map luminance to colours (issue #157): `stops` are (position 0..1 of display
+    luminance, sRGB colour), blended onto the image with `blend` at `opacity`. No stops is
+    identity."""
+
+    stops: list[tuple[float, tuple[float, float, float]]] = []
+    opacity: float = Field(1.0, ge=0, le=1)
+    blend: BlendMode = "normal"
+
+    def is_identity(self) -> bool:
+        return not self.stops or self.opacity == 0
+
+
 class InkAdjust(BaseModel):
     cyan: float = Field(0.0, ge=-1, le=1)
     magenta: float = Field(0.0, ge=-1, le=1)
@@ -212,6 +229,21 @@ class CalibrationParams(BaseModel):
         return self == CalibrationParams()
 
 
+DodgeBurnRegion = Literal["forehead", "brows", "eyes", "under_eyes", "nose", "cheekbones",
+                          "lips", "jaw", "face", "skin"]
+
+
+class DodgeBurn(BaseModel):
+    """One macro dodge (+) or burn (-) on a portrait region, in stops (issue #154).
+
+    `side` limits it to the image-left or image-right half of each face (split along the
+    face's own axis); a dodge must be on the side the key light already comes from."""
+
+    region: DodgeBurnRegion
+    ev: float = Field(..., ge=-0.5, le=0.5)
+    side: Literal["both", "left", "right"] = "both"
+
+
 class RetouchParams(BaseModel):
     """Portrait retouching on the portrait masks (issues #51, #154-#156). Natural only:
     light and colour, never shape."""
@@ -219,6 +251,53 @@ class RetouchParams(BaseModel):
     skin_color_evening: float = Field(0.0, ge=0, le=1, description=(
         "Pull blotchy red/yellow patches of skin toward the surrounding skin colour; "
         "lightness and texture are kept. Needs the 'skin' mask"))
+    micro_dodge_burn: float = Field(0.0, ge=0, le=1, description=(
+        "Even small light/dark patches and creases of the skin (luminance only, pores "
+        "kept); 1 removes most of them. Needs the 'skin' and 'face' masks"))
+    dodge_burn: list[DodgeBurn] = Field(default_factory=list, description=(
+        "Macro dodge & burn: sculpt with light along the face's planes, never reshape"))
+    shine_reduction: float = Field(0.0, ge=0, le=1, description=(
+        "Tame oily hotspots on the face toward the surrounding skin colour, keeping them "
+        "lit. Needs the 'face' mask"))
+    skin_highlight_rolloff: float = Field(0.0, ge=0, le=1, description=(
+        "Soft shoulder for bright skin (display values above 0.72). Needs the 'skin' mask"))
+    sclera_whitening: float = Field(0.0, ge=0, le=1, description=(
+        "Take redness out of the whites of the eyes (lightness and catchlights kept). "
+        "Needs the 'eyes' mask"))
+
+
+class BackdropParams(BaseModel):
+    """Even a studio / seamless backdrop (issue #159): inside `mask`, everything coarser
+    than `detail_radius` (wrinkles, scuffs, uneven light) is replaced by a smooth quadratic
+    fit of the backdrop; finer grain stays."""
+
+    mask: str | MaskSpec | None = None
+    amount: float = Field(0.0, ge=0, le=1)
+    detail_radius: float = Field(0.004, gt=0, le=0.02, description="Fraction of the diagonal")
+
+    @model_validator(mode="after")
+    def _needs_mask(self) -> BackdropParams:
+        if self.amount > 0 and self.mask is None:
+            raise ValueError("backdrop.amount > 0 needs a mask (e.g. a colour range of the "
+                             "backdrop)")
+        return self
+
+
+class MonoParams(BaseModel):
+    """Black-and-white conversion with a per-hue mixer (issue #155), like Lightroom's B&W
+    panel: each weight brightens (+) or darkens (-) that hue's grey by up to one stop,
+    scaled by saturation. All weights 0 is plain luminance. Colour grading after it tones
+    the result."""
+
+    enabled: bool = False
+    red: float = Field(0.0, ge=-1, le=1)
+    orange: float = Field(0.0, ge=-1, le=1)
+    yellow: float = Field(0.0, ge=-1, le=1)
+    green: float = Field(0.0, ge=-1, le=1)
+    aqua: float = Field(0.0, ge=-1, le=1)
+    blue: float = Field(0.0, ge=-1, le=1)
+    purple: float = Field(0.0, ge=-1, le=1)
+    magenta: float = Field(0.0, ge=-1, le=1)
 
 
 class LocalAdjustment(BaseModel):
@@ -239,6 +318,16 @@ class LocalAdjustment(BaseModel):
     feather_px: float = 0.0
     invert: bool = False
     amount: float = Field(1.0, ge=0, le=1)
+    # Layer-style controls (issue #157)
+    blend: BlendMode = Field("normal", description=(
+        "How the adjusted layer combines with what is below: luminosity keeps colour "
+        "(curves without saturation shifts), color keeps lightness"))
+    band: Literal["all", "low", "high"] = Field("all", description=(
+        "Keep only the low-frequency (tone/colour) or high-frequency (texture) part of the "
+        "change, split at band_radius"))
+    band_radius: float = Field(0.005, gt=0, le=0.03, description="Fraction of the diagonal")
+    regrain: float = Field(0.0, ge=0, le=1, description=(
+        "Re-add the fine grain the adjustment removed (avoids plastic-looking smoothing)"))
 
 
 class FilmParams(BaseModel):
@@ -274,8 +363,11 @@ class EditParams(BaseModel):
     color: ColorParams = ColorParams()
     hsl: HSLParams = HSLParams()
     grading: ColorGradingParams = ColorGradingParams()
+    gradient_map: GradientMapParams = GradientMapParams()
     selective_color: SelectiveColorParams = SelectiveColorParams()
+    mono: MonoParams = MonoParams()
     retouch: RetouchParams = RetouchParams()
+    backdrop: BackdropParams = BackdropParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     local: list[LocalAdjustment] = []
