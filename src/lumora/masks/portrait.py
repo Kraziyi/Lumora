@@ -35,7 +35,7 @@ from typing import Literal
 import cv2
 import numpy as np
 
-from lumora.core.color import rgb_to_lab
+from lumora.core.color import luminance, rgb_to_lab
 from lumora.core.io import to_display
 
 PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "nose", "lips", "teeth",
@@ -222,20 +222,28 @@ def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
 
 # ---- masks ---------------------------------------------------------------------------------
 
-def _skin_colour(lab: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
-    """Likelihood that each pixel has the sampled skin's colour (Mahalanobis in Lab, with
-    lightness weighted loosely so shading stays skin and dark hair does not)."""
-    px = lab[sample]
-    if len(px) < 20:
+def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
+    """Likelihood that each pixel has the sampled skin's colour.
+
+    Compared in rg chromaticity (R, G over R + G + B in linear light), which does not change
+    with shading, so the shadow side of a strongly lit face stays skin; only pixels more than
+    about four stops darker than the sampled skin (hair, deep shadow) are left out.
+    """
+    if int(sample.sum()) < 20:
         return None
+    x = np.maximum(np.asarray(img, np.float32), 0)
+    tot = x.sum(axis=2)
+    rg = x[..., :2] / np.maximum(tot, 1e-6)[..., None]
+    px = rg[sample]
     mu = np.median(px, axis=0)
-    cov = np.cov((px - mu).T) + np.diag([16.0, 4.0, 4.0])
-    cov[0, :] *= 2.0
-    cov[:, 0] *= 2.0
+    cov = np.cov((px - mu).T) + np.eye(2) * 0.012 ** 2
     inv = np.linalg.inv(cov).astype(np.float32)
-    d = (lab - mu.astype(np.float32)).reshape(-1, 3)
-    m2 = np.einsum("ij,jk,ik->i", d, inv, d).reshape(lab.shape[:2])
-    return (1.0 - _smooth(np.sqrt(m2), 2.5, 4.0)).astype(np.float32)
+    d = (rg - mu.astype(np.float32)).reshape(-1, 2)
+    m2 = np.einsum("ij,jk,ik->i", d, inv, d).reshape(rg.shape[:2])
+    like = 1.0 - _smooth(np.sqrt(m2), 2.5, 4.0)
+    y = luminance(x)
+    stops_below = np.log2(max(float(np.median(y[sample])), 1e-6) / np.maximum(y, 1e-6))
+    return (like * (1.0 - _smooth(stops_below, 3.5, 4.5))).astype(np.float32)
 
 
 def portrait_masks(img: np.ndarray, faces: list[Face],
@@ -265,7 +273,7 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
         feature = np.maximum.reduce([parts["eyes"], parts["brows"], parts["lips"]])
         core = _ellipse(lx, ly, 0.0, 0.3, 0.7, 0.9, 0.05)
         sample = (core > 0.5) & (feature < 0.05)
-        like = _skin_colour(lab, sample)
+        like = _skin_colour(small, sample)
         if like is not None:
             skin_c = np.maximum(skin_c, like)
         r = np.hypot(lx, (ly - 0.6) / 1.6)  # within a few face sizes (neck, hands)
