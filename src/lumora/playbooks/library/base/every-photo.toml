@@ -1,0 +1,31 @@
+id = "base/every-photo"
+title = "Every photo"
+zh = "所有照片"
+
+[[steps]]
+id = "dust"
+need = "should"
+stage = 10
+tools = ["detect_sensor_dust"]
+why = "find dust spots before grading; heal them in the plan"
+
+[[steps]]
+id = "level"
+need = "optional"
+stage = 10
+tools = ["measure_level", "auto_framing"]
+why = "straighten only when a horizon or verticals matter"
+
+[[steps]]
+id = "grade"
+need = "must"
+stage = 80
+tools = ["prepare_edit", "submit_edit"]
+why = "the look: read the preview, write the plan; refine with edit_tweak or another prompt"
+
+[[steps]]
+id = "export"
+need = "optional"
+stage = 90
+tools = ["edit_render"]
+why = "write the final file"

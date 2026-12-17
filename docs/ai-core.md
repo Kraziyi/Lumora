@@ -162,6 +162,14 @@ The AI loop is designed to read little:
 - `tests/e2e/test_token_budget.py` measures a 3-turn grade (about 5k tokens today, down
   from 24k).
 
+### Guidance: from the person's intent to tools
+
+No built-in agents and no orchestration layer (owner decision, 2026-12-17): the person
+states the direction, the AI picks the tools. To make that cheap, MCP lists only the core
+editing tools and indexes the rest (`list_tools`, #163), and `guide` serves composable
+fragments that map an intent to ordered steps, tools, grading hints and pitfalls (#165, see
+tools.md). Scenarios and a scorer in `tests/guidance/` measure step coverage and tokens.
+
 ## 6. Providers and configuration
 
 ```python

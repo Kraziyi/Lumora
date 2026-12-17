@@ -1,0 +1,7 @@
+id = "portrait/backlit"
+title = "Backlit and rim-light portrait"
+zh = "逆光人像"
+aliases = ["backlit portrait", "rim light", "hair light", "逆光人像", "轮廓光"]
+includes = ["base/every-photo"]
+composes_with = ["portrait/close-up", "portrait/half-body"]
+grading = "Lift the face locally, keep the glowing rim; keep flare warm but restore some contrast on the face."

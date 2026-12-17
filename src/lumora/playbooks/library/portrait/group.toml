@@ -1,0 +1,14 @@
+id = "portrait/group"
+title = "Group photo"
+zh = "合影"
+aliases = ["group photo", "group", "family photo", "team photo", "合影", "集体照", "全家福"]
+includes = ["base/every-photo"]
+grading = "Consistent skin tones across everyone; even light from edge to edge; no person darker in a corner."
+
+[[steps]]
+id = "pick"
+need = "should"
+stage = 15
+tools = ["cull_group"]
+status = "planned"
+why = "frame with everyone's eyes open (#139)"
