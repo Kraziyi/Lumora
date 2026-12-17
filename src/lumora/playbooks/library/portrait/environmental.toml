@@ -1,0 +1,13 @@
+id = "portrait/environmental"
+title = "Environmental portrait"
+zh = "环境人像"
+aliases = ["environmental portrait", "environmental", "street portrait", "travel portrait", "环境人像", "街拍人像", "远景人像", "全身"]
+includes = ["base/every-photo"]
+grading = "Subject separation from light and colour, not blur: slightly brighter and warmer subject, calmer background; keep the place recognisable."
+
+[[steps]]
+id = "masks"
+need = "should"
+stage = 60
+tools = ["compute_masks"]
+why = "subject versus background"

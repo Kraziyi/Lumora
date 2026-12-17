@@ -17,12 +17,12 @@ from typing import Any
 
 # The editing loop plus discovery: enough to grade and export a photo without a lookup.
 CORE = frozenset({
-    "list_tools", "get_task_spec",
+    "guide", "list_tools",
     "prepare_edit", "submit_edit", "edit_log", "edit_checkout", "edit_tweak", "undo_edit",
     "edit_render",
 })
 
-SUMMARY_WORDS = 16
+SUMMARY_WORDS = 12
 
 
 def list_all() -> bool:

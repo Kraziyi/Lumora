@@ -1,0 +1,14 @@
+id = "astro/star-trails"
+title = "Star trails"
+zh = "星轨"
+aliases = ["star trails", "startrails", "trails", "星轨", "同心圆"]
+includes = ["base/night", "base/sequence"]
+grading = "Trails should be continuous and neutral to slightly blue; a clean ground from the median stack; keep the sky dark."
+pitfalls = ["gaps between frames break trails: let gap filling interpolate"]
+
+[[steps]]
+id = "stack_trails"
+need = "must"
+stage = 20
+tools = ["stack_star_trails"]
+why = "trails with gap filling, ground from a separate median"

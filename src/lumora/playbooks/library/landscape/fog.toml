@@ -1,0 +1,8 @@
+id = "landscape/fog"
+title = "Fog and mist"
+zh = "雾景"
+aliases = ["fog", "mist", "misty", "haze", "雾", "云雾", "薄雾", "雾中"]
+includes = ["landscape/general"]
+composes_with = ["landscape/forest", "landscape/mountains"]
+grading = "Keep the fog: do not dehaze globally. Shape depth with gentle local contrast on near subjects and let far layers fade. Low contrast and a soft palette are the look."
+pitfalls = ["dehaze and clarity destroy the mood", "fog shows banding: avoid strong curves on smooth gradients"]

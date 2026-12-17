@@ -1,0 +1,8 @@
+id = "landscape/snow"
+title = "Snow and ice"
+zh = "雪景、冰"
+aliases = ["snow", "ice", "winter", "glacier", "雪", "雪山", "冰川", "冬天"]
+includes = ["landscape/general"]
+composes_with = ["landscape/mountains"]
+grading = "Snow stays white with texture: expose it bright, then recover highlights; shadows on snow can be blue, but lit snow must not be."
+pitfalls = ["metering makes snow grey: raise exposure", "a global cool white balance turns all snow blue"]

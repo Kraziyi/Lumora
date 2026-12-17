@@ -1,0 +1,7 @@
+id = "landscape/seascape"
+title = "Seascape, long exposure"
+zh = "海景、慢门"
+aliases = ["seascape", "long exposure", "silky water", "ocean", "海景", "慢门", "长曝光", "海边", "丝滑"]
+includes = ["landscape/general"]
+grading = "Silky water reads best slightly cool with clean whites; keep texture and contrast on rocks with local clarity; avoid making the water flat grey."
+pitfalls = ["long exposures show sensor dust clearly: check dust first", "ND filters leave a colour cast: correct white balance first"]

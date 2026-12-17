@@ -807,6 +807,33 @@ def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
     return describe(inp.names, inp.category)
 
 
+class GuideInput(BaseModel):
+    ids: list[str] | None = None
+    query: str | None = None
+    folder: str | None = None  # photo folder: its .lumora/playbooks overrides built-ins
+
+
+@tool("guide", "How to process a kind of shot with Lumora, from the person's stated intent. "
+      "No arguments: index of guide fragments (id, title). `query` (the person's words, any "
+      "language): suggested fragment ids. `ids`: the merged steps in order (which tools, must "
+      "/ should / optional), grading hints and pitfalls. Advice only: you decide.",
+      GuideInput, category="meta")
+def guide_tool(inp: GuideInput) -> dict[str, Any]:
+    from lumora import playbooks
+
+    frags, problems = playbooks.load(inp.folder)
+    if inp.ids:
+        out = playbooks.compose(frags, inp.ids, available=set(REGISTRY))
+    elif inp.query:
+        out = playbooks.lookup(frags, inp.query)
+    else:
+        out = {"index": playbooks.index(frags),
+               "next": "pick ids for the person's intent (or pass query), then guide {ids}"}
+    if problems:
+        out["problems"] = problems
+    return out
+
+
 # ---- intermediate previews and state records ---------------------------------------------
 # Every executing tool can write a small sRGB preview next to its output and returns a
 # `state` record, so a person (or the AI) sees the intermediate result before the next

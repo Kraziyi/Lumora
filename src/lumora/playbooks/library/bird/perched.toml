@@ -1,0 +1,14 @@
+id = "bird/perched"
+title = "Perched bird"
+zh = "停枝鸟"
+aliases = ["perched", "bird", "birds", "kingfisher", "鸟", "停枝", "翠鸟", "鸟类"]
+includes = ["base/every-photo"]
+grading = "Eye sharp with a catchlight; feather detail without crunchy sharpening; background smooth and darker or calmer than the bird."
+pitfalls = ["sharpening the background brings out noise", "over-saturated plumage loses detail"]
+
+[[steps]]
+id = "masks"
+need = "should"
+stage = 60
+tools = ["compute_masks"]
+why = "subject mask; bird and eye masks come with #118"

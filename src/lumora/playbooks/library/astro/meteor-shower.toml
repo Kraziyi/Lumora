@@ -1,0 +1,37 @@
+id = "astro/meteor-shower"
+title = "Meteor shower composite"
+zh = "流星雨合成"
+aliases = ["meteor shower", "meteors", "meteor", "geminids", "perseids", "流星雨", "流星", "双子座", "英仙座"]
+includes = ["base/night", "base/sequence"]
+composes_with = ["astro/milky-way", "landscape/panorama"]
+grading = "Keep meteor colours (green/magenta heads); the radiant direction should read; do not darken the sky so much that faint trails vanish."
+pitfalls = ["planes blink and have parallel twin lines", "satellites are even in brightness with no taper"]
+
+[[steps]]
+id = "stack_sky"
+need = "must"
+stage = 20
+tools = ["stack_astro"]
+why = "clean base sky to composite onto"
+
+[[steps]]
+id = "find_meteors"
+need = "must"
+stage = 30
+tools = ["detect_meteors", "review_meteors"]
+why = "detect streaks, then keep real meteors and drop planes and satellites"
+
+[[steps]]
+id = "composite_plan"
+need = "should"
+stage = 35
+tools = ["prepare_meteor_composite"]
+why = "check alignment toward the radiant before compositing"
+after = ["find_meteors"]
+
+[[steps]]
+id = "composite"
+need = "must"
+stage = 40
+tools = ["composite_meteors"]
+after = ["stack_sky", "find_meteors"]

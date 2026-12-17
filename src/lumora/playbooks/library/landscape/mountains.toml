@@ -1,0 +1,7 @@
+id = "landscape/mountains"
+title = "Mountains and layers"
+zh = "山景、层次"
+aliases = ["mountain", "mountains", "ridge", "peaks", "layers", "山", "山脉", "层峦", "雪山"]
+includes = ["landscape/general"]
+composes_with = ["landscape/snow", "landscape/fog", "landscape/panorama"]
+grading = "Build depth with aerial perspective: near ridges darker and more contrasty, far ridges lighter and bluer; dodge the light on peaks locally."

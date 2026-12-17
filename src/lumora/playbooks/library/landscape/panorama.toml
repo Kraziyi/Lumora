@@ -1,0 +1,14 @@
+id = "landscape/panorama"
+title = "Panorama"
+zh = "全景接片"
+aliases = ["panorama", "pano", "stitch", "全景", "接片", "拼接"]
+includes = ["landscape/general"]
+composes_with = ["landscape/hdr-bracket", "astro/milky-way"]
+grading = "Grade the stitched result once; check seams and exposure matching at the overlap before grading."
+
+[[steps]]
+id = "stitch"
+need = "must"
+stage = 20
+tools = ["stitch_panorama"]
+why = "projection and crop come from the rule plan; prepare_panorama only when it warns"

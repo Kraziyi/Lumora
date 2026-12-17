@@ -111,14 +111,14 @@ def guided_trace(sc: Scenario, intent: str) -> Trace:
 
     _, index_cost = run({})
     found, query_cost = run({"query": intent})
-    chosen, body_cost = run({"ids": found["ids"][:2]})
+    assert found["ids"][:1] == [sc.guide], (intent, found)
+    chosen, body_cost = run({"ids": found["ids"]})
     calls = [(t, 0) for step in chosen["steps"] if step.get("must") or step.get("should")
              for t in step["tools"]]
     return Trace(context=mcp_startup_tokens() + index_cost + query_cost + body_cost,
                  calls=calls)
 
 
-@pytest.mark.xfail(strict=True, reason="#165: guide tool and fragment library")
 @pytest.mark.parametrize("lang", [0, 1], ids=["en", "zh"])
 def test_target_guided_agent(lang, monkeypatch):
     baseline = baseline_tokens(monkeypatch)
