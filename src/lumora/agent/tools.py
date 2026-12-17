@@ -671,13 +671,15 @@ class MasksInput(BaseModel):
     output_dir: str = Field(..., description="Folder for one 16-bit PNG per mask")
     names: list[str] | None = Field(None, description="Default: every mask available")
     models: bool = Field(False, description="Use (and on first use download) the mask "
-                                            "models of lumora[masks]; default rules or "
-                                            "already-downloaded models")
+                                            "models of lumora[masks] and the face detector; "
+                                            "default rules or already-downloaded models")
 
 
 @tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
-      "foreground, subject) and depth (0 near, 1 far), as PNGs, with what decided each "
-      "(model or rule). Plans use them as local targets or {type: named|depth}.",
+      "foreground, subject), depth (0 near, 1 far) and, when it has faces, portrait masks "
+      "(face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead), "
+      "as PNGs, with what decided each and the faces found. Plans use them as local targets "
+      "or {type: named|depth}.",
       MasksInput, category="single")
 def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
     import cv2
@@ -695,7 +697,9 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
         p = out / f"{k}.png"
         cv2.imwrite(str(p), (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
         paths[k] = str(p)
-    return {"masks": paths, "decided_by": ms.decided_by}
+    faces = [{"box": [round(v, 4) for v in f.box], "score": round(f.score, 3)}
+             for f in ms.faces]
+    return {"masks": paths, "decided_by": ms.decided_by, "faces": faces}
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")

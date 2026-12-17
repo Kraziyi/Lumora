@@ -157,8 +157,12 @@ scene.horizon_y. Otherwise use a parametric MaskSpec, for example
 {{"components": [{{"shape": {{"type": "linear", "x0": 0.5, "y0": 0.0, "x1": 0.5, "y1": 0.5}}}}]}}
 (linear: 1 at (x0, y0) fading to 0 at (x1, y1); also "radial" cx, cy, rx, ry, feather; \
 "luminance" lo, hi, feather; "color" samples [[r, g, b]], tolerance; "named" name (one of \
-available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); coordinates are \
-0..1 from the top-left).
+available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); "channel" \
+channel, minus, lo, hi (red/green/blue/luminance 0..1, lab_a/lab_b /100; e.g. red minus blue \
+picks red blotches); coordinates are 0..1 from the top-left). A MaskSpec may add "grow" \
+(+-0.05 of the width) and "levels" [black, white, gamma]. Portrait masks (face, skin, eyes, \
+brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) exist only when the photo \
+has a face: keep portrait edits natural, light and colour only.
 
 Editable parameters (path: type [range] default - meaning):
 {{guide}}

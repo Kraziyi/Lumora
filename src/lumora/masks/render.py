@@ -5,10 +5,11 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from lumora.core.color import luminance, rgb_to_lab, srgb_to_work
+from lumora.core.color import luminance, rgb_to_lab, srgb_to_work, work_to_srgb
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.masks.spec import (
     BrushMask,
+    ChannelMask,
     ColorRangeMask,
     DepthRangeMask,
     LinearGradientMask,
@@ -116,6 +117,43 @@ def depth_range(h: int, w: int, s: DepthRangeMask,
     return (lo * hi).astype(np.float32, copy=False)
 
 
+def _channel_values(img: np.ndarray, ch: str, cache: dict) -> np.ndarray:
+    if ch in ("lab_a", "lab_b"):
+        if "lab" not in cache:
+            cache["lab"] = rgb_to_lab(img)
+        return cache["lab"][..., 1 if ch == "lab_a" else 2] / 100.0
+    if ch == "luminance":
+        return linear_to_srgb(np.clip(luminance(img), 0, 1))
+    if "srgb" not in cache:
+        cache["srgb"] = linear_to_srgb(np.clip(work_to_srgb(img, gamut_map=False), 0, 1))
+    return cache["srgb"][..., ("red", "green", "blue").index(ch)]
+
+
+def channel_range(img: np.ndarray, s: ChannelMask) -> np.ndarray:
+    cache: dict = {}
+    v = _channel_values(img, s.channel, cache)
+    if s.minus:
+        v = v - _channel_values(img, s.minus, cache)
+    f = max(s.feather, 1e-4)
+    lo = smoothstep(v, s.lo - f, s.lo) if s.lo > -1 else np.ones_like(v)
+    hi = 1.0 - smoothstep(v, s.hi, s.hi + f) if s.hi < 1 else np.ones_like(v)
+    return (lo * hi).astype(np.float32, copy=False)
+
+
+def grow_px(spec: MaskSpec | str, full_w: int) -> int:
+    """Pixels a mask's grow/contract reaches (the render halo it needs)."""
+    g = 0.0 if isinstance(spec, str) else spec.grow
+    return int(round(abs(g) * full_w))
+
+
+def _grow(m: np.ndarray, px: int, expand: bool) -> np.ndarray:
+    if px <= 0:
+        return m
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * px + 1, 2 * px + 1))
+    op = cv2.dilate if expand else cv2.erode
+    return op(m, k, borderType=cv2.BORDER_REPLICATE)
+
+
 def named_in(spec: MaskSpec | str) -> set[str]:
     """Names of the named masks a mask needs ("depth" for a depth range)."""
     if isinstance(spec, str):
@@ -146,6 +184,8 @@ def rasterize_shape(shape, img: np.ndarray,
         return _named(shape.name, h, w, named)
     if isinstance(shape, DepthRangeMask):
         return depth_range(h, w, shape, named)
+    if isinstance(shape, ChannelMask):
+        return channel_range(img, shape)
     raise TypeError(f"unknown mask shape {type(shape).__name__}")
 
 
@@ -167,6 +207,11 @@ def rasterize(spec: MaskSpec | str, img: np.ndarray,
             acc = acc * (1.0 - m)
         else:  # intersect
             acc = acc * m
+    if spec.grow:
+        acc = _grow(acc, grow_px(spec, current_region(h, w).full_w), spec.grow > 0)
+    if spec.levels is not None:
+        black, white, gamma = spec.levels
+        acc = np.clip((acc - black) / max(white - black, 1e-6), 0, 1) ** max(gamma, 1e-3)
     if spec.invert:
         acc = 1.0 - acc
     return (acc * spec.density).astype(np.float32, copy=False)
