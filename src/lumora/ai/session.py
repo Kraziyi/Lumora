@@ -47,7 +47,7 @@ from lumora.ai.plan import (
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
-from lumora.core.params import EditParams
+from lumora.core.params import EditParams, RetouchParams
 
 SESSION_VERSION = "lumora.session/1"
 PREVIEW_SIDE = 1024
@@ -406,7 +406,7 @@ class EditSession:
     def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
         from lumora.masks.render import named_in
 
-        if any(named_in(la.mask) for la in params.local):
+        if any(named_in(la.mask) for la in params.local) or params.retouch != RetouchParams():
             return self.masks()
         return None
 
@@ -599,6 +599,8 @@ class EditSession:
                                 "photographer locked " + ", ".join(self.state.locks) + ". "
                                 "Leave them as they are.")
         planned, clamped = self._guard_colour(base.params, planned)
+        planned, light = self._guard_light(base.params, planned)
+        clamped = clamped + light
         if clamped:
             res["clamped"] = clamped
         self.state.pending_clarify = None
@@ -635,6 +637,32 @@ class EditSession:
         res["warnings"] = [w for n in new for w in n.warnings]
         res["_previews"] = (ans.kind, [n.id for n in new], [n.id for n in finals], base.id)
         return res
+
+    def _guard_light(self, before: EditParams, planned: list) -> tuple[list, list]:
+        """Drop dodges on the shadow side of a face (lumora.ai.light_guard, #154)."""
+        from lumora.ai.color_guard import GUARD_SIDE
+        from lumora.ai.light_guard import guard_dodge_burn
+
+        if not any(d.side != "both" and d.ev > 0 for _, _, st in planned
+                   for d in st[-1][1].retouch.dodge_burn):
+            return planned, []
+        from lumora.core.color import srgb_to_work
+        from lumora.core.image import srgb_to_linear
+        from lumora.single.portrait_tone import measure_portrait_tone
+
+        lin = srgb_to_work(srgb_to_linear(self._display(before, GUARD_SIDE)))
+        metrics = measure_portrait_tone(lin, self.masks())
+        out, reports = [], []
+        for label, plan, stages in planned:
+            name, params, warnings = stages[-1]
+            kept, rep = guard_dodge_burn(params, metrics, self.state.locks)
+            if rep is not None:
+                warnings = [*warnings, "clamped " + ", ".join(rep["fields"]) + ": "
+                            + rep["reason"]]
+                stages = [*stages[:-1], (name, kept, warnings)]
+                reports.append({"variant": label or None, **rep})
+            out.append((label, plan, stages))
+        return out, reports
 
     def _guard_colour(self, before: EditParams, planned: list) -> tuple[list, list]:
         """Scale back raised saturation that clips colours (lumora.ai.color_guard)."""

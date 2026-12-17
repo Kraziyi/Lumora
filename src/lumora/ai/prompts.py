@@ -67,6 +67,12 @@ def parameter_guide() -> str:
                  "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "
                  "yellows. calibration: primary hue/saturation (red_hue + turns skin "
                  "toward yellow). retouch.skin_color_evening needs the 'skin' mask.")
+    lines.append("retouch.micro_dodge_burn evens skin blotches (light only, pores kept); "
+                 "retouch.dodge_burn: [{region: forehead|brows|eyes|under_eyes|nose|"
+                 "cheekbones|lips|jaw|face|skin, ev: -0.5..0.5, side: both|left|right}] "
+                 "sculpts with light; dodge only on the side the key light comes from "
+                 "(stats.portrait.key_side), never reshape. Portrait stats: skin_zone, "
+                 "lighting_ratio_ev, skin_unevenness_ev, separation_ev.")
     lines.append("Local adjustment fields (inside local[].adjustments): "
                  + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
     return "\n".join(lines)
