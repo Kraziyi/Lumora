@@ -50,6 +50,8 @@ from lumora.single.blend import (
 )
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
+from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
+from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
@@ -103,6 +105,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_curve(out, params.curve)
     out = apply_color(out, params.color)
     out = apply_hsl(out, params.hsl)
+    out = apply_mono(out, params.mono)
     out = apply_grading(out, params.grading)
     out = apply_gradient_map(out, params.gradient_map)
     out = apply_selective_color(out, params.selective_color)
@@ -150,7 +153,8 @@ def _noise_halo(p: EditParams) -> int:
     return _ceil(_denoise_px(p.detail))
 
 
-def _late_halo(p: EditParams, h: int, w: int) -> int:
+def _late_halo(p: EditParams, h: int, w: int,
+               masks: dict[str, np.ndarray] | None = None) -> int:
     """Context needed by star separation, local adjustments, film and sharpening (after
     global presence)."""
     diag = float(np.hypot(h, w))
@@ -172,12 +176,16 @@ def _late_halo(p: EditParams, h: int, w: int) -> int:
     px += _sharpen_px(p.detail)
     if p.retouch.skin_color_evening > 0:
         px += even_halo(diag)
+    if p.retouch.micro_dodge_burn > 0:
+        px += micro_halo(masks, w)
+    if p.retouch.shine_reduction > 0:
+        px += shine_halo(masks, w)
     return _ceil(px)
 
 
 def _needs_analysis(p: EditParams) -> bool:
     return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
-            or p.retouch.skin_color_evening > 0)
+            or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0)
 
 
 def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.ndarray:
@@ -235,6 +243,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_curve(out, p.curve)
     out = apply_color(out, p.color)
     out = apply_hsl(out, p.hsl)
+    out = apply_mono(out, p.mono)
     out = apply_grading(out, p.grading)
     out = apply_gradient_map(out, p.gradient_map)
     out = apply_selective_color(out, p.selective_color)
@@ -250,6 +259,8 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         local = regrain(out, local, adj.regrain, salt=1000 + i)
         local = blend(out, local, adj.blend)
         out = out + (local - out) * m[..., None]
+    out = apply_dodge_burn(out, masks, p.retouch)
+    out = apply_editorial(out, masks, p.retouch)
     if stars is not None:
         out = out + stars
 
@@ -312,6 +323,8 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
     wanted |= {f"dehaze:local{i}" for i, a in enumerate(p.local) if a.presence.dehaze}
     if p.retouch.skin_color_evening > 0 and masks and "skin" in masks:
         wanted |= {"skin_even"}
+    if p.retouch.micro_dodge_burn > 0 and masks and {"skin", "face"} <= set(masks):
+        wanted |= {"micro_db"}
     reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted))
     try:
         with region(reg):
@@ -387,7 +400,7 @@ def render(img: np.ndarray, params: EditParams,
     size = max(h, w) if size <= 0 else size
     fields = _analysis_fields(img, p, masks, meta, seed) if _needs_analysis(p) else {}
     pad1 = _noise_halo(p)
-    late_pad = _late_halo(p, h, w)
+    late_pad = _late_halo(p, h, w, masks)
     pad2 = _ceil(_presence_halo(p.presence, float(np.hypot(h, w)))) + late_pad
     size = max(size, pad1, pad2)  # a tile at least as large as its halo
 
