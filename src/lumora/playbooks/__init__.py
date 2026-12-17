@@ -196,3 +196,79 @@ def compose(frags: dict[str, Fragment], ids: list[str],
     if conflicts:
         out["conflicts"] = conflicts
     return out
+
+
+GUIDANCE_CHARS = 1100  # ~300 tokens in a grading request
+
+
+def grading_hints(composed: dict[str, Any], limit: int = GUIDANCE_CHARS) -> list[str]:
+    """The grading hints and pitfalls of a composed guide, for a grading request."""
+    lines = list(composed.get("grading", [])) + [
+        f"avoid: {p}" for p in composed.get("pitfalls", [])]
+    out, used = [], 0
+    for line in lines:
+        if used + len(line) > limit:
+            break
+        out.append(line)
+        used += len(line)
+    return out
+
+
+START = """Lumora edits photos through tools; you decide, Lumora validates and renders.
+1. Know what the person wants: the kind of shot and the look. Ask once if it is unclear.
+2. `guide {}` lists how-to fragments. Pick the ids that fit, or `guide {query: <their words>}`.
+3. `guide {ids}` gives ordered steps (must / should / optional) with the tools for each,
+   grading hints and pitfalls. Steps are advice; skip or add steps when the photo needs it.
+4. Call the tools. Tools not listed are callable by name; `list_tools {names}` gives their
+   schemas. Pass the ids to `prepare_edit` as `guide` so grading turns see the hints.
+5. Read each result's warnings and metrics; look again only where something is flagged.
+   Export with `edit_render`."""
+
+
+def to_markdown(frag: Fragment, composed: dict[str, Any]) -> str:
+    """A fragment and its includes as Markdown (MCP resource, Claude Skill file)."""
+    lines = [f"# {frag.title}" + (f" / {frag.zh}" if frag.zh else ""), "",
+             f"id: `{frag.id}`"]
+    if frag.aliases:
+        lines.append("aliases: " + ", ".join(frag.aliases))
+    if frag.composes_with:
+        lines.append("combine with: " + ", ".join(f"`{c}`" for c in frag.composes_with))
+    lines += ["", "## Steps", ""]
+    for s in composed["steps"]:
+        need = next(n for n in NEEDS if s.get(n))
+        why = f": {s['why']}" if s.get("why") else ""
+        lines.append(f"- **{s['id']}** ({need}) " + ", ".join(f"`{t}`" for t in s["tools"]) + why)
+    for title, key in (("Grading", "grading"), ("Pitfalls", "pitfalls"),
+                       ("Notes", "notes"), ("Planned (tools not available yet)", "planned")):
+        if composed.get(key):
+            lines += ["", f"## {title}", ""] + [f"- {x}" for x in composed[key]]
+    return "\n".join(lines) + "\n"
+
+
+SKILL_HEADER = Path(__file__).with_name("skill_header.md")  # front matter + title
+
+
+def export_skill(out_dir: Path | str, available: set[str] | None = None) -> list[Path]:
+    """Write a Claude Skill: SKILL.md (how to start + the fragment index) and one Markdown
+    file per fragment, generated from the same TOML files as the `guide` tool."""
+    out = Path(out_dir)
+    (out / "guide").mkdir(parents=True, exist_ok=True)
+    frags, _ = load()
+    written = []
+    rows = []
+    for f in sorted(frags.values(), key=lambda f: f.id):
+        name = f.id.replace("/", "-") + ".md"
+        p = out / "guide" / name
+        p.write_text(to_markdown(f, compose(frags, [f.id], available)), encoding="utf-8")
+        written.append(p)
+        if not f.id.startswith("base/"):
+            rows.append(f"- [{f.id}](guide/{name}): {f.title}" + (f" / {f.zh}" if f.zh else ""))
+    header = SKILL_HEADER.read_text(encoding="utf-8").rstrip()
+    body = (header + "\n\n" + START + "\n\nWithout MCP, run any tool as `lumora tool run NAME '{json}'` "
+            "(`lumora tool list`, `lumora tool schema NAME`); the guide is "
+            "`lumora tool run guide '{\"ids\": [...]}'` or the files below.\n\n"
+            "## Guide fragments\n\nRead only the fragments that fit the person's intent; "
+            "each one already includes the base steps.\n\n" + "\n".join(rows) + "\n")
+    skill = out / "SKILL.md"
+    skill.write_text(body, encoding="utf-8")
+    return [skill, *written]

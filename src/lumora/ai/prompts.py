@@ -198,6 +198,9 @@ def user_text(req: GradingRequest) -> str:
             parts.append(f"Photographer's request: {req.prompt}")
     if req.genre_hint:
         parts.append(f"Genre hint from the photographer: {req.genre_hint}")
+    if req.guidance:
+        parts.append("Guide for this kind of shot (advice, the photographer's request wins):\n"
+                     + "\n".join(f"- {g}" for g in req.guidance))
     if req.history:
         parts.append("Earlier requests in this session:\n" + "\n".join(
             f"- {t.prompt or '(auto)'} -> {t.intent}" for t in req.history[-8:]))

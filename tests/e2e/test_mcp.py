@@ -70,6 +70,12 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         assert found["ids"][0] == "portrait/close-up"
         assert any("prepare_edit" in st["tools"] for st in steps)
         print("J2: guide")
+        assert [p.name for p in (await s.list_prompts()).prompts] == ["lumora_start"]
+        start = (await s.get_prompt("lumora_start")).messages[0].content.text
+        assert "guide" in start
+        res = await s.read_resource("lumora://guide/portrait/close-up")
+        assert "人像特写" in res.contents[0].text
+        print("J2: prompt and resources")
 
         prep = await s.call_tool("prepare_edit", {"input_path": str(photo)})
         req = _text(prep)["request"]

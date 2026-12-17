@@ -44,6 +44,17 @@ a sub-genre is adding a file; no genre appears in code (`tests/test_guide.py`). 
 advice: the AI decides. `tests/guidance/` checks that a scripted agent following the guide
 gets every scenario right, in English and Chinese, at a fraction of the full tool list.
 
+The same fragments reach every client (#167):
+
+- `prepare_edit {guide: [ids]}` (and `auto_edit`) remembers the ids in the photo's session;
+  every grading request then carries the fragments' grading hints and pitfalls (≤ ~300
+  tokens). Without ids, a `genre_hint` such as "流星雨" is looked up the same way.
+- MCP: prompt `lumora_start` (how to begin any job) and one Markdown resource per fragment,
+  `lumora://guide/<id>`.
+- Claude Skill: `lumora skill export DIR` writes `SKILL.md` (the start text + fragment index)
+  and `guide/<area>-<name>.md`, generated from the TOML files; use it with Claude in a chat
+  that drives the CLI.
+
 ## Rules
 
 - Tools are deterministic and never call a model. Where a judgement is needed the tool

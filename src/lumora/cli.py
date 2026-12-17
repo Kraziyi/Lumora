@@ -526,6 +526,20 @@ tool_app = typer.Typer(help="Call any Lumora tool with JSON arguments (same tool
                        no_args_is_help=True)
 app.add_typer(tool_app, name="tool")
 
+skill_app = typer.Typer(help="Claude Skill generated from the guide fragments.",
+                        no_args_is_help=True)
+app.add_typer(skill_app, name="skill")
+
+
+@skill_app.command("export")
+def skill_export(out_dir: Path) -> None:
+    """Write SKILL.md and one file per guide fragment into OUT_DIR (e.g. a skills folder)."""
+    from lumora import playbooks
+    from lumora.agent.tools import REGISTRY
+
+    files = playbooks.export_skill(out_dir, set(REGISTRY))
+    typer.echo(f"wrote {len(files)} files to {out_dir}")
+
 
 @tool_app.command("list")
 def tool_list(

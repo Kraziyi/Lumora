@@ -211,6 +211,8 @@ class PrepareEditInput(BaseModel):
     kind: Literal["edit", "variants"] = "edit"
     n_variants: int = Field(3, ge=2, le=4)
     include_spec: bool = Field(False, description="Also return instructions + schema")
+    guide: list[str] | None = Field(None, description="Guide fragment ids for this photo "
+                                    "(see the guide tool); remembered for later turns")
 
 
 @tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the spec_id of the "
@@ -230,6 +232,8 @@ def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
     from lumora.ai.edit import prepare_edit
     from lumora.ai.session import EditSession
 
+    if inp.guide is not None:
+        EditSession.open(inp.input_path).set_guide(inp.guide)
     if inp.from_node is None and inp.kind == "edit":
         return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint),
                                  inp.include_spec)
@@ -272,6 +276,7 @@ class AutoEditInput(BaseModel):
     provider: str | None = None
     output_path: str | None = None
     strength: float = 1.0
+    guide: list[str] | None = None  # guide fragment ids, remembered for later turns
 
 
 @tool("auto_edit", "Let Lumora's built-in model provider chain (rule-based grade as fallback) "
@@ -281,7 +286,10 @@ class AutoEditInput(BaseModel):
                         "auto_tone + rule-based grade"))
 def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
     from lumora.ai.edit import edit_with_providers
+    from lumora.ai.session import EditSession
 
+    if inp.guide is not None:
+        EditSession.open(inp.input_path).set_guide(inp.guide)
     return edit_with_providers(inp.input_path, inp.prompt, inp.provider, inp.output_path,
                                inp.strength)
 
@@ -828,6 +836,7 @@ def guide_tool(inp: GuideInput) -> dict[str, Any]:
     frags, problems = playbooks.load(inp.folder)
     if inp.ids:
         out = playbooks.compose(frags, inp.ids, available=set(REGISTRY))
+        out["next"] = "follow the steps; pass these ids to prepare_edit as guide"
     elif inp.query:
         out = playbooks.lookup(frags, inp.query)
     else:
