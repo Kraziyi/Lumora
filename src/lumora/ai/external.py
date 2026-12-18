@@ -67,9 +67,11 @@ def prepare(task: AITask | str, req: Any, root: Path,
         (d / name).write_bytes(img)
         names.append(name)
     text, _ = task.message(req)
-    instructions, schema = task.system(), task.schema()
+    (d / "instructions.md").write_text(task.system(), encoding="utf-8")
+    # Hash the same newline-normalised snapshot that describe() reads back.
+    instructions = (d / "instructions.md").read_text(encoding="utf-8")
+    schema = task.schema()
     sid = spec_id(task.name, instructions, schema)
-    (d / "instructions.md").write_text(instructions, encoding="utf-8")
     (d / "message.md").write_text(
         f"Spec: {sid} (unchanged unless this id changes)\n{text}", encoding="utf-8")
     (d / "schema.json").write_text(json.dumps(compact_schema(schema, instructions),
