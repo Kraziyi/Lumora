@@ -11,6 +11,8 @@ image, and are deterministic. Every threshold lives in THRESHOLDS.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import numpy as np
@@ -29,6 +31,8 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
                           "stack alignment"),
     "alignment_residual_px": (1.0, "alignment residual {v:.1f} px (> {t:g} px): look at the "
                                    "stack"),
+    "ghost_area_pct": (10., "motion covers {v:.1f} % (> {t:g} %): inspect moving subjects"),
+    "seam_cost": (.05, "seam difference {v:.3f} (> {t:g}): inspect the join"),
     "rejected_pct": (50.0, "{v:.0f} % of the frames rejected (> {t:g} %)"),
     "tilt_deg": (1.0, "horizon tilted {v:.1f} deg (> {t:g} deg)"),
     "frame_lost_pct": (30.0, "{v:.0f} % of the frame lost to rotate/crop (> {t:g} %)"),
@@ -133,10 +137,16 @@ def alignment_residual(ref: np.ndarray, frames: list[np.ndarray]) -> float:
     h, w = ref.shape[:2]
     scale = max(h, w) / max(_small(ref).shape[:2])
     a = luminance(_small(ref)).astype(np.float64)
+    if np.ptp(a) < 1e-7:
+        return 0.0
     worst = 0.0
     for f in frames:
         b = luminance(_small(f)).astype(np.float64)
-        (dx, dy), _ = cv2.phaseCorrelate(a, b)
+        if np.ptp(b) < 1e-7:
+            continue
+        (dx, dy), response = cv2.phaseCorrelate(a, b)
+        if response <= 0 or not np.isfinite(dx + dy):
+            continue
         worst = max(worst, float(np.hypot(dx, dy)) * scale)
     return _r(worst, 2)
 
@@ -218,3 +228,87 @@ def measure(**parts: dict[str, Any]) -> dict[str, Any]:
     are left out)."""
     metrics = {k: v for k, v in parts.items() if v}
     return {"metrics": metrics, "checks": run_checks(metrics)}
+
+
+# Scope observers to a single executing tool. Camera previews and concurrent
+# requests must not be measured or retain references to high-resolution frames.
+_merge_report: ContextVar[dict | None] = ContextVar("merge_report", default=None)
+
+
+@contextmanager
+def capture_merge():
+    report = {}
+    token = _merge_report.set(report)
+    try:
+        yield report
+    finally:
+        _merge_report.reset(token)
+
+
+def observe_stack(frames, ref, *, hdr=False, exposures=None):
+    report = _merge_report.get()
+    if report is None:
+        return
+    small = [_small(f) for f in frames]
+    ratio = max(frames[ref].shape[:2]) / max(small[ref].shape[:2])
+    others = [f for i, f in enumerate(small) if i != ref]
+    if others:
+        report["alignment_residual_px"] = _r(alignment_residual(small[ref], others) * ratio, 2)
+    if hdr:
+        from lumora.multi.hdr import ghost_masks
+
+        masks = ghost_masks(small, exposures, ref)
+        report["ghost_area_pct"] = _r(100 * (np.maximum.reduce(masks) > .5).mean(), 1)
+
+
+def seam_metrics(images, corners, masks, seams):
+    """Mean absolute linear luminance disagreement along the selected graph cuts."""
+    import cv2
+
+    from lumora.core.color import luminance
+
+    total = count = 0
+    kernel = np.ones((3, 3), np.uint8)
+    edges = [cv2.dilate(s, kernel) for s in seams]
+    for i, (x, y) in enumerate(corners):
+        for j, (u, v) in enumerate(corners[:i]):
+            x0, y0 = max(x, u), max(y, v)
+            x1 = min(x + masks[i].shape[1], u + masks[j].shape[1])
+            y1 = min(y + masks[i].shape[0], v + masks[j].shape[0])
+            if x1 <= x0 or y1 <= y0:
+                continue
+            a = np.s_[y0-y:y1-y, x0-x:x1-x]
+            b = np.s_[y0-v:y1-v, x0-u:x1-u]
+            band = (edges[i][a] & edges[j][b] & masks[i][a] & masks[j][b]) > 0
+            if band.any():
+                diff = luminance(images[i][a][band]) - luminance(images[j][b][band])
+                total += float(np.abs(diff).sum(dtype=np.float64))
+                count += int(band.sum())
+    return {"seam_cost": _r(total / count, 4)} if count else {}
+
+
+def observe_seams(images, corners, masks, seams):
+    report = _merge_report.get()
+    if report is not None:
+        report.update(seam_metrics(images, corners, masks, seams))
+
+
+def mask_report(masks):
+    """Check every mask. Keep the most uncertain examples within the text budget."""
+    import json
+
+    rows = {}
+    warnings = []
+    for name, mask in masks.items():
+        metrics = mask_metrics(mask)
+        rows[name] = metrics
+        warnings.extend(f"{name}: {msg}" for msg in run_checks(metrics))
+    shown = {}
+    for name in sorted(rows, key=lambda k: -rows[k]["mask_uncertain_pct"]):
+        if len(json.dumps({**shown, name: rows[name]})) > 540:
+            break
+        shown[name] = rows[name]
+    result = {"masks": shown}
+    if len(shown) < len(rows):
+        result["mask_count"] = len(rows)
+    return {"metrics": result, "checks": warnings}

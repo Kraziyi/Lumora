@@ -653,7 +653,8 @@ class SetGeometryInput(BaseModel):
     output_path: str | None = None
 
 
-@tool("set_geometry", "The user's own straighten/crop: sets rotate_deg and/or crop (x, y, "
+@tool("set_geometry", "Inspect the image only for nonempty checks or final review. "
+      "The user's own straighten/crop: sets rotate_deg and/or crop (x, y, "
       "w, h in 0..1 after rotation) as an edit step. Fields set here are locked for the AI "
       "(framing keeps them) until listed in unlock.", SetGeometryInput, category="ai")
 def set_geometry_tool(inp: SetGeometryInput) -> dict[str, Any]:
@@ -687,7 +688,8 @@ class MasksInput(BaseModel):
                                             "default rules or already-downloaded models")
 
 
-@tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
+@tool("compute_masks", "Inspect the image only for nonempty checks or final review. "
+      "Semantic masks of a photo (sky, water, vegetation, mountain, "
       "foreground, subject), depth (0 near, 1 far) and, when it has faces, portrait masks "
       "(face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead), "
       "as PNGs, with what decided each and the faces found. Plans use them as local targets "
@@ -711,7 +713,9 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
         paths[k] = str(p)
     faces = [{"box": [round(v, 4) for v in f.box], "score": round(f.score, 3)}
              for f in ms.faces]
-    return {"masks": paths, "decided_by": ms.decided_by, "faces": faces,
+    from lumora.ai.checks import mask_report
+
+    return {**mask_report(ms.masks), "masks": paths, "decided_by": ms.decided_by, "faces": faces,
             "face_detection": ms.face_detection}
 @tool("measure_portrait_tone", "Tonal numbers of a portrait (issue #153): skin zone "
       "(p5/p50/p95, zone V = 18% grey), lighting ratio and key-light side, shine (clipped "
@@ -1146,7 +1150,8 @@ class MergeHDRInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("merge_hdr", "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
+@tool("merge_hdr", "Inspect the image only for nonempty checks or final review. "
+      "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
       "request, given directly, from a built-in provider, or the rule fallback when none. "
       "Writes a linear float TIFF (.tif, keeps highlight headroom for grading; "
       "linear=false: 16-bit sRGB) or a .jpg preview.", MergeHDRInput, category="multi",
@@ -1174,12 +1179,16 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
             plan, by = _decide(HDR_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
+    from lumora.ai.checks import capture_merge
+
+    with capture_merge() as quality:
+        out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
+    quality["rejected_pct"] = round(100 * len(plan.exclude) / len(frames), 1)
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
     return _with_preview(result, "merge_hdr", out, path, inp.preview,
                          {"files": [str(f.path) for f in frames], "exposures": exposures},
-                         {"align": inp.align})
+                         {"align": inp.align}, metrics={"merge": quality})
 
 
 class PrepareFramesInput(BaseModel):
@@ -1259,7 +1268,8 @@ class StackFocusInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("stack_focus", "Focus-stack frames into one image sharp front to back (affine "
+@tool("stack_focus", "Inspect the image only for nonempty checks or final review. "
+      "Focus-stack frames into one image sharp front to back (affine "
       "alignment for focus breathing, pyramid blending). Plan from a prepare_focus request, "
       "given directly, from a built-in provider, or the rule fallback. align=false skips "
       "alignment regardless of the plan. areas (masks) is for frames whose sky, light or "
@@ -1297,10 +1307,15 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
             areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
             req = build_focus_request([f.data for f in frames], areas=areas)
             plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        if areas:
-            out, report = execute_focus_areas([f.data for f in frames], plan, areas, inp.align)
-        else:
-            out = execute_focus([f.data for f in frames], plan, align=inp.align)
+        from lumora.ai.checks import capture_merge
+
+        with capture_merge() as quality:
+            data = [f.data for f in frames]
+            if areas:
+                out, report = execute_focus_areas(data, plan, areas, inp.align)
+            else:
+                out = execute_focus(data, plan, align=inp.align)
+        quality["rejected_pct"] = round(100 * len(plan.exclude) / len(frames), 1)
     except (TaskError, FocusAreaError) as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
@@ -1310,7 +1325,8 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
         result |= {"alignment": report["frames"], "warnings": report["warnings"]}
         params["areas"] = spec
     return _with_preview(result, "stack_focus", out, path, inp.preview,
-                         {"files": [str(f.path) for f in frames]}, params)
+                         {"files": [str(f.path) for f in frames]}, params,
+                         metrics={"merge": quality})
 
 
 def _frame_mask_field():
@@ -1465,7 +1481,8 @@ class StitchPanoramaInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("stitch_panorama", "Stitch a panorama in linear float: rotation-only camera model "
+@tool("stitch_panorama", "Inspect the image only for nonempty checks or final review. "
+      "Stitch a panorama in linear float: rotation-only camera model "
       "(SIFT, bundle adjustment, wave correction), chosen projection, linear gain "
       "compensation, graph-cut seams, multi-band or feather blend, crop. Plan from a "
       "prepare_panorama request (its camera estimate is reused), given directly, a "
@@ -1498,7 +1515,11 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
             frames = [f.data for f in load_frames(files)]
             req, model = build_panorama_request(frames)
             plan, by = _decide(PANORAMA_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        res = execute_panorama(frames, plan, model, scale=inp.scale)
+        from lumora.ai.checks import capture_merge
+
+        with capture_merge() as quality:
+            res = execute_panorama(frames, plan, model, scale=inp.scale)
+        quality["rejected_pct"] = round(100 * (1 - len(res["kept"]) / len(frames)), 1)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
     except RuntimeError as e:  # frames do not connect
@@ -1513,7 +1534,8 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
     if inp.save_mask:
         result["mask_path"] = str(save_mask(res["mask"], out.with_name(f"{out.stem}_mask.png")))
     return _with_preview(result, "stitch_panorama", res["panorama"], out, inp.preview,
-                         {"files": [str(f) for f in files]}, {"scale": inp.scale})
+                         {"files": [str(f) for f in files]}, {"scale": inp.scale},
+                         metrics={"merge": quality})
 
 
 # ---- Milky Way ---------------------------------------------------------------------------
