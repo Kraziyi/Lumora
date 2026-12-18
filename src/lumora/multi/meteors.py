@@ -344,11 +344,13 @@ def meteor_device(device: str | None) -> str:
 
     from lumora.accel.device import compute_device
 
-    dev = compute_device(device)
     requested = device if device is not None else os.environ.get("LUMORA_DEVICE") or "auto"
+    if device is None and requested.strip().lower() == "torch-cpu":
+        return "cpu"  # the torch parity backend requires an explicit call
+    dev = compute_device(device)
     if requested.strip().lower() == "auto":
         return "cuda" if dev == "cuda" else "cpu"
-    return "cpu" if device is None and dev == "torch-cpu" else dev
+    return dev
 
 
 def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = None,
