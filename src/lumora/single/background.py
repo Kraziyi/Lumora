@@ -200,7 +200,7 @@ def residual_pct(img: np.ndarray, use: np.ndarray, grid: int = 16) -> float:
 def remove_background(img: np.ndarray, sky: np.ndarray | None = None,
                       exclude: np.ndarray | None = None, strength: float = 1.0,
                       vignette: float | None = 0.0, grid: int = 32,
-                      smoothness: float = 0.3) -> dict:
+                      smoothness: float = 0.3, *, device: str | None = None) -> dict:
     """Remove the smooth background from the sky.
 
     sky: H x W in 0..1 (feathered sky mask; None = all of the image's valid pixels).
@@ -220,20 +220,29 @@ def remove_background(img: np.ndarray, sky: np.ndarray | None = None,
     surf, _ = fit_surface(img, use, grid, smoothness)
     loss = estimate_vignette(surf, use) if vignette is None else float(vignette)
     v = vignette_field(h, w, loss)
-    flat = img / v[..., None]
-    if loss > 0:
+    flat = img / v[..., None] if loss > 0 else None
+    if flat is not None:
         surf, keep = fit_surface(flat, use, grid, smoothness)
     else:
         keep = None
     pedestal = np.median(surf[use], axis=0) if use.any() else np.zeros(3, np.float32)
-    corr = (surf - pedestal) * strength
-    corrected = np.maximum(flat - corr, 0)
-    if loss > 0 and strength < 1:  # partial strength also only partly flattens
-        corrected = corrected * (v ** (1 - strength))[..., None]
+    from lumora.accel.sky import attempt, correct
+
     wgt = (m * valid)[..., None]
-    out = np.where(wgt > 0, corrected * wgt + img * (1 - wgt), img).astype(np.float32)
+    result = attempt(device, correct, img, surf, pedestal, strength, v, loss, wgt)
+    if result is not None:
+        out, background = result
+    else:
+        if flat is None:
+            flat = img / v[..., None]
+        corr = (surf - pedestal) * strength
+        corrected = np.maximum(flat - corr, 0)
+        if loss > 0 and strength < 1:
+            corrected = corrected * (v ** (1 - strength))[..., None]
+        out = np.where(wgt > 0, corrected * wgt + img * (1 - wgt), img).astype(np.float32)
+        background = np.where(wgt > 0, corr, 0).astype(np.float32)
     after = residual_pct(out, use)
-    return {"result": out, "background": np.where(wgt > 0, corr, 0).astype(np.float32),
+    return {"result": out, "background": background,
             "vignette": v, "vignette_loss": round(loss, 3), "residual_before": before,
             "residual_after": after,
             "samples_used": None if keep is None else int(keep.sum())}

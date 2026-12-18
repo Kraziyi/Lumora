@@ -331,6 +331,15 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
     np.testing.assert_array_equal(got[low], img[low])
     assert (got <= img).all() and not np.array_equal(got, img)
 
+    diffused = tmp_path / "diffused.tif"
+    cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src), "output_path": str(diffused), "plan": {
+            "remove_gradient": False, "soft_star_glow": {"glow_strength": .6,
+                                                        "bright_fraction": .1}}}))
+    got = read_image(diffused).data
+    np.testing.assert_array_equal(got[low], img[low])
+    assert (got > img).any()
+
     # optional H-alpha step on the cleaned sky, with a guide image and the sky mask
     guide = tmp_path / "guide.png"
     from lumora.ai.frames import save_mask
