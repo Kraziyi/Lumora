@@ -84,6 +84,10 @@ Each multi-image capability is a pair of tools:
 
 Merge results are then graded with `prepare_edit` / `submit_edit` as usual.
 
+Meteor review packs up to 72 candidates into at most two numbered crop sheets. Numeric
+hints replace obvious strobes and persistent uniform streaks. Return every verdict,
+including hinted candidates. The individual crops remain in the local request folder.
+
 Meteors take two decisions: `detect_meteors` → AI review (`meteor_review`) →
 `prepare_meteor_composite` → AI composite plan (`meteor_composite_plan`) →
 `composite_meteors`. Any step left unanswered uses its rule.
@@ -135,6 +139,8 @@ not done yet.
 | ai | `edit_strength` | re-apply a state's plan at 0–1 strength as a sibling | person decides |
 | ai | `edit_rate` | rate or comment on a state; later turns see it as feedback | person decides |
 | ai | `edit_compare` | side-by-side of two states (default HEAD vs parent) | — |
+| ai | `edit_batch` | Give distinct `files` and optional `prompt`. Each scene has one representative and zero-based member and preview indices. Fetch the edit spec once. Call again with the same files and `answers: [{request, answer}]` (one plan per scene). The tool validates membership and checks for changed histories before syncing. It returns one 256 px per photo sheet, per-photo checks and `review` indices. Inspect flagged photos individually. | `edit` for each scene, external answers |
+| multi | `cull_shortlist` | Rank by technical score, then show up to 36 numbered 160 px tiles. Indices refer to the original files. No ratings are written. | ? |
 | ai | `edit_sync` | sync settings: copy one photo's current grade (by group) to others, each gets a `sync` state; framing, lens and local masks are not synced by default; locked fields on the targets are kept; `match_skin` then fine-tunes each target's white balance shifts so the skin matches the source's colour (same person across a set) | — |
 | ai | `edit_preview` | preview of a state (default HEAD) | — |
 | ai | `edit_face_closeups` | close-up of each face of a state (default HEAD) at up to `max_side` px, to check skin, blemishes, eyes and teeth; `mark` circles every heal spot | — |

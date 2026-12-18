@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 from lumora.ai.task import AITask, TaskError, register_task
 from lumora.multi.meteor_filters import Label
 
-MAX_PER_REQUEST = 24
+MAX_PER_REQUEST = 72
+SHEET_SIZE = 36
 RADIANT_TOLERANCE_DEG = 15.0
 UNIFORM_TAPER = 0.15  # below this a streak's ends are as bright as its middle
 
@@ -113,15 +114,38 @@ class MeteorReviewTask(AITask[MeteorReviewRequest, MeteorReview]):
                             "use review_meteors() to batch")
         context = {"shower": req.shower, "exposure_s": req.exposure_s,
                    "interval_s": req.interval_s}
-        lines = ["Context: " + json.dumps(context),
-                 "Candidates (image i is the crop of candidate i, in order):"]
+        lines = ["Context: " + json.dumps(context), "Decide every id, including numeric hints."]
         images = []
+        tiles, labels = [], []
         for i, c in enumerate(req.candidates):
-            feats = c.model_dump(exclude={"crop_jpeg"})
-            has_img = bool(c.crop_jpeg)
-            if has_img:
+            feats = c.model_dump(exclude={"crop_jpeg"}, exclude_defaults=True)
+            feats.update(frames_present=c.frames_present, straightness=c.straightness)
+            hint = _rule_verdict(c)
+            obvious = hint.label == "plane" and _blinks(c.brightness_profile)
+            obvious |= hint.label == "satellite" and c.frames_present >= 3
+            location = "no crop"
+            if obvious:
+                location = f"numeric hint {hint.label}: {hint.reason}"
+                feats = {"id": c.id, "frames_present": c.frames_present}
+            elif c.crop_jpeg and len(req.candidates) <= 2:
+                location = f"image {len(images)}"
                 images.append(c.crop_jpeg)
-            lines.append(f"{i}. " + json.dumps(feats) + ("" if has_img else " (no crop)"))
+            elif c.crop_jpeg:
+                import cv2
+                import numpy as np
+
+                bgr = cv2.imdecode(np.frombuffer(c.crop_jpeg, np.uint8), cv2.IMREAD_COLOR)
+                if bgr is not None:
+                    location = f"sheet {len(tiles) // SHEET_SIZE}, tile {i}"
+                    tiles.append(bgr[..., ::-1].astype(np.float32) / 255)
+                    labels.append(i)
+            lines.append(f"{location}: " + json.dumps(feats, separators=(",", ":")))
+        if tiles:
+            from lumora.ai.scenes import sheet
+
+            for start in range(0, len(tiles), SHEET_SIZE):
+                part = slice(start, start + SHEET_SIZE)
+                images.append(sheet(tiles[part], labels[part], 160))
         return "\n".join(lines), images
 
     def dump(self, req: MeteorReviewRequest) -> tuple[dict, list[bytes]]:

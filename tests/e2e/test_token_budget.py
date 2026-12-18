@@ -154,3 +154,27 @@ def test_images_all_resends_and_paths_stay_in_text(big_photo):
     assert again["unchanged_images"] == again["images"] and first["images"]
     m("prepare_edit", {"input_path": str(big_photo), "images": "all"})
     assert len(m.calls[2].images) == len(first["images"]), m.report()
+
+
+def test_batch_grade_budget(tmp_path):
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import detail_scene
+
+    img = detail_scene()
+    answer = plan_answer({"tone": {"contrast": .15}})
+    one = write_linear_tiff(img * .7, tmp_path / "single.tif")
+    single = Meter()
+    req = single("prepare_edit", {"input_path": str(one), "prompt": "cool"})
+    single("submit_edit", {"request": req["request"], "plan": answer})
+
+    files = [str(write_linear_tiff(x * (.6 + .04 * i), tmp_path / f"{j}-{i}.tif"))
+             for j, x in enumerate([img, np.flip(img, 0)]) for i in range(6)]
+    batch = Meter()
+    start = batch("edit_batch", {"files": files, "prompt": "cool"})
+    assert len(start["requests"]) == 2
+    answers = [{"request": r["request"], "answer": answer} for r in start["requests"]]
+    result = batch("edit_batch", {"files": files, "answers": answers})
+    assert len(result["photos"]) == 12
+    assert len(batch.calls[-1].images) == 1
+    print(single.report(), batch.report(), sep="\n")
+    assert batch.total <= 2 * single.total + batch.calls[-1].image_tokens
