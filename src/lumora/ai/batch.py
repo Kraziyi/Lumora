@@ -110,7 +110,7 @@ def match_skin_colour(session: EditSession, params: EditParams,
 
 
 def sync(source: Path | str, targets: list[Path | str], only: list[str] | None = None,
-         exclude: list[str] | None = None, match_skin: bool = False
+         exclude: list[str] | None = None, match_skin: bool = False, *, match_scene: bool = False
          ) -> list[dict[str, Any]]:
     """Copy the chosen sections of SOURCE's HEAD onto each target as a `sync` state;
     with `match_skin`, then match each target's skin colour to the source's."""
@@ -120,6 +120,11 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
         raise ValueError(f"{Path(source).name} has no edits to sync")
     src_params = src.current().model_dump(mode="json")
     ref = skin_ab(src, src.current()) if match_skin else None
+    if match_scene:
+        from lumora.ai.scenes import _signature
+        from lumora.ai.scenes import match_scene as fit_scene
+
+        signature = _signature(src._display(src.current(), 256))
     out = []
     for target in targets:
         if Path(target).resolve() == Path(source).resolve():
@@ -143,6 +148,8 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
                         a, b = a[k], b[k]
                     a[leaf] = b[leaf]
                 params = EditParams.model_validate(tmp)
+            if match_scene:
+                params = fit_scene(t, params, signature)
             skin_info = None
             if match_skin:
                 if ref is None:

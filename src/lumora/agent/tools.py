@@ -378,6 +378,45 @@ def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
 
 
+class ShortlistInput(BaseModel):
+    files: list[str] = Field(min_length=1)
+    limit: int = Field(36, ge=1, le=36)
+
+
+@tool("cull_shortlist", "Rank by technical score and show a numbered contact sheet of the top "
+      "frames. Numbers are zero-based input indices. No ratings are written.",
+      ShortlistInput, category="multi")
+def shortlist_tool(inp: ShortlistInput) -> dict[str, Any]:
+    from lumora.ai.scenes import shortlist
+
+    return shortlist(inp.files, inp.limit)
+
+
+class SceneAnswer(BaseModel):
+    request: str
+    answer: dict[str, Any]
+
+
+class BatchEditInput(BaseModel):
+    files: list[str] = Field(min_length=1, max_length=100)
+    prompt: str | None = None
+    answers: list[SceneAnswer] | None = None
+
+
+@tool("edit_batch", "Prepare one edit per scene. Read get_task_spec once for edit. Call again "
+      "with the same files and ordered answers [{request, answer}] to apply each plan, "
+      "sync exposure and white balance, and see one numbered sheet. Review flagged indices.",
+      BatchEditInput, category="ai",
+      decision=Decision("Grade each representative.", "edit", "External plans required"))
+def edit_batch_tool(inp: BatchEditInput) -> dict[str, Any]:
+    from lumora.ai.scenes import edit_batch
+
+    try:
+        return edit_batch(inp.files, inp.prompt, inp.answers)
+    except (ValueError, OSError, KeyError) as exc:
+        return {"rejected": True, "reason": str(exc)}
+
+
 class SyncInput(BaseModel):
     source: str = Field(description="Photo whose current edit (HEAD) is copied")
     targets: list[str] = Field(description="Photos that receive it")
@@ -2050,8 +2089,8 @@ class DetectMeteorsInput(BaseModel):
 
 @tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
       "sequence of any length (a single frame needs background_path) and prepare a review: "
-      "returns the candidates with their measurements, instructions, the answer schema and "
-      "one stretched crop per candidate, plus `detection` (resolution, per-frame noise, "
+      "returns candidates, measurements, spec_id and up to two numbered crop sheets. "
+      "Numeric hints replace obvious aircraft and satellite crops. See `detection` (noise, "
       "candidates per pass). Detection runs at full resolution, tile by tile. Label each "
       "candidate, then call prepare_meteor_composite (or composite_meteors) with this "
       "request and your review.", DetectMeteorsInput, category="astro",

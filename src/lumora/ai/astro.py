@@ -235,7 +235,18 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
     checks = frame_checks(small, mask)
     infos = [AstroFrame(index=i, **star_quality(f, mask), **c)
              for i, (f, c) in enumerate(zip(small, checks, strict=True))]
-    sheet, shown = contact_sheet([stretch(f) for f in small])
+    # Preserve the numeric evidence for every frame. For long sequences show
+    # likely rejects first and use the remaining tiles to sample the sequence.
+    indices = list(range(len(small)))
+    if len(indices) > 36:
+        probe = AstroRequest(frames=infos, sky_pct=float(mask.mean() * 100),
+                             shown=[], reference_shown=ref)
+        suspect = ASTRO_TASK.fallback(probe).exclude
+        sample = np.linspace(0, len(small) - 1, 36).round().astype(int).tolist()
+        indices = sorted(list(dict.fromkeys([ref, *suspect, *sample]))[:36])
+    sheet, _ = contact_sheet([stretch(small[i]) for i in indices],
+                             [str(i) for i in indices], tile=160, max_tiles=36)
+    shown = indices
     overlay = overlay_jpeg(stretch(small[ref]), mask, max_side=768)
     return AstroRequest(frames=infos, sky_pct=round(float(mask.mean() * 100), 1),
                         shown=shown, reference_shown=ref, prompt=prompt,

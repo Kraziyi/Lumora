@@ -465,3 +465,24 @@ def test_j15_astro_stack_self_check_and_frame_mask(cli, tmp_path):
     assert res2["plan"]["exclude"] == [2, 4]
     lit = read_image(out).data[195:235, 70:110].mean()
     assert abs(read_image(tmp_path / "masked.tif").data[195:235, 70:110].mean() - lit) < 0.01
+
+
+def test_batch_sheet_and_shortlist(cli, tmp_path):
+    from pathlib import Path
+
+    from lumora.core.io import write_linear_tiff
+    from tests.e2e.conftest import plan_answer
+    from tests.synthetic import detail_scene
+
+    img = detail_scene()
+    files = [str(write_linear_tiff(img * gain, tmp_path / f"photo{i}.tif"))
+             for i, gain in enumerate((.5, .6, .7))]
+    args = {"files": files}
+    shortlist = cli("tool", "run", "cull_shortlist", json.dumps(args)).json()
+    assert len(shortlist["shown"]) == 3 and Path(shortlist["images"][0]).is_file()
+    start = cli("tool", "run", "edit_batch", json.dumps(args)).json()
+    assert len(start["requests"]) == 1
+    args["answers"] = [{"request": start["requests"][0]["request"],
+                        "answer": plan_answer({"tone": {"contrast": .25}})}]
+    result = cli("tool", "run", "edit_batch", json.dumps(args)).json()
+    assert len(result["photos"]) == 3 and Path(result["images"][0]).is_file()

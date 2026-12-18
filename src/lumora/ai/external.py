@@ -36,18 +36,29 @@ def prepare(task: AITask | str, req: Any, root: Path,
     data, images = task.dump(req)
     d = Path(root) / _new_id(task.name)
     d.mkdir(parents=True)
+    text, visible = task.message(req)
+    # Keep lossless access to individual crops for reloading a tiled review,
+    # but expose only the same sheets the built-in provider receives.
+    archived = {}
+    if task.name == "meteor_review" and images != visible:
+        crops = []
+        for i, crop in enumerate(images):
+            name = f"crop_{i}.jpg"
+            (d / name).write_bytes(crop)
+            crops.append(name)
+        archived["original_images"] = crops
+        images = visible
     names = []
     for i, img in enumerate(images):
         name = f"image_{i}.jpg"
         (d / name).write_bytes(img)
         names.append(name)
-    text, _ = task.message(req)
     (d / "instructions.md").write_text(task.system(), encoding="utf-8")
     (d / "message.md").write_text(text, encoding="utf-8")
     (d / "schema.json").write_text(json.dumps(task.schema(), indent=2), encoding="utf-8")
     (d / "request.json").write_text(json.dumps({
         "task": task.name, "created": datetime.now().isoformat(timespec="seconds"),
-        "images": names, "request": data, "context": context or {},
+        **archived, "images": names, "request": data, "context": context or {},
     }, indent=2, default=str), encoding="utf-8")
     return d
 
@@ -56,7 +67,7 @@ def load(request_dir: Path) -> tuple[AITask, Any, dict[str, Any]]:
     d = Path(request_dir)
     meta = json.loads((d / "request.json").read_text(encoding="utf-8"))
     task = get_task(meta["task"])
-    images = [(d / n).read_bytes() for n in meta["images"]]
+    images = [(d / n).read_bytes() for n in meta.get("original_images", meta["images"])]
     return task, task.load(meta["request"], images), meta.get("context", {})
 
 
