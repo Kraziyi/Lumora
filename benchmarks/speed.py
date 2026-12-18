@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--sizes", default=",".join(DEFAULT_SIZES),
                     help=f"comma list of {sorted(SIZES)}")
-    ap.add_argument("--device", default="cpu", help="stack and onnx_depth device (default CPU)")
+    ap.add_argument("--device", default="cpu", help="device for supported operations (default CPU)")
     ap.add_argument("--ops", default=None, help="comma list of ops (default: all)")
     ap.add_argument("--repeats", type=int, default=None, help="override repeats for every size")
     ap.add_argument("--stack-sizes", default=",".join(DEFAULT_STACK_SIZES),
