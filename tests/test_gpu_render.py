@@ -1,0 +1,145 @@
+"""Render parity and 30-frame timelapse acceptance checks. No photos or network."""
+
+import os
+
+import numpy as np
+import pytest
+
+from benchmarks.speed import OPS, synthetic_frame
+from lumora.core.io import to_display
+from lumora.core.params import EditParams
+from lumora.single.render import render
+
+pytest.importorskip("torch")
+DEVICE = os.getenv("LUMORA_TEST_DEVICE", "torch-cpu")
+
+
+def _bytes(x):
+    return (to_display(x) * 255 + 0.5).astype(np.uint8)
+
+
+@pytest.mark.parametrize("op", list(OPS))
+def test_render_operation(op):
+    img = synthetic_frame(256, 192)
+    p = EditParams.model_validate(OPS[op])
+    cpu = render(img, p, device="cpu")
+    got = render(img, p, device=DEVICE)
+    assert np.max(np.abs(got - cpu)) <= 1e-4
+    assert np.all(_bytes(cpu) == _bytes(got), axis=-1).mean() >= 0.999
+
+
+def test_tiled_render():
+    img = synthetic_frame(410, 305)
+    p = EditParams.model_validate({**OPS["tone"], **OPS["color"], **OPS["mask_linear"]})
+    full = render(img, p, tile=0, device=DEVICE)
+    tiled = render(img, p, tile=128, device=DEVICE)
+    np.testing.assert_allclose(tiled, full, atol=1e-5, rtol=0)
+
+
+def test_timelapse_sequence():
+    from lumora.timelapse.deflicker import deflicker_gains
+    from lumora.timelapse.keyframes import Keyframe, propagate
+    from lumora.timelapse.stabilise import shift_frame
+
+    img = synthetic_frame(123, 81)
+    fs = [img * np.float32(1 + 0.1 * np.sin(i)) for i in range(30)]
+    keys = [Keyframe(0, EditParams.model_validate(OPS["tone"])),
+            Keyframe(29, EditParams.model_validate(OPS["color"]))]
+    for mask in [None, img[..., 1] > 0.25]:
+        cpu = deflicker_gains(fs, mask=mask, device="cpu")
+        gpu = deflicker_gains(fs, mask=mask, device=DEVICE)
+        np.testing.assert_allclose(gpu, cpu, atol=1e-5, rtol=0)
+    for i, p in enumerate(propagate(keys, 30)):
+        cpu_p = p.model_copy(update={"tone": p.tone.model_copy(update={"exposure_ev": cpu[i]})})
+        gpu_p = p.model_copy(update={"tone": p.tone.model_copy(update={"exposure_ev": gpu[i]})})
+        shift = (1.72 * np.sin(i), -2.6 * np.cos(i))
+        ref = shift_frame(fs[i], shift, device="cpu")
+        actual = shift_frame(fs[i], shift, device=DEVICE)
+        np.testing.assert_allclose(actual, ref, atol=1e-5, rtol=0)
+        result = render(actual, gpu_p, device=DEVICE)
+        np.testing.assert_allclose(result, render(ref, cpu_p, device="cpu"), atol=1e-4, rtol=0)
+
+
+@pytest.mark.parametrize("op", ["film", "sharpen", "typical_landscape", "noise_reduction",
+                                "texture", "geometry", "grading", "hsl"])
+def test_tile_boundaries(op):
+    img = synthetic_frame(510, 384)
+    p = EditParams.model_validate(OPS[op])
+    full = render(img, p, tile=0, device=DEVICE)
+    tiled = render(img, p, tile=192, device=DEVICE)
+    np.testing.assert_allclose(tiled, full, atol=1e-5, rtol=0)
+
+
+def test_editing_goldens():
+    from tests.golden.harness import assert_golden
+    from tests.test_golden import _editing_cases
+
+    for name, (img, params, meta) in _editing_cases().items():
+        assert_golden(name, render(img, params, meta=meta, device=DEVICE))
+
+
+def test_lut(tmp_path):
+    from lumora.single.lut import LUT3D, write_cube
+
+    cube = LUT3D.identity(9)
+    cube.table = cube.table ** 1.1
+    path = tmp_path / "test.cube"
+    write_cube(cube, path)
+    img = synthetic_frame(192, 128)
+    p = EditParams.model_validate({"film": {"lut": str(path)}})
+    np.testing.assert_allclose(render(img, p, device=DEVICE), render(img, p, device="cpu"),
+                               atol=1e-4, rtol=0)
+
+
+def test_timelapse_benchmark(monkeypatch):
+    from benchmarks import speed
+
+    monkeypatch.setitem(speed.SIZES, "tiny", (96, 64))
+    rows = speed.run(["tiny"], ["timelapse"], {"tiny": 1}, stack_frames=3, device=DEVICE)
+    assert rows[-1].op == "timelapse"
+    assert rows[-1].fps > 0
+
+
+def test_batch_and_timelapse_files(tmp_path, monkeypatch):
+    import cv2
+
+    from lumora.accel.render_context import RenderContext
+    from lumora.agent.tools import run_tool
+    from lumora.ai.session import EditSession
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import timelapse_sequence
+
+    frames, ev, _ = timelapse_sequence(n=12)
+    files = [str(write_linear_tiff(f, tmp_path / f"seq{i}.tif")) for i, f in enumerate(frames)]
+    EditSession.open(files[0]).tweak({"tone.contrast": 0.1}, lock=False)
+    EditSession.open(files[-1]).tweak({"color.vibrance": 0.3}, lock=False)
+    created = []
+    init = RenderContext.__init__
+
+    def track(self, device=None):
+        init(self, device)
+        created.append(self.device)
+
+    monkeypatch.setattr(RenderContext, "__init__", track)
+    for d in ["cpu", DEVICE]:
+        dest = tmp_path / d
+        created.clear()
+        res = run_tool("edit_export_many", {"images": [files[0], files[-1]],
+                                            "device": d, "format": "png",
+                                            "out_dir": str(dest)})
+        assert not res["failed"] and len(res["exported"]) == 2
+        assert created == [d]
+        created.clear()
+        res = run_tool("render_timelapse", {
+            "files": files, "exposures_ev": list(ev), "output_dir": str(dest),
+            "format": "tif", "preview": None, "device": d,
+            "plan": {"keyframes": [0, 11], "stabilise": True}})
+        assert res["device"] == d and res["frames"] == len(frames)
+        assert created == [d]
+    paths = list((tmp_path / "cpu").glob("*.*"))
+    assert len(paths) == 14
+    for path in paths:
+        ref = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+        got = cv2.imread(str(tmp_path / DEVICE / path.name), cv2.IMREAD_UNCHANGED)
+        assert ref.shape == got.shape
+        assert np.max(np.abs(got.astype(float) - ref)) <= (1 if ref.dtype == np.uint8 else 10)

@@ -179,7 +179,7 @@ def chart_jpeg(brightness: np.ndarray, scene: np.ndarray, steps: Sequence[int],
 
 
 def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | None,
-                            prompt: str | None = None) -> TimelapseRequest:
+                            prompt: str | None = None, *, device=None) -> TimelapseRequest:
     """Measure a sequence (ideally already downscaled) and package it for a model."""
     from lumora.ai.frames import contact_sheet
     from lumora.timelapse.deflicker import frame_brightness
@@ -189,7 +189,7 @@ def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | 
     n = len(frames)
     if n < 2:
         raise ValueError("a timelapse needs at least 2 frames")
-    b = frame_brightness(list(frames))
+    b = frame_brightness(list(frames), device=device)
     evs = None if ev is None else np.asarray(ev, np.float64)
     scene = b if evs is None else b + (evs - evs[0])
     steps = [] if evs is None else detect_steps(evs)
