@@ -118,6 +118,6 @@ def test_preloaded_torch_does_not_pollute_cli_stdout(runtime, monkeypatch, capsy
     from lumora.accel import onnx
 
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(version=SimpleNamespace(cuda="12.8")))
-    runtime.preload_dlls = lambda: print("Skip loading CUDA and cuDNN DLLs since torch is imported.")
+    runtime.preload_dlls = lambda: print("CUDA DLLs already loaded.")
     onnx.session("mask.onnx", "cuda")
     assert capsys.readouterr().out == ""
