@@ -42,3 +42,12 @@ def test_auto_and_oom(monkeypatch):
     monkeypatch.setattr(device, "torch_device", lambda: "mps")
     stack_pyramid(focus_bracket(detail_scene()), align=False)
     assert calls == ["cuda"]
+
+
+def test_warp_stage():
+    from lumora.multi.align import align_affine
+
+    frames = focus_bracket(detail_scene(), scales=[1., 1.02, 1.03])
+    expected = align_affine(frames)[0]
+    actual = align_affine(frames, device=DEVICE)[0]
+    np.testing.assert_allclose(actual, expected, atol=1e-4, rtol=0)

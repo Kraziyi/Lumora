@@ -92,7 +92,7 @@ def stack_pyramid(frames: list[np.ndarray], align: bool = True, ref_index: int =
                   levels: int | None = None, *, device: str | None = None) -> np.ndarray:
     """Focus-stack `frames` (linear float32) onto frames[ref_index]."""
     if align:
-        frames, _ = align_affine(frames, ref_index)
+        frames, _ = align_affine(frames, ref_index, device=device)
     idx = focus_map(frames, sigma)
     weights = np.stack([(idx == i).astype(np.float32) for i in range(len(frames))])
     if smooth > 0:

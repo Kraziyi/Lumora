@@ -8,12 +8,14 @@ import tracemalloc
 import numpy as np
 
 from benchmarks.speed import SIZES
+from lumora.multi.align import align_affine
 from lumora.multi.focus import stack_pyramid
 
 
 def operations(image):
     frames = [image, np.roll(image, 1, 0), np.roll(image, 1, 1)]
     return {
+        "focus_align": lambda d: align_affine(frames, device=d),
         "focus_stack": lambda d: stack_pyramid(frames, False, device=d),
     }
 

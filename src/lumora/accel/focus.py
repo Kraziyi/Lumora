@@ -2,37 +2,8 @@
 
 import numpy as np
 
+from lumora.accel.pyramid import _down, _expand
 from lumora.accel.stack import torch_name
-
-
-def _down(x, axis):
-    import torch
-
-    x = x.transpose(0, axis)
-    n = len(x)
-    if n == 1:
-        return x.transpose(0, axis)
-    # OpenCV BORDER_REFLECT_101, including two-pixel pyramid levels.
-    pos = torch.arange(-2, n + 2, device=x.device) % (2 * n - 2)
-    padded = x.index_select(0, torch.minimum(pos, 2 * n - 2 - pos))
-    return ((padded[:n:2] + padded[4:n+4:2] +
-             (padded[1:n+1:2] + padded[3:n+3:2]) * 4 + x[::2] * 6) / 16).transpose(0, axis)
-
-
-def _up(x, axis, length):
-    import torch
-
-    x = x.transpose(0, axis)
-    # Reflect the zero-inserted signal, then crop to the parent's size.
-    right = torch.cat((x[1:], x[-1:]))
-    left = torch.cat((right[:1], x[:-1]))
-    even = (left + 6 * x + right) / 8
-    odd = (x + right) / 2
-    return torch.stack((even, odd), 1).flatten(0, 1)[:length].transpose(0, axis)
-
-
-def _expand(x, parent):
-    return _up(_up(x, 1, parent.shape[1]), 0, parent.shape[0])
 
 
 def stack(frames, weights, levels, gamma, device):
@@ -64,3 +35,33 @@ def stack(frames, weights, levels, gamma, device):
         parent = acc.pop()
         out = _expand(out, parent) + parent
     return out.clamp_min_(0).pow_(gamma).cpu().numpy()
+
+
+def affine(frame, matrix, shape, device):
+    """Tile inverse affine warps with OpenCV's reflected borders."""
+    import torch
+
+    from lumora.accel.remap import continuous, sample
+
+    dev = torch_name(device)
+    h, w = shape
+    x = torch.as_tensor(np.ascontiguousarray(frame), device=dev)
+    dtype = torch.float32 if dev == "mps" else torch.float64
+    cols = torch.arange(w, dtype=dtype, device=dev)
+    linear = continuous()
+    out = np.empty((h, w, 3), np.float32)
+
+    def coord(row, abc):
+        a, b, c = map(float, abc)
+        if linear:
+            # OpenCV forms the row offset in float32 before adding the x term.
+            return (a * cols + (b * row.float() + c).to(dtype)).float()
+        left = (a * cols * 1024).round()
+        base = ((b * row + c) * 1024).round()
+        return ((left + base + 16) / 32).floor().float() / 32
+
+    for start in range(0, h, 256):
+        end = min(start + 256, h)
+        y = torch.arange(start, end, device=dev, dtype=dtype)[:, None]
+        out[start:end] = sample(x, coord(y, matrix[0]), coord(y, matrix[1]), True).cpu().numpy()
+    return out
