@@ -93,10 +93,10 @@ def stack_pyramid(frames: list[np.ndarray], align: bool = True, ref_index: int =
     """Focus-stack `frames` (linear float32) onto frames[ref_index]."""
     if align:
         frames, _ = align_affine(frames, ref_index)
+    idx = focus_map(frames, sigma)
     from lumora.ai.checks import observe_stack
 
     observe_stack(frames, ref_index)
-    idx = focus_map(frames, sigma)
     weights = np.stack([(idx == i).astype(np.float32) for i in range(len(frames))])
     if smooth > 0:
         weights = np.stack([cv2.GaussianBlur(w, (0, 0), smooth) for w in weights])

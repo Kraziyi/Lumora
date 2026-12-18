@@ -249,6 +249,10 @@ def observe_stack(frames, ref, *, hdr=False, exposures=None):
     report = _merge_report.get()
     if report is None:
         return
+    if ref is None:
+        from lumora.multi.hdr import _resolve
+
+        exposures, ref = _resolve(frames, exposures, None)
     small = [_small(f) for f in frames]
     ratio = max(frames[ref].shape[:2]) / max(small[ref].shape[:2])
     others = [f for i, f in enumerate(small) if i != ref]

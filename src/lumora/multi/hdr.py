@@ -120,8 +120,8 @@ def merge_radiance(frames: list[np.ndarray], exposure_s: Sequence[float] | None,
     if align:
         _, ref0 = _resolve(frames, exposure_s, ref_index)
         frames = align_stack(frames, ref_index=ref0)
+    observe_stack(frames, ref_index, hdr=True, exposures=exposure_s)
     exposures, ref = _resolve(frames, exposure_s, ref_index)
-    observe_stack(frames, ref, hdr=True, exposures=exposures)
     masks = ghost_masks(frames, exposures, ref) if deghost else None
     num = np.zeros(frames[0].shape, np.float64)
     den = np.zeros(frames[0].shape[:2], np.float64)
