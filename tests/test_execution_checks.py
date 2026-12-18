@@ -48,3 +48,14 @@ def test_seam_cost():
     args = ([(0, 0)] * 2, [m, m], [left, m - left])
     assert seam_metrics([a, a], *args)["seam_cost"] == 0
     assert seam_metrics([a, a + .2], *args)["seam_cost"] > .1
+
+
+def test_mask_budget_checks_hidden_masks():
+    from lumora.ai.checks import mask_report
+
+    masks = {f"region{i}": np.full((40, 40), .5, np.float32) for i in range(20)}
+    masks["empty"] = np.zeros((40, 40), np.float32)
+    report = mask_report(masks)
+    assert len(json.dumps(report["metrics"])) <= 600
+    assert report["metrics"]["mask_count"] == 21
+    assert any(msg.startswith("empty:") for msg in report["checks"])
