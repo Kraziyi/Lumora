@@ -586,8 +586,8 @@ class PrepareFramingInput(BaseModel):
 
 
 @tool("prepare_framing", "Start an AI decision on straightening and cropping a photo. "
-      "Returns the instructions, the measured tilt (horizon / vertical lines), the current "
-      "geometry, fields the user locked, the answer schema, the photo with the measured lines "
+      "Returns spec_id, the measured tilt (horizon / vertical lines), the current "
+      "geometry, fields the user locked, the photo with the measured lines "
       "drawn and the photo levelled with a thirds grid. Decide, then call submit_framing.",
       PrepareFramingInput, category="ai",
       decision=Decision("Rotation and crop (aspect, box); user-set fields stay locked.",
@@ -1120,7 +1120,7 @@ class PrepareHDRInput(BaseModel):
 
 
 @tool("prepare_hdr", "Start an AI decision on how to merge a bracketed exposure set. "
-      "Returns instructions, per-frame measurements, the answer schema and thumbnails (one "
+      "Returns spec_id, per-frame measurements, and thumbnails (one "
       "per frame plus a motion map). Decide, then call merge_hdr with the request and plan.",
       PrepareHDRInput, category="multi",
       decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
@@ -1226,8 +1226,8 @@ class PrepareFocusInput(PrepareFramesInput):
 
 
 @tool("prepare_focus", "Start an AI decision on how to focus-stack frames shot at different "
-      "focus distances. Returns instructions, per-frame coverage/sharpness/magnification/"
-      "alignment, the answer schema and thumbnails (frames plus a focus map). Decide, then "
+      "focus distances. Returns spec_id, per-frame coverage/sharpness/magnification/"
+      "alignment, and thumbnails (frames plus a focus map). Decide, then "
       "call stack_focus with the request and plan (it keeps the areas given here).",
       PrepareFocusInput, category="multi",
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
@@ -1330,9 +1330,9 @@ class PrepareAstroInput(PrepareFramesInput):
 
 
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
-      "Returns instructions, per-frame star count/FWHM/elongation/background and self-checks "
+      "Returns spec_id, per-frame star count/FWHM/elongation/background and self-checks "
       "(exposure_ev, ground_shift_px for a moved tripod, ground_ev/glare_pct for car lights), "
-      "the answer schema, a contact sheet of stretched frames and the reference frame with "
+      "a contact sheet of stretched frames and the reference frame with "
       "the detected sky tinted. Decide, then call stack_astro with the request and plan.",
       PrepareAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
@@ -1436,8 +1436,8 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
 # ---- panorama ----------------------------------------------------------------------------
 
 @tool("prepare_panorama", "Start an AI decision on how to stitch a panorama. Estimates the "
-      "cameras (which frames connect, field of view) and returns instructions, the answer "
-      "schema, a numbered contact sheet and a quick stitch in each candidate projection "
+      "cameras (which frames connect, field of view) and returns spec_id, a numbered "
+      "contact sheet and a quick stitch in each candidate projection "
       "with the automatic crop outlined. Decide, then call stitch_panorama with the request "
       "and plan.", PrepareFramesInput, category="multi",
       decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
@@ -1532,8 +1532,8 @@ class PrepareMilkyWayInput(BaseModel):
 
 
 @tool("prepare_milky_way", "Start an AI decision on how to clean up a Milky Way / night-sky "
-      "image before grading. Returns instructions, gradient strength, star count/size, the "
-      "answer schema, the photo stretched and the sky background that gradient removal "
+      "image before grading. Returns spec_id, gradient strength, star count/size, the "
+      "photo stretched and the sky background that gradient removal "
       "would subtract. Decide, then call process_milky_way with the request and plan.",
       PrepareMilkyWayInput, category="astro",
       decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
@@ -1686,8 +1686,8 @@ def _sky_mask_arg(path: str | None, shape: tuple[int, int]):
 
 @tool("prepare_background", "Start an AI decision on removing the background (light-"
       "pollution domes, gradients, vignetting) from a stacked, stitched or composited "
-      "night sky. Returns instructions, the residual gradient and vignetting estimate, the "
-      "answer schema, the image stretched with the sky tinted and the background that "
+      "night sky. Returns spec_id, the residual gradient and vignetting estimate, the "
+      "image stretched with the sky tinted and the background that "
       "would be subtracted. Decide, then call remove_background with the request and plan.",
       PrepareBackgroundInput, category="astro",
       decision=Decision("Whether and how strongly to remove the background, vignetting to "
@@ -1833,7 +1833,7 @@ def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
 
 @tool("prepare_emission_nebulae", "Start an AI decision on whether and how strongly to bring "
       "out faint H-alpha emission nebulae (optional step, off by default). Returns "
-      "instructions, the red-excess SNR inside the guide, the answer schema, the photo "
+      "spec_id, the red-excess SNR inside the guide, the photo "
       "stretched and the denoised red-excess map. Decide, then call enhance_emission_nebulae "
       "with the request and plan.", PrepareEmissionInput, category="astro",
       decision=Decision("H-alpha strength (0 = off .. 8).", "emission_nebulae",
@@ -1931,8 +1931,8 @@ def enhance_emission_tool(inp: EnhanceEmissionInput) -> dict[str, Any]:
 # ---- star trails -------------------------------------------------------------------------
 
 @tool("prepare_star_trails", "Start an AI decision on how to blend a night sequence into "
-      "star trails. Returns instructions, per-frame sky background/stars/streaks, sky motion "
-      "against star arc length (dotted trails), the answer schema, a contact sheet and a "
+      "star trails. Returns spec_id, per-frame sky background/stars/streaks, sky motion "
+      "against star arc length (dotted trails), a contact sheet and a "
       "plain lighten blend with the detected sky tinted. Decide, then call "
       "stack_star_trails with the request and plan.", PrepareFramesInput, category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
@@ -2238,7 +2238,7 @@ class PrepareCompositeInput(BaseModel):
 
 
 @tool("prepare_meteor_composite", "After reviewing a detect_meteors request: validate the "
-      "review and prepare the composite decision. Returns instructions, the reviewed "
+      "review and prepare the composite decision. Returns spec_id, the reviewed "
       "candidates and an overview of the base image with every streak numbered. Decide, "
       "then call composite_meteors with this request and plan.", PrepareCompositeInput,
       category="astro",
@@ -2382,9 +2382,9 @@ def _small_sequence(files: list[str], max_side: int = 512):
     return small, meta
 
 
-@tool("prepare_timelapse", "Start an AI plan for a timelapse sequence. Returns instructions, "
-      "measurements (exposure steps, EV range, camera jitter, brightness curves), the answer "
-      "schema, a contact sheet of sampled frames and a brightness/exposure chart. Decide, "
+@tool("prepare_timelapse", "Start an AI plan for a timelapse sequence. Returns spec_id, "
+      "measurements (exposure steps, EV range, camera jitter, brightness curves), a "
+      "contact sheet of sampled frames and a brightness/exposure chart. Decide, "
       "then call plan_timelapse with the request and plan.", PrepareTimelapseInput,
       category="timelapse",
       decision=Decision("Keyframes and range prompts, how much of the day-to-night change "
