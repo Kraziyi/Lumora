@@ -165,3 +165,13 @@ def test_shift_stage():
     expected = render(shift_frame(img, delta, device="cpu"), p, device="cpu")
     got = render(img, p, device=DEVICE, shift=delta, tile=128)
     np.testing.assert_allclose(got, expected, atol=1e-4, rtol=0)
+
+
+def test_hue_boundaries_match_reference():
+    from lumora.accel.render_context import context
+    from lumora.single.color import apply_hsl
+
+    p = EditParams.model_validate(OPS["hsl"]).hsl
+    img = np.random.default_rng(382).random((223, 373, 3), dtype=np.float32)
+    actual = context(DEVICE).backend.hsl(img, p)
+    np.testing.assert_allclose(actual, apply_hsl(img, p), atol=1e-4, rtol=0)

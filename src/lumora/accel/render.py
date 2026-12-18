@@ -163,13 +163,16 @@ class TorchRender:
     def hsl(self, img, p):
         import cv2
 
-        from lumora.single.color import _HUE_BINS, hue_tables
+        from lumora.core.image import linear_to_srgb
+        from lumora.single.color import _HUE_BINS, _channel_max, hue_tables
 
         # Preserve OpenCV hue bin boundaries, including near-neutral pixels.
-        x = self.upload(img)
-        peak = x.amax(-1, keepdim=True).clamp_min(1)
-        disp = self.transfer(x / peak)
-        hsv = self.upload(cv2.cvtColor(disp.cpu().numpy(), cv2.COLOR_RGB2HSV))
+        # A one-ulp difference in the transfer function can change the discrete
+        # hue lookup. Encode alongside the existing host OpenCV conversion.
+        headroom = np.maximum(_channel_max(img), 1.0)
+        disp = linear_to_srgb(img / headroom).astype(np.float32, copy=False)
+        hsv = self.upload(cv2.cvtColor(disp, cv2.COLOR_RGB2HSV))
+        peak = self.upload(headroom)
         h, s, v = hsv.unbind(-1)
         hue, sat, lum = hue_tables(p)
         idx = (h * (_HUE_BINS / 360)).int() % _HUE_BINS
