@@ -102,6 +102,8 @@ One codebase with identical behaviour on macOS, Windows and Linux. The default p
 
 GPU acceleration: with the `ml` extra (PyTorch built for your GPU: CUDA on NVIDIA, ROCm on AMD, MPS on Apple Silicon), accelerated steps (astro stacking today; other tools are tracked in #144) run on the GPU by default; results match the CPU path within tested tolerances. Set `LUMORA_DEVICE=cpu` for the exact CPU path, or `cuda` / `mps` to require a GPU; `lumora doctor` shows the default. On a 24 MP, 16-frame sky/ground stack an RTX 3080 Ti is about 3.6x faster than a 12-core CPU, sigma clipping alone about 12x. Meteor detection stays on the CPU unless you pass `device`: there the CPU measured faster (16.9 s vs 35.1 s for 24 MP x 16 frames).
 
+For ONNX masks install one runtime in a clean environment. Use `pip install -e ".[masks]"` for CPU or macOS CoreML, `.[masks-cuda]` for NVIDIA on Windows/Linux with CUDA and cuDNN, or `.[masks-dml]` for Windows DirectML. Do not combine the GPU extras with `masks`, `ml` or `all` because the runtime packages share a Python module. `lumora doctor` lists compiled providers. If a GPU provider fails to load, inference falls back to CPU with a warning. With the depth weights cached, run `python -m benchmarks.speed --ops onnx_depth --device auto` to see the active provider and timing.
+
 ## Quick start
 
 ```bash

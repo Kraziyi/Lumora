@@ -1,0 +1,114 @@
+"""ONNX masks honour device overrides even without torch. Doctor is dependency-free."""
+
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+
+@pytest.fixture
+def runtime(monkeypatch):
+    providers = ["CUDAExecutionProvider", "CoreMLExecutionProvider",
+                 "DmlExecutionProvider", "CPUExecutionProvider"]
+
+    def session(path, providers, **kwargs):
+        return SimpleNamespace(get_providers=lambda: providers)
+
+    ort = SimpleNamespace(get_available_providers=lambda: providers, InferenceSession=session,
+                          SessionOptions=SimpleNamespace,
+                          ExecutionMode=SimpleNamespace(ORT_SEQUENTIAL=0))
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    return ort
+
+
+@pytest.mark.parametrize("system,device,expected", [
+    ("Windows", "auto", "CUDA"), ("Darwin", "auto", "CoreML"),
+    ("Linux", "cpu", "CPU"), ("Windows", "torch-cpu", "CPU"),
+    ("Linux", "cuda", "CUDA"), ("Darwin", "mps", "CoreML"),
+    ("Windows", "xpu", "Dml"),
+])
+def test_device(runtime, monkeypatch, system, device, expected):
+    from lumora.accel import onnx
+
+    monkeypatch.setenv("LUMORA_DEVICE", device)
+    monkeypatch.setattr(onnx.platform, "system", lambda: system)
+    session = onnx.session("mask.onnx")
+    assert session.get_providers()[0] == expected + "ExecutionProvider"
+    assert session.get_providers()[-1] == "CPUExecutionProvider"
+    assert onnx.session("mask.onnx", "cpu").get_providers() == ["CPUExecutionProvider"]
+
+
+@pytest.mark.parametrize("failure", ["missing", "raises", "silent"])
+def test_cpu_fallback(runtime, monkeypatch, failure, caplog):
+    from lumora.accel import onnx
+
+    create = runtime.InferenceSession
+
+    def session(path, providers, **kwargs):
+        if len(providers) > 1 and failure == "raises":
+            raise RuntimeError("driver unavailable")
+        return create(path, ["CPUExecutionProvider"])
+
+    runtime.InferenceSession = session
+    if failure == "missing":
+        runtime.get_available_providers = lambda: ["CPUExecutionProvider"]
+    result = onnx.session("mask.onnx", "cuda")
+    assert result.get_providers() == ["CPUExecutionProvider"]
+    assert "CPU" in caplog.text
+
+
+def test_doctor(runtime, monkeypatch, capsys):
+    import json
+
+    from lumora.cli import doctor
+
+    doctor()
+    info = json.loads(capsys.readouterr().out)
+    assert info["onnx_providers"] == runtime.get_available_providers()
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    doctor()
+    assert json.loads(capsys.readouterr().out)["onnx_providers"] == []
+
+
+def test_windows_without_cuda(runtime, monkeypatch):
+    from lumora.accel import onnx
+
+    monkeypatch.setattr(onnx.platform, "system", lambda: "Windows")
+    runtime.get_available_providers = lambda: ["DmlExecutionProvider", "CPUExecutionProvider"]
+    assert onnx.session("mask.onnx", "auto").get_providers() == runtime.get_available_providers()
+
+
+def test_invalid_model_error_is_visible(runtime):
+    from lumora.accel import onnx
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("invalid model")
+
+    runtime.InferenceSession = broken
+    with pytest.raises(RuntimeError, match="invalid model"):
+        onnx.session("bad.onnx", "cuda")
+
+
+def test_depth_benchmark(monkeypatch):
+    from benchmarks import speed
+    from lumora.masks import models
+
+    class Model:
+        def __init__(self, device):
+            assert device == "cuda"
+
+        def ready(self):
+            return True
+
+        def predict(self, img):
+            return {"depth": img[..., 0]}
+
+        @property
+        def providers(self):
+            return ["CUDAExecutionProvider"]
+
+    monkeypatch.setattr(models, "DepthAnythingV2Small", Model)
+    monkeypatch.setitem(speed.SIZES, "tiny", (64, 48))
+    rows = speed.run(["tiny"], ["onnx_depth"], {"tiny": 1}, device="cuda")
+    assert rows[-1].op == "onnx_depth"
+    assert rows[-1].provider == "CUDAExecutionProvider"

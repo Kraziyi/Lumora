@@ -21,6 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from lumora.accel.onnx import session as _session
 from lumora.core.io import to_display
 
 _MEAN = np.array([0.485, 0.456, 0.406], np.float32)
@@ -29,15 +30,6 @@ _STD = np.array([0.229, 0.224, 0.225], np.float32)
 
 def cache_dir() -> Path:
     return Path(os.environ.get("LUMORA_CACHE") or Path.home() / ".cache" / "lumora")
-
-
-def _session(path: Path):
-    import onnxruntime as ort
-
-    providers = ort.get_available_providers()
-    if os.environ.get("LUMORA_DEVICE", "").strip().lower() == "cpu":
-        providers = ["CPUExecutionProvider"]
-    return ort.InferenceSession(str(path), providers=providers)
 
 
 def _nchw(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
@@ -57,9 +49,14 @@ class DepthAnythingV2Small:
            "onnx/model.onnx")
     side = 518  # multiple of the ViT patch (14)
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, *, device: str | None = None) -> None:
+        self.device = device
         self.path = path or cache_dir() / "depth_anything_v2_small.onnx"
         self._s = None
+
+    @property
+    def providers(self) -> list[str]:
+        return self._s.get_providers() if self._s is not None else []
 
     def ready(self) -> bool:
         return self.path.exists()
@@ -72,7 +69,7 @@ class DepthAnythingV2Small:
 
     def predict(self, img: np.ndarray) -> dict[str, np.ndarray]:
         if self._s is None:
-            self._s = _session(self.path)
+            self._s = _session(self.path, self.device)
         h, w = img.shape[:2]
         s = self.side / max(h, w)
         size = (max(14, round(w * s / 14) * 14), max(14, round(h * s / 14) * 14))

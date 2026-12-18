@@ -56,10 +56,12 @@ def _main(state_dir: Annotated[Path | None, typer.Option(
 def doctor() -> None:
     """Show hardware acceleration and external tool availability."""
     from lumora.accel.device import describe
+    from lumora.accel.onnx import available_providers
     from lumora.engines.base import status
     from lumora.engines.platesolve import SOLVERS
 
-    typer.echo(json.dumps({"device": describe(), "tools": status(), "plate_solvers": {
+    typer.echo(json.dumps({"device": describe(), "onnx_providers": available_providers(),
+                           "tools": status(), "plate_solvers": {
         k: s.available() for k, s in SOLVERS.items()}}, indent=2))
 
 
