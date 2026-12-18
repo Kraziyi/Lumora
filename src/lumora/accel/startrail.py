@@ -6,13 +6,7 @@ import cv2
 import numpy as np
 
 from lumora.accel.stack import _median, to_device
-
-
-def _continuous_interpolation():
-    # Some OpenCV builds interpolate float RGB continuously, others round to 1/32.
-    ramp = np.tile(np.arange(16, dtype=np.float32), (16, 1))
-    warp = np.float32([[1, 0, -0.01], [0, 1, 0]])
-    return cv2.warpAffine(ramp, warp, (16, 16), borderMode=cv2.BORDER_REPLICATE)[8, 8] > 8
+from lumora.accel.warp import continuous_interpolation
 
 
 def _sample(src, x0, x1, y0, y1, ax, ay):
@@ -34,7 +28,7 @@ def _warp_strips(frame, mask, warp):
     x = np.arange(w)
     y = np.arange(h)
 
-    continuous = _continuous_interpolation()
+    continuous = continuous_interpolation()
 
     def axis(a, b, c):
         if continuous:
