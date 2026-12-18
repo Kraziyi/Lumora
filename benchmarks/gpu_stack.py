@@ -8,6 +8,7 @@ for NVIDIA). Nothing here reads photos.
 
     python -m benchmarks.gpu_stack                          # 16 x 24 MP on the best device
     python -m benchmarks.gpu_stack --frames 32 --size preview --device cuda --out gpu.json
+    python -m benchmarks.gpu_stack --trails-only --frames 6 --half --size 24mp
     python -m benchmarks.gpu_stack --half        # frames held as float16 (load_compact)
 """
 
@@ -52,7 +53,8 @@ def environment(device: str) -> dict:
 
 
 def run(size: str, frames: int, device: str, repeats: int = 2,
-        progress: Callable[[str], None] | None = None, half: bool = False) -> dict:
+        progress: Callable[[str], None] | None = None, half: bool = False,
+        trails_only: bool = False) -> dict:
     from lumora.accel.stack import resolve_device
     from lumora.multi.astro_stack import combine, stack_sky_and_ground
 
@@ -74,6 +76,20 @@ def run(size: str, frames: int, device: str, repeats: int = 2,
                         np.float64)
 
     jobs.append(("meteors", meteors))
+    if trails_only:
+        import cv2
+
+        from lumora.multi.startrail import star_trails
+
+        # Known motion isolates the blend from CPU star registration and file I/O.
+        step = cv2.getRotationMatrix2D((w / 2, h / 2), 0.05, 1).astype(np.float32)
+        warps = [step] * (frames - 1)
+
+        def trails(d, gap):
+            return star_trails(fs, warps, mask, device=d, gap_steps=gap, fade=0.4)["composite"]
+
+        jobs = [("startrail_lighten", lambda d: trails(d, 0)),
+                ("startrail_gap", lambda d: trails(d, 1))]
     for name, fn in jobs:
         cpu_s, cpu_out = _time(lambda fn=fn: fn("cpu"), repeats)
         gpu_s, gpu_out = _time(lambda fn=fn: fn(dev), repeats)
@@ -97,10 +113,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--device", default="auto", help="cuda, mps, auto, ...")
     ap.add_argument("--repeats", type=int, default=2)
     ap.add_argument("--half", action="store_true", help="hold frames as float16")
+    ap.add_argument("--trails-only", action="store_true", help="only benchmark star trails")
     ap.add_argument("--out", type=Path, default=None, help="write results JSON here")
     a = ap.parse_args(argv)
     rep = run(a.size, a.frames, a.device, a.repeats, progress=lambda s: print(s, flush=True),
-              half=a.half)
+              half=a.half,
+              trails_only=a.trails_only)
     text = json.dumps(rep, indent=1)
     if a.out:
         a.out.write_text(text, encoding="utf-8")
