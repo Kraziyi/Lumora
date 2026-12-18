@@ -96,7 +96,7 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 
 一套代码，在 macOS、Windows、Linux 上行为一致。默认路径是纯 Python + NumPy/OpenCV（CPU），AI 模型通过 PyTorch / ONNX Runtime 运行在可用的加速器上（CUDA、Apple MPS、DirectML 或 CPU）。各平台专属加速（Apple Silicon 的 MLX / Core ML、NVIDIA 的 TensorRT 等）以后作为可选后端加入，且结果必须与 CPU 路径一致。
 
-GPU 加速：装了 `ml` 扩展（对应显卡的 PyTorch：NVIDIA 用 CUDA，AMD 用 ROCm，Apple Silicon 用 MPS）时，可加速的步骤（目前是星空叠加，其他工具见 #144）默认在 GPU 上跑，结果与 CPU 路径在测试容差内一致。设 `LUMORA_DEVICE=cpu` 走精确的 CPU 路径，设 `cuda` / `mps` 则强制要求 GPU；`lumora doctor` 会显示默认设备。2400 万像素 16 帧的天地分离叠加，RTX 3080 Ti 比 12 核 CPU 快约 3.6 倍，单看 sigma 裁剪快约 12 倍。流星检测除非显式给 `device`，否则在 CPU 上跑：实测 CPU 更快（24 MP × 16 帧 16.9 秒对 35.1 秒）。
+GPU 加速：装了 `ml` 扩展（对应显卡的 PyTorch：NVIDIA 用 CUDA，AMD 用 ROCm，Apple Silicon 用 MPS）时，可加速的步骤（目前是星空叠加，其他工具见 #144）默认在 GPU 上跑，结果与 CPU 路径在测试容差内一致。设 `LUMORA_DEVICE=cpu` 走精确的 CPU 路径，设 `cuda` / `mps` 则强制要求 GPU；`lumora doctor` 会显示默认设备。2400 万像素 16 帧的天地分离叠加，RTX 3080 Ti 比 12 核 CPU 快约 3.6 倍，单看 sigma 裁剪快约 12 倍。流星检测默认使用 CUDA 计算中位数（24 MP x 16 帧用时 14.1 秒，CPU 用时 17.0 秒），无 CUDA 时使用 CPU。
 
 ## 快速开始
 

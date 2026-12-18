@@ -2033,8 +2033,8 @@ class DetectMeteorsInput(BaseModel):
     horizon_margin: float = Field(0.03, ge=0.0, le=0.2,
                                   description="Widen the sky mask by this fraction of the "
                                               "height for detection only")
-    device: str | None = Field(None, description="auto / cpu / cuda / mps; default cpu "
-                               "(faster than a GPU for detection; results are identical)")
+    device: str | None = Field(None, description="auto / cpu / cuda / mps; defaults to "
+                               "LUMORA_DEVICE or auto (CUDA if available, otherwise CPU)")
     plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
                               "astrometry.net, installed by the user) to place the radiant "
                               "and measure each streak's radiant_offset_deg")
@@ -2058,14 +2058,12 @@ class DetectMeteorsInput(BaseModel):
       decision=Decision("What each streak is: meteor, plane, satellite or noise.",
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
-    from lumora.accel.device import compute_device
     from lumora.ai import external
     from lumora.ai.frames import requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
-    from lumora.multi.meteors import detect_in_files, to_candidates
+    from lumora.multi.meteors import detect_in_files, meteor_device, to_candidates
 
-    # fail before reading any frame; the default is the CPU (see detect_streaks)
-    device = "cpu" if inp.device is None else compute_device(inp.device)
+    device = meteor_device(inp.device)  # validate before reading any frame
     det = detect_in_files(inp.files, max_side=inp.max_side, sensitivity=inp.sensitivity,
                           background_path=inp.background_path,
                           horizon_margin=inp.horizon_margin, device=device)

@@ -338,6 +338,19 @@ def _components(binary: np.ndarray, r: np.ndarray, sky: np.ndarray | None,
     return found, np.isin(lab, kept)
 
 
+def meteor_device(device: str | None) -> str:
+    """Auto-enable CUDA only. Other accelerators still need explicit selection."""
+    import os
+
+    from lumora.accel.device import compute_device
+
+    dev = compute_device(device)
+    requested = device if device is not None else os.environ.get("LUMORA_DEVICE") or "auto"
+    if requested.strip().lower() == "auto":
+        return "cuda" if dev == "cuda" else "cpu"
+    return "cpu" if device is None and dev == "torch-cpu" else dev
+
+
 def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = None,
                    k: float = 5.0, min_length: float = 15.0, min_straightness: float = 0.8,
                    window: int = 2, background: np.ndarray | None = None,
@@ -351,13 +364,9 @@ def detect_streaks(frames: Sequence[np.ndarray], sky_mask: np.ndarray | None = N
     by `horizon_margin` of the height for detection only, so a streak touching the horizon
     is kept whole and the review decides. `report`, if given, receives the detection
     resolution, the per-frame residual noise and the margin used. `device` (see
-    `lumora.accel.device.compute_device`): an explicit GPU computes the full-frame medians
-    (noise and sky levels) with identical results. The default is the CPU, not the default
-    GPU: measured on an RTX 3080 Ti (24 MP x 16 frames) the CPU took 16.9 s and the GPU
-    35.1 s, the uploads costing more than the medians they replace."""
-    from lumora.accel.device import compute_device
-
-    dev = "cpu" if device is None else compute_device(device)
+    `lumora.accel.device.compute_device`): auto uses CUDA where available, otherwise CPU.
+    Explicit devices override LUMORA_DEVICE. Only full-frame medians run on the GPU."""
+    dev = meteor_device(device)
     n = len(frames)
     if n == 0:
         raise ValueError("meteor detection needs at least one frame")
@@ -684,11 +693,11 @@ class MeteorDetection:
 def detect_in_files(files: Sequence, max_side: int | None = None, sensitivity: float = 5.0,
                     background_path: str | None = None,
                     horizon_margin: float = 0.03,
-                    device: str | None = "cpu") -> MeteorDetection:
+                    device: str | None = None) -> MeteorDetection:
     """Detect streaks in a sequence of image files exactly as the `detect_meteors` tool
     does (used by the tool and by the meteor benchmark). Streams the files twice: once for
     small copies (sky mask), once at the detection size (full resolution by default).
-    `device`: see `detect_streaks` (the CPU by default)."""
+    `device`: see `detect_streaks`."""
     from pathlib import Path
 
     from lumora.ai.frames import StreamFrames, downscale
