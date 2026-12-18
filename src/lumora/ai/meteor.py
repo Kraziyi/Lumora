@@ -119,12 +119,14 @@ class MeteorReviewTask(AITask[MeteorReviewRequest, MeteorReview]):
         tiles, labels = [], []
         for i, c in enumerate(req.candidates):
             feats = c.model_dump(exclude={"crop_jpeg"}, exclude_defaults=True)
+            feats.update(frames_present=c.frames_present, straightness=c.straightness)
             hint = _rule_verdict(c)
             obvious = hint.label == "plane" and _blinks(c.brightness_profile)
             obvious |= hint.label == "satellite" and c.frames_present >= 3
             location = "no crop"
             if obvious:
                 location = f"numeric hint {hint.label}: {hint.reason}"
+                feats = {"id": c.id, "frames_present": c.frames_present}
             elif c.crop_jpeg and len(req.candidates) <= 2:
                 location = f"image {len(images)}"
                 images.append(c.crop_jpeg)

@@ -398,7 +398,7 @@ class SceneAnswer(BaseModel):
 
 
 class BatchEditInput(BaseModel):
-    files: list[str] = Field(min_length=1, max_length=100)
+    files: list[str] = Field(min_length=1)
     prompt: str | None = None
     answers: list[SceneAnswer] | None = None
 

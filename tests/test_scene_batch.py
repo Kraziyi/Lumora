@@ -63,3 +63,40 @@ def test_changed_target_is_not_overwritten(tmp_path):
         {"request": first["request"], "answer": plan_answer()}]})
     assert result["rejected"]
     assert EditSession.open(files[0]).state.head == changed.id
+
+
+def test_colour_match_keeps_locked_exposure(tmp_path):
+    from lumora.ai.scenes import _signature
+    from lumora.ai.session import EditSession
+
+    img = detail_scene() * .7
+    src = str(write_linear_tiff(img, tmp_path / "base.tif"))
+    cast = img * np.float32([1.08, 1., .91])
+    dst = str(write_linear_tiff(cast, tmp_path / "cast.tif"))
+    from lumora.ai.batch import sync
+
+    a, b = EditSession.open(src), EditSession.open(dst)
+    a.tweak({"tone.exposure_ev": .2})
+    b.tweak({"tone.exposure_ev": .1})
+    target = _signature(a._display(a.current(), 256))
+    before = _signature(b._display(b.current(), 256))
+    sync(src, [dst], match_scene=True)
+    b = EditSession.open(dst)
+    after = _signature(b._display(b.current(), 256))
+    assert b.current().tone.exposure_ev == .1
+    assert np.linalg.norm(after[1:] - target[1:]) < np.linalg.norm(before[1:] - target[1:])
+
+
+def test_astro_sheet_keeps_numeric_outlier(monkeypatch):
+    from lumora.ai.astro import build_astro_request
+    from lumora.multi import astro_stack, frame_checks
+
+    img = detail_scene()[:64, :64]
+    monkeypatch.setattr(astro_stack, "sky_mask_from_motion", lambda fs: np.ones(img.shape[:2]))
+    monkeypatch.setattr(astro_stack, "star_quality", lambda *_: dict(
+        stars=100, fwhm_px=2., elongation=1., background=.1, noise=.002))
+    monkeypatch.setattr(frame_checks, "frame_checks", lambda *_: [
+        {"exposure_ev": 3. if i == 1 else 0.} for i in range(100)])
+    req = build_astro_request([img] * 100)
+    assert len(req.shown) == 36 and 1 in req.shown
+    assert len(req.frames) == 100
