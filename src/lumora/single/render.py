@@ -417,7 +417,8 @@ def _geometry_rect(pre: np.ndarray, plan, y0: int, y1: int, x0: int, x1: int) ->
 def render(img: np.ndarray, params: EditParams,
            masks: dict[str, np.ndarray] | None = None,
            meta: dict[str, Any] | None = None, seed: int = 0,
-           tile: int | None = None, *, device: str | RenderContext | None = None) -> np.ndarray:
+           tile: int | None = None, *, device: str | RenderContext | None = None,
+           shift=None) -> np.ndarray:
     """Render `params` onto linear float32 `img`.
 
     masks: named masks (e.g. from AI models) computed on the uncorrected source frame, at
@@ -425,11 +426,29 @@ def render(img: np.ndarray, params: EditParams,
     meta:  Frame.exif; supplies the as-shot white balance for RAW files.
     tile:  processing tile size (default DEFAULT_TILE; 0 requests one tile). Accelerated
            multiscale filters align subtiles to the CPU reference sampling grid.
+    shift: optional timelapse translation in pixels before editing.
     device: explicit device, a shared RenderContext or None for LUMORA_DEVICE then auto.
     """
-    backend = context(device).backend
+    ctx = context(device)
+    backend = ctx.backend
     img = np.asarray(img, np.float32)
     p = params
+    shifted = None
+    if shift is not None:
+        from lumora.timelapse.stabilise import shift_cpu
+
+        if (backend and not p.heal and not _needs_analysis(p)
+                and p.lens == type(p.lens)() and (not ctx.auto or p.tone.exposure_ev)):
+            import torch
+
+            from lumora.accel.timelapse import shift_tensor
+
+            try:
+                shifted = shift_tensor(img, shift, backend)
+            except torch.OutOfMemoryError:
+                pass
+        if shifted is None:
+            img = shift_cpu(img, shift)
     if p.heal:
         from lumora.single.heal import heal
 
@@ -471,7 +490,8 @@ def render(img: np.ndarray, params: EditParams,
 
     def early(src, rect, _core):
         y0, y1, x0, x1 = rect
-        sub = lens_rect(src, p.lens, y0, y1, x0, x1)
+        sub = (shifted[y0:y1, x0:x1] if shifted is not None
+               else lens_rect(src, p.lens, y0, y1, x0, x1))
         with region(Region(h, w, y0, x0, fields, sampling=sampling(_core, pad1))):
             out = backend.early(sub, p, meta) if backend else None
             return (_early(sub, p, meta) if out is None else out), y0, x0
@@ -493,6 +513,7 @@ def render(img: np.ndarray, params: EditParams,
 
     pre = np.empty((h, w, 3), np.float32)
     _tiled(img, pre, early, pad1, size)
+    shifted = None
     noise = star_noise(pre, p.stars.fwhm_px) if p.stars.separate else None
     _tiled(pre, pre, late, work_pad, size)
 

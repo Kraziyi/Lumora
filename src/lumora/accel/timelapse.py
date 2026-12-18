@@ -36,6 +36,10 @@ def _indices(length, delta, target, continuous):
 
 
 def shift(img, delta, backend):
+    return shift_tensor(img, delta, backend).cpu().numpy()
+
+
+def shift_tensor(img, delta, backend):
     """Subpixel translations with BORDER_REFLECT, using separable 1-D index arrays."""
     h, w = img.shape[:2]
     continuous = continuous_interpolation()
@@ -50,4 +54,4 @@ def shift(img, delta, backend):
         v = v[:-1] * (1 - wy) + v[1:] * wy
         v = v.index_select(1, ix)
         out[start:start + 512] = v[:, :-1] * (1 - fx[:, None]) + v[:, 1:] * fx[:, None]
-    return out.cpu().numpy()
+    return out

@@ -2457,7 +2457,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     from lumora.timelapse.deflicker import frame_brightness
     from lumora.timelapse.holygrail import exposure_gains
     from lumora.timelapse.keyframes import Keyframe, propagate
-    from lumora.timelapse.stabilise import corrections, estimate_shifts, shift_frame
+    from lumora.timelapse.stabilise import corrections, estimate_shifts
 
     ctx_render = RenderContext(inp.device)
     if inp.format not in ("tif", "jpg"):
@@ -2500,13 +2500,11 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     for i, f in enumerate(files):
         fr = load(Path(f))
         img = downscale(fr.data, inp.max_side) if inp.max_side else fr.data
-        if shifts is not None:
-            img = shift_frame(img, shifts[i] * (img.shape[1] / small[i].shape[1]),
-                              device=ctx_render)
+        shift = shifts[i] * (img.shape[1] / small[i].shape[1]) if shifts is not None else None
         p = params[i]
         p = p.model_copy(update={"tone": p.tone.model_copy(
             update={"exposure_ev": p.tone.exposure_ev + float(gains[i])})})
-        rendered = render(img, p, meta=fr.exif, device=ctx_render)
+        rendered = render(img, p, meta=fr.exif, device=ctx_render, shift=shift)
         write_output(rendered, out_dir / f"{i:05d}.{inp.format}", linear=False, source=f)
         if inp.preview is not None and i in keys:
             key_views.append(downscale(rendered, inp.preview.max_side))

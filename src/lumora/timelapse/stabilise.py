@@ -60,6 +60,10 @@ def shift_frame(img: np.ndarray, dxy, *,
         from lumora.accel.timelapse import shift
 
         return shift(img, dxy, ctx.backend)
+    return shift_cpu(img, dxy)
+
+
+def shift_cpu(img, dxy):
     h, w = img.shape[:2]
     m = np.float32([[1, 0, dxy[0]], [0, 1, dxy[1]]])
     return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_LINEAR,

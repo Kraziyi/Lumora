@@ -85,15 +85,18 @@ class TorchRender:
     def early(self, img, p, meta):
         wb = p.white_balance
         raw = resolve_profile(p.base, meta) != "linear"
-        if not (wb.temperature_k or raw or p.presence.dehaze or p.detail.noise_luminance
-                or p.detail.noise_color or p.tone.exposure_ev):
+        if not (torch.is_tensor(img) or wb.temperature_k or raw or p.presence.dehaze
+                or p.detail.noise_luminance
+                or p.detail.noise_color or p.tone.exposure_ev or not p.calibration.is_identity()):
             return None
-        if p.calibration != type(p.calibration)():
-            return None
-        x = self.upload(img)
+        x = img if torch.is_tensor(img) else self.upload(img)
         if wb.temperature_k:
             mat = white_balance_matrix(as_shot_white(meta), (wb.temperature_k, wb.tint))
             x = x @ self.tensor(mat).T
+        if not p.calibration.is_identity():
+            from lumora.single.skin_colour import calibration_matrix
+
+            x = x @ self.tensor(calibration_matrix(p.calibration)).T
         x = x * (2.0 ** p.tone.exposure_ev)
         if raw:
             ev = p.base.baseline_exposure_ev

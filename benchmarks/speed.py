@@ -204,7 +204,6 @@ def _timelapse(img, count, device):
     from lumora.single.render import render
     from lumora.timelapse.deflicker import deflicker_gains
     from lumora.timelapse.keyframes import Keyframe, propagate
-    from lumora.timelapse.stabilise import shift_frame
 
     if count < 2:
         raise ValueError("timelapse needs at least two frames")
@@ -218,9 +217,9 @@ def _timelapse(img, count, device):
     def sequence():
         gains = deflicker_gains(small, device=ctx)
         for i, p in enumerate(params):
-            shifted = shift_frame(img, (1.7 * np.sin(i), -2.6 * np.cos(i)), device=ctx)
+            delta = (1.7 * np.sin(i), -2.6 * np.cos(i))
             tone = p.tone.model_copy(update={"exposure_ev": float(gains[i])})
-            render(shifted, p.model_copy(update={"tone": tone}), device=ctx)
+            render(img, p.model_copy(update={"tone": tone}), device=ctx, shift=delta)
 
     return sequence
 

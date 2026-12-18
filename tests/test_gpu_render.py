@@ -56,7 +56,8 @@ def test_timelapse_sequence():
         ref = shift_frame(fs[i], shift, device="cpu")
         actual = shift_frame(fs[i], shift, device=DEVICE)
         np.testing.assert_allclose(actual, ref, atol=1e-5, rtol=0)
-        result = render(actual, gpu_p, device=DEVICE)
+        result = render(fs[i], gpu_p, shift=shift, device=DEVICE)
+        np.testing.assert_allclose(result, render(actual, gpu_p, device=DEVICE), atol=1e-4, rtol=0)
         np.testing.assert_allclose(result, render(ref, cpu_p, device="cpu"), atol=1e-4, rtol=0)
 
 
@@ -143,3 +144,24 @@ def test_batch_and_timelapse_files(tmp_path, monkeypatch):
         got = cv2.imread(str(tmp_path / DEVICE / path.name), cv2.IMREAD_UNCHANGED)
         assert ref.shape == got.shape
         assert np.max(np.abs(got.astype(float) - ref)) <= (1 if ref.dtype == np.uint8 else 10)
+
+
+def test_calibration_stage():
+    from lumora.accel.render_context import context
+
+    p = EditParams.model_validate({"calibration": {"red_hue": .3, "blue_saturation": -.2}})
+    img = synthetic_frame(293, 217)
+    assert context(DEVICE).backend.early(img, p, None) is not None
+    np.testing.assert_allclose(render(img, p, device=DEVICE), render(img, p, device="cpu"),
+                               atol=1e-4, rtol=0)
+
+
+def test_shift_stage():
+    from lumora.timelapse.stabilise import shift_frame
+
+    img = synthetic_frame(291, 199)
+    delta = (3.23, -2.6)
+    p = EditParams.model_validate({"tone": {"exposure_ev": .3}})
+    expected = render(shift_frame(img, delta, device="cpu"), p, device="cpu")
+    got = render(img, p, device=DEVICE, shift=delta, tile=128)
+    np.testing.assert_allclose(got, expected, atol=1e-4, rtol=0)
