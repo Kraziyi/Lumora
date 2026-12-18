@@ -179,7 +179,7 @@ def ai_spec(task: str) -> None:
     """Print a task's instructions and answer schema."""
     from lumora.ai.external import task_spec
 
-    _echo_json(task_spec(task))
+    typer.echo(json.dumps(task_spec(task), ensure_ascii=False, separators=(",", ":")))
 
 
 def _session(image: Path):
@@ -203,6 +203,7 @@ def ai_prepare(
     kind: Annotated[str, typer.Option(help="edit, or variants for several directions")]
     = "edit",
     n: Annotated[int, typer.Option(help="Number of variants")] = 3,
+    full: Annotated[bool, typer.Option("--full", help="Include the full spec")] = False,
 ) -> None:
     """Prepare an edit turn for an AI: previews, instructions, the edit path, answer schema.
 
@@ -219,8 +220,7 @@ def ai_prepare(
         req = _session(image).prepare(prompt, kind, from_node, n, genre)  # type: ignore[arg-type]
     except KeyError as e:
         _fail(e)
-    d = external.describe(req)
-    d.pop("instructions"), d.pop("schema")
+    d = external.describe(req, include_spec=full)
     _echo_json({**d, "instructions_file": str(Path(d["request"]) / "instructions.md"),
                 "schema_file": str(Path(d["request"]) / "schema.json")})
 

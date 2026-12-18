@@ -77,6 +77,10 @@ def tool(name: str, description: str, input_model: type[BaseModel], *,
     if category not in CATEGORIES:
         raise ValueError(f"unknown tool category {category!r}")
 
+    if name.startswith("prepare_") and "get_task_spec" not in description:
+        description += (" Call get_task_spec once per task per conversation. Refetch only "
+                        "when spec_id changes, or pass include_spec=true for the full spec.")
+
     def deco(fn):
         REGISTRY[name] = Tool(name, description, input_model, fn, category, decision,
                               destructive)
@@ -575,6 +579,7 @@ def edit_compare_tool(inp: CompareInput) -> dict[str, Any]:
 # ---- framing: straighten and crop ----------------------------------------------------------
 
 class PrepareFramingInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
     locked: list[str] = []
@@ -593,7 +598,7 @@ def prepare_framing_tool(inp: PrepareFramingInput) -> dict[str, Any]:
 
     try:
         return external.describe(prepare_framing(inp.input_path, inp.prompt, inp.locked),
-                                 include_spec=False)
+                                 include_spec=inp.include_spec)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
 
@@ -1108,6 +1113,7 @@ def _from_request(request: str, plan: dict[str, Any] | None) -> tuple[Any, Any, 
 
 
 class PrepareHDRInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     exposures: list[float] | None = None
     prompt: str | None = None
@@ -1130,7 +1136,7 @@ def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
     req = build_hdr_request([f.data for f in frames], exposures, inp.prompt)
     d = external.prepare(HDR_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "exposures": exposures})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class MergeHDRInput(BaseModel):
@@ -1183,6 +1189,7 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
 
 
 class PrepareFramesInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     prompt: str | None = None
 
@@ -1243,7 +1250,7 @@ def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
     except FocusAreaError as e:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context=context)
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StackFocusInput(BaseModel):
@@ -1343,7 +1350,7 @@ def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files],
         "frame_masks": [m.model_dump(mode="json") for m in inp.frame_masks or []]})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StackAstroInput(BaseModel):
@@ -1449,7 +1456,7 @@ def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(PANORAMA_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "model": model.to_json()})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StitchPanoramaInput(BaseModel):
@@ -1519,6 +1526,7 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
 # ---- Milky Way ---------------------------------------------------------------------------
 
 class PrepareMilkyWayInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
 
@@ -1541,7 +1549,7 @@ def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     req = build_milky_way_request(img, inp.prompt)
     d = external.prepare(MILKY_WAY_TASK, req, requests_root([inp.input_path]), context={
         "input_path": str(Path(inp.input_path).resolve())})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class ProcessMilkyWayInput(BaseModel):
@@ -1661,6 +1669,7 @@ def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
 # ---- background extraction --------------------------------------------------------------
 
 class PrepareBackgroundInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
     mask_path: str | None = Field(None, description="Sky mask image (white = sky), e.g. "
@@ -1697,7 +1706,7 @@ def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
     d = external.prepare(BACKGROUND_TASK, req, requests_root([inp.input_path]), context={
         "input_path": str(Path(inp.input_path).resolve()),
         "mask_path": str(Path(inp.mask_path).resolve()) if inp.mask_path else None})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class RemoveBackgroundInput(BaseModel):
@@ -1791,6 +1800,7 @@ class EmissionGuide(BaseModel):
 
 
 class PrepareEmissionInput(EmissionGuide):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
 
@@ -1839,7 +1849,7 @@ def prepare_emission_tool(inp: PrepareEmissionInput) -> dict[str, Any]:
     ctx = {"input_path": str(Path(inp.input_path).resolve()),
            **inp.model_dump(exclude={"input_path", "prompt"})}
     d = external.prepare(EMISSION_TASK, req, requests_root([inp.input_path]), context=ctx)
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class EnhanceEmissionInput(EmissionGuide):
@@ -1938,7 +1948,7 @@ def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     req = build_star_trails_request(small, inp.prompt, full_size=_full_size(inp.files[0]))
     d = external.prepare(STAR_TRAILS_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files]})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 def _full_size(path: str) -> tuple[int, int]:
@@ -2020,6 +2030,7 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
 
 
 class DetectMeteorsInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     shower: str | None = Field(None, description="Shower name or IMO code (geminids, GEM); "
                                "default: the one active at the capture time")
@@ -2106,7 +2117,7 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
         "files": [str(Path(f).resolve()) for f in inp.files], "streaks": full_streaks,
         "sky_mask": "sky_mask.png"})
     save_mask(mask, d / "sky_mask.png")
-    info = external.describe(d, include_spec=False)
+    info = external.describe(d, include_spec=inp.include_spec)
     info["candidates"] = [{**{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
                                                  "straightness")},
                            "radiant_offset_deg": c.radiant_offset_deg,
@@ -2218,6 +2229,7 @@ def _filters_field():
 
 
 class PrepareCompositeInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     review_request: str
     review: dict[str, Any] | None = None
     base_path: str
@@ -2246,7 +2258,7 @@ def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
         "review_request": str(Path(inp.review_request).resolve()),
         "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external",
         "filters": user})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class CompositeMeteorsInput(BaseModel):
@@ -2343,6 +2355,7 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
 
 
 class PrepareTimelapseInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     exposures_ev: list[float] | None = None
     prompt: str | None = None
@@ -2388,7 +2401,7 @@ def prepare_timelapse_tool(inp: PrepareTimelapseInput) -> dict[str, Any]:
     req = build_timelapse_request(small, ev, inp.prompt)
     d = external.prepare(TIMELAPSE_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "ev": ev})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class PlanTimelapseInput(BaseModel):
