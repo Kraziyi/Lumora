@@ -112,3 +112,12 @@ def test_depth_benchmark(monkeypatch):
     rows = speed.run(["tiny"], ["onnx_depth"], {"tiny": 1}, device="cuda")
     assert rows[-1].op == "onnx_depth"
     assert rows[-1].provider == "CUDAExecutionProvider"
+
+
+def test_preloaded_torch_does_not_pollute_cli_stdout(runtime, monkeypatch, capsys):
+    from lumora.accel import onnx
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(version=SimpleNamespace(cuda="12.8")))
+    runtime.preload_dlls = lambda: print("Skip loading CUDA and cuDNN DLLs since torch is imported.")
+    onnx.session("mask.onnx", "cuda")
+    assert capsys.readouterr().out == ""

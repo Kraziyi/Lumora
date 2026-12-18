@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import platform
+import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from lumora.accel.device import requested_device
@@ -46,7 +48,9 @@ def session(path: Path | str, device: str | None = None):
             kwargs["sess_options"] = options
         try:
             if preferred == _CUDA and hasattr(ort, "preload_dlls"):
-                ort.preload_dlls()
+                # ORT prints loader diagnostics even on success. Keep CLI JSON clean.
+                with redirect_stdout(sys.stderr):
+                    ort.preload_dlls()
             result = ort.InferenceSession(str(path), providers=[preferred, _CPU], **kwargs)
         except Exception as exc:
             # ORT exception types vary by backend. A bad model will also fail on CPU.
