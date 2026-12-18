@@ -94,7 +94,7 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 
 ## 平台
 
-装有 CUDA 版 PyTorch 时，分块渲染、批量导出和延时摄影的亮度测量会自动使用 CUDA。批量导出和延时处理每批只初始化一次设备。稳像平移在自动模式下由 OpenCV 处理，因为传输耗时超过了平移计算。可用 `lumora ai export --device cpu` 或 `edit_export_many`、`render_timelapse` 的 `device` 参数覆盖默认选择。显式指定 `cuda` 时，稳像平移也在 CUDA 上执行。用 `python -m benchmarks.speed --ops timelapse --stack-frames 6 --device auto` 测吞吐量，换成 `--device cpu` 可作对照。基准使用合成帧，不计磁盘读写和视频编码。
+装有 CUDA 版 PyTorch 时，分块渲染、批量导出和延时摄影的亮度测量会自动使用 CUDA。批量导出和延时处理每批只初始化一次设备。稳像平移在自动模式下由 OpenCV 处理，因为传输耗时超过了平移计算。可用 `lumora ai export --device cpu` 或 `edit_export_many`、`render_timelapse` 的 `device` 参数覆盖默认选择。显式指定 `cuda` 时，稳像平移也在 CUDA 上执行。用 `python -m benchmarks.speed --timelapse --stack-frames 6 --device auto` 测吞吐量，换成 `--device cpu` 可作对照。基准使用合成帧，不计磁盘读写和视频编码。
 
 一套代码，在 macOS、Windows、Linux 上行为一致。默认路径是纯 Python + NumPy/OpenCV（CPU），AI 模型通过 PyTorch / ONNX Runtime 运行在可用的加速器上（CUDA、Apple MPS、DirectML 或 CPU）。各平台专属加速（Apple Silicon 的 MLX / Core ML、NVIDIA 的 TensorRT 等）以后作为可选后端加入，且结果必须与 CPU 路径一致。
 

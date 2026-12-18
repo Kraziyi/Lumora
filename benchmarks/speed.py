@@ -172,7 +172,29 @@ class Result:
     min_s: float
     delta_s: float | None
     peak_mb: float
-    fps: float | None = None
+
+
+def measure(fn: Callable[[], object], repeats: int, warmup: int = 1) -> tuple[list[float], float]:
+    """Run `fn` warmup + repeats times; return wall times and traced peak memory in MB."""
+    for _ in range(warmup):
+        fn()
+    times = []
+    for _ in range(repeats):
+        t0 = time.perf_counter()
+        fn()
+        times.append(time.perf_counter() - t0)
+    tracemalloc.start()
+    try:
+        fn()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return times, peak / 2**20
+
+
+@dataclass
+class SequenceResult(Result):
+    fps: float = 0.0
 
 
 def _timelapse(img, count, device):
@@ -201,24 +223,6 @@ def _timelapse(img, count, device):
             render(shifted, p.model_copy(update={"tone": tone}), device=ctx)
 
     return sequence
-
-
-def measure(fn: Callable[[], object], repeats: int, warmup: int = 1) -> tuple[list[float], float]:
-    """Run `fn` warmup + repeats times; return wall times and traced peak memory in MB."""
-    for _ in range(warmup):
-        fn()
-    times = []
-    for _ in range(repeats):
-        t0 = time.perf_counter()
-        fn()
-        times.append(time.perf_counter() - t0)
-    tracemalloc.start()
-    try:
-        fn()
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    return times, peak / 2**20
 
 
 def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] | None = None,
@@ -273,20 +277,12 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
             results.append(r)
             if progress:
                 progress(f"{size:>8} {name:<18} {med * 1000:9.1f} ms  {peak:8.1f} MB")
-        if "timelapse" in names:
-            sequence = _timelapse(img, stack_frames, kw["device"])
-            times, peak = measure(sequence, reps, warmup=1)
-            med = statistics.median(times)
-            fps = stack_frames / med
-            results.append(Result("timelapse", size, round(mp, 2), reps, round(med, 6),
-                                  round(min(times), 6), None, round(peak, 1), fps=round(fps, 3)))
-            if progress:
-                progress(f"{size:>8} timelapse {fps:9.2f} fps  ({stack_frames} frames)")
-            del sequence
         if not stack_names or size not in stack_sizes:
-            continue
-        frames, mask = stack_inputs(w, h, stack_frames)
-        for name in stack_names:
+            active_stacks = []
+        else:
+            active_stacks = stack_names
+            frames, mask = stack_inputs(w, h, stack_frames)
+        for name in active_stacks:
             try:
                 times, peak = measure(_stack_fn(name, frames, mask, device), reps, warm)
             except Exception as e:  # noqa: BLE001 - report and keep benchmarking the rest
@@ -299,7 +295,19 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
             if progress:
                 progress(f"{size:>8} {name:<18} {med * 1000:9.1f} ms  {peak:8.1f} MB"
                          f"  ({stack_frames} frames)")
-        del frames
+        if active_stacks:
+            del frames
+        if "timelapse" in names:
+            sequence = _timelapse(img, stack_frames, kw["device"])
+            times, peak = measure(sequence, reps, warmup=1)
+            med = statistics.median(times)
+            fps = stack_frames / med
+            results.append(SequenceResult("timelapse", size, round(mp, 2), reps, round(med, 6),
+                                          round(min(times), 6), None, round(peak, 1),
+                                          fps=round(fps, 3)))
+            if progress:
+                progress(f"{size:>8} timelapse {fps:9.2f} fps  ({stack_frames} frames)")
+            del sequence
     return results
 
 
@@ -379,13 +387,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--sizes", default=",".join(DEFAULT_SIZES),
                     help=f"comma list of {sorted(SIZES)}")
-    ap.add_argument("--device", default="cpu", help="render and stack device (default CPU)")
+    ap.add_argument("--device", default="cpu", help="device for supported operations (default CPU)")
     ap.add_argument("--ops", default=None, help="comma list of ops (default: all)")
     ap.add_argument("--repeats", type=int, default=None, help="override repeats for every size")
     ap.add_argument("--stack-sizes", default=",".join(DEFAULT_STACK_SIZES),
                     help="comma list of sizes the stack_* ops run on")
     ap.add_argument("--stack-frames", type=int, default=DEFAULT_STACK_FRAMES,
                     help="frames per stack_* or timelapse op")
+    ap.add_argument("--timelapse", action="store_true", help="benchmark sequence FPS")
     ap.add_argument("--out", type=Path, default=None, help="write results JSON here")
     ap.add_argument("--history", type=Path, default=None,
                     help="append this run as one JSON line (local history across commits)")
@@ -398,9 +407,11 @@ def main(argv: list[str] | None = None) -> int:
     stack_sizes = [s.strip() for s in a.stack_sizes.split(",") if s.strip()]
     unknown = [s for s in sizes + stack_sizes if s not in SIZES]
     ops = [o.strip() for o in a.ops.split(",")] if a.ops else None
-    unknown += [o for o in ops or [] if o not in {*OPS, *STACK_OPS, "timelapse"}]
+    unknown += [o for o in ops or [] if o not in OPS and o not in STACK_OPS]
     if unknown:
         ap.error(f"unknown size/op: {unknown}")
+    if a.timelapse:
+        ops = [*(ops or []), "timelapse"]
     reps = {s: a.repeats for s in sizes} if a.repeats else None
     rep = report(run(sizes, ops, reps, progress=lambda s: print(s, file=sys.stderr),
                      stack_sizes=stack_sizes, stack_frames=a.stack_frames, device=a.device))
