@@ -1561,6 +1561,7 @@ class ProcessMilkyWayInput(BaseModel):
       "light-pollution dome near the horizon and the sky gradient (light pollution, airglow) "
       "and optionally reduce stars: all alike, or only the faint ones with the plan's "
       "keep_bright_stars (then `star_reduction` reports star size and counts). "
+      "Use the optional soft_star_glow plan block for diffusion around bright stars. "
       "The sky comes from the plan's horizon or is detected; "
       "foreground outside the feathered mask is left bit-exact, and with no sky found nothing "
       "is corrected and `warnings` says so. Plan from a prepare_milky_way request, given "

@@ -46,7 +46,8 @@ def _poly_terms(u: np.ndarray, v: np.ndarray, degree: int) -> np.ndarray:
 
 
 def fit_sky_background(img: np.ndarray, mask: np.ndarray | None = None, degree: int = 2,
-                       grid: int = 16, iters: int = 10, kappa: float = 1.0) -> np.ndarray:
+                       grid: int = 16, iters: int = 10, kappa: float = 1.0, *,
+                       device: str | None = None) -> np.ndarray:
     """Smooth background (light pollution, airglow, vignetting) under a night sky.
 
     Robust to stars and to large faint structure such as the Milky Way: the image is split
@@ -89,12 +90,18 @@ def fit_sky_background(img: np.ndarray, mask: np.ndarray | None = None, degree: 
         if new.sum() < A.shape[1] + 2 or (new == keep).all():
             break
         keep = new
+    from lumora.accel.sky import attempt, polynomial
+
+    coefficients = np.stack([np.linalg.lstsq(A[keep], med[..., c].ravel()[keep], rcond=None)[0]
+                             for c in range(3)], axis=1)
+    result = attempt(device, polynomial, h, w, degree, coefficients)
+    if result is not None:
+        return result
     Vf, Uf = np.meshgrid(np.arange(h) / h, np.arange(w) / w, indexing="ij")
     full = _poly_terms(Uf, Vf, degree)
     bg = np.empty_like(img, dtype=np.float32)
     for c in range(3):
-        coef, *_ = np.linalg.lstsq(A[keep], med[..., c].ravel()[keep], rcond=None)
-        bg[..., c] = full @ coef
+        bg[..., c] = full @ coefficients[:, c].copy()
     return bg
 
 

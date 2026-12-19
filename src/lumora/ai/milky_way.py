@@ -48,7 +48,16 @@ class MilkyWayRequest(BaseModel):
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
 
+class StarDiffusion(BaseModel):
+    glow_strength: float = Field(0., ge=0, le=1)
+    small_star_fade: float = Field(0., ge=0, le=1)
+    bright_fraction: float = Field(.004, gt=0, le=1)
+    taper: float = Field(.05, ge=0, le=1)
+    flux_preserving: bool = True
+
+
 class MilkyWayPlan(BaseModel):
+    soft_star_glow: StarDiffusion | None = None
     remove_gradient: bool = True
     gradient_degree: int = Field(2, ge=1, le=3)
     gradient_strength: float = Field(1.0, ge=0.0, le=1.0)
@@ -86,6 +95,9 @@ Decide:
   use degree 1.
 - glow_strength: 0..1 share of a dome rising from part of the horizon to remove, in its own
   colour (0.7 typical, 0 when glow_pct is small or the glow is wanted).
+- soft_star_glow: null unless requested. For diffusion set glow_strength and
+  small_star_fade (0..1), bright_fraction and taper (fractions of stars), flux_preserving
+  (return removed flux as smooth light). Avoid combining fading with star_reduction.
 - star_reduction: 0..0.9; 0.2-0.5 when dense or bloated stars hide the Milky Way.
 - keep_bright_stars: 0..0.2 share of the stars, brightest first, that star_reduction leaves
   as they are. 0 reduces all stars alike (bloated stars); about 0.01 fades only the faint
@@ -98,7 +110,8 @@ Decide:
   keep the foreground dark"), or null for a base grade.
 Answer with one JSON object only:
 {"remove_gradient": bool, "gradient_degree": 1|2|3, "gradient_strength": float,
- "glow_strength": float, "star_reduction": float, "keep_bright_stars": float,
+ "soft_star_glow": object or null, "glow_strength": float, "star_reduction": float,
+ "keep_bright_stars": float,
  "horizon": [[x, y], ...] | null, "grading_prompt": str | null, "reason": str}"""
 
 
@@ -255,6 +268,13 @@ def execute_milky_way(img: np.ndarray, plan: MilkyWayPlan) -> dict[str, Any]:
     elif plan.star_reduction > 0:
         out = np.where(m3 > 0, reduce_stars(out, plan.star_reduction) * m3
                        + before * (1 - m3), before)
+    diffusion = plan.soft_star_glow
+    if diffusion and (diffusion.glow_strength or diffusion.small_star_fade):
+        from lumora.single.glow import soft_star_glow
+
+        fwhm = float(np.clip(star_quality(out, mask)["fwhm_px"] or 3., 1.5, 12.))
+        out = soft_star_glow(out, mask=mask, fwhm=fwhm, **diffusion.model_dump())
+        star_info["soft_star_glow"] = {**diffusion.model_dump(), "fwhm_px": fwhm}
     out = np.where(m3 > 0, out, img).astype(np.float32)  # foreground: bit-exact
     fg = mask < 0.5
     fstats = _foreground_stats(img, out, fg)
