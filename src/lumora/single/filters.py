@@ -28,6 +28,8 @@ class Region:
     fields: dict[str, Any] = field(default_factory=dict)
     analysis: bool = False  # True: compute global fields from this image and keep them
     wanted: frozenset[str] = frozenset()  # analysis: the fields to compute, then stop
+    # Reference sampling rectangle for accelerated subtiles (top, bottom, left, right).
+    sampling: tuple[int, int, int, int] | None = None
 
 
 class AnalysisDone(Exception):  # noqa: N818 - control flow, not an error

@@ -1,0 +1,18 @@
+name: CoreML provider
+on:
+  pull_request:
+    paths:
+      - "src/lumora/accel/onnx.py"
+      - "tests/test_onnx_providers.py"
+      - ".github/workflows/coreml.yml"
+jobs:
+  coreml:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      # The default CI interpreter can be newer than the last ORT wheel.
+      - run: uv sync --python 3.12 --frozen --extra dev --extra masks
+      - run: |
+          .venv/bin/python -c "import onnxruntime as o; print(o.get_available_providers()); assert 'CoreMLExecutionProvider' in o.get_available_providers()"
+          .venv/bin/python -m pytest -v tests/test_onnx_providers.py::test_native_mask_provider

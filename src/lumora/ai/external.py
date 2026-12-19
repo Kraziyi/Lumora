@@ -29,6 +29,31 @@ def _new_id(task: str) -> str:
     return f"{datetime.now():%Y%m%d-%H%M%S}-{task}-{secrets.token_hex(3)}"
 
 
+def compact_schema(schema, instructions):
+    """Remove display labels and repeated prose, never validation keywords or data."""
+    prose = " ".join(instructions.split())
+
+    def visit(node):
+        if not isinstance(node, dict):
+            return node
+        out = {}
+        for key, value in node.items():
+            if key == "title":
+                continue
+            if key == "description" and " ".join(value.split()) in prose:
+                continue
+            if key in ("properties", "$defs", "patternProperties", "dependentSchemas"):
+                value = {k: visit(v) for k, v in value.items()}
+            elif key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+                value = [visit(v) for v in value]
+            elif key in ("items", "additionalProperties", "contains", "not", "if", "then", "else"):
+                value = visit(value)
+            out[key] = value
+        return out
+
+    return visit(schema)
+
+
 def prepare(task: AITask | str, req: Any, root: Path,
             context: dict[str, Any] | None = None) -> Path:
     """Write a request folder under `root` and return its path."""
@@ -43,8 +68,16 @@ def prepare(task: AITask | str, req: Any, root: Path,
         names.append(name)
     text, _ = task.message(req)
     (d / "instructions.md").write_text(task.system(), encoding="utf-8")
-    (d / "message.md").write_text(text, encoding="utf-8")
-    (d / "schema.json").write_text(json.dumps(task.schema(), indent=2), encoding="utf-8")
+    # Hash the same newline-normalised snapshot that describe() reads back.
+    instructions = (d / "instructions.md").read_text(encoding="utf-8")
+    schema = task.schema()
+    sid = spec_id(task.name, instructions, schema)
+    (d / "message.md").write_text(
+        f"Spec: {sid} (unchanged unless this id changes)\n{text}", encoding="utf-8")
+    (d / "schema.json").write_text(json.dumps(compact_schema(schema, instructions),
+                                              separators=(",", ":")), encoding="utf-8")
+    # Keep the original snapshot for include_spec even after a software update.
+    (d / "schema.full.json").write_text(json.dumps(schema, indent=2), encoding="utf-8")
     (d / "request.json").write_text(json.dumps({
         "task": task.name, "created": datetime.now().isoformat(timespec="seconds"),
         "images": names, "request": data, "context": context or {},
@@ -79,13 +112,13 @@ def spec_id(task: str, instructions: str, schema: Any) -> str:
 
 
 def task_spec(task_name: str) -> dict[str, Any]:
-    """A task's full spec (instructions + answer schema) and its spec_id."""
+    """A task's compact spec (instructions + answer schema) and its spec_id."""
     from lumora.ai.task import get_task
 
     t = get_task(task_name)
     instructions, schema = t.system(), t.schema()
     return {"task": t.name, "spec_id": spec_id(t.name, instructions, schema),
-            "instructions": instructions, "schema": schema}
+            "instructions": instructions, "schema": compact_schema(schema, instructions)}
 
 
 def describe(request_dir: Path, include_spec: bool = True) -> dict[str, Any]:
@@ -96,11 +129,15 @@ def describe(request_dir: Path, include_spec: bool = True) -> dict[str, Any]:
     d = Path(request_dir)
     meta = json.loads((d / "request.json").read_text(encoding="utf-8"))
     instructions = (d / "instructions.md").read_text(encoding="utf-8")
-    schema = json.loads((d / "schema.json").read_text(encoding="utf-8"))
+    full = d / "schema.full.json"
+    schema = json.loads((full if full.exists() else d / "schema.json").read_text(encoding="utf-8"))
+    sid = spec_id(meta["task"], instructions, schema)
+    message = (d / "message.md").read_text(encoding="utf-8")
+    if full.exists():
+        message = message.removeprefix(f"Spec: {sid} (unchanged unless this id changes)\n")
     out: dict[str, Any] = {
         "request": str(d), "task": meta["task"],
-        "spec_id": spec_id(meta["task"], instructions, schema),
-        "message": (d / "message.md").read_text(encoding="utf-8"),
+        "spec_id": sid, "message": message,
         "images": [str(d / n) for n in meta["images"]],
     }
     if include_spec:

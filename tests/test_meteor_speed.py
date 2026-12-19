@@ -149,10 +149,7 @@ def test_frame_luminance_equals_luminance(dtype):
     np.testing.assert_array_equal(got, luminance(img.astype(np.float32)))
 
 
-def test_detection_defaults_to_the_cpu_even_with_a_default_gpu(monkeypatch):
-    # Contract (measured 2026-12-16, RTX 3080 Ti, 24 MP x 16 frames): detection on the CPU
-    # takes 16.9 s, with its medians on the GPU 35.1 s, so a default GPU (LUMORA_DEVICE or
-    # "auto") does not apply to it; only an explicit `device` does.
+def test_torch_cpu_parity_backend_is_explicit_only(monkeypatch):
     from lumora.multi.meteors import detect_streaks
     from tests.synthetic import night_sequence
 
@@ -163,3 +160,17 @@ def test_detection_defaults_to_the_cpu_even_with_a_default_gpu(monkeypatch):
     assert rep["device"] == "cpu"
     with pytest.raises(ValueError, match="unknown device"):
         detect_streaks(frames, mask, device="no-such-device")
+
+
+def test_meteor_auto_uses_benchmarked_cuda(monkeypatch):
+    from lumora.accel import device
+    from lumora.multi.meteors import meteor_device
+
+    monkeypatch.delenv("LUMORA_DEVICE", raising=False)
+    monkeypatch.setattr(device, "torch_device", lambda: "cuda")
+    assert meteor_device(None) == "cuda"
+    monkeypatch.setenv("LUMORA_DEVICE", "cpu")
+    assert meteor_device(None) == "cpu"
+    assert meteor_device("auto") == "cuda"
+    monkeypatch.setattr(device, "torch_device", lambda: "mps")
+    assert meteor_device("auto") == "cpu"

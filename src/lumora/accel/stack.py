@@ -95,35 +95,43 @@ def downscale_area(img: np.ndarray, size: tuple[int, int], device: str) -> np.nd
     return out.to("cpu").numpy().astype(np.float32, copy=False)
 
 
-def median_exact(a: np.ndarray, device: str) -> float:
-    """np.median(a) of a float32 array, computed on `device`, bit for bit: the k-th
-    smallest value(s) by selection, the two middle ones averaged in float32 as NumPy does."""
+def _sorted_median(x: Any) -> Any:
+    """One CUDA sort gives both middle values with no second selection pass."""
+    values = x.sort().values
+    i = x.numel() // 2
+    return values[i].clone() if x.numel() % 2 else (values[i - 1] + values[i]) / 2
+
+
+def _flat_median(x: Any) -> Any:
     import torch
 
-    x = to_device(a.ravel(), device)
+    if x.is_cuda:
+        try:
+            return _sorted_median(x)
+        except torch.cuda.OutOfMemoryError:
+            # Sorting allocates an index array. Keep selection for low-memory cards.
+            pass
     n = x.numel()
+    hi = torch.kthvalue(x, n // 2 + 1).values
+    return hi if n % 2 else (torch.kthvalue(x, n // 2).values + hi) / 2
+
+
+def median_exact(a: np.ndarray, device: str) -> float:
+    """Median of a float32 array, averaging the middle pair as NumPy does."""
+    import torch
+
     with torch.no_grad():
-        hi = torch.kthvalue(x, n // 2 + 1).values
-        if n % 2:
-            return float(hi)
-        lo = torch.kthvalue(x, n // 2).values
-        return float((lo + hi) / 2)
+        return float(_flat_median(to_device(a.ravel(), device)))
 
 
 def mad_sigma(a: np.ndarray, device: str) -> float:
-    """1.4826 x median(|a - median(a)|) on `device`, matching the NumPy computation."""
+    """1.4826 x median(|a - median(a)|) on the selected device."""
     import torch
 
     x = to_device(a.ravel(), device)
-    n = x.numel()
-
-    def med(t: Any) -> Any:
-        hi = torch.kthvalue(t, n // 2 + 1).values
-        return hi if n % 2 else (torch.kthvalue(t, n // 2).values + hi) / 2
-
     with torch.no_grad():
-        m = med(x)
-        return 1.4826 * float(med((x - m).abs_()))
+        m = _flat_median(x)
+        return 1.4826 * float(_flat_median((x - m).abs_()))
 
 
 def _median(x: Any) -> Any:

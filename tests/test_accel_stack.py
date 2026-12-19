@@ -200,3 +200,13 @@ def test_meteor_detection_on_the_device_is_identical():
     dev = detect_streaks(frames, mask, report=rep_dev, device="torch-cpu")
     assert [s.to_dict() for s in dev] == [s.to_dict() for s in cpu] and cpu
     assert rep_dev["noise"] == rep_cpu["noise"] and rep_dev["device"] == "torch-cpu"
+
+
+@pytest.mark.parametrize("values", [[1, 3, 2], [1, 3, 2, 4], [4, 4, 4, 4]])
+def test_sorted_median(values):
+    import torch
+
+    from lumora.accel.stack import _sorted_median
+
+    x = torch.tensor(values, dtype=torch.float32)
+    assert float(_sorted_median(x)) == np.median(values)

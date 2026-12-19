@@ -135,7 +135,8 @@ def red_excess(img: np.ndarray, sky: np.ndarray | None = None, strength: float =
 
 def enhance_emission(img: np.ndarray, strength: float, guide: np.ndarray | None = None,
                      sky: np.ndarray | None = None, g_ratio: float = 0.10,
-                     b_ratio: float = 0.12, exclude_low: float = 0.0
+                     b_ratio: float = 0.12, exclude_low: float = 0.0, *,
+                     device: str | None = None
                      ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Boost the red excess by `strength` (0..8; 4-5.5 recommended) where `guide` (H x W,
     0..1, None = everywhere) says emission exists, inside the sky mask (H x W, 0..1; None =
@@ -159,8 +160,15 @@ def enhance_emission(img: np.ndarray, strength: float, guide: np.ndarray | None 
         tight = cv2.GaussianBlur((sky > 0.5).astype(np.float32), (0, 0),
                                  max(0.5, max(h, w) / 1250))  # ~5 px at 6000 px
         up = up * tight
-    add = (strength * up)[..., None] * np.array([1.0, g_ratio, b_ratio], np.float32)
-    out = (img + add).astype(np.float32)
+    from lumora.accel.sky import attempt, colour
+
+    ratios = np.array([1.0, g_ratio, b_ratio], np.float32)
+    result = attempt(device, colour, img, up, strength, ratios)
+    if result is None:
+        add = (strength * up)[..., None] * ratios
+        out = (img + add).astype(np.float32)
+    else:
+        out, add = result
     region = up > 0.25 * float(up.max()) if up.max() > 0 else np.zeros((h, w), bool)
     rep["snr"] = m["snr"]
     rep["guide_pct"] = m["guide_pct"]

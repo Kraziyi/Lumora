@@ -289,7 +289,8 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     skin = cli("ai", "sync", files[0], files[1], "--only", "tone", "--match-skin").json()
     assert skin[0]["skin"]["matched"] is False and skin[0]["skin"]["note"]
     out = tmp_path / "export"
-    r = cli("ai", "export", *files, "--out-dir", out, "--format", "jpg", "--max-side", "64")
+    r = cli("ai", "export", *files, "--out-dir", out, "--format", "jpg", "--max-side", "64",
+            "--device", "cpu")
     assert sorted(p.name for p in out.iterdir()) == ["f0.jpg", "f1.jpg", "f2.jpg"]
     assert len(r.json()) == 3
     # headless grading of several photos at once, rule fallback, one file each
@@ -330,6 +331,15 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
     got = read_image(tmp_path / "faded.tif").data
     np.testing.assert_array_equal(got[low], img[low])
     assert (got <= img).all() and not np.array_equal(got, img)
+
+    diffused = tmp_path / "diffused.tif"
+    cli("tool", "run", "process_milky_way", json.dumps(
+        {"input_path": str(src), "output_path": str(diffused), "plan": {
+            "remove_gradient": False, "soft_star_glow": {"glow_strength": .6,
+                                                        "bright_fraction": .1}}}))
+    got = read_image(diffused).data
+    np.testing.assert_array_equal(got[low], img[low])
+    assert (got > img).any()
 
     # optional H-alpha step on the cleaned sky, with a guide image and the sky mask
     guide = tmp_path / "guide.png"
@@ -408,6 +418,7 @@ def test_j13_compute_device(cli, tmp_path):
 
     doc = cli("doctor", extra_env={"LUMORA_DEVICE": "cpu"}).json()
     assert doc["device"]["default_device"] == "cpu"
+    assert isinstance(doc["onnx_providers"], list)
     frames, _ = night_sequence(n=4)
     files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]
     out = tmp_path / "stack.tif"

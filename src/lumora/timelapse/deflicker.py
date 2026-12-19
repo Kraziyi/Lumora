@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from lumora.accel.render_context import RenderContext, context
 
-def frame_brightness(frames: list[np.ndarray], mask: np.ndarray | None = None) -> np.ndarray:
+
+def frame_brightness(frames: list[np.ndarray], mask: np.ndarray | None = None, *,
+                     device: str | RenderContext | None = None) -> np.ndarray:
+    backend = context(device).backend
+    if backend and len(frames) and all(f.dtype == np.float32 for f in frames):
+        from lumora.accel.timelapse import brightness
+
+        return np.log2(np.maximum(brightness(frames, mask, backend), 1e-6))
     vals = []
     for f in frames:
         y = f.mean(axis=2)
@@ -22,9 +30,10 @@ def smooth_curve(values: np.ndarray, window: int = 15) -> np.ndarray:
 
 
 def deflicker_gains(frames: list[np.ndarray], window: int = 15,
-                    mask: np.ndarray | None = None) -> np.ndarray:
+                    mask: np.ndarray | None = None, *,
+                    device: str | RenderContext | None = None) -> np.ndarray:
     """Per-frame exposure correction in stops."""
-    b = frame_brightness(frames, mask)
+    b = frame_brightness(frames, mask, device=device)
     return smooth_curve(b, window) - b
 
 

@@ -144,15 +144,15 @@ def stack_inputs(width: int, height: int, n: int) -> tuple[list[np.ndarray], np.
     return frames, mask
 
 
-def _stack_fn(name: str, frames: list[np.ndarray], mask: np.ndarray) -> Callable[[], object]:
+def _stack_fn(name: str, frames: list[np.ndarray], mask: np.ndarray,
+              device: str = "cpu") -> Callable[[], object]:
     import inspect
 
     from lumora.multi import astro_stack
 
     method = STACK_OPS[name]
-    # The CPU baseline: newer commits would use a GPU by default (benchmarks/gpu_stack.py
-    # compares the two).
-    kw = ({"device": "cpu"} if "device" in inspect.signature(astro_stack.combine).parameters
+    # Keep CPU as the baseline unless a benchmark explicitly requests a GPU.
+    kw = ({"device": device} if "device" in inspect.signature(astro_stack.combine).parameters
           else {})
     if name == "stack_sky_ground":
         return lambda: astro_stack.stack_sky_and_ground(frames, mask, 0, method, **kw)
@@ -172,6 +172,7 @@ class Result:
     min_s: float
     delta_s: float | None
     peak_mb: float
+    provider: str | None = None
 
 
 def measure(fn: Callable[[], object], repeats: int, warmup: int = 1) -> tuple[list[float], float]:
@@ -192,10 +193,42 @@ def measure(fn: Callable[[], object], repeats: int, warmup: int = 1) -> tuple[li
     return times, peak / 2**20
 
 
+@dataclass
+class SequenceResult(Result):
+    fps: float = 0.0
+
+
+def _timelapse(img, count, device):
+    """Measure streaming render throughput with shared context and known camera motion."""
+    from lumora.accel.render_context import context
+    from lumora.core.params import EditParams
+    from lumora.single.render import render
+    from lumora.timelapse.deflicker import deflicker_gains
+    from lumora.timelapse.keyframes import Keyframe, propagate
+
+    if count < 2:
+        raise ValueError("timelapse needs at least two frames")
+    ctx = context(device)
+    params = propagate([Keyframe(0, EditParams.model_validate(OPS["tone"])),
+                        Keyframe(count - 1, EditParams.model_validate(OPS["color"]))], count)
+    # The tool measures brightness on small copies. Never hold a whole RAW sequence.
+    stride = max(1, int(np.ceil(max(img.shape[:2]) / 1024)))
+    small = [img[::stride, ::stride] * np.float32(1 + 0.1 * np.sin(i)) for i in range(count)]
+
+    def sequence():
+        gains = deflicker_gains(small, device=ctx)
+        for i, p in enumerate(params):
+            delta = (1.7 * np.sin(i), -2.6 * np.cos(i))
+            tone = p.tone.model_copy(update={"exposure_ev": float(gains[i])})
+            render(img, p.model_copy(update={"tone": tone}), device=ctx, shift=delta)
+
+    return sequence
+
+
 def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] | None = None,
         progress: Callable[[str], None] | None = None,
         stack_sizes: list[str] | tuple[str, ...] = DEFAULT_STACK_SIZES,
-        stack_frames: int = DEFAULT_STACK_FRAMES) -> list[Result]:
+        stack_frames: int = DEFAULT_STACK_FRAMES, device: str = "cpu") -> list[Result]:
     import inspect
 
     from lumora.core.params import EditParams
@@ -204,6 +237,11 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
     # Older commits (the base of a PR) may predate `meta`; keep the benchmark runnable there.
     kw = ({"meta": {"as_shot_temperature_k": 5200.0, "as_shot_tint": 0.0}}
           if "meta" in inspect.signature(render).parameters else {})
+    if "device" in inspect.signature(render).parameters:
+        from lumora.accel.render_context import RenderContext
+
+        # A standalone ONNX benchmark must also work without torch installed.
+        kw["device"] = RenderContext("cpu" if ops == ["onnx_depth"] else device)
     names = ops or [*OPS, *STACK_OPS]
     if "identity" not in names:
         names = ["identity", *names]
@@ -239,12 +277,27 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
             results.append(r)
             if progress:
                 progress(f"{size:>8} {name:<18} {med * 1000:9.1f} ms  {peak:8.1f} MB")
+        if "onnx_depth" in names:
+            from lumora.masks.models import DepthAnythingV2Small
+
+            model = DepthAnythingV2Small(device=device)
+            if not model.ready():
+                raise FileNotFoundError(f"Cache the depth model first: {model.path}")
+            times, peak = measure(lambda m=model, im=img: m.predict(im), reps)
+            med = statistics.median(times)
+            provider = model.providers[0]
+            results.append(Result("onnx_depth", size, round(mp, 2), reps, round(med, 6),
+                                  round(min(times), 6), None, round(peak, 1), provider))
+            if progress:
+                progress(f"{size:>8} onnx_depth {med * 1000:9.1f} ms  {provider}")
         if not stack_names or size not in stack_sizes:
-            continue
-        frames, mask = stack_inputs(w, h, stack_frames)
-        for name in stack_names:
+            active_stacks = []
+        else:
+            active_stacks = stack_names
+            frames, mask = stack_inputs(w, h, stack_frames)
+        for name in active_stacks:
             try:
-                times, peak = measure(_stack_fn(name, frames, mask), reps, warm)
+                times, peak = measure(_stack_fn(name, frames, mask, device), reps, warm)
             except Exception as e:  # noqa: BLE001 - report and keep benchmarking the rest
                 if progress:
                     progress(f"{size:>8} {name:<18} failed: {type(e).__name__}: {e}")
@@ -255,7 +308,19 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
             if progress:
                 progress(f"{size:>8} {name:<18} {med * 1000:9.1f} ms  {peak:8.1f} MB"
                          f"  ({stack_frames} frames)")
-        del frames
+        if active_stacks:
+            del frames
+        if "timelapse" in names:
+            sequence = _timelapse(img, stack_frames, kw["device"])
+            times, peak = measure(sequence, reps, warmup=1)
+            med = statistics.median(times)
+            fps = stack_frames / med
+            results.append(SequenceResult("timelapse", size, round(mp, 2), reps, round(med, 6),
+                                          round(min(times), 6), None, round(peak, 1),
+                                          fps=round(fps, 3)))
+            if progress:
+                progress(f"{size:>8} timelapse {fps:9.2f} fps  ({stack_frames} frames)")
+            del sequence
     return results
 
 
@@ -335,12 +400,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--sizes", default=",".join(DEFAULT_SIZES),
                     help=f"comma list of {sorted(SIZES)}")
+    ap.add_argument("--device", default="cpu", help="device for supported operations (default CPU)")
     ap.add_argument("--ops", default=None, help="comma list of ops (default: all)")
     ap.add_argument("--repeats", type=int, default=None, help="override repeats for every size")
     ap.add_argument("--stack-sizes", default=",".join(DEFAULT_STACK_SIZES),
                     help="comma list of sizes the stack_* ops run on")
     ap.add_argument("--stack-frames", type=int, default=DEFAULT_STACK_FRAMES,
-                    help="frames per stack_* op")
+                    help="frames per stack_* or timelapse op")
+    ap.add_argument("--timelapse", action="store_true", help="benchmark sequence FPS")
     ap.add_argument("--out", type=Path, default=None, help="write results JSON here")
     ap.add_argument("--history", type=Path, default=None,
                     help="append this run as one JSON line (local history across commits)")
@@ -353,12 +420,15 @@ def main(argv: list[str] | None = None) -> int:
     stack_sizes = [s.strip() for s in a.stack_sizes.split(",") if s.strip()]
     unknown = [s for s in sizes + stack_sizes if s not in SIZES]
     ops = [o.strip() for o in a.ops.split(",")] if a.ops else None
-    unknown += [o for o in ops or [] if o not in OPS and o not in STACK_OPS]
+    unknown += [o for o in ops or [] if o not in OPS and o not in STACK_OPS and o != "onnx_depth"]
     if unknown:
         ap.error(f"unknown size/op: {unknown}")
+    if a.timelapse:
+        ops = [*(ops or []), "timelapse"]
     reps = {s: a.repeats for s in sizes} if a.repeats else None
     rep = report(run(sizes, ops, reps, progress=lambda s: print(s, file=sys.stderr),
-                     stack_sizes=stack_sizes, stack_frames=a.stack_frames))
+                     stack_sizes=stack_sizes, stack_frames=a.stack_frames, device=a.device))
+    rep["env"]["requested_device"] = a.device
     text = json.dumps(rep, indent=1)
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)

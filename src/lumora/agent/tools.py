@@ -77,6 +77,10 @@ def tool(name: str, description: str, input_model: type[BaseModel], *,
     if category not in CATEGORIES:
         raise ValueError(f"unknown tool category {category!r}")
 
+    if name.startswith("prepare_") and "get_task_spec" not in description:
+        description += (" Call get_task_spec once per task per conversation. Refetch only "
+                        "when spec_id changes, or pass include_spec=true for the full spec.")
+
     def deco(fn):
         REGISTRY[name] = Tool(name, description, input_model, fn, category, decision,
                               destructive)
@@ -213,6 +217,9 @@ class PrepareEditInput(BaseModel):
     include_spec: bool = Field(False, description="Also return instructions + schema")
     guide: list[str] | None = Field(None, description="Guide fragment ids for this photo "
                                     "(see the guide tool); remembered for later turns")
+    image_side: int | None = Field(None, ge=256, le=2048, description=(
+        "Preview size in pixels; default 1024 for the first look at a photo, then 512 (the "
+        "size submit_edit returns, so an image already shown is not sent again)"))
 
 
 @tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the spec_id of the "
@@ -234,12 +241,12 @@ def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
 
     if inp.guide is not None:
         EditSession.open(inp.input_path).set_guide(inp.guide)
-    if inp.from_node is None and inp.kind == "edit":
+    if inp.from_node is None and inp.kind == "edit" and inp.image_side is None:
         return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint),
                                  inp.include_spec)
     s = EditSession.open(inp.input_path)
     return external.describe(s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants,
-                                       inp.genre_hint), inp.include_spec)
+                                       inp.genre_hint, inp.image_side), inp.include_spec)
 
 
 class SubmitEditInput(BaseModel):
@@ -257,7 +264,8 @@ class SubmitEditInput(BaseModel):
       "after image, and renders output_path if given (max_side, e.g. 1024, for a fast "
       "check of a large RAW). Also returns `metrics` (tone and its change, horizon tilt, "
       "frame lost to crop) and `checks`: look at the images only when `checks` is not "
-      "empty, or for the final review.", SubmitEditInput,
+      "empty, or for the final review. Returned images are 512 px looks at the new "
+      "states; full-size previews are listed in preview_paths.", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.edit import submit_edit
@@ -340,6 +348,9 @@ class PreviewInput(BaseModel):
     input_path: str
     node: str | None = Field(None, description="State to show (default HEAD)")
     max_side: int = Field(1024, ge=128, le=4096)
+    crop: tuple[float, float, float, float] | None = Field(
+        None, description="(x, y, w, h) in 0..1 of the frame: show only this region, at up "
+        "to max_side, to check a detail (sky edge, faces) without the whole photo")
 
 
 @tool("edit_preview", "Show a state of a photo's edit (default HEAD) as an image.",
@@ -349,10 +360,13 @@ def edit_preview_tool(inp: PreviewInput) -> dict[str, Any]:
 
     s = EditSession.open(inp.input_path)
     try:
-        return {"node": inp.node or s.state.head,
-                "images": [str(s.preview(inp.node, inp.max_side))]}
-    except KeyError as e:
-        return {"rejected": True, "reason": str(e)}
+        if inp.crop is not None:
+            p = s.preview_crop(inp.node, inp.crop, inp.max_side)
+        else:
+            p = s.preview(inp.node, inp.max_side)
+        return {"node": inp.node or s.state.head, "images": [str(p)]}
+    except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e).strip("'\"")}
 
 
 class RenderEditInput(BaseModel):
@@ -404,6 +418,7 @@ def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
 
 
 class ExportManyInput(BaseModel):
+    device: str | None = None
     images: list[str]
     out_dir: str
     format: Literal["jpg", "png", "tif"] = Field("jpg", description="tif = 16-bit")
@@ -419,7 +434,7 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
     from lumora.ai.batch import export
 
     res = export(inp.images, inp.out_dir, inp.format, inp.max_side, inp.quality,
-                 inp.strip_gps)
+                 inp.strip_gps, device=inp.device)
     return {"exported": [r for r in res if "output" in r],
             "failed": [r for r in res if "error" in r]}
 
@@ -575,14 +590,15 @@ def edit_compare_tool(inp: CompareInput) -> dict[str, Any]:
 # ---- framing: straighten and crop ----------------------------------------------------------
 
 class PrepareFramingInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
     locked: list[str] = []
 
 
 @tool("prepare_framing", "Start an AI decision on straightening and cropping a photo. "
-      "Returns the instructions, the measured tilt (horizon / vertical lines), the current "
-      "geometry, fields the user locked, the answer schema, the photo with the measured lines "
+      "Returns spec_id, the measured tilt (horizon / vertical lines), the current "
+      "geometry, fields the user locked, the photo with the measured lines "
       "drawn and the photo levelled with a thirds grid. Decide, then call submit_framing.",
       PrepareFramingInput, category="ai",
       decision=Decision("Rotation and crop (aspect, box); user-set fields stay locked.",
@@ -593,7 +609,7 @@ def prepare_framing_tool(inp: PrepareFramingInput) -> dict[str, Any]:
 
     try:
         return external.describe(prepare_framing(inp.input_path, inp.prompt, inp.locked),
-                                 include_spec=False)
+                                 include_spec=inp.include_spec)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
 
@@ -653,7 +669,8 @@ class SetGeometryInput(BaseModel):
     output_path: str | None = None
 
 
-@tool("set_geometry", "The user's own straighten/crop: sets rotate_deg and/or crop (x, y, "
+@tool("set_geometry", "Inspect the image only for nonempty checks or final review. "
+      "The user's own straighten/crop: sets rotate_deg and/or crop (x, y, "
       "w, h in 0..1 after rotation) as an edit step. Fields set here are locked for the AI "
       "(framing keeps them) until listed in unlock.", SetGeometryInput, category="ai")
 def set_geometry_tool(inp: SetGeometryInput) -> dict[str, Any]:
@@ -687,7 +704,8 @@ class MasksInput(BaseModel):
                                             "default rules or already-downloaded models")
 
 
-@tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
+@tool("compute_masks", "Inspect the image only for nonempty checks or final review. "
+      "Semantic masks of a photo (sky, water, vegetation, mountain, "
       "foreground, subject), depth (0 near, 1 far) and, when it has faces, portrait masks "
       "(face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead), "
       "as PNGs, with what decided each and the faces found. Plans use them as local targets "
@@ -711,7 +729,9 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
         paths[k] = str(p)
     faces = [{"box": [round(v, 4) for v in f.box], "score": round(f.score, 3)}
              for f in ms.faces]
-    return {"masks": paths, "decided_by": ms.decided_by, "faces": faces,
+    from lumora.ai.checks import mask_report
+
+    return {**mask_report(ms.masks), "masks": paths, "decided_by": ms.decided_by, "faces": faces,
             "face_detection": ms.face_detection}
 @tool("measure_portrait_tone", "Tonal numbers of a portrait (issue #153): skin zone "
       "(p5/p50/p95, zone V = 18% grey), lighting ratio and key-light side, shine (clipped "
@@ -1108,13 +1128,14 @@ def _from_request(request: str, plan: dict[str, Any] | None) -> tuple[Any, Any, 
 
 
 class PrepareHDRInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     exposures: list[float] | None = None
     prompt: str | None = None
 
 
 @tool("prepare_hdr", "Start an AI decision on how to merge a bracketed exposure set. "
-      "Returns instructions, per-frame measurements, the answer schema and thumbnails (one "
+      "Returns spec_id, per-frame measurements, and thumbnails (one "
       "per frame plus a motion map). Decide, then call merge_hdr with the request and plan.",
       PrepareHDRInput, category="multi",
       decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
@@ -1130,7 +1151,7 @@ def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
     req = build_hdr_request([f.data for f in frames], exposures, inp.prompt)
     d = external.prepare(HDR_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "exposures": exposures})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class MergeHDRInput(BaseModel):
@@ -1146,7 +1167,8 @@ class MergeHDRInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("merge_hdr", "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
+@tool("merge_hdr", "Inspect the image only for nonempty checks or final review. "
+      "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
       "request, given directly, from a built-in provider, or the rule fallback when none. "
       "Writes a linear float TIFF (.tif, keeps highlight headroom for grading; "
       "linear=false: 16-bit sRGB) or a .jpg preview.", MergeHDRInput, category="multi",
@@ -1174,15 +1196,20 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
             plan, by = _decide(HDR_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
+    from lumora.ai.checks import capture_merge
+
+    with capture_merge() as quality:
+        out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
+    quality["rejected_pct"] = round(100 * len(plan.exclude) / len(frames), 1)
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
     return _with_preview(result, "merge_hdr", out, path, inp.preview,
                          {"files": [str(f.path) for f in frames], "exposures": exposures},
-                         {"align": inp.align})
+                         {"align": inp.align}, metrics={"merge": quality})
 
 
 class PrepareFramesInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     prompt: str | None = None
 
@@ -1219,8 +1246,8 @@ class PrepareFocusInput(PrepareFramesInput):
 
 
 @tool("prepare_focus", "Start an AI decision on how to focus-stack frames shot at different "
-      "focus distances. Returns instructions, per-frame coverage/sharpness/magnification/"
-      "alignment, the answer schema and thumbnails (frames plus a focus map). Decide, then "
+      "focus distances. Returns spec_id, per-frame coverage/sharpness/magnification/"
+      "alignment, and thumbnails (frames plus a focus map). Decide, then "
       "call stack_focus with the request and plan (it keeps the areas given here).",
       PrepareFocusInput, category="multi",
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
@@ -1243,7 +1270,7 @@ def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
     except FocusAreaError as e:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context=context)
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StackFocusInput(BaseModel):
@@ -1259,7 +1286,8 @@ class StackFocusInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("stack_focus", "Focus-stack frames into one image sharp front to back (affine "
+@tool("stack_focus", "Inspect the image only for nonempty checks or final review. "
+      "Focus-stack frames into one image sharp front to back (affine "
       "alignment for focus breathing, pyramid blending). Plan from a prepare_focus request, "
       "given directly, from a built-in provider, or the rule fallback. align=false skips "
       "alignment regardless of the plan. areas (masks) is for frames whose sky, light or "
@@ -1297,10 +1325,15 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
             areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
             req = build_focus_request([f.data for f in frames], areas=areas)
             plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        if areas:
-            out, report = execute_focus_areas([f.data for f in frames], plan, areas, inp.align)
-        else:
-            out = execute_focus([f.data for f in frames], plan, align=inp.align)
+        from lumora.ai.checks import capture_merge
+
+        with capture_merge() as quality:
+            data = [f.data for f in frames]
+            if areas:
+                out, report = execute_focus_areas(data, plan, areas, inp.align)
+            else:
+                out = execute_focus(data, plan, align=inp.align)
+        quality["rejected_pct"] = round(100 * len(plan.exclude) / len(frames), 1)
     except (TaskError, FocusAreaError) as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
@@ -1310,7 +1343,8 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
         result |= {"alignment": report["frames"], "warnings": report["warnings"]}
         params["areas"] = spec
     return _with_preview(result, "stack_focus", out, path, inp.preview,
-                         {"files": [str(f.path) for f in frames]}, params)
+                         {"files": [str(f.path) for f in frames]}, params,
+                         metrics={"merge": quality})
 
 
 def _frame_mask_field():
@@ -1323,9 +1357,9 @@ class PrepareAstroInput(PrepareFramesInput):
 
 
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
-      "Returns instructions, per-frame star count/FWHM/elongation/background and self-checks "
+      "Returns spec_id, per-frame star count/FWHM/elongation/background and self-checks "
       "(exposure_ev, ground_shift_px for a moved tripod, ground_ev/glare_pct for car lights), "
-      "the answer schema, a contact sheet of stretched frames and the reference frame with "
+      "a contact sheet of stretched frames and the reference frame with "
       "the detected sky tinted. Decide, then call stack_astro with the request and plan.",
       PrepareAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
@@ -1343,7 +1377,7 @@ def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files],
         "frame_masks": [m.model_dump(mode="json") for m in inp.frame_masks or []]})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StackAstroInput(BaseModel):
@@ -1429,8 +1463,8 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
 # ---- panorama ----------------------------------------------------------------------------
 
 @tool("prepare_panorama", "Start an AI decision on how to stitch a panorama. Estimates the "
-      "cameras (which frames connect, field of view) and returns instructions, the answer "
-      "schema, a numbered contact sheet and a quick stitch in each candidate projection "
+      "cameras (which frames connect, field of view) and returns spec_id, a numbered "
+      "contact sheet and a quick stitch in each candidate projection "
       "with the automatic crop outlined. Decide, then call stitch_panorama with the request "
       "and plan.", PrepareFramesInput, category="multi",
       decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
@@ -1449,7 +1483,7 @@ def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(PANORAMA_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "model": model.to_json()})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StitchPanoramaInput(BaseModel):
@@ -1465,7 +1499,8 @@ class StitchPanoramaInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("stitch_panorama", "Stitch a panorama in linear float: rotation-only camera model "
+@tool("stitch_panorama", "Inspect the image only for nonempty checks or final review. "
+      "Stitch a panorama in linear float: rotation-only camera model "
       "(SIFT, bundle adjustment, wave correction), chosen projection, linear gain "
       "compensation, graph-cut seams, multi-band or feather blend, crop. Plan from a "
       "prepare_panorama request (its camera estimate is reused), given directly, a "
@@ -1498,7 +1533,11 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
             frames = [f.data for f in load_frames(files)]
             req, model = build_panorama_request(frames)
             plan, by = _decide(PANORAMA_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        res = execute_panorama(frames, plan, model, scale=inp.scale)
+        from lumora.ai.checks import capture_merge
+
+        with capture_merge() as quality:
+            res = execute_panorama(frames, plan, model, scale=inp.scale)
+        quality["rejected_pct"] = round(100 * (1 - len(res["kept"]) / len(frames)), 1)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
     except RuntimeError as e:  # frames do not connect
@@ -1513,19 +1552,21 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
     if inp.save_mask:
         result["mask_path"] = str(save_mask(res["mask"], out.with_name(f"{out.stem}_mask.png")))
     return _with_preview(result, "stitch_panorama", res["panorama"], out, inp.preview,
-                         {"files": [str(f) for f in files]}, {"scale": inp.scale})
+                         {"files": [str(f) for f in files]}, {"scale": inp.scale},
+                         metrics={"merge": quality})
 
 
 # ---- Milky Way ---------------------------------------------------------------------------
 
 class PrepareMilkyWayInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
 
 
 @tool("prepare_milky_way", "Start an AI decision on how to clean up a Milky Way / night-sky "
-      "image before grading. Returns instructions, gradient strength, star count/size, the "
-      "answer schema, the photo stretched and the sky background that gradient removal "
+      "image before grading. Returns spec_id, gradient strength, star count/size, the "
+      "photo stretched and the sky background that gradient removal "
       "would subtract. Decide, then call process_milky_way with the request and plan.",
       PrepareMilkyWayInput, category="astro",
       decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
@@ -1541,7 +1582,7 @@ def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     req = build_milky_way_request(img, inp.prompt)
     d = external.prepare(MILKY_WAY_TASK, req, requests_root([inp.input_path]), context={
         "input_path": str(Path(inp.input_path).resolve())})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class ProcessMilkyWayInput(BaseModel):
@@ -1560,6 +1601,7 @@ class ProcessMilkyWayInput(BaseModel):
       "light-pollution dome near the horizon and the sky gradient (light pollution, airglow) "
       "and optionally reduce stars: all alike, or only the faint ones with the plan's "
       "keep_bright_stars (then `star_reduction` reports star size and counts). "
+      "Use the optional soft_star_glow plan block for diffusion around bright stars. "
       "The sky comes from the plan's horizon or is detected; "
       "foreground outside the feathered mask is left bit-exact, and with no sky found nothing "
       "is corrected and `warnings` says so. Plan from a prepare_milky_way request, given "
@@ -1661,6 +1703,7 @@ def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
 # ---- background extraction --------------------------------------------------------------
 
 class PrepareBackgroundInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
     mask_path: str | None = Field(None, description="Sky mask image (white = sky), e.g. "
@@ -1677,8 +1720,8 @@ def _sky_mask_arg(path: str | None, shape: tuple[int, int]):
 
 @tool("prepare_background", "Start an AI decision on removing the background (light-"
       "pollution domes, gradients, vignetting) from a stacked, stitched or composited "
-      "night sky. Returns instructions, the residual gradient and vignetting estimate, the "
-      "answer schema, the image stretched with the sky tinted and the background that "
+      "night sky. Returns spec_id, the residual gradient and vignetting estimate, the "
+      "image stretched with the sky tinted and the background that "
       "would be subtracted. Decide, then call remove_background with the request and plan.",
       PrepareBackgroundInput, category="astro",
       decision=Decision("Whether and how strongly to remove the background, vignetting to "
@@ -1697,7 +1740,7 @@ def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
     d = external.prepare(BACKGROUND_TASK, req, requests_root([inp.input_path]), context={
         "input_path": str(Path(inp.input_path).resolve()),
         "mask_path": str(Path(inp.mask_path).resolve()) if inp.mask_path else None})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class RemoveBackgroundInput(BaseModel):
@@ -1791,6 +1834,7 @@ class EmissionGuide(BaseModel):
 
 
 class PrepareEmissionInput(EmissionGuide):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
 
@@ -1823,7 +1867,7 @@ def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
 
 @tool("prepare_emission_nebulae", "Start an AI decision on whether and how strongly to bring "
       "out faint H-alpha emission nebulae (optional step, off by default). Returns "
-      "instructions, the red-excess SNR inside the guide, the answer schema, the photo "
+      "spec_id, the red-excess SNR inside the guide, the photo "
       "stretched and the denoised red-excess map. Decide, then call enhance_emission_nebulae "
       "with the request and plan.", PrepareEmissionInput, category="astro",
       decision=Decision("H-alpha strength (0 = off .. 8).", "emission_nebulae",
@@ -1839,7 +1883,7 @@ def prepare_emission_tool(inp: PrepareEmissionInput) -> dict[str, Any]:
     ctx = {"input_path": str(Path(inp.input_path).resolve()),
            **inp.model_dump(exclude={"input_path", "prompt"})}
     d = external.prepare(EMISSION_TASK, req, requests_root([inp.input_path]), context=ctx)
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class EnhanceEmissionInput(EmissionGuide):
@@ -1921,8 +1965,8 @@ def enhance_emission_tool(inp: EnhanceEmissionInput) -> dict[str, Any]:
 # ---- star trails -------------------------------------------------------------------------
 
 @tool("prepare_star_trails", "Start an AI decision on how to blend a night sequence into "
-      "star trails. Returns instructions, per-frame sky background/stars/streaks, sky motion "
-      "against star arc length (dotted trails), the answer schema, a contact sheet and a "
+      "star trails. Returns spec_id, per-frame sky background/stars/streaks, sky motion "
+      "against star arc length (dotted trails), a contact sheet and a "
       "plain lighten blend with the detected sky tinted. Decide, then call "
       "stack_star_trails with the request and plan.", PrepareFramesInput, category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
@@ -1938,7 +1982,7 @@ def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     req = build_star_trails_request(small, inp.prompt, full_size=_full_size(inp.files[0]))
     d = external.prepare(STAR_TRAILS_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files]})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 def _full_size(path: str) -> tuple[int, int]:
@@ -1948,6 +1992,7 @@ def _full_size(path: str) -> tuple[int, int]:
 
 
 class StackStarTrailsInput(BaseModel):
+    device: str | None = None
     files: list[str] | None = None
     output_path: str
     request: str | None = None
@@ -1970,6 +2015,7 @@ class StackStarTrailsInput(BaseModel):
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
                         "foreground source and horizon.", "star_trails_plan", "rule plan"))
 def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
+    from lumora.accel.device import compute_device
     from lumora.ai.frames import StreamFrames
     from lumora.ai.star_trails import (
         STAR_TRAILS_TASK,
@@ -1979,6 +2025,7 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
 
+    device = compute_device(inp.device)
     if inp.sequence_format not in ("tif", "jpg"):
         return {"rejected": True, "reason": "sequence_format must be tif or jpg"}
     try:
@@ -2006,12 +2053,13 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
             write_output(img, seq_dir / f"{i:05d}.{fmt}", linear=fmt == "tif",
                          source=files[i] if i < len(files) else None)
 
-    layers = execute_star_trails(StreamFrames(files), plan, small=small, on_frame=on_frame)
+    layers = execute_star_trails(StreamFrames(files), plan, small=small, on_frame=on_frame,
+                                 device=device)
     out = Path(inp.output_path)
     result: dict[str, Any] = {
         "output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                         source=files[0])),
-        "decided_by": by, "plan": plan.model_dump()}
+        "decided_by": by, "plan": plan.model_dump(), "device": device}
     if seq_dir is not None:
         result["sequence_dir"] = str(seq_dir)
     return _with_preview(result, "stack_star_trails", layers["composite"], out, inp.preview,
@@ -2020,6 +2068,7 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
 
 
 class DetectMeteorsInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     shower: str | None = Field(None, description="Shower name or IMO code (geminids, GEM); "
                                "default: the one active at the capture time")
@@ -2033,8 +2082,8 @@ class DetectMeteorsInput(BaseModel):
     horizon_margin: float = Field(0.03, ge=0.0, le=0.2,
                                   description="Widen the sky mask by this fraction of the "
                                               "height for detection only")
-    device: str | None = Field(None, description="auto / cpu / cuda / mps; default cpu "
-                               "(faster than a GPU for detection; results are identical)")
+    device: str | None = Field(None, description="auto / cpu / cuda / mps; defaults to "
+                               "LUMORA_DEVICE or auto (CUDA if available, otherwise CPU)")
     plate_solve: bool = Field(False, description="Plate-solve a sky-only stack (ASTAP or "
                               "astrometry.net, installed by the user) to place the radiant "
                               "and measure each streak's radiant_offset_deg")
@@ -2058,14 +2107,12 @@ class DetectMeteorsInput(BaseModel):
       decision=Decision("What each streak is: meteor, plane, satellite or noise.",
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
-    from lumora.accel.device import compute_device
     from lumora.ai import external
     from lumora.ai.frames import requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
-    from lumora.multi.meteors import detect_in_files, to_candidates
+    from lumora.multi.meteors import detect_in_files, meteor_device, to_candidates
 
-    # fail before reading any frame; the default is the CPU (see detect_streaks)
-    device = "cpu" if inp.device is None else compute_device(inp.device)
+    device = meteor_device(inp.device)  # validate before reading any frame
     det = detect_in_files(inp.files, max_side=inp.max_side, sensitivity=inp.sensitivity,
                           background_path=inp.background_path,
                           horizon_margin=inp.horizon_margin, device=device)
@@ -2106,7 +2153,7 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
         "files": [str(Path(f).resolve()) for f in inp.files], "streaks": full_streaks,
         "sky_mask": "sky_mask.png"})
     save_mask(mask, d / "sky_mask.png")
-    info = external.describe(d, include_spec=False)
+    info = external.describe(d, include_spec=inp.include_spec)
     info["candidates"] = [{**{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
                                                  "straightness")},
                            "radiant_offset_deg": c.radiant_offset_deg,
@@ -2218,6 +2265,7 @@ def _filters_field():
 
 
 class PrepareCompositeInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     review_request: str
     review: dict[str, Any] | None = None
     base_path: str
@@ -2226,7 +2274,7 @@ class PrepareCompositeInput(BaseModel):
 
 
 @tool("prepare_meteor_composite", "After reviewing a detect_meteors request: validate the "
-      "review and prepare the composite decision. Returns instructions, the reviewed "
+      "review and prepare the composite decision. Returns spec_id, the reviewed "
       "candidates and an overview of the base image with every streak numbered. Decide, "
       "then call composite_meteors with this request and plan.", PrepareCompositeInput,
       category="astro",
@@ -2246,7 +2294,7 @@ def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
         "review_request": str(Path(inp.review_request).resolve()),
         "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external",
         "filters": user})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class CompositeMeteorsInput(BaseModel):
@@ -2343,6 +2391,7 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
 
 
 class PrepareTimelapseInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     exposures_ev: list[float] | None = None
     prompt: str | None = None
@@ -2369,9 +2418,9 @@ def _small_sequence(files: list[str], max_side: int = 512):
     return small, meta
 
 
-@tool("prepare_timelapse", "Start an AI plan for a timelapse sequence. Returns instructions, "
-      "measurements (exposure steps, EV range, camera jitter, brightness curves), the answer "
-      "schema, a contact sheet of sampled frames and a brightness/exposure chart. Decide, "
+@tool("prepare_timelapse", "Start an AI plan for a timelapse sequence. Returns spec_id, "
+      "measurements (exposure steps, EV range, camera jitter, brightness curves), a "
+      "contact sheet of sampled frames and a brightness/exposure chart. Decide, "
       "then call plan_timelapse with the request and plan.", PrepareTimelapseInput,
       category="timelapse",
       decision=Decision("Keyframes and range prompts, how much of the day-to-night change "
@@ -2388,7 +2437,7 @@ def prepare_timelapse_tool(inp: PrepareTimelapseInput) -> dict[str, Any]:
     req = build_timelapse_request(small, ev, inp.prompt)
     d = external.prepare(TIMELAPSE_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "ev": ev})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class PlanTimelapseInput(BaseModel):
@@ -2415,6 +2464,7 @@ def plan_timelapse_tool(inp: PlanTimelapseInput) -> dict[str, Any]:
 
 
 class RenderTimelapseInput(BaseModel):
+    device: str | None = None
     output_dir: str
     files: list[str] | None = None
     request: str | None = None
@@ -2443,6 +2493,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
 
     import numpy as np
 
+    from lumora.accel.render_context import RenderContext
     from lumora.ai import external
     from lumora.ai.frames import downscale
     from lumora.ai.session import EditSession
@@ -2454,8 +2505,9 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     from lumora.timelapse.deflicker import frame_brightness
     from lumora.timelapse.holygrail import exposure_gains
     from lumora.timelapse.keyframes import Keyframe, propagate
-    from lumora.timelapse.stabilise import corrections, estimate_shifts, shift_frame
+    from lumora.timelapse.stabilise import corrections, estimate_shifts
 
+    ctx_render = RenderContext(inp.device)
     if inp.format not in ("tif", "jpg"):
         return {"rejected": True, "reason": "format must be tif or jpg"}
     try:
@@ -2476,12 +2528,13 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
             files = inp.files
             small, meta = _small_sequence(files)
             ev = _sequence_ev(meta, inp.exposures_ev)
-            req = build_timelapse_request(small, ev)
+            req = build_timelapse_request(small, ev, device=ctx_render)
             plan, by = _decide(TIMELAPSE_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
     n = len(files)
-    gains = exposure_gains(frame_brightness(small), None if ev is None else np.asarray(ev),
+    gains = exposure_gains(frame_brightness(small, device=ctx_render),
+                           None if ev is None else np.asarray(ev),
                            plan.deflicker_window, plan.keep_brightness_change)
     params = propagate([Keyframe(k, EditSession.open(Path(files[k])).current())
                         for k in plan.keyframes], n)
@@ -2495,16 +2548,16 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     for i, f in enumerate(files):
         fr = load(Path(f))
         img = downscale(fr.data, inp.max_side) if inp.max_side else fr.data
-        if shifts is not None:
-            img = shift_frame(img, shifts[i] * (img.shape[1] / small[i].shape[1]))
+        shift = shifts[i] * (img.shape[1] / small[i].shape[1]) if shifts is not None else None
         p = params[i]
         p = p.model_copy(update={"tone": p.tone.model_copy(
             update={"exposure_ev": p.tone.exposure_ev + float(gains[i])})})
-        rendered = render(img, p, meta=fr.exif)
+        rendered = render(img, p, meta=fr.exif, device=ctx_render, shift=shift)
         write_output(rendered, out_dir / f"{i:05d}.{inp.format}", linear=False, source=f)
         if inp.preview is not None and i in keys:
             key_views.append(downscale(rendered, inp.preview.max_side))
     result: dict[str, Any] = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
+                              "device": ctx_render.device if ctx_render.backend else "cpu",
                               "plan": json.loads(plan.model_dump_json())}
     if key_views:
         from lumora.ai.frames import contact_sheet

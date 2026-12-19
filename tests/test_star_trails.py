@@ -183,6 +183,7 @@ def test_stack_star_trails_rule_path_with_preview_and_sequence(seq_files, tmp_pa
     res = run_tool("stack_star_trails", {"files": seq_files, "output_path": str(out),
                                          "sequence_dir": str(tmp_path / "seq"),
                                          "sequence_format": "jpg"})
+    assert res["device"] == "cpu"
     assert res["decided_by"] == "rule" and res["plan"]["gap_steps"] >= 1
     assert read_image(out).data.shape == read_image(seq_files[0]).data.shape
     assert res["images"] == [res["preview_path"]]

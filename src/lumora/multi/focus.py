@@ -89,15 +89,31 @@ def blend_pyramid(frames: list[np.ndarray], weights: np.ndarray,
 
 def stack_pyramid(frames: list[np.ndarray], align: bool = True, ref_index: int = 0,
                   sigma: float = 2.0, smooth: float = 1.5,
-                  levels: int | None = None) -> np.ndarray:
+                  levels: int | None = None, *, device: str | None = None) -> np.ndarray:
     """Focus-stack `frames` (linear float32) onto frames[ref_index]."""
     if align:
-        frames, _ = align_affine(frames, ref_index)
+        frames, _ = align_affine(frames, ref_index, device=device)
     idx = focus_map(frames, sigma)
+    from lumora.ai.checks import observe_stack
+
+    observe_stack(frames, ref_index)
     weights = np.stack([(idx == i).astype(np.float32) for i in range(len(frames))])
     if smooth > 0:
         weights = np.stack([cv2.GaussianBlur(w, (0, 0), smooth) for w in weights])
     weights /= np.maximum(weights.sum(axis=0, keepdims=True), 1e-6)
+    from lumora.accel.photo import photo_device
+
+    backend = photo_device(device)
+    if backend != "cpu":
+        import torch
+
+        from lumora.accel.focus import stack
+
+        try:
+            return stack(frames, weights, _pyr_levels(*idx.shape, levels), GAMMA, backend)
+        except torch.OutOfMemoryError:
+            pass  # Retry the whole operation with the reference implementation.
+
     enc = [np.power(np.clip(f, 0, None), 1 / GAMMA).astype(np.float32) for f in frames]
     out = blend_pyramid(enc, weights, levels)
     return np.power(np.clip(out, 0, None), GAMMA).astype(np.float32)
@@ -262,6 +278,9 @@ def stack_areas(frames: list[np.ndarray], areas: FocusAreas, align: bool = True,
             raise FocusAreaError(f"frame {rec['frame']} does not align on the given area: "
                                  f"{rec['reason']}. Use a better align area, exclude the frame, "
                                  "or turn alignment off")
+    from lumora.ai.checks import observe_stack
+
+    observe_stack(p.frames, ref_index)
     return _blend_owned(p), {"frames": p.info, "warnings": p.warnings}
 
 
