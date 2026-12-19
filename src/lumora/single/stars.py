@@ -39,9 +39,22 @@ def star_noise(img: np.ndarray, fwhm: float = 3.0) -> float:
 
 
 def star_layer(img: np.ndarray, fwhm: float = 3.0, k: float = 3.0,
-               noise: float | None = None) -> np.ndarray:
+               noise: float | None = None, *, device: str | None = None) -> np.ndarray:
     """Stars only (H x W x 3, >= 0, <= img): white top-hat, kept where it rises clearly
     above noise. noise: from `star_noise` (default: measured on `img`)."""
+    from lumora.accel.photo import photo_device
+
+    backend = photo_device(device)
+    if backend != "cpu" and min(img.shape[:2]) > 3:
+        import torch
+
+        from lumora.accel.stars import extract
+
+        try:
+            return extract(img, _radius(fwhm), k, noise, backend)
+        except torch.OutOfMemoryError:
+            pass  # Retry the whole operation with the reference implementation.
+
     top = _top_hat(img, fwhm)
     t = luminance(top)
     if noise is None:
@@ -53,14 +66,15 @@ def star_layer(img: np.ndarray, fwhm: float = 3.0, k: float = 3.0,
 
 
 def separate_stars(img: np.ndarray, fwhm: float = 3.0, k: float = 3.0,
-                   noise: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+                   noise: float | None = None, *,
+                   device: str | None = None) -> tuple[np.ndarray, np.ndarray]:
     """(starless, stars) with starless + stars == img and both >= 0.
 
     Classical: the star layer is the thresholded white top-hat (`star_layer`), the
     starless layer is what is left. fwhm: typical star size in pixels.
     """
     img = np.asarray(img, np.float32)
-    stars = star_layer(img, fwhm, k, noise)
+    stars = star_layer(img, fwhm, k, noise, device=device)
     return np.maximum(img - stars, 0).astype(np.float32), stars
 
 
@@ -202,7 +216,7 @@ def faint_star_layer(img: np.ndarray, fwhm: float = 3.0, keep_bright: float = 0.
 
 
 def reduce_stars(img: np.ndarray, amount: float, fwhm: float = 3.0, keep_bright: float = 0.0,
-                 mask: np.ndarray | None = None) -> np.ndarray:
+                 mask: np.ndarray | None = None, *, device: str | None = None) -> np.ndarray:
     """Subtract `amount` (0..1) of the star layer. With `keep_bright` > 0 the brightest share
     of the stars is kept as it is and only fainter ones are reduced, inside their own
     footprints (see `faint_star_layer`; `mask` is the sky); 0 treats every star alike."""
@@ -211,4 +225,4 @@ def reduce_stars(img: np.ndarray, amount: float, fwhm: float = 3.0, keep_bright:
     if keep_bright > 0:
         return np.clip(img - amount * faint_star_layer(img, fwhm, keep_bright, mask)[0],
                        0, None).astype(np.float32)
-    return np.clip(img - amount * star_layer(img, fwhm), 0, None).astype(np.float32)
+    return np.clip(img - amount * star_layer(img, fwhm, device=device), 0, None).astype(np.float32)
