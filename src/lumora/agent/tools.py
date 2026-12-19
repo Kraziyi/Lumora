@@ -77,6 +77,10 @@ def tool(name: str, description: str, input_model: type[BaseModel], *,
     if category not in CATEGORIES:
         raise ValueError(f"unknown tool category {category!r}")
 
+    if name.startswith("prepare_") and "get_task_spec" not in description:
+        description += (" Call get_task_spec once per task per conversation. Refetch only "
+                        "when spec_id changes, or pass include_spec=true for the full spec.")
+
     def deco(fn):
         REGISTRY[name] = Tool(name, description, input_model, fn, category, decision,
                               destructive)
@@ -576,14 +580,15 @@ def edit_compare_tool(inp: CompareInput) -> dict[str, Any]:
 # ---- framing: straighten and crop ----------------------------------------------------------
 
 class PrepareFramingInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
     locked: list[str] = []
 
 
 @tool("prepare_framing", "Start an AI decision on straightening and cropping a photo. "
-      "Returns the instructions, the measured tilt (horizon / vertical lines), the current "
-      "geometry, fields the user locked, the answer schema, the photo with the measured lines "
+      "Returns spec_id, the measured tilt (horizon / vertical lines), the current "
+      "geometry, fields the user locked, the photo with the measured lines "
       "drawn and the photo levelled with a thirds grid. Decide, then call submit_framing.",
       PrepareFramingInput, category="ai",
       decision=Decision("Rotation and crop (aspect, box); user-set fields stay locked.",
@@ -594,7 +599,7 @@ def prepare_framing_tool(inp: PrepareFramingInput) -> dict[str, Any]:
 
     try:
         return external.describe(prepare_framing(inp.input_path, inp.prompt, inp.locked),
-                                 include_spec=False)
+                                 include_spec=inp.include_spec)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
 
@@ -1109,13 +1114,14 @@ def _from_request(request: str, plan: dict[str, Any] | None) -> tuple[Any, Any, 
 
 
 class PrepareHDRInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     exposures: list[float] | None = None
     prompt: str | None = None
 
 
 @tool("prepare_hdr", "Start an AI decision on how to merge a bracketed exposure set. "
-      "Returns instructions, per-frame measurements, the answer schema and thumbnails (one "
+      "Returns spec_id, per-frame measurements, and thumbnails (one "
       "per frame plus a motion map). Decide, then call merge_hdr with the request and plan.",
       PrepareHDRInput, category="multi",
       decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
@@ -1131,7 +1137,7 @@ def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
     req = build_hdr_request([f.data for f in frames], exposures, inp.prompt)
     d = external.prepare(HDR_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "exposures": exposures})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class MergeHDRInput(BaseModel):
@@ -1184,6 +1190,7 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
 
 
 class PrepareFramesInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     prompt: str | None = None
 
@@ -1220,8 +1227,8 @@ class PrepareFocusInput(PrepareFramesInput):
 
 
 @tool("prepare_focus", "Start an AI decision on how to focus-stack frames shot at different "
-      "focus distances. Returns instructions, per-frame coverage/sharpness/magnification/"
-      "alignment, the answer schema and thumbnails (frames plus a focus map). Decide, then "
+      "focus distances. Returns spec_id, per-frame coverage/sharpness/magnification/"
+      "alignment, and thumbnails (frames plus a focus map). Decide, then "
       "call stack_focus with the request and plan (it keeps the areas given here).",
       PrepareFocusInput, category="multi",
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
@@ -1244,7 +1251,7 @@ def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
     except FocusAreaError as e:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context=context)
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StackFocusInput(BaseModel):
@@ -1324,9 +1331,9 @@ class PrepareAstroInput(PrepareFramesInput):
 
 
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
-      "Returns instructions, per-frame star count/FWHM/elongation/background and self-checks "
+      "Returns spec_id, per-frame star count/FWHM/elongation/background and self-checks "
       "(exposure_ev, ground_shift_px for a moved tripod, ground_ev/glare_pct for car lights), "
-      "the answer schema, a contact sheet of stretched frames and the reference frame with "
+      "a contact sheet of stretched frames and the reference frame with "
       "the detected sky tinted. Decide, then call stack_astro with the request and plan.",
       PrepareAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
@@ -1344,7 +1351,7 @@ def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files],
         "frame_masks": [m.model_dump(mode="json") for m in inp.frame_masks or []]})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StackAstroInput(BaseModel):
@@ -1430,8 +1437,8 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
 # ---- panorama ----------------------------------------------------------------------------
 
 @tool("prepare_panorama", "Start an AI decision on how to stitch a panorama. Estimates the "
-      "cameras (which frames connect, field of view) and returns instructions, the answer "
-      "schema, a numbered contact sheet and a quick stitch in each candidate projection "
+      "cameras (which frames connect, field of view) and returns spec_id, a numbered "
+      "contact sheet and a quick stitch in each candidate projection "
       "with the automatic crop outlined. Decide, then call stitch_panorama with the request "
       "and plan.", PrepareFramesInput, category="multi",
       decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
@@ -1450,7 +1457,7 @@ def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(PANORAMA_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "model": model.to_json()})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class StitchPanoramaInput(BaseModel):
@@ -1520,13 +1527,14 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
 # ---- Milky Way ---------------------------------------------------------------------------
 
 class PrepareMilkyWayInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
 
 
 @tool("prepare_milky_way", "Start an AI decision on how to clean up a Milky Way / night-sky "
-      "image before grading. Returns instructions, gradient strength, star count/size, the "
-      "answer schema, the photo stretched and the sky background that gradient removal "
+      "image before grading. Returns spec_id, gradient strength, star count/size, the "
+      "photo stretched and the sky background that gradient removal "
       "would subtract. Decide, then call process_milky_way with the request and plan.",
       PrepareMilkyWayInput, category="astro",
       decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
@@ -1542,7 +1550,7 @@ def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     req = build_milky_way_request(img, inp.prompt)
     d = external.prepare(MILKY_WAY_TASK, req, requests_root([inp.input_path]), context={
         "input_path": str(Path(inp.input_path).resolve())})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class ProcessMilkyWayInput(BaseModel):
@@ -1663,6 +1671,7 @@ def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
 # ---- background extraction --------------------------------------------------------------
 
 class PrepareBackgroundInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
     mask_path: str | None = Field(None, description="Sky mask image (white = sky), e.g. "
@@ -1679,8 +1688,8 @@ def _sky_mask_arg(path: str | None, shape: tuple[int, int]):
 
 @tool("prepare_background", "Start an AI decision on removing the background (light-"
       "pollution domes, gradients, vignetting) from a stacked, stitched or composited "
-      "night sky. Returns instructions, the residual gradient and vignetting estimate, the "
-      "answer schema, the image stretched with the sky tinted and the background that "
+      "night sky. Returns spec_id, the residual gradient and vignetting estimate, the "
+      "image stretched with the sky tinted and the background that "
       "would be subtracted. Decide, then call remove_background with the request and plan.",
       PrepareBackgroundInput, category="astro",
       decision=Decision("Whether and how strongly to remove the background, vignetting to "
@@ -1699,7 +1708,7 @@ def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
     d = external.prepare(BACKGROUND_TASK, req, requests_root([inp.input_path]), context={
         "input_path": str(Path(inp.input_path).resolve()),
         "mask_path": str(Path(inp.mask_path).resolve()) if inp.mask_path else None})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class RemoveBackgroundInput(BaseModel):
@@ -1793,6 +1802,7 @@ class EmissionGuide(BaseModel):
 
 
 class PrepareEmissionInput(EmissionGuide):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
 
@@ -1825,7 +1835,7 @@ def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
 
 @tool("prepare_emission_nebulae", "Start an AI decision on whether and how strongly to bring "
       "out faint H-alpha emission nebulae (optional step, off by default). Returns "
-      "instructions, the red-excess SNR inside the guide, the answer schema, the photo "
+      "spec_id, the red-excess SNR inside the guide, the photo "
       "stretched and the denoised red-excess map. Decide, then call enhance_emission_nebulae "
       "with the request and plan.", PrepareEmissionInput, category="astro",
       decision=Decision("H-alpha strength (0 = off .. 8).", "emission_nebulae",
@@ -1841,7 +1851,7 @@ def prepare_emission_tool(inp: PrepareEmissionInput) -> dict[str, Any]:
     ctx = {"input_path": str(Path(inp.input_path).resolve()),
            **inp.model_dump(exclude={"input_path", "prompt"})}
     d = external.prepare(EMISSION_TASK, req, requests_root([inp.input_path]), context=ctx)
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class EnhanceEmissionInput(EmissionGuide):
@@ -1923,8 +1933,8 @@ def enhance_emission_tool(inp: EnhanceEmissionInput) -> dict[str, Any]:
 # ---- star trails -------------------------------------------------------------------------
 
 @tool("prepare_star_trails", "Start an AI decision on how to blend a night sequence into "
-      "star trails. Returns instructions, per-frame sky background/stars/streaks, sky motion "
-      "against star arc length (dotted trails), the answer schema, a contact sheet and a "
+      "star trails. Returns spec_id, per-frame sky background/stars/streaks, sky motion "
+      "against star arc length (dotted trails), a contact sheet and a "
       "plain lighten blend with the detected sky tinted. Decide, then call "
       "stack_star_trails with the request and plan.", PrepareFramesInput, category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
@@ -1940,7 +1950,7 @@ def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     req = build_star_trails_request(small, inp.prompt, full_size=_full_size(inp.files[0]))
     d = external.prepare(STAR_TRAILS_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files]})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 def _full_size(path: str) -> tuple[int, int]:
@@ -2026,6 +2036,7 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
 
 
 class DetectMeteorsInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     shower: str | None = Field(None, description="Shower name or IMO code (geminids, GEM); "
                                "default: the one active at the capture time")
@@ -2110,7 +2121,7 @@ def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
         "files": [str(Path(f).resolve()) for f in inp.files], "streaks": full_streaks,
         "sky_mask": "sky_mask.png"})
     save_mask(mask, d / "sky_mask.png")
-    info = external.describe(d, include_spec=False)
+    info = external.describe(d, include_spec=inp.include_spec)
     info["candidates"] = [{**{k: s[k] for k in ("id", "frame", "length_px", "frames_present",
                                                  "straightness")},
                            "radiant_offset_deg": c.radiant_offset_deg,
@@ -2222,6 +2233,7 @@ def _filters_field():
 
 
 class PrepareCompositeInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     review_request: str
     review: dict[str, Any] | None = None
     base_path: str
@@ -2230,7 +2242,7 @@ class PrepareCompositeInput(BaseModel):
 
 
 @tool("prepare_meteor_composite", "After reviewing a detect_meteors request: validate the "
-      "review and prepare the composite decision. Returns instructions, the reviewed "
+      "review and prepare the composite decision. Returns spec_id, the reviewed "
       "candidates and an overview of the base image with every streak numbered. Decide, "
       "then call composite_meteors with this request and plan.", PrepareCompositeInput,
       category="astro",
@@ -2250,7 +2262,7 @@ def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
         "review_request": str(Path(inp.review_request).resolve()),
         "base_path": str(Path(inp.base_path).resolve()), "review_by": by or "external",
         "filters": user})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class CompositeMeteorsInput(BaseModel):
@@ -2347,6 +2359,7 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
 
 
 class PrepareTimelapseInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     exposures_ev: list[float] | None = None
     prompt: str | None = None
@@ -2373,9 +2386,9 @@ def _small_sequence(files: list[str], max_side: int = 512):
     return small, meta
 
 
-@tool("prepare_timelapse", "Start an AI plan for a timelapse sequence. Returns instructions, "
-      "measurements (exposure steps, EV range, camera jitter, brightness curves), the answer "
-      "schema, a contact sheet of sampled frames and a brightness/exposure chart. Decide, "
+@tool("prepare_timelapse", "Start an AI plan for a timelapse sequence. Returns spec_id, "
+      "measurements (exposure steps, EV range, camera jitter, brightness curves), a "
+      "contact sheet of sampled frames and a brightness/exposure chart. Decide, "
       "then call plan_timelapse with the request and plan.", PrepareTimelapseInput,
       category="timelapse",
       decision=Decision("Keyframes and range prompts, how much of the day-to-night change "
@@ -2392,7 +2405,7 @@ def prepare_timelapse_tool(inp: PrepareTimelapseInput) -> dict[str, Any]:
     req = build_timelapse_request(small, ev, inp.prompt)
     d = external.prepare(TIMELAPSE_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files], "ev": ev})
-    return external.describe(d, include_spec=False)
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class PlanTimelapseInput(BaseModel):

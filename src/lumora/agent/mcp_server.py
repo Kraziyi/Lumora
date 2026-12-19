@@ -105,7 +105,8 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
     if skip:
         result = {**result, "unchanged_images": [str(p) for p in skip]}
     content: list[Any] = [types.TextContent(type="text",
-                                            text=json.dumps(result, default=str))]
+                                            text=json.dumps(result, default=str,
+                                                            separators=(",", ":")))]
     for path in send:
         mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
         content.append(types.ImageContent(

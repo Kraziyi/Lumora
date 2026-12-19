@@ -109,7 +109,7 @@ not done yet.
 | meta | `list_tools` | short index of every tool; full schema, category and decision point for `names` or a `category` | — |
 | meta | `guide` | how to process a kind of shot: fragment index, `query` (the person's words) → suggested ids, `ids` → ordered steps with tools, grading hints, pitfalls (see below) | — |
 | meta | `list_ai_tasks` | decisions that can be handed to an AI | — |
-| meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (`prepare_*` return only the id; read it once per conversation) | — |
+| meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (read once per conversation, refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the original full schema, as does `lumora ai prepare --full`. Request folders retain both compact `schema.json` and `schema.full.json` | — |
 | meta | `list_film_stocks` | film simulation ids | — |
 | meta | `ai_config` | built-in model chain in order, whether previews may leave the machine, which config files apply; calls no model | — |
 | single | `render_image` | render edit parameters onto an image and write a new file | — |
