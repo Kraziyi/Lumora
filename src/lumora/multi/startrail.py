@@ -89,7 +89,8 @@ def _sky_level(f: np.ndarray, sky: np.ndarray) -> np.ndarray:
 def star_trails(frames: Sequence[np.ndarray], warps: Sequence[np.ndarray] | None,
                 sky_mask: np.ndarray | None, gap_steps: int = 0, level: bool = True,
                 fade: float = 0.0, ground: Ground = "median", ground_samples: int = 5,
-                on_frame: Callable[[int, np.ndarray], None] | None = None
+                on_frame: Callable[[int, np.ndarray], None] | None = None,
+                *, device: str | None = None
                 ) -> dict[str, np.ndarray]:
     """Blend a sequence into star trails. Returns {'sky', 'ground', 'composite'}.
 
@@ -98,20 +99,29 @@ def star_trails(frames: Sequence[np.ndarray], warps: Sequence[np.ndarray] | None
     (full-resolution registration, one frame ahead) when gap_steps > 0.
     sky_mask: H x W 0..1, 1 = sky; None = all sky. fade: 0 = full trails, 0.8 = the first
     frame's stars at 20 % (comet look). ground: "median" of a few frames, "lighten", or a
-    frame index. on_frame(i, composite) receives the growing trails after each frame.
+    frame index. Device follows LUMORA_DEVICE, then auto.
+    on_frame(i, composite) receives the growing trails after each frame.
     """
     n = len(frames)
     if n == 0:
         raise ValueError("no frames")
     if warps is not None and len(warps) != n - 1:
         raise ValueError("need n - 1 sky warps")
+    from lumora.accel.device import compute_device
+
+    dev = compute_device(device)
     first = frames[0]
     h, w = first.shape[:2]
     m = np.ones((h, w), np.float32) if sky_mask is None else sky_mask.astype(np.float32)
-    sky = m > 0.5
     picks = sorted({round(i * (n - 1) / max(ground_samples - 1, 1))
                     for i in range(min(ground_samples, n))})
-    samples = {i: frames[i] for i in picks}
+    samples = {i: first if i == 0 else frames[i] for i in picks}
+    if dev != "cpu":
+        from lumora.accel.startrail import blend
+
+        return blend(frames, samples, warps, m, gap_steps, level, fade, ground, on_frame, dev)
+
+    sky = m > 0.5
     ref_level = np.median(np.stack([_sky_level(f, sky) for f in samples.values()]), axis=0)
 
     gnd: np.ndarray | None = None

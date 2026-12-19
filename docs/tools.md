@@ -171,6 +171,12 @@ not done yet.
 | timelapse | `plan_timelapse` | validate and save the plan; return keyframe files and their grading prompts (grade them with `prepare_edit` / `submit_edit`) | — |
 | timelapse | `render_timelapse` | interpolate keyframe grades across frames + exposure smoothing (deflicker / holy grail) + stabilisation; numbered frames, optional ffmpeg encode | rule: 3–9 even keyframes, holy grail keeps half the brightness change, otherwise plain deflicker, stabilise if shaky |
 
+## Star trail acceleration
+
+`stack_star_trails` reports the device used. Select it with `device`, then
+`LUMORA_DEVICE`, or leave both unset for automatic GPU selection. Use `cpu`
+for the NumPy reference implementation.
+
 ## Night focus stacks (`areas`)
 
 Two frames taken minutes apart differ: the stars move, a headlamp lights only one, a person

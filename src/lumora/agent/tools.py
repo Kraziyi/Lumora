@@ -1948,6 +1948,7 @@ def _full_size(path: str) -> tuple[int, int]:
 
 
 class StackStarTrailsInput(BaseModel):
+    device: str | None = None
     files: list[str] | None = None
     output_path: str
     request: str | None = None
@@ -1970,6 +1971,7 @@ class StackStarTrailsInput(BaseModel):
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
                         "foreground source and horizon.", "star_trails_plan", "rule plan"))
 def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
+    from lumora.accel.device import compute_device
     from lumora.ai.frames import StreamFrames
     from lumora.ai.star_trails import (
         STAR_TRAILS_TASK,
@@ -1979,6 +1981,7 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
 
+    device = compute_device(inp.device)
     if inp.sequence_format not in ("tif", "jpg"):
         return {"rejected": True, "reason": "sequence_format must be tif or jpg"}
     try:
@@ -2006,12 +2009,13 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
             write_output(img, seq_dir / f"{i:05d}.{fmt}", linear=fmt == "tif",
                          source=files[i] if i < len(files) else None)
 
-    layers = execute_star_trails(StreamFrames(files), plan, small=small, on_frame=on_frame)
+    layers = execute_star_trails(StreamFrames(files), plan, small=small, on_frame=on_frame,
+                                 device=device)
     out = Path(inp.output_path)
     result: dict[str, Any] = {
         "output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                         source=files[0])),
-        "decided_by": by, "plan": plan.model_dump()}
+        "decided_by": by, "plan": plan.model_dump(), "device": device}
     if seq_dir is not None:
         result["sequence_dir"] = str(seq_dir)
     return _with_preview(result, "stack_star_trails", layers["composite"], out, inp.preview,
