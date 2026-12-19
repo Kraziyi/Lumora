@@ -154,7 +154,7 @@ def estimate_cameras(frames: Sequence[np.ndarray], work_megapix: float = 0.6,
 # ---- rendering ------------------------------------------------------------------------------
 
 def _warp_all(frames: Sequence[np.ndarray], model: PanoModel, projection: str, scale: float,
-              interp=cv2.INTER_LINEAR):
+              interp=cv2.INTER_LINEAR, device="cpu"):
     """Warp frames (resized by `scale`) and their masks. Frames may be larger or smaller than
     the ones the model was estimated on (e.g. estimated on half-size RAW decodes); the
     cameras are scaled to match. Returns corners, images, masks."""
@@ -169,7 +169,15 @@ def _warp_all(frames: Sequence[np.ndarray], model: PanoModel, projection: str, s
                                                 interpolation=cv2.INTER_AREA)
         img = np.ascontiguousarray(img, np.float32)
         K, R = cam.K(ratio), cam.rot()
-        corner, warped = warper.warp(img, K, R, interp, cv2.BORDER_CONSTANT)
+        if device == "cpu":
+            corner, warped = warper.warp(img, K, R, interp, cv2.BORDER_CONSTANT)
+        else:
+            from lumora.accel.panorama import project
+
+            rect, mx, my = warper.buildMaps((img.shape[1], img.shape[0]), K, R)
+            corner = rect[:2]
+            warped = project(img, mx, my, device)
+            del mx, my
         m = np.full(img.shape[:2], 255, np.uint8)
         _, wm = warper.warp(m, K, R, cv2.INTER_NEAREST, cv2.BORDER_CONSTANT)
         # drop the interpolated rim, where border pixels blend with the black outside
@@ -273,10 +281,24 @@ def _canvas(corners, imgs):
 
 def render_panorama(frames: Sequence[np.ndarray], model: PanoModel,
                     projection: str = "spherical", blend: str = "multiband",
-                    exposure: bool = True, seams: bool = True, scale: float = 1.0
+                    exposure: bool = True, seams: bool = True, scale: float = 1.0, *,
+                    device: str | None = None
                     ) -> dict[str, np.ndarray]:
     """Stitch the kept frames (pass all frames; model.kept selects). Returns {'panorama'
     (float32, zero outside), 'mask' (float 0..1 coverage), 'gains'}."""
+    from lumora.accel.photo import photo_device
+
+    backend = photo_device(device)
+    if backend != "cpu" and blend == "multiband":
+        import torch
+
+        from lumora.accel.panorama import stitch
+
+        try:
+            return stitch(frames, model, projection, exposure, seams, scale, backend)
+        except torch.OutOfMemoryError:
+            pass  # Rebuild on the host without retaining partially blended pyramids.
+
     fs = [frames[i] for i in model.kept]
     corners, imgs, masks = _warp_all(fs, model, projection, scale)
     gains = np.ones(len(imgs), np.float32)
