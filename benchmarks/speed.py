@@ -144,15 +144,15 @@ def stack_inputs(width: int, height: int, n: int) -> tuple[list[np.ndarray], np.
     return frames, mask
 
 
-def _stack_fn(name: str, frames: list[np.ndarray], mask: np.ndarray) -> Callable[[], object]:
+def _stack_fn(name: str, frames: list[np.ndarray], mask: np.ndarray,
+              device: str = "cpu") -> Callable[[], object]:
     import inspect
 
     from lumora.multi import astro_stack
 
     method = STACK_OPS[name]
-    # The CPU baseline: newer commits would use a GPU by default (benchmarks/gpu_stack.py
-    # compares the two).
-    kw = ({"device": "cpu"} if "device" in inspect.signature(astro_stack.combine).parameters
+    # Keep CPU as the baseline unless a benchmark explicitly requests a GPU.
+    kw = ({"device": device} if "device" in inspect.signature(astro_stack.combine).parameters
           else {})
     if name == "stack_sky_ground":
         return lambda: astro_stack.stack_sky_and_ground(frames, mask, 0, method, **kw)
@@ -172,6 +172,7 @@ class Result:
     min_s: float
     delta_s: float | None
     peak_mb: float
+    provider: str | None = None
 
 
 def measure(fn: Callable[[], object], repeats: int, warmup: int = 1) -> tuple[list[float], float]:
@@ -195,7 +196,7 @@ def measure(fn: Callable[[], object], repeats: int, warmup: int = 1) -> tuple[li
 def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] | None = None,
         progress: Callable[[str], None] | None = None,
         stack_sizes: list[str] | tuple[str, ...] = DEFAULT_STACK_SIZES,
-        stack_frames: int = DEFAULT_STACK_FRAMES) -> list[Result]:
+        stack_frames: int = DEFAULT_STACK_FRAMES, device: str = "cpu") -> list[Result]:
     import inspect
 
     from lumora.core.params import EditParams
@@ -239,12 +240,25 @@ def run(sizes: list[str], ops: list[str] | None = None, repeats: dict[str, int] 
             results.append(r)
             if progress:
                 progress(f"{size:>8} {name:<18} {med * 1000:9.1f} ms  {peak:8.1f} MB")
+        if "onnx_depth" in names:
+            from lumora.masks.models import DepthAnythingV2Small
+
+            model = DepthAnythingV2Small(device=device)
+            if not model.ready():
+                raise FileNotFoundError(f"Cache the depth model first: {model.path}")
+            times, peak = measure(lambda m=model, im=img: m.predict(im), reps)
+            med = statistics.median(times)
+            provider = model.providers[0]
+            results.append(Result("onnx_depth", size, round(mp, 2), reps, round(med, 6),
+                                  round(min(times), 6), None, round(peak, 1), provider))
+            if progress:
+                progress(f"{size:>8} onnx_depth {med * 1000:9.1f} ms  {provider}")
         if not stack_names or size not in stack_sizes:
             continue
         frames, mask = stack_inputs(w, h, stack_frames)
         for name in stack_names:
             try:
-                times, peak = measure(_stack_fn(name, frames, mask), reps, warm)
+                times, peak = measure(_stack_fn(name, frames, mask, device), reps, warm)
             except Exception as e:  # noqa: BLE001 - report and keep benchmarking the rest
                 if progress:
                     progress(f"{size:>8} {name:<18} failed: {type(e).__name__}: {e}")
@@ -335,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--sizes", default=",".join(DEFAULT_SIZES),
                     help=f"comma list of {sorted(SIZES)}")
+    ap.add_argument("--device", default="cpu", help="device for supported operations (default CPU)")
     ap.add_argument("--ops", default=None, help="comma list of ops (default: all)")
     ap.add_argument("--repeats", type=int, default=None, help="override repeats for every size")
     ap.add_argument("--stack-sizes", default=",".join(DEFAULT_STACK_SIZES),
@@ -353,12 +368,13 @@ def main(argv: list[str] | None = None) -> int:
     stack_sizes = [s.strip() for s in a.stack_sizes.split(",") if s.strip()]
     unknown = [s for s in sizes + stack_sizes if s not in SIZES]
     ops = [o.strip() for o in a.ops.split(",")] if a.ops else None
-    unknown += [o for o in ops or [] if o not in OPS and o not in STACK_OPS]
+    unknown += [o for o in ops or [] if o not in OPS and o not in STACK_OPS and o != "onnx_depth"]
     if unknown:
         ap.error(f"unknown size/op: {unknown}")
     reps = {s: a.repeats for s in sizes} if a.repeats else None
     rep = report(run(sizes, ops, reps, progress=lambda s: print(s, file=sys.stderr),
-                     stack_sizes=stack_sizes, stack_frames=a.stack_frames))
+                     stack_sizes=stack_sizes, stack_frames=a.stack_frames, device=a.device))
+    rep["env"]["requested_device"] = a.device
     text = json.dumps(rep, indent=1)
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)

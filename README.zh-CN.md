@@ -98,6 +98,8 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 
 GPU 加速：装了 `ml` 扩展（对应显卡的 PyTorch：NVIDIA 用 CUDA，AMD 用 ROCm，Apple Silicon 用 MPS）时，可加速的步骤（目前是星空叠加，其他工具见 #144）默认在 GPU 上跑，结果与 CPU 路径在测试容差内一致。设 `LUMORA_DEVICE=cpu` 走精确的 CPU 路径，设 `cuda` / `mps` 则强制要求 GPU；`lumora doctor` 会显示默认设备。2400 万像素 16 帧的天地分离叠加，RTX 3080 Ti 比 12 核 CPU 快约 3.6 倍，单看 sigma 裁剪快约 12 倍。流星检测默认使用 CUDA 计算中位数（24 MP x 16 帧用时 14.1 秒，CPU 用时 17.0 秒），无 CUDA 时使用 CPU。
 
+ONNX 遮罩建议在独立环境中只安装一种运行时。CPU 或 macOS CoreML 用 `pip install -e ".[masks]"`，Windows/Linux NVIDIA 显卡配好 CUDA 和 cuDNN 后用 `.[masks-cuda]`，Windows DirectML 用 `.[masks-dml]`。这些包共用同一个 Python 模块，GPU 扩展请勿与 `masks`、`ml` 或 `all` 混装。`lumora doctor` 会列出运行时支持的后端，GPU 加载失败时会提示并回退到 CPU。缓存深度模型后可运行 `python -m benchmarks.speed --ops onnx_depth --device auto` 查看实际后端和耗时。
+
 ## 快速开始
 
 ```bash

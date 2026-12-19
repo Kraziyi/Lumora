@@ -29,7 +29,7 @@ processes.
 | SAM 2 | segmentation | Apache-2.0 | yes |
 | SAM 3 | text-prompted segmentation | Meta SAM License | yes, with export-control terms |
 | Depth Anything V2 Small | depth (`lumora[masks]`, ONNX weights onnx-community/depth-anything-v2-small, downloaded to `~/.cache/lumora` on first use) | Apache-2.0 | yes |
-| ONNX Runtime (optional `masks`) | mask / depth model inference | MIT | yes |
+| ONNX Runtime (optional `masks`, `masks-cuda` or `masks-dml`) | mask / depth model inference | MIT | yes |
 | ADE20K semantic segmentation models (sky / water / vegetation / mountains) | semantic masks | depends on the model | no default weights yet: check the model card and register it here first; users can point `LUMORA_SEG_MODEL` at their own ONNX file. Official SegFormer weights are NVIDIA-licensed (non-commercial): **no** |
 | Depth Anything V2 Base/Large | depth | CC BY-NC 4.0 | **no** |
 | MetDetPy | meteors | MPL-2.0 | yes; modified files must stay open |
