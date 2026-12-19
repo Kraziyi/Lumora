@@ -330,12 +330,13 @@ def ai_export(
     max_side: int | None = None,
     quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
     strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+    device: str | None = None,
 ) -> None:
     """Export the current edit of many photos into OUT_DIR as <name>.<format>. A photo that
     fails is reported (exit 1) and the rest still export."""
     from lumora.ai.batch import export
 
-    res = export(images, out_dir, format, max_side, quality, strip_gps)
+    res = export(images, out_dir, format, max_side, quality, strip_gps, device=device)
     for r in res:
         if "error" in r:
             typer.echo(f"error: {r['error']}", err=True)

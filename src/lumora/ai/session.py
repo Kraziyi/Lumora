@@ -606,12 +606,13 @@ class EditSession:
 
     def render(self, out: Path | str, node_id: str | None = None,
                max_side: int | None = None, quality: int = 95,
-               strip_gps: bool = False) -> Path:
+               strip_gps: bool = False, *, device=None) -> Path:
         from lumora.single.pipeline import render_file
 
         params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
         return render_file(self.image, params, out, masks=self._masks_for(params),
-                           max_side=max_side, quality=quality, strip_gps=strip_gps)
+                           max_side=max_side, quality=quality, strip_gps=strip_gps,
+                           device=device)
 
     # ---- what the AI sees -------------------------------------------------------------
 

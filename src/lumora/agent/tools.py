@@ -404,6 +404,7 @@ def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
 
 
 class ExportManyInput(BaseModel):
+    device: str | None = None
     images: list[str]
     out_dir: str
     format: Literal["jpg", "png", "tif"] = Field("jpg", description="tif = 16-bit")
@@ -419,7 +420,7 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
     from lumora.ai.batch import export
 
     res = export(inp.images, inp.out_dir, inp.format, inp.max_side, inp.quality,
-                 inp.strip_gps)
+                 inp.strip_gps, device=inp.device)
     return {"exported": [r for r in res if "output" in r],
             "failed": [r for r in res if "error" in r]}
 
@@ -2417,6 +2418,7 @@ def plan_timelapse_tool(inp: PlanTimelapseInput) -> dict[str, Any]:
 
 
 class RenderTimelapseInput(BaseModel):
+    device: str | None = None
     output_dir: str
     files: list[str] | None = None
     request: str | None = None
@@ -2445,6 +2447,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
 
     import numpy as np
 
+    from lumora.accel.render_context import RenderContext
     from lumora.ai import external
     from lumora.ai.frames import downscale
     from lumora.ai.session import EditSession
@@ -2456,8 +2459,9 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     from lumora.timelapse.deflicker import frame_brightness
     from lumora.timelapse.holygrail import exposure_gains
     from lumora.timelapse.keyframes import Keyframe, propagate
-    from lumora.timelapse.stabilise import corrections, estimate_shifts, shift_frame
+    from lumora.timelapse.stabilise import corrections, estimate_shifts
 
+    ctx_render = RenderContext(inp.device)
     if inp.format not in ("tif", "jpg"):
         return {"rejected": True, "reason": "format must be tif or jpg"}
     try:
@@ -2478,12 +2482,13 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
             files = inp.files
             small, meta = _small_sequence(files)
             ev = _sequence_ev(meta, inp.exposures_ev)
-            req = build_timelapse_request(small, ev)
+            req = build_timelapse_request(small, ev, device=ctx_render)
             plan, by = _decide(TIMELAPSE_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
     n = len(files)
-    gains = exposure_gains(frame_brightness(small), None if ev is None else np.asarray(ev),
+    gains = exposure_gains(frame_brightness(small, device=ctx_render),
+                           None if ev is None else np.asarray(ev),
                            plan.deflicker_window, plan.keep_brightness_change)
     params = propagate([Keyframe(k, EditSession.open(Path(files[k])).current())
                         for k in plan.keyframes], n)
@@ -2497,16 +2502,16 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     for i, f in enumerate(files):
         fr = load(Path(f))
         img = downscale(fr.data, inp.max_side) if inp.max_side else fr.data
-        if shifts is not None:
-            img = shift_frame(img, shifts[i] * (img.shape[1] / small[i].shape[1]))
+        shift = shifts[i] * (img.shape[1] / small[i].shape[1]) if shifts is not None else None
         p = params[i]
         p = p.model_copy(update={"tone": p.tone.model_copy(
             update={"exposure_ev": p.tone.exposure_ev + float(gains[i])})})
-        rendered = render(img, p, meta=fr.exif)
+        rendered = render(img, p, meta=fr.exif, device=ctx_render, shift=shift)
         write_output(rendered, out_dir / f"{i:05d}.{inp.format}", linear=False, source=f)
         if inp.preview is not None and i in keys:
             key_views.append(downscale(rendered, inp.preview.max_side))
     result: dict[str, Any] = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
+                              "device": ctx_render.device if ctx_render.backend else "cpu",
                               "plan": json.loads(plan.model_dump_json())}
     if key_views:
         from lumora.ai.frames import contact_sheet

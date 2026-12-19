@@ -87,13 +87,7 @@ def _band_weights(hue: np.ndarray, only: set[str] | None = None) -> dict[str, np
     return weights
 
 
-def apply_hsl(img: np.ndarray, p: HSLParams) -> np.ndarray:
-    if p.is_identity():
-        return img
-    peak = np.maximum(_channel_max(img), 1.0)  # keep HDR headroom
-    disp = linear_to_srgb(img / peak).astype(np.float32, copy=False)
-    hsv = cv2.cvtColor(disp, cv2.COLOR_RGB2HSV)
-    h, s = hsv[..., 0], hsv[..., 1]
+def hue_tables(p: HSLParams) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     # Band weights depend on hue only: tabulate the summed adjustments at 0.1 degree steps.
     grid = np.arange(_HUE_BINS, dtype=np.float32) * np.float32(360.0 / _HUE_BINS)
     active = {b for b in HSL_BANDS if getattr(p, b) != HSLBand()}
@@ -102,6 +96,17 @@ def apply_hsl(img: np.ndarray, p: HSLParams) -> np.ndarray:
     t_hue = sum((w[b] * np.float32(getattr(p, b).hue * 30.0) for b in active), zero)
     t_sat = sum((w[b] * np.float32(getattr(p, b).saturation) for b in active), zero)
     t_lum = sum((w[b] * np.float32(getattr(p, b).luminance) for b in active), zero)
+    return t_hue, t_sat, t_lum
+
+
+def apply_hsl(img: np.ndarray, p: HSLParams) -> np.ndarray:
+    if p.is_identity():
+        return img
+    peak = np.maximum(_channel_max(img), 1.0)  # keep HDR headroom
+    disp = linear_to_srgb(img / peak).astype(np.float32, copy=False)
+    hsv = cv2.cvtColor(disp, cv2.COLOR_RGB2HSV)
+    h, s = hsv[..., 0], hsv[..., 1]
+    t_hue, t_sat, t_lum = hue_tables(p)
     idx = (h * np.float32(_HUE_BINS / 360.0)).astype(np.int32) % _HUE_BINS
     if np.any(t_hue):
         hsv[..., 0] = (h + t_hue[idx]) % 360.0

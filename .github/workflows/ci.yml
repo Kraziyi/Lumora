@@ -30,6 +30,19 @@ jobs:
           path: tests/golden/_failures/
           if-no-files-found: ignore
 
+  render-parity:
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "2"
+      LUMORA_TEST_DEVICE: torch-cpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12 --frozen --extra dev
+      - run: uv pip install --torch-backend cpu "torch>=2.4,<3"
+      - run: .venv/bin/python -c "import torch"
+      - run: .venv/bin/python -m pytest -q tests/test_gpu_render.py
+
   install-smoke:
     # What a new user does: build the package, install it into a clean environment with
     # pip (no lock file), start the CLI and the MCP server, run the scenario-1 journey.

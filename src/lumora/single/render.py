@@ -1,4 +1,4 @@
-"""Apply EditParams to a linear image. NumPy + OpenCV only, deterministic and cross-platform.
+"""Apply EditParams to a linear image. NumPy/OpenCV with optional torch tiles.
 
 This is the only place tonal/colour parameters touch pixels. Pipeline order (scene-referred
 linear light until the display-space steps):
@@ -36,6 +36,7 @@ from typing import Any
 
 import numpy as np
 
+from lumora.accel.render_context import RenderContext, context
 from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import grow_px, rasterize
@@ -84,12 +85,17 @@ def _resolve_mask(adj: LocalAdjustment, base: np.ndarray,
     return np.clip(m * adj.amount, 0, 1)
 
 
-def _apply_local(img: np.ndarray, adj: LocalAdjustment, key: str = "local") -> np.ndarray:
+def _apply_local(img: np.ndarray, adj: LocalAdjustment, key: str = "local",
+                 backend=None) -> np.ndarray:
     out = apply_presence(img, adj.presence, key)
-    out = apply_tone(out, adj.tone)
-    out = apply_curve(out, adj.curve)
-    out = apply_color(out, adj.color)
-    out = apply_hsl(out, adj.hsl)
+    if backend:
+        out = backend.grade(out, adj, local=True)
+    else:
+        out = apply_tone(out, adj.tone)
+        out = apply_curve(out, adj.curve)
+        out = apply_color(out, adj.color)
+    out = (backend.hsl(out, adj.hsl) if backend and not adj.hsl.is_identity()
+           else apply_hsl(out, adj.hsl))
     out = apply_selective_color(out, adj.selective_color)
     return apply_detail(out, adj.detail)
 
@@ -226,14 +232,15 @@ def _star_tone(starless: np.ndarray, stars: np.ndarray, p: EditParams) -> np.nda
 def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
           meta: dict[str, Any] | None, seed: int,
           trim: tuple[int, int, int, int] = (0, 0, 0, 0),
-          noise: float | None = None) -> np.ndarray:
+          noise: float | None = None, backend=None, sampling=None) -> np.ndarray:
     """Steps 5b-12: clarity/texture, tone ... sharpening. TRIM: context no longer needed
     after clarity/texture, cut away before the cheaper steps run (tiles only). NOISE: the
     star threshold measured on the whole image (tiles only)."""
     stars = None
     if p.stars.separate:
         img, stars = separate_stars(img, p.stars.fwhm_px, noise=noise)
-    out = apply_presence(img, p.presence.model_copy(update={"dehaze": 0.0}))
+    out = (backend.presence(img, p.presence) if backend else
+           apply_presence(img, p.presence.model_copy(update={"dehaze": 0.0})))
     top, bottom, left, right = trim
     if any(trim):
         out = out[top:out.shape[0] - bottom, left:out.shape[1] - right]
@@ -242,16 +249,27 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         reg = _REGION.get()
         if reg is not None:
             _REGION.set(Region(reg.full_h, reg.full_w, reg.y0 + top, reg.x0 + left,
-                               reg.fields, reg.analysis, reg.wanted))
+                               reg.fields, reg.analysis, reg.wanted, sampling))
+    elif sampling is not None:
+        reg = _REGION.get()
+        if reg is not None:
+            reg.sampling = sampling
     if stars is not None:
         stars = _star_tone(out, stars, p)
-    out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}))
-    out = apply_curve(out, p.curve)
-    out = apply_color(out, p.color)
+    if backend:
+        out = backend.grade(out, p)
+    else:
+        out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}))
+        out = apply_curve(out, p.curve)
+        out = apply_color(out, p.color)
     looks_from = out
-    out = apply_hsl(out, p.hsl)
+    out = (backend.hsl(out, p.hsl) if backend and not p.hsl.is_identity()
+           else apply_hsl(out, p.hsl))
     out = apply_mono(out, p.mono)
-    out = apply_grading(out, p.grading)
+    if backend and p.grading != type(p.grading)():
+        out = backend.grading(backend.upload(out), p.grading).cpu().numpy()
+    else:
+        out = apply_grading(out, p.grading)
     out = apply_gradient_map(out, p.gradient_map)
     out = apply_selective_color(out, p.selective_color)
     out = protect_skin(looks_from, out, masks, p.protect.skin)
@@ -263,7 +281,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         m = _resolve_mask(adj, base, masks)
         if m is None:
             continue
-        local = _apply_local(out, adj, f"local{i}")
+        local = _apply_local(out, adj, f"local{i}", backend)
         local = band_limit(out, local, adj.band, adj.band_radius)
         local = regrain(out, local, adj.regrain, salt=1000 + i)
         local = blend(out, local, adj.blend)
@@ -280,8 +298,11 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     if p.film.stock or p.film.lut:
         from lumora.single.film import apply_film
 
-        out = protect_skin(out, apply_film(out, p.film, seed=seed), masks, p.protect.skin)
-    if p.detail.sharpen_amount:
+        film = backend.film(out, p.film, seed) if backend else apply_film(out, p.film, seed=seed)
+        out = protect_skin(out, film, masks, p.protect.skin)
+    if backend and p.detail.sharpen_amount and min(out.shape[:2]) > 1:
+        out = backend.sharpen(out, p.detail)
+    elif p.detail.sharpen_amount:
         out = sharpen(out, p.detail.sharpen_amount, p.detail.sharpen_radius,
                       p.detail.sharpen_masking)
     return np.maximum(out, 0).astype(np.float32, copy=False)
@@ -396,16 +417,38 @@ def _geometry_rect(pre: np.ndarray, plan, y0: int, y1: int, x0: int, x1: int) ->
 def render(img: np.ndarray, params: EditParams,
            masks: dict[str, np.ndarray] | None = None,
            meta: dict[str, Any] | None = None, seed: int = 0,
-           tile: int | None = None) -> np.ndarray:
+           tile: int | None = None, *, device: str | RenderContext | None = None,
+           shift=None) -> np.ndarray:
     """Render `params` onto linear float32 `img`.
 
     masks: named masks (e.g. from AI models) computed on the uncorrected source frame, at
            any resolution.
     meta:  Frame.exif; supplies the as-shot white balance for RAW files.
-    tile:  tile size in pixels (default DEFAULT_TILE; 0 = the whole image as one tile).
+    tile:  processing tile size (default DEFAULT_TILE; 0 requests one tile). Accelerated
+           multiscale filters align subtiles to the CPU reference sampling grid.
+    shift: optional timelapse translation in pixels before editing.
+    device: explicit device, a shared RenderContext or None for LUMORA_DEVICE then auto.
     """
+    ctx = context(device)
+    backend = ctx.backend
     img = np.asarray(img, np.float32)
     p = params
+    shifted = None
+    if shift is not None:
+        from lumora.timelapse.stabilise import shift_cpu
+
+        if (backend and not p.heal and not _needs_analysis(p)
+                and p.lens == type(p.lens)() and (not ctx.auto or p.tone.exposure_ev)):
+            import torch
+
+            from lumora.accel.timelapse import shift_tensor
+
+            try:
+                shifted = shift_tensor(img, shift, backend)
+            except torch.OutOfMemoryError:
+                pass
+        if shifted is None:
+            img = shift_cpu(img, shift)
     if p.heal:
         from lumora.single.heal import heal
 
@@ -421,26 +464,58 @@ def render(img: np.ndarray, params: EditParams,
     pad2 = _ceil(_presence_halo(p.presence, float(np.hypot(h, w)))) + late_pad
     size = max(size, pad1, pad2)  # a tile at least as large as its halo
 
+    # Resized blurs depend on the sampling rectangle. Match the CPU default grid
+    # even when the device needs smaller tiles, so rounding does not move the blur.
+    reference = max(DEFAULT_TILE, pad1, pad2)
+    if backend and max(h, w) > reference and (
+            p.detail.noise_color or p.presence.texture or p.film.halation):
+        bounded = reference
+        while bounded > size and bounded // 2 >= max(pad1, pad2, 1) and bounded % 2 == 0:
+            bounded //= 2
+        size = bounded
+
+    # The coarse texture kernel reaches four sigma on the reduced grid. Subtiles
+    # need all of those neighbours, clipped to the original reference rectangle.
+    work_pad = pad2
+    if backend and p.presence.texture and size < reference:
+        work_pad = min(size, pad2 + _ceil(0.012 * np.hypot(h, w)))
+
+    def sampling(core, pad):
+        if not backend:
+            return None
+        ty, _, tx, _ = core
+        y, x = ty // reference * reference, tx // reference * reference
+        return (max(0, y - pad), min(h, y + reference + pad),
+                max(0, x - pad), min(w, x + reference + pad))
+
     def early(src, rect, _core):
         y0, y1, x0, x1 = rect
-        sub = lens_rect(src, p.lens, y0, y1, x0, x1)
-        with region(Region(h, w, y0, x0, fields)):
-            return _early(sub, p, meta), y0, x0
+        sub = (shifted[y0:y1, x0:x1] if shifted is not None
+               else lens_rect(src, p.lens, y0, y1, x0, x1))
+        with region(Region(h, w, y0, x0, fields, sampling=sampling(_core, pad1))):
+            out = backend.early(sub, p, meta) if backend else None
+            return (_early(sub, p, meta) if out is None else out), y0, x0
 
     def late(src, rect, core):
         # after clarity/texture keep only the context the later steps still need
         y0, y1, x0, x1 = rect
         ty, ty1, tx, tx1 = core
+        grid = sampling(core, pad2)
+        if grid and work_pad > pad2:
+            y0, y1 = max(y0, grid[0]), min(y1, grid[1])
+            x0, x1 = max(x0, grid[2]), min(x1, grid[3])
         trim = (max(0, ty - y0 - late_pad), max(0, y1 - ty1 - late_pad),
                 max(0, tx - x0 - late_pad), max(0, x1 - tx1 - late_pad))
-        with region(Region(h, w, y0, x0, fields)):
-            out = _late(src[y0:y1, x0:x1], p, masks, meta, seed, trim=trim, noise=noise)
+        with region(Region(h, w, y0, x0, fields, sampling=grid)):
+            out = _late(src[y0:y1, x0:x1], p, masks, meta, seed, trim=trim, noise=noise,
+                        backend=backend, sampling=sampling(core, late_pad))
         return out, y0 + trim[0], x0 + trim[2]
 
     pre = np.empty((h, w, 3), np.float32)
     _tiled(img, pre, early, pad1, size)
+    shifted = None
     noise = star_noise(pre, p.stars.fwhm_px) if p.stars.separate else None
-    _tiled(pre, pre, late, pad2, size)
+    _tiled(pre, pre, late, work_pad, size)
 
     g, e = p.geometry, p.effects
     if not (g.rotate_deg or g.crop is not None or g.flip_h or e.vignette or e.grain):
@@ -449,11 +524,17 @@ def render(img: np.ndarray, params: EditParams,
     oh, ow = plan[0], plan[1]
     identity_geo = not (g.rotate_deg or g.crop is not None or g.flip_h)
     out = pre if identity_geo else np.empty((oh, ow, 3), np.float32)
+    # Re-basing OpenCV affine coordinates changes rounding at tile boundaries.
+    # Use a fixed output grid for accelerated rotations regardless of processing tile size.
+    if backend and g.rotate_deg:
+        size = DEFAULT_TILE
     for ty in range(0, oh, size):
         for tx in range(0, ow, size):
             ty1, tx1 = min(oh, ty + size), min(ow, tx + size)
             part = pre[ty:ty1, tx:tx1] if identity_geo else _geometry_rect(
                 pre, plan, ty, ty1, tx, tx1)
             with region(Region(oh, ow, ty, tx)):
-                out[ty:ty1, tx:tx1] = apply_effects(part, e, seed=seed)
+                out[ty:ty1, tx:tx1] = (backend.effects(part, e, seed)
+                                       if backend and (e.vignette or e.grain)
+                                       else apply_effects(part, e, seed=seed))
     return out
