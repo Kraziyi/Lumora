@@ -231,7 +231,12 @@ and has no session. `preview: null` writes no preview.
 
 Over MCP every tool takes `images`: `auto` (default: images already sent in this server
 process are not inlined again; `edit_checkout` / `edit_select` / `undo_edit` send none),
-`none`, or `all`. Images not sent are listed by path in `unchanged_images` (#72).
+`none`, or `all`. Images not sent are listed by path in `unchanged_images` (#72). Images are also smaller:
+`submit_edit` returns a 512 px look at each new state (full size in `preview_paths`);
+`prepare_edit` sends 1024 px on the first look at a photo and 512 px after that (`image_side`
+changes it), the same file the last `submit_edit` returned, so it is not sent again; the
+starting point is the image from the first look. `edit_preview` takes `crop` (x, y, w, h in
+0..1) to look at one region only; a crop outside the frame is rejected.
 
 ## Metrics and checks (#73)
 

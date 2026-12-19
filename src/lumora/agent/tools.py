@@ -217,6 +217,9 @@ class PrepareEditInput(BaseModel):
     include_spec: bool = Field(False, description="Also return instructions + schema")
     guide: list[str] | None = Field(None, description="Guide fragment ids for this photo "
                                     "(see the guide tool); remembered for later turns")
+    image_side: int | None = Field(None, ge=256, le=2048, description=(
+        "Preview size in pixels; default 1024 for the first look at a photo, then 512 (the "
+        "size submit_edit returns, so an image already shown is not sent again)"))
 
 
 @tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the spec_id of the "
@@ -238,12 +241,12 @@ def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
 
     if inp.guide is not None:
         EditSession.open(inp.input_path).set_guide(inp.guide)
-    if inp.from_node is None and inp.kind == "edit":
+    if inp.from_node is None and inp.kind == "edit" and inp.image_side is None:
         return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint),
                                  inp.include_spec)
     s = EditSession.open(inp.input_path)
     return external.describe(s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants,
-                                       inp.genre_hint), inp.include_spec)
+                                       inp.genre_hint, inp.image_side), inp.include_spec)
 
 
 class SubmitEditInput(BaseModel):
@@ -261,7 +264,8 @@ class SubmitEditInput(BaseModel):
       "after image, and renders output_path if given (max_side, e.g. 1024, for a fast "
       "check of a large RAW). Also returns `metrics` (tone and its change, horizon tilt, "
       "frame lost to crop) and `checks`: look at the images only when `checks` is not "
-      "empty, or for the final review.", SubmitEditInput,
+      "empty, or for the final review. Returned images are 512 px looks at the new "
+      "states; full-size previews are listed in preview_paths.", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
     from lumora.ai.edit import submit_edit
@@ -344,6 +348,9 @@ class PreviewInput(BaseModel):
     input_path: str
     node: str | None = Field(None, description="State to show (default HEAD)")
     max_side: int = Field(1024, ge=128, le=4096)
+    crop: tuple[float, float, float, float] | None = Field(
+        None, description="(x, y, w, h) in 0..1 of the frame: show only this region, at up "
+        "to max_side, to check a detail (sky edge, faces) without the whole photo")
 
 
 @tool("edit_preview", "Show a state of a photo's edit (default HEAD) as an image.",
@@ -353,10 +360,13 @@ def edit_preview_tool(inp: PreviewInput) -> dict[str, Any]:
 
     s = EditSession.open(inp.input_path)
     try:
-        return {"node": inp.node or s.state.head,
-                "images": [str(s.preview(inp.node, inp.max_side))]}
-    except KeyError as e:
-        return {"rejected": True, "reason": str(e)}
+        if inp.crop is not None:
+            p = s.preview_crop(inp.node, inp.crop, inp.max_side)
+        else:
+            p = s.preview(inp.node, inp.max_side)
+        return {"node": inp.node or s.state.head, "images": [str(p)]}
+    except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e).strip("'\"")}
 
 
 class RenderEditInput(BaseModel):
