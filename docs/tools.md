@@ -82,6 +82,13 @@ Each multi-image capability is a pair of tools:
    fallback. The result states `decided_by` and the final plan; an invalid plan returns
    `{"rejected": true, "reason": ...}` so the AI can correct it.
 
+Read `checks` before opening a preview. Inspect the image for warnings or final review.
+HDR and focus report residual shifts on aligned analysis copies and the rejected share.
+HDR also estimates moving area, even with deghosting disabled. Panorama seam cost is
+mean absolute linear luminance disagreement along the small graph-cut boundaries before
+gain correction. Geometry reports remaining tilt and frame loss. Mask diagnostics check
+all masks and list the most uncertain ones first within the response budget.
+
 Merge results are then graded with `prepare_edit` / `submit_edit` as usual.
 
 Meteors take two decisions: `detect_meteors` → AI review (`meteor_review`) →

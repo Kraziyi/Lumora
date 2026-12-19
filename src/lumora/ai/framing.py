@@ -324,4 +324,5 @@ def set_geometry(image, rotate_deg: float | None = None,
         s.unlock(*(f"geometry.{f}" for f in unlock))
     res = _result(s, node, out)
     res["locked"] = locked_geometry(s)
+    res.update(s.measure(node.id))
     return res

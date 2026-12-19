@@ -245,9 +245,12 @@ def _seam_masks(frames, model, projection, masks_full, corners_full, seam_megapi
     um = [cv2.UMat(m) for m in masks]
     imgs_f = [np.clip(im, 0, 1).astype(np.float32) * 255 for im in imgs]
     um = finder.find(imgs_f, corners, um)
+    from lumora.ai.checks import observe_seams
+
+    cuts = [m.get() if isinstance(m, cv2.UMat) else m for m in um]
+    observe_seams(imgs, corners, masks, cuts)
     out = []
-    for m, full in zip(um, masks_full, strict=True):
-        m = m.get() if isinstance(m, cv2.UMat) else m
+    for m, full in zip(cuts, masks_full, strict=True):
         m = cv2.dilate(m, np.ones((3, 3), np.uint8))
         m = cv2.resize(m, (full.shape[1], full.shape[0]), interpolation=cv2.INTER_LINEAR_EXACT)
         out.append(cv2.bitwise_and(m, full))
