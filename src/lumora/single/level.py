@@ -14,18 +14,21 @@ import numpy as np
 from lumora.core.color import luminance
 
 MAX_TILT = 20.0  # lines further from horizontal/vertical are not level references
+STEEP_DEG = 3.0  # handheld tilt is rarely more; steeper needs better evidence
+AGREE_DEG = 2.0  # horizon and verticals further apart than this contradict each other
+UNTRUSTED = 0.25  # confidence cap below every auto-apply and warning threshold
 
 
 def _segments(img: np.ndarray, max_side: int
               ) -> tuple[np.ndarray, float, np.ndarray, np.ndarray]:
-    from lumora.core.io import to_display
+    from lumora.core.image import linear_to_srgb
 
     h, w = img.shape[:2]
     s = min(1.0, max_side / max(h, w))
     small = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img
-    y = to_display(np.clip(luminance(small), 0, None))
+    y = linear_to_srgb(np.clip(luminance(small), 0, None))
     y8 = (np.clip(y, 0, 1) * 255 + 0.5).astype(np.uint8)
-    y8 = cv2.GaussianBlur(y8, (0, 0), 1.2)
+    y8 = cv2.GaussianBlur(y8, (0, 0), 1.8)
     lo, hi = np.percentile(np.abs(cv2.Sobel(y8, cv2.CV_32F, 1, 1)), [70, 99])
     edges = cv2.Canny(y8, max(5.0, float(lo)), max(20.0, float(hi)))
     sh, sw = y8.shape
@@ -121,6 +124,41 @@ def _peak(values: np.ndarray, weights: np.ndarray, bw: float = 0.3) -> float:
     return float(np.average(values[near], weights=weights[near]))
 
 
+def _line_share(segs: np.ndarray, deg: float, weights: np.ndarray, width: float,
+                band: float) -> float:
+    """Share of the weight lying on one line at DEG: near 1 for a horizon, low for a stack
+    of parallel edges (railings, stairs, shelves)."""
+    mx, my = segs[:, [0, 2]].mean(1), segs[:, [1, 3]].mean(1)
+    ys = my + np.tan(np.radians(deg)) * (width / 2 - mx)
+    near = np.abs(ys[:, None] - ys[None, :]) <= band
+    return float((near * weights[None, :]).sum(1).max() / max(weights.sum(), 1e-9))
+
+
+def _judge(fams: dict[str, tuple[float, float]], share: float, width: float
+           ) -> tuple[str, float]:
+    """Which family to trust and how much (issue #180).
+
+    A steep angle is only believable on its own when it comes from one long line; parallel
+    diagonals are railings or stairs. When horizon and verticals disagree, straight
+    verticals beat a steep "horizon"; otherwise nobody is trusted."""
+    hdeg, hpx = fams.get("horizon", (0.0, 0.0))
+    vdeg, vpx = fams.get("verticals", (0.0, 0.0))
+    # horizons are the stronger cue for landscapes; verticals win only when clearly longer
+    src = "horizon" if hpx * 1.5 >= vpx else "verticals"
+    conf = {"horizon": min(1.0, hpx / (0.6 * width)), "verticals": min(1.0, vpx / (0.6 * width))}
+    if "horizon" in fams and abs(hdeg) > STEEP_DEG and share < 0.6:
+        conf["horizon"] = min(conf["horizon"], UNTRUSTED * share / 0.6)
+    solid = min(hpx, vpx) >= 0.25 * width
+    if len(fams) == 2 and solid and abs(hdeg - vdeg) > AGREE_DEG:
+        if abs(vdeg) <= 1.0 and abs(hdeg) > STEEP_DEG:
+            src = "verticals"
+        elif abs(hdeg) <= 1.0 and abs(vdeg) > STEEP_DEG:
+            src = "horizon"
+        else:
+            conf = {k: min(c, UNTRUSTED) for k, c in conf.items()}
+    return src, conf[src]
+
+
 def estimate_level(img: np.ndarray, max_side: int = 1000) -> dict:
     """Return {'rotate_deg', 'source' ('horizon' | 'verticals' | None), 'confidence' 0..1,
     'horizon_deg', 'verticals_deg', 'horizon_px', 'verticals_px', 'horizon_y'}.
@@ -143,7 +181,8 @@ def estimate_level(img: np.ndarray, max_side: int = 1000) -> dict:
     weight = length**2 * contrast
     horiz = np.abs(ang) <= MAX_TILT
     vert = np.abs(np.abs(ang) - 90) <= MAX_TILT
-    fams = {}
+    fams: dict[str, tuple[float, float]] = {}
+    share = 1.0
     if horiz.any() and weight[horiz].sum() > 0:
         a, wt = ang[horiz], weight[horiz]
         med = _peak(a, wt)
@@ -153,6 +192,7 @@ def estimate_level(img: np.ndarray, max_side: int = 1000) -> dict:
         hs = segs[horiz][agree]
         mx, my = hs[:, [0, 2]].mean(1), hs[:, [1, 3]].mean(1)
         ys = my + np.tan(np.radians(med)) * (sw / 2 - mx)
+        share = _line_share(hs, med, wt[agree], sw, 0.03 * h * s)
         out["horizon_y"] = round(float(np.average(ys, weights=wt[agree])) / (h * s), 4)
     if vert.any() and weight[vert].sum() > 0:
         # tilt of near-vertical lines, same sign convention as the horizon
@@ -165,12 +205,8 @@ def estimate_level(img: np.ndarray, max_side: int = 1000) -> dict:
         out[f"{k}_deg"] = round(deg, 3)
         out[f"{k}_px"] = round(px, 1)
     if fams:
-        # horizons are the stronger cue for landscapes; verticals win only when clearly longer
-        hpx = fams.get("horizon", (0, 0.0))[1]
-        vpx = fams.get("verticals", (0, 0.0))[1]
-        src = "horizon" if hpx * 1.5 >= vpx else "verticals"
-        deg, px = fams[src]
+        src, conf = _judge(fams, share, sw)
         out["source"] = src
-        out["rotate_deg"] = round(deg, 3)
-        out["confidence"] = round(float(min(1.0, px / (0.6 * sw))), 3)
+        out["rotate_deg"] = round(fams[src][0], 3)
+        out["confidence"] = round(float(conf), 3)
     return out
