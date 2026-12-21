@@ -158,3 +158,22 @@ def load(path: Path, half_size: bool = False, **kw) -> Frame:
         except (ImportError, ValueError):
             pass
         raise
+
+
+def embedded_preview(path: Path) -> np.ndarray | None:
+    """The camera's own JPEG preview inside a RAW file, as sRGB display values (0..1,
+    H x W x 3), or None when the file has none or it cannot be read."""
+    try:
+        import io
+
+        import rawpy
+        from PIL import Image
+
+        with rawpy.imread(str(path)) as raw:
+            thumb = raw.extract_thumb()
+        if thumb.format != rawpy.ThumbFormat.JPEG:
+            return None
+        img = Image.open(io.BytesIO(thumb.data)).convert("RGB")
+        return np.asarray(img, np.float32) / 255.0
+    except Exception:  # noqa: BLE001 - no usable preview is a normal case
+        return None

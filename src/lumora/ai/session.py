@@ -52,6 +52,7 @@ from lumora.core.params import EditParams, RetouchParams
 SESSION_VERSION = "lumora.session/1"
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
+CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
 NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync"]
@@ -230,6 +231,7 @@ class EditSession:
         self.image = image
         self.state = state
         self._frame = None
+        self._camera: np.ndarray | None | bool = False  # False: not looked up yet
         self._masks: dict[str, np.ndarray] | None = None
         self._faces: list | None = None
         self._blemish_cache: dict[tuple, Any] = {}
@@ -936,7 +938,13 @@ class EditSession:
         """{"metrics", "checks"} of a state (lumora.ai.checks): tone (with the change from
         `against`, default its parent), remaining horizon tilt and frame lost to geometry.
         Measured on a small render; look at the image only when `checks` is not empty."""
-        from lumora.ai.checks import ANALYSIS_SIDE, geometry_metrics, measure, tone_metrics
+        from lumora.ai.checks import (
+            ANALYSIS_SIDE,
+            camera_metrics,
+            geometry_metrics,
+            measure,
+            tone_metrics,
+        )
 
         n = self.node(node_id)
         ref = against or n.parent
@@ -944,8 +952,28 @@ class EditSession:
         parent = self._display(self.node(ref).params, ANALYSIS_SIDE) if ref else None
         g = n.params.geometry
         fr = self.frame().data
+        cam = self.camera_view(ANALYSIS_SIDE)
         return measure(tone=tone_metrics(disp, parent),
-                       geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2]))
+                       geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2]),
+                       camera=camera_metrics(disp, cam) if cam is not None else {})
+
+    def camera_view(self, max_side: int) -> np.ndarray | None:
+        """The camera's own rendering as sRGB display values: the photo itself for
+        JPEG/PNG/TIFF/HEIC, the embedded JPEG preview for a RAW (None without one). Edits
+        are checked against it so they do not end flatter or greyer than the camera."""
+        if self._camera is False:
+            from lumora.core.io import to_display
+            from lumora.core.raw import embedded_preview, is_raw
+
+            if is_raw(self.image):
+                cam = embedded_preview(self.image)
+            else:
+                small = downscale(np.asarray(self.frame().data, np.float32), CAMERA_SIDE)
+                cam = to_display(small).astype(np.float32)
+            self._camera = None if cam is None else downscale(cam, CAMERA_SIDE)
+        if self._camera is None:
+            return None
+        return downscale(self._camera, max_side)
 
     # ---- the person's actions ---------------------------------------------------------
 

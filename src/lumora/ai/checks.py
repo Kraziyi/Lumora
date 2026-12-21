@@ -39,6 +39,12 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "mask_uncertain_pct": (5.0, "mask uncertain on {v:.1f} % of the image (> {t:g} %): "
                                 "look at its edge"),
     "mask_coverage_pct": (1.0, "mask covers only {v:.1f} % of the image (< {t:g} %)"),
+    "contrast_loss_pct": (8.0, "flatter than the camera JPEG: contrast -{v:.0f} % (> {t:g} %): "
+                               "look at both"),
+    "colour_loss_pct": (10.0, "less colourful than the camera JPEG: -{v:.0f} % (> {t:g} %): "
+                              "look at sky and skin"),
+    "darker_by": (0.06, "darker than the camera JPEG: middle tone -{v:.2f} (> {t:g}): "
+                        "look at both"),
 }
 LOWER_LIMITS = {"mask_coverage_pct"}
 
@@ -200,6 +206,33 @@ def mask_metrics(mask: np.ndarray) -> dict[str, Any]:
             "mask_edge_ratio": _r(edge.sum() / max(hard.sum(), 1)),
             "mask_confidence": _r(np.mean(np.abs(m - 0.5)) * 2),
             "mask_uncertain_pct": _r(100 * np.mean((m > 0.2) & (m < 0.8)), 1)}
+
+
+def _colourfulness(d: np.ndarray) -> float:
+    """Hasler and Suesstrunk colourfulness of an sRGB display image."""
+    rg = d[..., 0] - d[..., 1]
+    yb = 0.5 * (d[..., 0] + d[..., 1]) - d[..., 2]
+    return float(np.hypot(rg.std(), yb.std()) + 0.3 * np.hypot(rg.mean(), yb.mean()))
+
+
+def camera_metrics(display: np.ndarray, camera: np.ndarray) -> dict[str, Any]:
+    """How an edit compares with the camera's own rendering (both sRGB display, 0..1, any
+    size): contrast (spread of display luminance) and colourfulness lost, in %, and how
+    much darker the middle tone got. Positive = worse than the camera.
+
+    Real-photo review (2026-12-21): four of five portrait edits ended flatter, greyer or
+    darker than the camera JPEG without any check noticing. A deliberate moody look may
+    trip these; they only ask the AI to look at both."""
+    def stats(img: np.ndarray) -> tuple[float, float, float]:
+        d = _small(np.clip(img, 0, 1), 256)
+        y = 0.2126 * d[..., 0] + 0.7152 * d[..., 1] + 0.0722 * d[..., 2]
+        return float(y.std()), _colourfulness(d), float(np.median(y))
+
+    c, k, m = stats(display)
+    c0, k0, m0 = stats(camera)
+    return {"contrast_loss_pct": _r(100 * (1 - c / max(c0, 1e-6)), 1),
+            "colour_loss_pct": _r(100 * (1 - k / max(k0, 1e-6)), 1),
+            "darker_by": _r(m0 - m)}
 
 
 def _walk(metrics: dict[str, Any]):
