@@ -275,6 +275,35 @@ def test_j9_cull_keeps_lightroom_sidecar(cli, photo):
     assert 'crs:Exposure2012="+0.35"' in side.read_text(encoding="utf-8")
 
 
+def test_j9b_cull_a_shoot(cli, tmp_path):
+    """Scan, let an outside AI choose, overrule it by hand, write ratings, get the jobs."""
+    from tests.synthetic import detail_scene, landscape_scene
+    from tests.test_cull_workflow import blur, write
+
+    d = tmp_path / "trip"
+    d.mkdir()
+    for i, sigma in enumerate((0.5, 2.0)):
+        write(d / f"b{i}.jpg", blur(detail_scene(300, 400), sigma), i)
+    write(d / "z.jpg", landscape_scene(300, 400)[0], 900)
+
+    def tool(name, **args):
+        return cli("tool", "run", name, json.dumps(args)).json()
+
+    groups = tool("cull_scan", folder=str(d))["group_list"]
+    assert [g["kind"] for g in groups] == ["burst", "single"]
+    req = tool("prepare_cull_group", folder=str(d))["request"]
+    plan = {"groups": [
+        {"group": "g1", "frames": [{"id": "f1", "keep": False, "rating": 1, "reason": "blink"},
+                                   {"id": "f2", "keep": True, "rating": 4, "reason": "smile"}]},
+        {"group": "g2", "frames": [{"id": "f3", "keep": True, "rating": 3}]}]}
+    assert tool("cull_group", request=req, plan=plan, decided_by="claude")["remaining"] == 0
+    tool("cull_set", folder=str(d), photos=["b0.jpg"], rating=5)
+    r = cli("cull", d, "--write-xmp", "--plan")
+    assert 'xmp:Rating="5"' in (d / "b0.xmp").read_text(encoding="utf-8")
+    assert 'xmp:Rating="4"' in (d / "b1.xmp").read_text(encoding="utf-8")
+    assert r.out.count('"prepare_edit"') == 3
+
+
 def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     d = tmp_path / "night"
     d.mkdir()

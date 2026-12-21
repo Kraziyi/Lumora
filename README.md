@@ -4,7 +4,7 @@
 
 **A photo post-processing toolkit designed for AI to use directly.** An AI (Claude in a chat, Claude Code, a local model, or a future app calling a cloud model) reads what is in a photo, decides how to edit it, and drives Lumora's tools to do it. Lumora supplies what the AI needs to see, a precise vocabulary for its decisions, validation, an edit history, and deterministic, reproducible tools for landscape, Milky Way, meteor-shower, star-stacking and timelapse work on macOS, Windows and Linux.
 
-> Status: early development. The AI task interface, multi-turn edit sessions, the parametric editor (with semantic masks, healing and local detail), HDR / focus / panorama / astro / star-trail / meteor tools and timelapse work; culling is still basic. Docs: [architecture](docs/architecture.md), [AI core](docs/ai-core.md), [tools](docs/tools.md), [licences](docs/licenses.md). Plans live in GitHub issues: culling workflow #50, landscape #123, birds #122, GPU coverage #144.
+> Status: early development. The AI task interface, multi-turn edit sessions, the parametric editor (with semantic masks, healing and local detail), HDR / focus / panorama / astro / star-trail / meteor tools, timelapse and the culling workflow work. Docs: [architecture](docs/architecture.md), [AI core](docs/ai-core.md), [tools](docs/tools.md), [licences](docs/licenses.md). Plans live in GitHub issues: landscape #123, birds #122, GPU coverage #144.
 
 ## How an AI edits a photo with Lumora
 
@@ -24,7 +24,7 @@
              (locked for the AI from then on), undo/redo, compare, rate
 ```
 
-- **The AI is the brain, Lumora is the hands.** Every judgement is an *AI task* with instructions, an answer schema and a rule-based fallback: grading today, meteor-vs-plane review today, and frame selection, Milky Way processing plans, culling, merges and timelapse keyframes next.
+- **The AI is the brain, Lumora is the hands.** Every judgement is an *AI task* with instructions, an answer schema and a rule-based fallback: grading, culling, meteor-vs-plane review, frame selection, Milky Way processing plans, merges and timelapse keyframes.
 - **Any AI can be the brain.** The same request folder and schema work for Claude in a conversation, Claude Code or any agent over MCP (`lumora mcp`) or the CLI, and for headless batch runs through built-in providers (`lumora ai auto`: Claude API, OpenAI-compatible endpoints such as GPT, Gemini, Ollama, LM Studio). With no AI at all, rule-based defaults take over.
 - **People stay in the loop.** Each edit is a tree of states (`lumora ai log`). Intermediate states are visible, any state can be continued from, manual changes and locks are respected by the AI, and nothing is ever deleted. See [docs/ai-core.md](docs/ai-core.md).
 - **AI changes parameters, not pixels.** Decisions land in `EditParams`, so they can be inspected, adjusted by hand, undone, exported as a LUT and interpolated across timelapse keyframes.
@@ -80,7 +80,8 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | `background_plan` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
 | `timelapse_plan` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
 | `panorama_plan` | projection, frames to drop, wave correction, blend, exposure compensation, crop | done |
-| `cull_judgement`, `grouping_review`, `qa_review` | aesthetics and best-of-burst, ambiguous groups, final quality check | planned (#50, #4, #32) |
+| `grouping_review`, `cull_group`, `cull_shortlist` | what an ambiguous group is, which frames of a burst to keep and why, the best N of a shoot; your own choices stay locked | done |
+| `qa_review` | final quality check | planned (#32) |
 
 ## Modules
 
@@ -91,7 +92,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, healing and sensor-dust removal, star layer controls, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth from ONNX models with the `masks` extra, rule-based sky/foreground/depth without it | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
-| Culling | Technical scores, star quality, AI judgement (planned), XMP ratings | `lumora/cull` |
+| Culling | Sharpness where it matters, exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
 | Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
@@ -116,6 +117,7 @@ uv run pytest                            # unit tests + end-to-end journeys on s
 source .venv/bin/activate                # or prefix commands with `uv run`
 lumora doctor                            # check accelerators and external tools
 lumora cull ~/Pictures/some-night --write-xmp   # merges into existing LR sidecars; keeps your ratings
+lumora cull ~/Pictures/some-trip --picks 20 --plan   # best 20, plus the edit and merge jobs as JSON
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
 
@@ -174,7 +176,7 @@ under 1 GB of memory, and a 100 MP file needs a small multiple of its own size.
 src/lumora/
   core/       Frame, EditParams, colour, RAW/EXIF/ICC/TIFF/HEIF I/O, state directory
   ingest/     shoot grouping
-  cull/       scoring and XMP
+  cull/       measurements, catalog and XMP
   multi/      alignment, HDR, focus stacking, astro stacking, panorama, star trails
   ai/         AI tasks, prepare/submit for external AIs, edit plans, edit sessions, checks, optional providers
   single/     renderer, rule-based auto grade, gradient removal, denoise, film

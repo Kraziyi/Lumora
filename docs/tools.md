@@ -119,6 +119,16 @@ not done yet.
 | meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (read once per conversation, refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the original full schema, as does `lumora ai prepare --full`. Request folders retain both compact `schema.json` and `schema.full.json` | — |
 | meta | `list_film_stocks` | film simulation ids | — |
 | meta | `ai_config` | built-in model chain in order, whether previews may leave the machine, which config files apply; calls no model | — |
+| cull | `cull_scan` | group a folder (burst, near duplicate, bracket, focus stack, panorama, astro stack, timelapse, single) from time, exposure, how the view moves and whether focus travels; measure every photo (sharpness where it matters, motion blur, exposure, eyes open and smile per face, stars and clouds at night). Incremental; `use_ratings` takes existing XMP ratings as the person's locked choices | what an unsure group is / `grouping_review`, fallback: the rule's own guess |
+| cull | `prepare_grouping_review`, `review_grouping` | one small sheet per unsure group (or the `groups` you name); the answer sets each group's kind and survives a rescan | same |
+| cull | `prepare_cull_group` | contact sheet of the next undecided groups (≤ 24 frames), faces close up on a second sheet, measurements per frame, taste notes, the person's choices so far; file names are not sent | which frames to keep, rating, reason / `cull_group` |
+| cull | `cull_group` | submit that answer, or decide every undecided group with a provider or the rules. `people` reports for each group photo the frames where all eyes are open and each person's best frame | same, fallback: best technical score per burst, merge sets kept whole, only spoiled frames rejected |
+| cull | `prepare_cull_picks`, `cull_picks` | choose the best `target` photos among the kept ones (5 stars) | shortlist / `cull_shortlist`, fallback: highest technical score |
+| cull | `cull_set` | the person keeps, rates or labels photos by hand; locked until `unlock` | person decides |
+| cull | `cull_undo` | take back the last culling change | — |
+| cull | `cull_status` | groups, decisions with who and why, what is left | — |
+| cull | `cull_write` | write ratings, labels and group keywords to XMP sidecars; existing ratings stay unless `overwrite_ratings` | — |
+| cull | `cull_plan` | ready-to-run jobs for the kept photos: `prepare_edit`, `prepare_hdr`, `prepare_focus`, `prepare_panorama`, `prepare_astro_stack`, `prepare_timelapse` with their arguments | — |
 | single | `render_image` | render edit parameters onto an image and write a new file | — |
 | single | `auto_tone` | exposure, highlights and shadows from the histogram | is itself the rule fallback |
 | single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without the `masks` extra, rules give sky, foreground and depth. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
@@ -215,6 +225,23 @@ The result adds `alignment` (per frame `residual_px` median check error, `agree_
 same; without `align`, whole-frame correlation below 0.8). `align: false` skips alignment
 and the check.
 
+## Culling a shoot (#50)
+
+`cull_scan` → (`prepare_grouping_review` → `review_grouping`) → `prepare_cull_group` →
+`cull_group`, repeated until `remaining` is 0 → `prepare_cull_picks` → `cull_picks` →
+`cull_plan` / `cull_write`. The state is one file, `cull/catalog.json` in the folder's state
+directory, so any AI or the person can stop and continue. Every decision records who made it
+and why; `cull_undo` steps back.
+
+- Technical scores are evidence, not the verdict: the rule fallback rejects only frames that
+  are black, blown or without any focus. The AI may keep a softer frame for its moment.
+- With faces, exposure and focus are judged on the faces, so a backlit portrait with a blown
+  sky is not marked down (#183). Eyes are measured only when a face is large enough.
+- Photos the person decided are never changed; a model answer that contradicts one is
+  refused with the frame named.
+- `lumora cull FOLDER` runs the same steps by rule (or `--provider`) and prints one line per
+  photo; `--write-xmp`, `--picks N` and `--plan` cover the rest.
+
 ## Previews and state records
 
 Executing tools (`merge_hdr`, `stack_focus`, `stitch_panorama`, `stack_astro`,
@@ -269,5 +296,4 @@ differ ≤ 1.3×, else 0.5).
 
 | Category | Tool | AI decision point |
 | --- | --- | --- |
-| ingest | folder scan and grouping (brackets, focus, astro, panorama, timelapse) as a tool, first step of the culling workflow (#50, #4) | `grouping_review` |
 | multi | HDR comparison with enfuse (#9) | — |

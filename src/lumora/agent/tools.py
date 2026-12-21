@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 CATEGORIES = {
     "meta": "Discover tools and AI tasks",
+    "cull": "Culling: scan, group, choose, rate and hand off a shoot",
     "single": "Single-image rendering and analysis",
     "ai": "AI decision requests, submission and edit history",
     "multi": "Multi-image merges: HDR, focus stacking, panorama",
@@ -2582,3 +2583,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
         except (RuntimeError, ValueError, OSError) as e:
             result["video_error"] = str(e)
     return result
+
+
+# ---- tools kept in their own modules ---------------------------------------------------------
+from lumora.agent import tools_cull  # noqa: E402, F401
