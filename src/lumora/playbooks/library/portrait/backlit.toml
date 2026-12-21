@@ -4,4 +4,4 @@ zh = "逆光人像"
 aliases = ["backlit portrait", "rim light", "hair light", "逆光人像", "轮廓光"]
 includes = ["portrait/general"]
 composes_with = ["portrait/close-up", "portrait/half-body"]
-grading = "Lift the face locally, keep the glowing rim; keep flare warm but restore some contrast on the face."
+grading = "Keep the airy, bright look: a background that goes to white is fine, never recover a blown sky into grey. Lift the face locally, keep the glowing rim and warm flare, restore some contrast on the face only."
