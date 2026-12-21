@@ -4,11 +4,14 @@ zh = "人像"
 aliases = ["portrait", "portraits", "people", "person", "人像", "人物", "肖像", "写真"]
 includes = ["base/every-photo"]
 composes_with = ["portrait/close-up", "portrait/half-body", "portrait/environmental", "portrait/group", "portrait/backlit"]
-grading = "Natural retouching only, no reshaping. Get skin tone right first, then light and contrast; measure the skin zone and lighting ratio instead of judging by eye alone."
+grading = "Natural retouching only, no reshaping. First name the photo's style (golden-hour warmth, airy high-key, window light, moody) and keep it: the result must look at least as good as the camera JPEG. Order: skin brightness and hue first (bright, clean, neutral to slightly pink; not orange, grey or green), then person and background separately, then the whole frame. Remove spots with retouch.blemish_removal, not by smoothing. Men: keep contrast and texture."
 pitfalls = [
   "one global grade for person and backdrop: a look that suits the background makes skin and clothes worse; grade `person` and `background` as separate local adjustments",
   "local light on the `face` mask of a profile can spill into the background: use the `skin` mask for dodge and burn",
-  "a global look that suits the background can turn skin orange or grey",
+  "a global look that suits the background can turn skin orange or grey: grade the background on its own mask",
+  "pulling a near-white sky or window down turns it grey; leave it bright, or deepen its blue locally",
+  "lowering global contrast and saturation flattens golden-hour colour and makes the edit worse than the camera JPEG",
+  "maxed skin smoothing gives a plastic face; heal spots and keep pores",
 ]
 
 [[steps]]
