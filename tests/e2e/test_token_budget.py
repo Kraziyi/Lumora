@@ -154,3 +154,26 @@ def test_images_all_resends_and_paths_stay_in_text(big_photo):
     assert again["unchanged_images"] == again["images"] and first["images"]
     m("prepare_edit", {"input_path": str(big_photo), "images": "all"})
     assert len(m.calls[2].images) == len(first["images"]), m.report()
+
+
+# ---- smaller images (#72) ---------------------------------------------------------------
+
+def test_grade_three_turns_image_budget(big_photo):
+    """The first prepare shows the photo at 1024 px; each submit shows the new state at
+    512 px; the next prepare's image is that same file, so it is not sent again."""
+    m = grade_three_turns(big_photo)
+    assert sum(c.image_tokens for c in m.calls) <= 2_000, m.report()
+    assert len(m.calls[0].images) == 1 and not m.calls[2].images and not m.calls[4].images
+
+
+def test_crop_preview(big_photo):
+    from PIL import Image
+
+    m = Meter()
+    m("prepare_edit", {"input_path": str(big_photo)})
+    m("edit_preview", {"input_path": str(big_photo), "crop": [0.5, 0.0, 0.5, 0.25],
+                       "max_side": 512})
+    w, h = Image.open(io.BytesIO(m.calls[-1].images[0])).size
+    assert max(w, h) <= 512 and abs(w / h - (0.5 * 1536) / (0.25 * 1024)) < 0.05
+    bad = m("edit_preview", {"input_path": str(big_photo), "crop": [0.8, 0.0, 0.5, 0.5]})
+    assert bad["rejected"] and "\n" not in bad["reason"] and "0..1" in bad["reason"]

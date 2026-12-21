@@ -56,10 +56,12 @@ def _main(state_dir: Annotated[Path | None, typer.Option(
 def doctor() -> None:
     """Show hardware acceleration and external tool availability."""
     from lumora.accel.device import describe
+    from lumora.accel.onnx import available_providers
     from lumora.engines.base import status
     from lumora.engines.platesolve import SOLVERS
 
-    typer.echo(json.dumps({"device": describe(), "tools": status(), "plate_solvers": {
+    typer.echo(json.dumps({"device": describe(), "onnx_providers": available_providers(),
+                           "tools": status(), "plate_solvers": {
         k: s.available() for k, s in SOLVERS.items()}}, indent=2))
 
 
@@ -179,7 +181,7 @@ def ai_spec(task: str) -> None:
     """Print a task's instructions and answer schema."""
     from lumora.ai.external import task_spec
 
-    _echo_json(task_spec(task))
+    typer.echo(json.dumps(task_spec(task), ensure_ascii=False, separators=(",", ":")))
 
 
 def _session(image: Path):
@@ -203,6 +205,7 @@ def ai_prepare(
     kind: Annotated[str, typer.Option(help="edit, or variants for several directions")]
     = "edit",
     n: Annotated[int, typer.Option(help="Number of variants")] = 3,
+    full: Annotated[bool, typer.Option("--full", help="Include the full spec")] = False,
 ) -> None:
     """Prepare an edit turn for an AI: previews, instructions, the edit path, answer schema.
 
@@ -219,8 +222,7 @@ def ai_prepare(
         req = _session(image).prepare(prompt, kind, from_node, n, genre)  # type: ignore[arg-type]
     except KeyError as e:
         _fail(e)
-    d = external.describe(req)
-    d.pop("instructions"), d.pop("schema")
+    d = external.describe(req, include_spec=full)
     _echo_json({**d, "instructions_file": str(Path(d["request"]) / "instructions.md"),
                 "schema_file": str(Path(d["request"]) / "schema.json")})
 
@@ -328,12 +330,13 @@ def ai_export(
     max_side: int | None = None,
     quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
     strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+    device: str | None = None,
 ) -> None:
     """Export the current edit of many photos into OUT_DIR as <name>.<format>. A photo that
     fails is reported (exit 1) and the rest still export."""
     from lumora.ai.batch import export
 
-    res = export(images, out_dir, format, max_side, quality, strip_gps)
+    res = export(images, out_dir, format, max_side, quality, strip_gps, device=device)
     for r in res:
         if "error" in r:
             typer.echo(f"error: {r['error']}", err=True)

@@ -9,6 +9,7 @@ from collections.abc import Sequence
 import cv2
 import numpy as np
 
+from lumora.accel.render_context import RenderContext, context
 from lumora.core.color import luminance
 from lumora.timelapse.deflicker import smooth_curve
 
@@ -51,13 +52,26 @@ def corrections(path: np.ndarray, window: int = 31) -> np.ndarray:
     return smooth - path
 
 
-def shift_frame(img: np.ndarray, dxy) -> np.ndarray:
+def shift_frame(img: np.ndarray, dxy, *,
+                device: str | RenderContext | None = None) -> np.ndarray:
+    ctx = context(device)
+    # Upload plus download took longer than OpenCV at both preview and 24 MP.
+    if ctx.backend and not ctx.auto and img.dtype == np.float32:
+        from lumora.accel.timelapse import shift
+
+        return shift(img, dxy, ctx.backend)
+    return shift_cpu(img, dxy)
+
+
+def shift_cpu(img, dxy):
     h, w = img.shape[:2]
     m = np.float32([[1, 0, dxy[0]], [0, 1, dxy[1]]])
     return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_LINEAR,
                           borderMode=cv2.BORDER_REFLECT)
 
 
-def stabilise(frames: Sequence[np.ndarray], window: int = 31) -> list[np.ndarray]:
+def stabilise(frames: Sequence[np.ndarray], window: int = 31, *,
+              device: str | RenderContext | None = None) -> list[np.ndarray]:
+    ctx = context(device)
     corr = corrections(estimate_shifts(frames), window)
-    return [shift_frame(f, c) for f, c in zip(frames, corr, strict=True)]
+    return [shift_frame(f, c, device=ctx) for f, c in zip(frames, corr, strict=True)]

@@ -173,9 +173,12 @@ def _unique(dst: Path, used: set[Path]) -> Path:
 
 def export(images: list[Path | str], out_dir: Path | str, fmt: str = "jpg",
            max_side: int | None = None, quality: int = 95,
-           strip_gps: bool = False) -> list[dict[str, Any]]:
+           strip_gps: bool = False, *, device: str | None = None) -> list[dict[str, Any]]:
     """Render each image's HEAD to OUT_DIR/<stem>.<fmt>; a failing file is reported in its
     entry ({"image", "error"}) and the rest still export."""
+    from lumora.accel.render_context import RenderContext
+
+    ctx = RenderContext(device)
     fmt = fmt.lower().lstrip(".")
     if fmt not in ("jpg", "jpeg", "png", "tif", "tiff"):
         raise ValueError(f"unknown format '{fmt}' (jpg, png or tif)")
@@ -189,7 +192,7 @@ def export(images: list[Path | str], out_dir: Path | str, fmt: str = "jpg",
             if not image.exists():
                 raise FileNotFoundError(2, "file not found", str(image))
             path = EditSession.open(image).render(dst, max_side=max_side, quality=quality,
-                                                  strip_gps=strip_gps)
+                                                  strip_gps=strip_gps, device=ctx)
             res.append({"image": str(image), "output": str(path)})
         except Exception as e:  # noqa: BLE001 - one bad file must not stop a batch
             msg = f"file not found: {image}" if isinstance(e, FileNotFoundError) else str(e)

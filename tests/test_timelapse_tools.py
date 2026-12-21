@@ -138,5 +138,6 @@ def test_render_timelapse_rule_path(seq_files, tmp_path):
     files, _ = seq_files
     res = run_tool("render_timelapse", {"files": files, "output_dir": str(tmp_path / "r"),
                                         "format": "tif"})
+    assert res["device"] == "cpu"
     assert res["decided_by"] == "rule" and res["frames"] == 12
     assert len(list((tmp_path / "r").glob("*.tif"))) == 12

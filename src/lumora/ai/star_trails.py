@@ -209,7 +209,7 @@ def build_star_trails_request(frames: Sequence[np.ndarray], prompt: str | None =
 
 def execute_star_trails(frames: Sequence[np.ndarray], plan: StarTrailsPlan,
                         small: Sequence[np.ndarray] | None = None,
-                        on_frame=None) -> dict[str, np.ndarray]:
+                        on_frame=None, *, device: str | None = None) -> dict[str, np.ndarray]:
     """frames: full-resolution sequence (may load lazily, read once in order). small:
     downscaled frames for the automatic sky mask (default: `frames`)."""
     import cv2
@@ -241,4 +241,4 @@ def execute_star_trails(frames: Sequence[np.ndarray], plan: StarTrailsPlan,
             mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
     ground = keep.index(plan.ground) if isinstance(plan.ground, int) else plan.ground
     return star_trails(fs, None, mask, gap_steps=plan.gap_steps, level=plan.level,
-                       fade=plan.fade, ground=ground, on_frame=on_frame)
+                       fade=plan.fade, ground=ground, on_frame=on_frame, device=device)

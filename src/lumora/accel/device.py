@@ -40,25 +40,34 @@ def _available(name: str) -> bool:
     return False
 
 
+def _source(requested: str | None) -> str:
+    import os
+
+    return "LUMORA_DEVICE" if requested is None and os.environ.get("LUMORA_DEVICE") else "device"
+
+
+def requested_device(requested: str | None = None) -> str:
+    """Resolve the shared device preference before checking backend availability."""
+    import os
+
+    name = requested if requested is not None else os.environ.get("LUMORA_DEVICE") or "auto"
+    name = name.strip().lower()
+    if name not in KNOWN:
+        source = _source(requested)
+        raise ValueError(f"unknown device {name!r} ({source}); use one of {', '.join(KNOWN)}")
+    return name
+
+
 def compute_device(requested: str | None = None) -> str:
     """The device for accelerated steps: `requested`, else LUMORA_DEVICE, else "auto".
 
     "auto" -> the GPU torch finds, or "cpu" without torch or a GPU. A named GPU that is
     not available raises ValueError instead of silently running on the CPU."""
-    import os
-
-    source = "device"
-    name = requested
-    if name is None:
-        name = os.environ.get("LUMORA_DEVICE") or "auto"
-        source = "LUMORA_DEVICE" if os.environ.get("LUMORA_DEVICE") else source
-    name = name.strip().lower()
-    if name not in KNOWN:
-        raise ValueError(f"unknown device {name!r} ({source}); use one of {', '.join(KNOWN)}")
+    name = requested_device(requested)
     if name == "auto":
         return torch_device()
     if name != "cpu" and not _available(name):
-        raise ValueError(f"{source} asks for {name!r}, which is not available here: "
+        raise ValueError(f"{_source(requested)} asks for {name!r}, which is not available here: "
                          "install torch with that backend (lumora[ml]) or use 'cpu' / 'auto'")
     return name
 

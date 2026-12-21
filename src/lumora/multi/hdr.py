@@ -113,12 +113,28 @@ def _weight(f: np.ndarray) -> np.ndarray:
 
 def merge_radiance(frames: list[np.ndarray], exposure_s: Sequence[float] | None,
                    align: bool = True, ref_index: int | None = None,
-                   deghost: bool = False) -> np.ndarray:
+                   deghost: bool = False, *, device: str | None = None) -> np.ndarray:
     """Linear HDR merge, scaled to the reference exposure. exposure_s=None: estimate."""
+    from lumora.ai.checks import observe_stack
+
     if align:
         _, ref0 = _resolve(frames, exposure_s, ref_index)
         frames = align_stack(frames, ref_index=ref0)
+    observe_stack(frames, ref_index, hdr=True, exposures=exposure_s)
     exposures, ref = _resolve(frames, exposure_s, ref_index)
+    from lumora.accel.photo import photo_device
+
+    backend = photo_device(device)
+    if backend != "cpu":
+        import torch
+
+        from lumora.accel.hdr import merge
+
+        try:
+            return merge(frames, exposures, ref, deghost, backend)
+        except torch.OutOfMemoryError:
+            pass  # Retry the whole operation with the reference implementation.
+
     masks = ghost_masks(frames, exposures, ref) if deghost else None
     num = np.zeros(frames[0].shape, np.float64)
     den = np.zeros(frames[0].shape[:2], np.float64)
@@ -147,9 +163,12 @@ def fuse(frames: list[np.ndarray], align: bool = True, deghost: bool = False,
     deghost=True replaces moving areas in every frame with the reference frame re-exposed
     to that frame's exposure, so only the reference's copy of a moving object survives.
     """
+    from lumora.ai.checks import observe_stack
+
+    ref0 = ref_index if ref_index is not None else len(frames) // 2
     if align:
-        ref0 = ref_index if ref_index is not None else len(frames) // 2
         frames = align_stack(frames, ref_index=ref0)
+    observe_stack(frames, ref0, hdr=True, exposures=exposures)
     if deghost:
         exposures, ref = _resolve(frames, exposures, ref_index)
         masks = ghost_masks(frames, exposures, ref)

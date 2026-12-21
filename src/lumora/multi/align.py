@@ -71,12 +71,20 @@ def ecc_affine(ref: np.ndarray, mov: np.ndarray,
 
 
 def align_affine(frames: list[np.ndarray], ref_index: int = 0,
-                 max_side: int = 1600) -> tuple[list[np.ndarray], list[dict[str, float]]]:
+                 max_side: int = 1600, *, device: str | None = None
+                 ) -> tuple[list[np.ndarray], list[dict[str, float]]]:
     """Align every frame onto frames[ref_index] with an affine warp.
 
     Returns the aligned frames and, per frame, its magnification relative to the reference,
     shift in pixels and ECC correlation.
     """
+    import os
+
+    from lumora.accel.device import compute_device
+
+    # Standalone affine round trips were slower than OpenCV at both tested sizes.
+    choice = device if device is not None else os.getenv("LUMORA_DEVICE") or "auto"
+    backend = "cpu" if choice.strip().lower() == "auto" else compute_device(device)
     ref = frames[ref_index]
     out, info = [], []
     for i, f in enumerate(frames):
@@ -85,7 +93,17 @@ def align_affine(frames: list[np.ndarray], ref_index: int = 0,
             info.append({"scale": 1.0, "dx": 0.0, "dy": 0.0, "correlation": 1.0})
             continue
         warp, cc = ecc_affine(ref, f, max_side)
-        out.append(warp_to(ref.shape[:2], f, warp))
+        moved = None
+        if backend != "cpu":
+            import torch
+
+            from lumora.accel.focus import affine
+
+            try:
+                moved = affine(f, warp, ref.shape[:2], backend)
+            except torch.OutOfMemoryError:
+                pass
+        out.append(warp_to(ref.shape[:2], f, warp) if moved is None else moved)
         info.append({"scale": float(np.sqrt(abs(np.linalg.det(warp[:, :2])))),
                      "dx": float(warp[0, 2]), "dy": float(warp[1, 2]), "correlation": cc})
     return out, info

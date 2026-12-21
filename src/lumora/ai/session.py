@@ -51,6 +51,7 @@ from lumora.core.params import EditParams, RetouchParams
 
 SESSION_VERSION = "lumora.session/1"
 PREVIEW_SIDE = 1024
+CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
 NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync"]
@@ -516,6 +517,33 @@ class EditSession:
             self._write(self._display(n.params, max_side), p)
         return p
 
+    def preview_crop(self, node_id: str | None, crop: tuple[float, float, float, float],
+                     max_side: int = PREVIEW_SIDE) -> Path:
+        """sRGB JPEG of one region of a state, (x, y, w, h) in 0..1 of the source frame,
+        at up to max_side (no more than the source's own detail)."""
+        x, y, w, h = (float(v) for v in crop)
+        if not (0 <= x < 1 and 0 <= y < 1 and 0 < w and 0 < h
+                and x + w <= 1 + 1e-9 and y + h <= 1 + 1e-9):
+            raise ValueError(f"crop {list(crop)} must lie within 0..1 (x, y, w, h)")
+        from lumora.core.io import to_display
+        from lumora.single.render import render
+
+        self._ensure_root()
+        n = self.node(node_id)
+        key = "_".join(f"{v:.4f}" for v in (x, y, w, h))
+        p = self.dir_for(self.image) / "nodes" / n.id / f"crop_{key}_{max_side}.jpg"
+        if not p.exists():
+            fr = self.frame()
+            data = np.asarray(fr.data, np.float32)
+            hh, ww = data.shape[:2]
+            y0, x0 = int(round(y * hh)), int(round(x * ww))
+            y1 = max(y0 + 1, int(round((y + h) * hh)))
+            x1 = max(x0 + 1, int(round((x + w) * ww)))
+            part = downscale(np.ascontiguousarray(data[y0:y1, x0:x1]), max_side)
+            params = n.params.model_copy(update={"geometry": type(n.params.geometry)()})
+            self._write(to_display(render(part, params, meta=fr.exif)).astype(np.float32), p)
+        return p
+
     def compare(self, a: str, b: str | None = None, max_side: int = PREVIEW_SIDE) -> Path:
         """Side-by-side image of state `a` (left) and `b` (right; default: a's parent)."""
         self._ensure_root()
@@ -606,12 +634,13 @@ class EditSession:
 
     def render(self, out: Path | str, node_id: str | None = None,
                max_side: int | None = None, quality: int = 95,
-               strip_gps: bool = False) -> Path:
+               strip_gps: bool = False, *, device=None) -> Path:
         from lumora.single.pipeline import render_file
 
         params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
         return render_file(self.image, params, out, masks=self._masks_for(params),
-                           max_side=max_side, quality=quality, strip_gps=strip_gps)
+                           max_side=max_side, quality=quality, strip_gps=strip_gps,
+                           device=device)
 
     # ---- what the AI sees -------------------------------------------------------------
 
@@ -680,13 +709,25 @@ class EditSession:
 
     def prepare(self, prompt: str | None = None, kind: Literal["edit", "variants"] = "edit",
                 from_node: str | None = None, n_variants: int = 3,
-                genre_hint: str | None = None, max_side: int = 1024) -> Path:
-        """Write a request folder for an external AI, bound to `from_node` (default: head)."""
-        self._ensure_root()
+                genre_hint: str | None = None, max_side: int | None = None) -> Path:
+        """Write a request folder for an external AI, bound to `from_node` (default: head).
+
+        max_side: preview size; default PREVIEW_SIDE for the first look at a photo and
+        CHECK_SIDE after that. The request's images are the state's cached previews, byte
+        for byte, so a client that already showed one (e.g. after submit_edit) can skip it
+        (issue #72)."""
+        root = self._ensure_root()
         node = self.node(from_node)
-        req = self._request(node, prompt, kind, n_variants, genre_hint, max_side)
-        return external.prepare(EDIT, req, self.dir_for(self.image) / "requests", context={
+        side = max_side or (PREVIEW_SIDE if node.id == root.id else CHECK_SIDE)
+        req = self._request(node, prompt, kind, n_variants, genre_hint, side)
+        d = external.prepare(EDIT, req, self.dir_for(self.image) / "requests", context={
             "image": str(self.image), "node": node.id, "head": self.state.head})
+        # the starting point at full preview size: the same file as the first look
+        for name, nid, sz in (("image_0.jpg", node.id, side),
+                              ("image_1.jpg", root.id, PREVIEW_SIDE)):
+            if (d / name).is_file():
+                (d / name).write_bytes(self.preview(nid, sz).read_bytes())
+        return d
 
     def submit(self, request_dir: Path | str, answer: str | dict, by: str = "external",
                strength: float = 1.0, previews: bool = True) -> dict[str, Any]:
@@ -883,7 +924,9 @@ class EditSession:
             if kind == "variants":
                 res["images"] = [str(self.contact_sheet(finals))]
             else:
-                res["images"] = [str(self.preview(n)) for n in new]
+                # a small look at each new state (#72); full-size previews stay paths
+                res["preview_paths"] = [str(self.preview(n)) for n in new]
+                res["images"] = [str(self.preview(n, CHECK_SIDE)) for n in new]
                 res["compare"] = str(self.compare(finals[0], base))
             res.update(self.measure(finals[0], base))
         return res
