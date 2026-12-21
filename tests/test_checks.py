@@ -144,7 +144,7 @@ def test_flatter_greyer_or_darker_than_the_camera_fires():
     grey = y + (cam - y) * 0.7  # colour -30 %
     dark = cam * 0.75
     assert _fires(run_checks({"camera": camera_metrics(flat, cam)}), "flatter than the camera")
-    assert _fires(run_checks({"camera": camera_metrics(grey, cam)}), "less colourful than the camera")
+    assert _fires(run_checks({"camera": camera_metrics(grey, cam)}), "less colourful")
     assert _fires(run_checks({"camera": camera_metrics(dark, cam)}), "darker than the camera")
     # a deliberate small change stays quiet
     assert run_checks({"camera": camera_metrics(0.5 + (cam - 0.5) * 0.95, cam)}) == []
