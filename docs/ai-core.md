@@ -34,7 +34,8 @@ implement `propose()` for the tasks they support.
 | `milky_way_plan`, `background_plan`, `emission_nebulae` | sky-only gradient and dome removal, star reduction, H-alpha strength, next grading prompt | thresholds on measured gradient, dome and SNR |
 | `meteor_review`, `meteor_composite_plan` | meteor vs plane / satellite / noise, shower membership, which meteors to composite | frame count, blinking, taper, radiant angle |
 | `timelapse_plan` | keyframes, per-segment prompts, day-to-night ramp, deflicker, stabilisation | 3–9 even keyframes |
-| planned | `cull_judgement` (#5, #50), `grouping_review` (#4), `qa_review` (#32) | technical scores |
+| `grouping_review`, `cull_group`, `cull_shortlist` | what an unsure group is; keep / rating / reason per frame; the best N of a shoot | time, exposure and overlap; technical scores |
+| planned | `qa_review` (#32) | metrics and checks |
 
 `tests/test_task_conformance.py` requires an example request for every task and checks
 any-VLM answering with repair, the external round trip, a valid fallback and that only

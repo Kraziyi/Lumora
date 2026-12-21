@@ -70,39 +70,49 @@ def cull(folder: Path, write_xmp: Annotated[bool, typer.Option(
             help="Write ratings to XMP sidecars; an existing sidecar is merged into, never "
                  "replaced (develop settings, keywords and labels are kept)")] = False,
          overwrite_ratings: Annotated[bool, typer.Option(
-             help="With --write-xmp: replace ratings already in the sidecars")] = False) -> None:
-    """Score every image in FOLDER and print a ranking (optionally write XMP ratings)."""
-    from lumora.core.raw import load
-    from lumora.cull.scoring import tech_score
-    from lumora.cull.xmp import update_sidecar
+             help="With --write-xmp: replace ratings already in the sidecars")] = False,
+         provider: Annotated[str | None, typer.Option(help="Let a built-in AI choose")] = None,
+         prompt: Annotated[str | None, typer.Option(help="Criteria for the AI")] = None,
+         picks: Annotated[int, typer.Option(help="Give the best N kept photos 5 stars")] = 0,
+         again: Annotated[bool, typer.Option(help="Decide groups again that are already "
+                                                  "decided (your own choices stay)")] = False,
+         plan: Annotated[bool, typer.Option(help="Also print the processing jobs as JSON")]
+         = False) -> None:
+    """Group FOLDER into bursts, brackets, panoramas ..., choose the best frames and print them.
 
-    if not folder.is_dir():
-        raise FileNotFoundError(2, "not a folder", str(folder))
-    files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")
-                   and p.suffix.lower() != ".xmp")
-    rows = []
-    for p in files:
-        try:
-            s = tech_score(load(p, half_size=True))
-        except Exception as e:  # noqa: BLE001
-            typer.echo(f"skip {p.name}: {_one_line(e)}", err=True)
-            continue
-        rows.append((s.overall(), p))
-    rows.sort(reverse=True)
-    kept = 0
-    for score, p in rows:
-        typer.echo(f"{score:.3f}  {p.name}")
-        if write_xmp:
-            try:
-                _, old = update_sidecar(p, rating=max(1, round(score * 5)),
-                                        overwrite_rating=overwrite_ratings)
-            except ValueError as e:
-                typer.echo(f"skip sidecar: {_one_line(e)}", err=True)
-                continue
-            kept += old is not None
-    if kept:
-        typer.echo(f"kept the existing rating in {kept} sidecar(s); "
-                   "--overwrite-ratings replaces them", err=True)
+    Each line: score, file, group, kept or not, rating and why. An AI chat drives the same
+    steps with `lumora tool run cull_scan`, `prepare_cull_group`, `cull_group`.
+    """
+    from lumora.agent.tools import run_tool
+    from lumora.cull.catalog import Catalog
+
+    cat = Catalog(folder)
+    cat.scan(on_skip=lambda n, e: typer.echo(f"skip {n}: {_one_line(e)}", err=True))
+    ids = [g["id"] for g in cat.groups if again or any(
+        p not in cat.decisions for p in g["photos"])]
+    if ids:
+        res = run_tool("cull_group", {"folder": str(folder), "groups": ids,
+                                      "provider": provider, "prompt": prompt})
+        for w in res.get("warnings", []):
+            typer.echo(f"warning: {w}", err=True)
+    if picks:
+        run_tool("cull_picks", {"folder": str(folder), "target": picks, "provider": provider,
+                                "prompt": prompt})
+    cat = Catalog(folder)
+    group = {n: g for g in cat.groups for n in g["photos"]}
+    for n in sorted(cat.photos, key=lambda n: -cat.photos[n]["metrics"]["score"]):
+        d, g = cat.decisions[n], group[n]
+        typer.echo(f"{cat.photos[n]['metrics']['score']:.3f}  {n}  {g['id']}:{g['kind']}  "
+                   f"{'keep' if d['keep'] else 'drop'} {d['rating']}  {d['reason']}")
+    if write_xmp:
+        res = cat.write_xmp(overwrite_ratings)
+        for n, e in res["errors"].items():
+            typer.echo(f"skip sidecar {n}: {e}", err=True)
+        if res["kept_existing_rating"]:
+            typer.echo(f"kept the existing rating in {len(res['kept_existing_rating'])} "
+                       "sidecar(s); --overwrite-ratings replaces them", err=True)
+    if plan:
+        _echo_json({"jobs": cat.tasks()})
 
 
 @app.command()

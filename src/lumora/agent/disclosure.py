@@ -22,7 +22,10 @@ CORE = frozenset({
     "edit_render",
 })
 
-SUMMARY_WORDS = 12
+SUMMARY_WORDS = 10
+
+# Opens several descriptions: advice on using the result, not what the tool does.
+_LOOK = "Inspect the image only for nonempty checks or final review. "
 
 
 def list_all() -> bool:
@@ -36,12 +39,22 @@ def summary(description: str) -> str:
     return " ".join(words[:SUMMARY_WORDS]) + (" …" if len(words) > SUMMARY_WORDS else "")
 
 
+def _index_summary(tool: Any, following: str | None) -> str:
+    """What the index says about a tool. A `prepare_*` tool only gathers what the AI needs for
+    the tool registered after it, so naming that tool says more than its first words would."""
+    if tool.name.startswith("prepare_") and following:
+        return f"AI decision before {following}"
+    return summary(tool.description.removeprefix(_LOOK))
+
+
 def index(exclude: frozenset[str] = CORE) -> list[dict[str, str]]:
     """One entry per tool not listed in full: name, category and a short summary."""
     from lumora.agent.tools import REGISTRY
 
-    return [{"name": t.name, "category": t.category, "summary": summary(t.description)}
-            for t in REGISTRY.values() if t.name not in exclude]
+    tools = list(REGISTRY.values())
+    after = [t.name for t in tools[1:]] + [None]
+    return [{"name": t.name, "category": t.category, "summary": _index_summary(t, then)}
+            for t, then in zip(tools, after, strict=True) if t.name not in exclude]
 
 
 def index_text(exclude: frozenset[str] = CORE) -> str:
