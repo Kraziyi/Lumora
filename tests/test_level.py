@@ -44,6 +44,19 @@ def test_horizon_tilt_is_measured(deg):
     assert res["horizon_y"] == pytest.approx(0.55, abs=0.1)
 
 
+@pytest.mark.parametrize("deg", [-1.5, -0.7, 0.7, 1.5])
+def test_small_tilts_survive_noise(deg):
+    """A nearly level line is a staircase of whole pixels; its angle and confidence must not
+    depend on which steps the line search happens to pick up."""
+    img = tilt(seascape(), deg)
+    for seed in range(8):
+        rng = np.random.default_rng(seed)
+        noisy = np.clip(img + rng.normal(0, 1e-4, img.shape), 0, None).astype(np.float32)
+        res = estimate_level(noisy)
+        assert res["source"] == "horizon" and res["confidence"] > 0.8
+        assert res["rotate_deg"] == pytest.approx(deg, abs=0.1)
+
+
 @pytest.mark.parametrize("deg", [-3.0, 2.5])
 def test_vertical_lines_are_measured(deg):
     res = estimate_level(tilt(buildings(), deg))

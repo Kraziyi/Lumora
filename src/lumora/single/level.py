@@ -36,7 +36,26 @@ def _segments(img: np.ndarray, max_side: int
                            minLineLength=max(20, sw // 8), maxLineGap=max(3, sw // 100))
     segs = np.zeros((0, 4), np.float32) if segs is None else segs.reshape(-1, 4).astype(
         np.float32)
+    if not len(segs):
+        segs = _long_line(edges)
     return segs, s, cv2.GaussianBlur(y.astype(np.float32), (0, 0), 1.5), edges
+
+
+def _long_line(edges: np.ndarray) -> np.ndarray:
+    """The one near-level line across the frame, if there is one. `HoughLinesP` samples edge
+    pixels at random and now and then misses even a clean horizon above busy water."""
+    h, w = edges.shape
+    t = np.radians(MAX_TILT)
+    found = cv2.HoughLines(edges, 1, np.pi / 1440, max(20, w // 3), min_theta=np.pi / 2 - t,
+                           max_theta=np.pi / 2 + t)
+    if found is None or not found.size:
+        return np.zeros((0, 4), np.float32)
+    rho, theta = found.reshape(-1, found.shape[-1])[0, :2]
+    left, right = ((rho - x * np.cos(theta)) / np.sin(theta) for x in (0, w - 1))
+    if _support(edges, float(np.degrees(np.arctan2(right - left, w - 1))),
+                float(left + right) / 2) < 0.5 * w:
+        return np.zeros((0, 4), np.float32)
+    return np.array([[0, left, w - 1, right]], np.float32)
 
 
 def _contrast(y: np.ndarray, seg: np.ndarray, offset: float = 3.0) -> float:
@@ -134,6 +153,23 @@ def _line_share(segs: np.ndarray, deg: float, weights: np.ndarray, width: float,
     return float((near * weights[None, :]).sum(1).max() / max(weights.sum(), 1e-9))
 
 
+def _support(edges: np.ndarray, deg: float, y_mid: float, reach: int = 2) -> float:
+    """Columns in which an edge lies on the line at DEG through (centre, Y_MID), beyond what
+    the texture next to the line gives by chance. The line search returns whole-pixel pieces
+    of a nearly level line at slightly different angles; the pixels themselves do not lie."""
+    h, w = edges.shape
+    x = np.arange(w)
+    line = y_mid + np.tan(np.radians(deg)) * (x - w / 2)
+
+    def hits(offset: int) -> float:
+        rows = np.round(line + offset).astype(int)[None] + np.arange(-reach, reach + 1)[:, None]
+        ok = (rows >= 0) & (rows < h)
+        return float((ok & (edges[np.clip(rows, 0, h - 1), x[None]] > 0)).any(0).sum())
+
+    step = 3 * reach + 2
+    return max(0.0, hits(0) - max(hits(-step), hits(step)))
+
+
 def _judge(fams: dict[str, tuple[float, float]], share: float, width: float
            ) -> tuple[str, float]:
     """Which family to trust and how much (issue #180).
@@ -188,12 +224,22 @@ def estimate_level(img: np.ndarray, max_side: int = 1000) -> dict:
         med = _peak(a, wt)
         agree = np.abs(a - med) < 0.6
         med = _refine(y, segs[horiz][agree], False) or med
-        fams["horizon"] = (med, float(length[horiz][agree].sum()))
+        px = float(length[horiz][agree].sum())
         hs = segs[horiz][agree]
         mx, my = hs[:, [0, 2]].mean(1), hs[:, [1, 3]].mean(1)
         ys = my + np.tan(np.radians(med)) * (sw / 2 - mx)
         share = _line_share(hs, med, wt[agree], sw, 0.03 * h * s)
-        out["horizon_y"] = round(float(np.average(ys, weights=wt[agree])) / (h * s), 4)
+        mid = float(np.average(ys, weights=wt[agree]))
+        half = np.tan(np.radians(med)) * sw / 2
+        whole = _refine(y, np.array([[2, mid - half, sw - 3, mid + half]], np.float32), False, 6)
+        px = max(px, _support(edges, med, mid))
+        if whole is not None and abs(whole - med) < 0.6 and share > 0.6:
+            # one line across the frame: its full length pins the angle
+            got, at = max((_support(edges, whole, mid + d), mid + d) for d in range(-3, 4))
+            if got >= max(0.5 * sw, 0.95 * _support(edges, med, mid)):
+                med, mid, px = whole, at, max(px, got)
+        fams["horizon"] = (med, px)
+        out["horizon_y"] = round(mid / (h * s), 4)
     if vert.any() and weight[vert].sum() > 0:
         # tilt of near-vertical lines, same sign convention as the horizon
         a = np.where(ang[vert] > 0, ang[vert] - 90, ang[vert] + 90)
