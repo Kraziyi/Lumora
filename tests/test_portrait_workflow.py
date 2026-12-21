@@ -142,6 +142,34 @@ def test_auto_tone_exposes_for_the_skin():
     assert auto_tone(img, skin=None) == auto_tone(img)
 
 
+def test_auto_tone_lets_the_background_go_bright_on_portraits():
+    """Real-photo finding (2026-12-21): on backlit portraits the root pulled highlights for
+    the bright sky, which turned a near-white sky grey. With a face, only the person's own
+    highlights decide the highlight pull; a bright background may go to white."""
+    from lumora.single.grading import auto_tone
+
+    img, truth = _dark_face_on_bright()
+    skin = truth["skin"].astype(np.float32)
+    t = auto_tone(img, skin=skin).tone
+    sky = np.percentile(luminance(img)[truth["background"]], 50) * 2 ** t.exposure_ev
+    assert sky > 0.9  # exposed for the face, the window goes past white
+    assert t.highlights > -0.05  # and is left bright, not pulled grey
+
+
+def test_auto_tone_still_protects_clipping_skin():
+    from lumora.single.grading import auto_tone
+
+    img, truth = portrait_scene(320, 320, hotspot=True)
+    img = img.copy()
+    hot = truth["skin"] & (luminance(img) > 0.9)
+    img[hot] *= 2.5  # a strong shine on the forehead
+    skin = truth["skin"].astype(np.float32)
+    t = auto_tone(img, skin=skin).tone
+    zone_hi = np.percentile(luminance(img)[truth["skin"]], 99.5) * 2 ** t.exposure_ev
+    assert zone_hi > 0.9
+    assert t.highlights < -0.2
+
+
 def test_session_root_is_exposed_for_the_face(tmp_path, monkeypatch):
     from lumora.ai.session import EditSession
     from lumora.core.io import write_tiff16

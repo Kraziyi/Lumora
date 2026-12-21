@@ -46,7 +46,8 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
 
     skin: a portrait's skin mask (any resolution). Exposure then mostly puts the median skin
     at SKIN_ZONE_TARGET instead of the scene's key to middle grey, so a face against a
-    bright sky or a dark room is exposed for the face (issue #183).
+    bright sky or a dark room is exposed for the face (issue #183), and only the skin's own
+    highlights decide the highlight pull, so a bright background may go to white.
     """
     y2 = _analysis_luminance(img, flat=False)
     y = y2.ravel()
@@ -54,6 +55,7 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
     core = y[(y >= lo) & (y <= hi)]
     log_avg = float(np.exp(np.mean(np.log(np.maximum(core, 1e-5))))) if core.size else 0.18
     ev = float(np.log2(target_mid / max(log_avg, 1e-6)))
+    hi_pixels = y
     if skin is not None:
         import cv2
 
@@ -63,9 +65,13 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
             skin_y = float(np.median(y[m]))
             ev_skin = float(np.log2(0.18 * 2 ** (SKIN_ZONE_TARGET - 5) / max(skin_y, 1e-6)))
             ev = SKIN_WEIGHT * ev_skin + (1 - SKIN_WEIGHT) * ev
+            # Only the person's highlights decide the pull: pulling a bright sky or window
+            # behind a portrait turns it grey (real-photo finding, 2026-12-21); a
+            # background that goes to white is the usual backlit/high-key portrait look.
+            hi_pixels = y[m]
     ev = float(np.clip(ev, EV_MIN, EV_MAX))
     gain = 2.0**ev
-    p_hi = float(np.percentile(y, 99.5)) * gain
+    p_hi = float(np.percentile(hi_pixels, 99.5)) * gain
     p_lo = float(np.percentile(y, 5)) * gain
     highlights = 0.0
     if p_hi > 0.9:
