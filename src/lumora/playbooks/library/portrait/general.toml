@@ -8,7 +8,6 @@ grading = "Natural retouching only, no reshaping. First name the photo's style (
 pitfalls = [
   "one global grade for person and backdrop: a look that suits the background makes skin and clothes worse; grade `person` and `background` as separate local adjustments",
   "local light on the `face` mask of a profile can spill into the background: use the `skin` mask for dodge and burn",
-  "a global look that suits the background can turn skin orange or grey: grade the background on its own mask",
   "pulling a near-white sky or window down turns it grey; leave it bright, or deepen its blue locally",
   "lowering global contrast and saturation flattens golden-hour colour and makes the edit worse than the camera JPEG",
   "maxed skin smoothing gives a plastic face; heal spots and keep pores",
