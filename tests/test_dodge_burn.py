@@ -132,7 +132,7 @@ def test_session_drops_shadow_side_dodge_and_renders_retouch(tmp_path, monkeypat
     weights = tmp_path / "y.onnx"
     weights.write_bytes(b"x")
     monkeypatch.setattr(portrait, "yunet_path", lambda: weights)
-    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path: [
+    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path, *_: [
         Face.from_landmarks(truth["landmarks"], source="model")])
     req = prepare_edit(src)
     meta = json.loads((req / "request.json").read_text(encoding="utf-8"))
