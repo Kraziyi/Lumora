@@ -265,6 +265,15 @@ changes it), the same file the last `submit_edit` returned, so it is not sent ag
 starting point is the image from the first look. `edit_preview` takes `crop` (x, y, w, h in
 0..1) to look at one region only; a crop outside the frame is rejected.
 
+## Framing people (#139)
+
+When a photo has faces, `prepare_framing` lists `people`: head box, which way the face is
+turned, and where neck, elbows, wrists, knees and ankles would be for an upright adult
+(estimated from the head size, there is no body model). A crop that goes through a whole face
+is refused. `submit_framing`, `auto_framing` and `set_geometry` return `checks` for too little
+or too much space above the head, a lower edge at a joint, and a turned face with little room
+in front; these are advice, not errors. A crop set by hand stays locked as before.
+
 ## Metrics and checks (#73)
 
 Executing tools and `submit_edit` return `metrics` and `checks`; the AI reads the numbers

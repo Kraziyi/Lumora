@@ -6,6 +6,9 @@ The model sees the photo with the detected lines drawn, and the photo levelled b
 measurement with a rule-of-thirds grid. It decides the rotation (or keeps the current one),
 the crop (aspect ratio and box in the levelled frame) and says why. Rule fallback: apply the
 measured correction when it is confident and within 10 degrees; no crop.
+
+Photos with faces also carry where the people are; a crop through a face is refused and the
+result lists headroom, joints and looking room (lumora.ai.people_framing, #139).
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
+from lumora.ai.people_framing import advice, cut_faces, locate
 from lumora.ai.task import AITask, TaskError, register_task
 from lumora.core.params import EditParams, GeometryParams
 
@@ -34,6 +38,8 @@ class FramingRequest(BaseModel):
     level: dict[str, Any] = Field(..., description="Tilt measurement (lumora.single.level)")
     current: GeometryParams = GeometryParams()
     locked: list[str] = Field([], description="Geometry fields the user set by hand")
+    faces: list[dict[str, tuple[float, float]]] = Field(
+        [], description="Landmarks of each face, 0..1 of the photo as shot")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -69,6 +75,14 @@ Decide:
   keep. Crop to strengthen the composition (horizon off-centre, distractions at the
   edges out); keep at least 30 % of each side. aspect: "3:2", "4:3", "1:1", "16:9", "4:5",
   ... must match w/h in pixels, or null for free.
+people (when there are faces), in 0..1 of image 1: head = [left, crown, right, chin], which
+way the face is turned, and where joints would be if the person stands upright (an estimate
+from the head size: check it on the picture). For people:
+- never cut a face; keep a little space above the head, or go in close on purpose;
+- lower edge between joints (chest, waist, mid-thigh, mid-shin), never at the neck, elbows,
+  wrists, knees or ankles; hands and feet whole or clearly out;
+- more space in front of the face than behind it when it is turned; for a group, even
+  margins on both sides.
 Answer with one JSON object only:
 {"rotate_deg": float | null, "crop": {"x": f, "y": f, "w": f, "h": f, "aspect": str | null}
  | "none" | null, "reason": str}"""
@@ -82,7 +96,11 @@ class FramingTask(AITask[FramingRequest, FramingPlan]):
         return SYSTEM
 
     def message(self, req: FramingRequest) -> tuple[str, list[bytes]]:
-        lines = [json.dumps(req.model_dump(mode="json", exclude={"thumbnails", "prompt"}))]
+        data = req.model_dump(mode="json", exclude={"thumbnails", "prompt", "faces"})
+        if req.faces:
+            shown = req.level.get("rotate_deg") or 0.0
+            data["people"] = [p.row() for p in locate(req.faces, req.width, req.height, shown)]
+        lines = [json.dumps(data)]
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         return "\n".join(lines), list(req.thumbnails)
@@ -106,6 +124,13 @@ class FramingTask(AITask[FramingRequest, FramingPlan]):
                 px = (c.w * req.width) / (c.h * req.height)
                 if abs(px / ASPECTS[c.aspect] - 1) > 0.02:
                     raise TaskError(f"crop is {px:.3f}:1 in pixels, not {c.aspect}")
+            deg = req.current.rotate_deg if out.rotate_deg is None else out.rotate_deg
+            cut = cut_faces(locate(req.faces, req.width, req.height, deg),
+                            (c.x, c.y, c.w, c.h))
+            if cut:
+                raise TaskError("the crop cuts through face "
+                                + ", ".join(str(i + 1) for i in cut)
+                                + " (order of `people`); keep faces whole")
 
     def fallback(self, req: FramingRequest) -> FramingPlan:
         lv = req.level
@@ -169,7 +194,8 @@ def _levelled_jpeg(img: np.ndarray, rotate_deg: float, max_side: int = 1024) -> 
 
 def build_framing_request(img: np.ndarray, current: GeometryParams | None = None,
                           locked: list[str] | None = None, prompt: str | None = None,
-                          full_size: tuple[int, int] | None = None) -> FramingRequest:
+                          full_size: tuple[int, int] | None = None,
+                          faces: list | None = None) -> FramingRequest:
     from lumora.single.level import estimate_level
 
     bad = [f for f in (locked or []) if f not in LOCKABLE]
@@ -179,6 +205,7 @@ def build_framing_request(img: np.ndarray, current: GeometryParams | None = None
     h, w = full_size or img.shape[:2]
     return FramingRequest(width=w, height=h, level=lv, current=current or GeometryParams(),
                           locked=sorted(set(locked or [])), prompt=prompt,
+                          faces=[f.landmarks for f in faces or []],
                           thumbnails=[_lines_jpeg(img),
                                       _levelled_jpeg(img, lv["rotate_deg"])])
 
@@ -222,6 +249,11 @@ def _result(session, node, out, branched: bool = False) -> dict[str, Any]:
                            "head": session.state.head, "decided_by": node.by,
                            "geometry": node.params.geometry.model_dump(mode="json"),
                            "branched": branched}
+    if session.faces():
+        h, w = session.frame().data.shape[:2]
+        g = node.params.geometry
+        res["checks"] = advice(locate([f.landmarks for f in session.faces()], w, h,
+                                      g.rotate_deg), g.crop)
     if "plan" in node.extra:
         res["plan"] = node.extra["plan"]
     if out:
@@ -247,7 +279,8 @@ def prepare_framing(image, prompt: str | None = None, locked: list[str] | None =
     s = EditSession.open(image)
     head = s._ensure_root() and s.node()
     lk = _locks(s, locked)
-    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt)
+    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt,
+                                faces=s.faces())
     return external.prepare(FRAMING_TASK, req, s.dir_for(s.image) / "requests", context={
         "image": str(s.image), "node": head.id})
 
@@ -283,7 +316,8 @@ def auto_framing(image, prompt: str | None = None, locked: list[str] | None = No
     s = EditSession.open(image)
     head = s._ensure_root() and s.node()
     lk = _locks(s, locked)
-    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt)
+    req = build_framing_request(s.frame().data, head.params.geometry, lk, prompt,
+                                faces=s.faces())
     if plan is not None:
         p, by = FRAMING_TASK.parse(req, json.dumps(plan)), decided_by
     elif provider is not None:
@@ -324,5 +358,7 @@ def set_geometry(image, rotate_deg: float | None = None,
         s.unlock(*(f"geometry.{f}" for f in unlock))
     res = _result(s, node, out)
     res["locked"] = locked_geometry(s)
-    res.update(s.measure(node.id))
+    measured = s.measure(node.id)
+    measured["checks"] = measured["checks"] + res.get("checks", [])
+    res.update(measured)
     return res
