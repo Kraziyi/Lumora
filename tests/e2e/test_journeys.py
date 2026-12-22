@@ -434,10 +434,15 @@ def test_j12_meteor_radiant_from_a_plate_solution(cli, tmp_path):
     comp = cli("tool", "run", "composite_meteors", json.dumps(
         {"review_request": info["request"], "base_path": str(base), "preview": None,
          "output_path": str(tmp_path / "shower.tif"),
+         "layers_path": str(tmp_path / "shower.psd"),
          "filters": {"shower_only": True, "radiant_tolerance_deg": 15}})).json()
     assert len(comp["included"]) == sum(member)
     assert [d["reason"] for d in comp["dropped"]] == ["off_radiant"] * (len(member) - sum(member))
     assert comp["locked_filters"] == ["radiant_tolerance_deg", "shower_only"]
+    # and every member is a layer of its own for Photoshop (#13)
+    psd = pytest.importorskip("psd_tools").PSDImage.open(comp["layers_path"])
+    assert [x.name for x in psd] == ["Base", "Meteors"]
+    assert [x.name for x in psd[1]] == comp["included"]
 
 def test_j13_compute_device(cli, tmp_path):
     """`lumora doctor` shows the default device; stack_astro reports the device it used and

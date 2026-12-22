@@ -582,6 +582,20 @@ def ai_render(image: Path, out: Path, node: Annotated[str | None, typer.Option(
     typer.echo(res["output"])
 
 
+@ai_app.command("layers")
+def ai_layers(image: Path, out: Path, node: Annotated[str | None, typer.Option(
+        help="State to export (default HEAD)")] = None,
+        region: Annotated[list[str] | None, typer.Option(
+            help="Also cut the picture into this mask, e.g. sky (repeatable)")] = None,
+        max_side: int | None = None, strip_gps: StripGps = None,
+        color_space: ColorSpaceOpt = "srgb") -> None:
+    """Export a state of IMAGE as a layered 16-bit PSD for Photoshop."""
+    from lumora.core.export import ExportOptions
+
+    _echo_json(_session(image).export_layers(out, node, ExportOptions(
+        max_side=max_side, strip_gps=strip_gps, color_space=color_space), regions=region))
+
+
 @ai_app.command("caption")
 def ai_caption(
     image: Path,

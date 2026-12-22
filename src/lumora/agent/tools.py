@@ -2326,6 +2326,8 @@ class CompositeMeteorsInput(BaseModel):
                                    "plan and filters say")
     exclude_ids: list[str] = Field([], description="Candidates never to composite")
     linear: bool = True
+    layers_path: str | None = Field(None, description="Also write a layered 16-bit .psd: the "
+                                    "base and every meteor on its own layer")
     preview: PreviewOpts | None = PreviewOpts()
 
 
@@ -2380,10 +2382,20 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
                                                 inp.include_ids, inp.exclude_ids)
     frames = LazyFrames(det["files"])
     mask = read_mask(Path(review_request) / det["sky_mask"], base.shape[:2])
+    cuts: list[Any] = []
+
+    def keep(name, top, left, pixels, m):
+        from lumora.core.psd import PsdLayer
+
+        cuts.append(PsdLayer(name, pixels, m, top, left, group="Meteors"))
+
+    if inp.layers_path and Path(inp.layers_path).suffix.lower() != ".psd":
+        return {"rejected": True, "reason": "layers_path must end in .psd"}
     try:
         out, report = composite_meteors_report(
             base, frames, streaks, mask, include=include, blend=plan.blend,
-            brightness=plan.brightness, overrides=inp.meteor_gains)
+            brightness=plan.brightness, overrides=inp.meteor_gains,
+            on_layer=keep if inp.layers_path else None)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=base_path)
@@ -2392,6 +2404,16 @@ def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
               "locked_filters": locked, "warnings": warnings,
               "meteor_gains": dict(inp.meteor_gains or {}),
               "meteors": [m.to_dict() for m in report]}
+    if inp.layers_path:
+        from lumora.core.psd import PsdLayer, write_layered_psd
+
+        dst = Path(inp.layers_path)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            result["layers_path"] = str(write_layered_psd(
+                [PsdLayer("Base", base), *cuts], dst, out, source=base_path))
+        except (RuntimeError, ValueError) as e:
+            warnings.append(f"no layered file: {e}")
     return _with_preview(result, "composite_meteors", out, path, inp.preview,
                          {"review_request": str(review_request),
                           "base_path": str(base_path)},

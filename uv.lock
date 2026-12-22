@@ -977,7 +977,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'heif'", specifier = ">=10,<14" },
     { name = "pillow", marker = "extra == 'proof'", specifier = ">=10,<14" },
     { name = "pillow-heif", marker = "extra == 'heif'", specifier = ">=1.0,<2" },
-    { name = "psd-tools", marker = "extra == 'psd'", specifier = ">=1.10,<2" },
+    { name = "psd-tools", marker = "extra == 'psd'", specifier = ">=1.28,<2" },
     { name = "pydantic", specifier = ">=2.6,<3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "rawpy", marker = "extra == 'raw'", specifier = ">=0.21,<1" },

@@ -22,7 +22,7 @@ masks-cuda = ["onnxruntime-gpu>=1.21,<2; python_version < '3.15' and (sys_platfo
 masks-dml = ["onnxruntime-directml>=1.19,<2; python_version < '3.15' and sys_platform == 'win32'"]
 ml = ["torch>=2.4", "torchvision>=0.19", "transformers>=4.44", "onnxruntime>=1.19"]
 mlx = ["mlx>=0.20; sys_platform == 'darwin' and platform_machine == 'arm64'"]
-psd = ["psd-tools>=1.10,<2"]
+psd = ["psd-tools>=1.28,<2"]
 proof = ["pillow>=10,<14"]  # print soft proof (#130), LittleCMS inside Pillow
 lens = ["lensfunpy>=1.18,<2; python_version < '3.15'"]  # lens database (#131); no 3.15 wheels yet
 heif = ["pillow-heif>=1.0,<2", "pillow>=10,<14"]  # HEIC/HEIF/HIF (phones, Canon HIF)

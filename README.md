@@ -45,6 +45,7 @@ lumora ai auto photo.ARW --provider claude   # headless with a built-in provider
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # sync settings (framing, lens, masks stay per photo)
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # export many; also: ai auto *.ARW --out-dir out
 lumora ai export *.ARW --out-dir out --recipe web --recipe print   # several versions: 2048 px sharpened JPEG + 16-bit Adobe RGB TIFF
+lumora ai layers photo.ARW photo.psd --region sky   # layered 16-bit PSD for Photoshop
 lumora ai config --init              # choose built-in models once (chain, options, allow_remote)
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # keep sessions/notes off the photo folder (or LUMORA_HOME)
 lumora ai taste photos/ --add "skies never purple"   # taste notes every AI turn in the folder sees

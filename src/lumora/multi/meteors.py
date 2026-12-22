@@ -18,7 +18,7 @@ change is one global scale for every meteor, plus per-meteor gains the user sets
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
@@ -596,11 +596,15 @@ def composite_meteors_report(base: np.ndarray, frames: Sequence[np.ndarray],
                              include: Sequence[str] | None = None, blend: Blend = "lighten",
                              brightness: float = 1.0, window: int = 2,
                              overrides: Mapping[str, float] | None = None,
+                             on_layer: Callable[[str, int, int, np.ndarray, np.ndarray],
+                                                None] | None = None,
                              ) -> tuple[np.ndarray, list[MeteorPhotometry]]:
     """Blend the chosen meteors onto `base` and report each meteor's photometry.
 
     `brightness` scales every meteor equally (the only knob a plan has). `overrides` maps
-    streak id -> gain set by the user; it replaces the global scale for that meteor."""
+    streak id -> gain set by the user; it replaces the global scale for that meteor.
+    `on_layer(id, top, left, pixels, mask)` receives each meteor as a cut-out that, laid over
+    what is below it, gives exactly the composite."""
     from lumora.multi.astro_stack import register_sky
 
     if blend not in ("lighten", "screen", "add"):
@@ -655,6 +659,13 @@ def composite_meteors_report(base: np.ndarray, frames: Sequence[np.ndarray],
         else:  # lighten, classic: the brighter of stack and meteor frame (at base exposure)
             lit = to_base(bg * gain) + layer
             out = out * (1 - m) + np.maximum(out, lit) * m
+        if on_layer is not None:
+            touched = np.any(out != before, axis=-1)
+            ys, xs = np.nonzero(touched.any(1))[0], np.nonzero(touched.any(0))[0]
+            if ys.size:
+                cut = np.s_[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1]
+                on_layer(s.id, int(ys[0]), int(xs[0]), out[cut].copy(),
+                         touched[cut].astype(np.float32))
         out_flux = float(luminance(out - before).sum())
         norm = flux * gain
         kept = (not overridden and norm > 0

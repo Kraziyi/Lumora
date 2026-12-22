@@ -7,9 +7,36 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from lumora.agent.tools import Decision, tool
+from lumora.core.export import ColorSpace, ExportOptions
 
 _CAPTION = Decision("Title, caption and keywords for the file; nothing is written before the "
                     "user agrees.", "caption", "no suggestion")
+
+
+class ExportLayersInput(BaseModel):
+    input_path: str
+    output_path: str = Field(..., description=".psd")
+    node: str | None = Field(None, description="State to export (default HEAD)")
+    regions: list[str] = Field([], description="Masks to also cut the finished picture into, "
+                                               "e.g. sky, foreground, or one you made")
+    color_space: ColorSpace = "srgb"
+    max_side: int | None = Field(None, ge=16)
+    strip_gps: bool | None = None
+
+
+@tool("edit_export_layers", "Layered 16-bit PSD of an edit for Photoshop: the photo before the "
+      "edit, the global edit, every local adjustment behind its own mask, and regions as "
+      "separate layers.", ExportLayersInput, category="export")
+def edit_export_layers_tool(inp: ExportLayersInput) -> dict[str, Any]:
+    from lumora.ai.session import EditSession
+
+    s = EditSession.open(inp.input_path)
+    try:
+        return s.export_layers(inp.output_path, inp.node, ExportOptions(
+            color_space=inp.color_space, max_side=inp.max_side, strip_gps=inp.strip_gps),
+            regions=inp.regions)
+    except (KeyError, ValueError, RuntimeError) as e:
+        return {"rejected": True, "reason": str(e)}
 
 
 class PrepareCaptionInput(BaseModel):

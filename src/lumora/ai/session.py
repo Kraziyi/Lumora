@@ -747,11 +747,30 @@ class EditSession:
         from lumora.single.pipeline import export_file
 
         params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
-        sug = self.state.caption_suggestion or {}  # never written, but it may say "nest"
         return export_file(self.image, params, out, opts, masks=self._masks_for(params),
-                           caption=self.state.caption, config=config, device=device,
-                           private_words=[sug.get("title", ""), sug.get("caption", ""),
-                                          *sug.get("keywords", [])])
+                           config=config, device=device, **self._words())
+
+    def export_layers(self, out: Path | str, node_id: str | None = None, opts=None, *,
+                      regions: list[str] | None = None, device=None) -> dict[str, Any]:
+        """Write a state as a layered 16-bit PSD; regions: names of masks to cut it into."""
+        from lumora.single.pipeline import export_layers
+
+        params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
+        chosen = {}
+        for name in dict.fromkeys(regions or []):
+            if name not in self.masks():
+                raise ValueError(f"no mask {name!r}; there are: "
+                                 + ", ".join(sorted(self.masks())))
+            chosen[name] = self.masks()[name]
+        return export_layers(self.image, params, out, opts, masks=self._masks_for(params),
+                             regions=chosen, device=device, **self._words())
+
+    def _words(self) -> dict[str, Any]:
+        """The confirmed caption, and words that only help to spot a sensitive place."""
+        sug = self.state.caption_suggestion or {}
+        return {"caption": self.state.caption,
+                "private_words": [sug.get("title", ""), sug.get("caption", ""),
+                                  *sug.get("keywords", [])]}
 
     # ---- what the AI sees -------------------------------------------------------------
 

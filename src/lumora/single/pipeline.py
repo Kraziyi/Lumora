@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,69 @@ def render_file(src: Path | str, params: EditParams, dst: Path | str,
                             device=device)["output"])
 
 
+def _load_sized(src: Path, max_side: int | None):
+    frame = load(src)
+    img = frame.data
+    if max_side:
+        h, w = img.shape[:2]
+        s = max_side / max(h, w)
+        if s < 1:
+            img = cv2.resize(img, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+    return frame, img
+
+
+def _credit(src: Path, opts: ExportOptions, config: ExportConfig,
+            caption: dict[str, Any] | None, private_words: list[str] | None
+            ) -> tuple[Credit, bool, str | None]:
+    """What to write about the photo, whether to leave its position out, and why."""
+    cap = caption or {}
+    credit = Credit(title=cap.get("title", ""), caption=cap.get("caption", ""),
+                    keywords=clean_keywords(cap.get("keywords", [])), author=config.author,
+                    copyright=config.copyright, contact=config.contact,
+                    note=f"Enlarged {opts.upscale}x (Lanczos)" if opts.upscale > 1 else "")
+    strip, why = gps_decision(
+        read_gps(src), opts.strip_gps,
+        [credit.title, credit.caption, *credit.keywords, *(private_words or [])], config)
+    return credit, strip, why
+
+
+def export_layers(src: Path | str, params: EditParams, dst: Path | str,
+                  opts: ExportOptions | None = None, *,
+                  masks: dict[str, np.ndarray] | None = None,
+                  regions: dict[str, np.ndarray] | None = None,
+                  caption: dict[str, Any] | None = None, private_words: list[str] | None = None,
+                  config: ExportConfig | None = None, device=None) -> dict[str, Any]:
+    """The edit as a layered 16-bit PSD (lumora.single.layers), with the same colour space,
+    size, credit and position rules as `export_file`."""
+    from lumora.core.psd import PsdLayer, write_layered_psd
+    from lumora.single.layers import edit_layers
+
+    opts = opts or ExportOptions()
+    src, dst = Path(src), Path(dst)
+    if dst.suffix.lower() != ".psd":
+        raise ValueError("layers need a .psd output")
+    if src.resolve() == dst.resolve():
+        raise ValueError("refusing to overwrite the source image")
+    config = load_export_config(src.parent) if config is None else config
+    frame, img = _load_sized(src, opts.max_side)
+    final = render(img, params, masks=masks, meta=frame.exif, device=device)
+    credit, strip, why = _credit(src, opts, config, caption, private_words)
+    names: list[dict[str, Any]] = []
+
+    def noted(layers: Iterable[PsdLayer]) -> Iterator[PsdLayer]:
+        for x in layers:
+            names.append({"name": x.name, "group": x.group, "visible": x.visible})
+            yield x
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    write_layered_psd(noted(edit_layers(img, params, final, masks=masks, meta=frame.exif,
+                                        regions=regions, device=device)),
+                      dst, final, space=opts.color_space, source=src, strip_gps=strip,
+                      credit=credit)
+    return {"output": str(dst), "size": [final.shape[1], final.shape[0]],
+            "color_space": opts.color_space, "layers": names, **({"notes": [why]} if why else {})}
+
+
 def export_file(src: Path | str, params: EditParams, dst: Path | str,
                 opts: ExportOptions | None = None, *,
                 masks: dict[str, np.ndarray] | None = None, auto: bool = False,
@@ -57,13 +121,7 @@ def export_file(src: Path | str, params: EditParams, dst: Path | str,
     if opts.hdr and not jpeg:
         raise ValueError("hdr writes a gain map into a JPEG; use a .jpg output")
     config = load_export_config(src.parent) if config is None else config
-    frame = load(src)
-    img = frame.data
-    if opts.max_side:
-        h, w = img.shape[:2]
-        s = opts.max_side / max(h, w)
-        if s < 1:
-            img = cv2.resize(img, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+    frame, img = _load_sized(src, opts.max_side)
     if auto:
         from lumora.single.grading import auto_tone, merge_auto_tone
 
@@ -84,14 +142,7 @@ def export_file(src: Path | str, params: EditParams, dst: Path | str,
     if jpeg and max(out.shape[:2]) > MAX_JPEG_SIDE:
         raise ValueError(f"a JPEG side can be at most {MAX_JPEG_SIDE} pixels; use .tif")
 
-    cap = caption or {}
-    credit = Credit(title=cap.get("title", ""), caption=cap.get("caption", ""),
-                    keywords=clean_keywords(cap.get("keywords", [])), author=config.author,
-                    copyright=config.copyright, contact=config.contact,
-                    note=f"Enlarged {opts.upscale}x (Lanczos)" if opts.upscale > 1 else "")
-    strip, why = gps_decision(
-        read_gps(src), opts.strip_gps,
-        [credit.title, credit.caption, *credit.keywords, *(private_words or [])], config)
+    credit, strip, why = _credit(src, opts, config, caption, private_words)
     if why:
         notes.append(why)
     dst.parent.mkdir(parents=True, exist_ok=True)

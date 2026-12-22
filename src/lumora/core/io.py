@@ -1,4 +1,4 @@
-"""Image read/write: 16-bit TIFF, 8-bit previews, layered PSD."""
+"""Image read/write: 16-bit TIFF, 8-bit previews (layered PSD: lumora.core.psd)."""
 
 from __future__ import annotations
 
@@ -314,23 +314,4 @@ def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048,
                                        xmp_packet(credit) if credit else None))
         return Path(path)
     enc.tofile(str(path))
-    return Path(path)
-
-
-def write_layered_psd(layers: dict[str, np.ndarray], path: Path) -> Path:
-    """Write named layers (bottom first) to a PSD. Requires `lumora[psd]`.
-
-    TODO(phase-2): masks per layer, 16-bit depth, groups.
-    """
-    from PIL import Image
-    from psd_tools import PSDImage
-    from psd_tools.api.layers import PixelLayer
-
-    first = next(iter(layers.values()))
-    h, w = first.shape[:2]
-    psd = PSDImage.new(mode="RGB", size=(w, h))
-    for name, arr in layers.items():
-        img = Image.fromarray((to_display(arr) * 255 + 0.5).astype(np.uint8))
-        psd.append(PixelLayer.frompil(img, psd, name))
-    psd.save(str(path))
     return Path(path)

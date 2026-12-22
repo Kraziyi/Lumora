@@ -42,6 +42,7 @@ lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守�
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # 同步设置（构图、镜头、局部蒙版各张保留）
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # 批量导出；也可 ai auto *.ARW --out-dir out
 lumora ai export *.ARW --out-dir out --recipe web --recipe print   # 一次导出多个版本：2048 像素锐化 JPEG + 16 位 Adobe RGB TIFF
+lumora ai layers photo.ARW photo.psd --region sky   # 带蒙版和分组的 16 位 PSD，给 Photoshop 用
 lumora ai config --init              # 一次性选好内置模型（模型链、选项、allow_remote）
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # 会话和笔记不写在照片文件夹里（或设 LUMORA_HOME）
 lumora ai taste photos/ --add "天空不要发紫"   # 口味笔记，这个文件夹里每轮 AI 都能看到
