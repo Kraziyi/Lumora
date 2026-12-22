@@ -44,6 +44,8 @@ class PanoramaPlan(BaseModel):
     wave: Literal["horiz", "vert", "none"] = "horiz"
     blend: Literal["multiband", "feather"] = "multiband"
     exposure: bool = True
+    skyline: bool = Field(True, description="Keep seams off the skyline and match sky and "
+                                            "ground apart when their light changed apart")
     crop: Literal["auto", "none"] | list[float] = Field(
         "auto", description='"auto" (largest rectangle without empty corners), "none", or '
                             "[x0, y0, x1, y1] in 0..1 of the stitched preview")
@@ -65,11 +67,13 @@ Decide:
   vertical one, "none" if the result looks bent.
 - blend: "multiband" (seamless; default) or "feather" (softer, for moving water or clouds).
 - exposure: true to equalise brightness between frames.
+- skyline: true (default) keeps seams off the skyline and matches the brightness of sky and
+  ground apart; false when a stitch shows a rim along the skyline or there is no sky.
 - crop: "auto", "none" (keep the empty corners), or [x0, y0, x1, y1] in 0..1 of the
   preview of the chosen projection (e.g. keep more sky than the automatic crop).
 Answer with one JSON object only:
 {"projection": str, "exclude": [int], "wave": "horiz" | "vert" | "none",
- "blend": "multiband" | "feather", "exposure": bool,
+ "blend": "multiband" | "feather", "exposure": bool, "skyline": bool,
  "crop": "auto" | "none" | [x0, y0, x1, y1], "reason": str}"""
 
 
@@ -188,6 +192,23 @@ def build_panorama_request(frames: Sequence[np.ndarray], prompt: str | None = No
     return req, model
 
 
+def _skies(frames: Sequence[np.ndarray], kept: list[int]) -> list[np.ndarray] | None:
+    """Sky masks of the frames, or None unless every kept frame shows sky and ground."""
+    from lumora.ai.frames import downscale
+    from lumora.masks.semantic import compute_masks
+
+    out = []
+    for i, f in enumerate(frames):
+        if i not in kept:
+            out.append(np.zeros((8, 8), np.float32))
+            continue
+        m = compute_masks(downscale(f, 1024), ["sky"]).masks.get("sky")
+        if m is None or not 0.05 < float((m > 0.5).mean()) < 0.95:
+            return None
+        out.append(m)
+    return out
+
+
 def execute_panorama(frames: Sequence[np.ndarray], plan: PanoramaPlan, model=None,
                      scale: float = 1.0) -> dict[str, Any]:
     """Stitch with the plan. `model` (from the request) is reused unless the plan drops
@@ -207,7 +228,8 @@ def execute_panorama(frames: Sequence[np.ndarray], plan: PanoramaPlan, model=Non
                           kept=[keep[i] for i in sub.kept], cameras=sub.cameras,
                           dropped=[keep[i] for i in sub.dropped], pairs=sub.pairs)
     res = render_panorama(frames, model, projection=plan.projection, blend=plan.blend,
-                          exposure=plan.exposure, scale=scale)
+                          exposure=plan.exposure, scale=scale,
+                          skies=_skies(frames, model.kept) if plan.skyline else None)
     pano, mask = res["panorama"], res["mask"]
     h, w = mask.shape
     if plan.crop == "auto":
@@ -222,4 +244,6 @@ def execute_panorama(frames: Sequence[np.ndarray], plan: PanoramaPlan, model=Non
         x0, y0, x1, y1 = box
         pano, mask = pano[y0:y1, x0:x1], mask[y0:y1, x0:x1]
     return {"panorama": pano, "mask": mask, "crop": box,
-            "gains": [float(g) for g in res["gains"]], "kept": model.kept}
+            "gains": [float(g) for g in res["gains"]],
+            "ground_gains": None if res["ground_gains"] is None else
+            [float(g) for g in res["ground_gains"]], "kept": model.kept}

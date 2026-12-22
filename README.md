@@ -28,7 +28,7 @@
 - **Any AI can be the brain.** The same request folder and schema work for Claude in a conversation, Claude Code or any agent over MCP (`lumora mcp`) or the CLI, and for headless batch runs through built-in providers (`lumora ai auto`: Claude API, OpenAI-compatible endpoints such as GPT, Gemini, Ollama, LM Studio). With no AI at all, rule-based defaults take over.
 - **People stay in the loop.** Each edit is a tree of states (`lumora ai log`). Intermediate states are visible, any state can be continued from, manual changes and locks are respected by the AI, and nothing is ever deleted. See [docs/ai-core.md](docs/ai-core.md).
 - **AI changes parameters, not pixels.** Decisions land in `EditParams`, so they can be inspected, adjusted by hand, undone, exported as a LUT and interpolated across timelapse keyframes.
-- **Private by default.** The AI only sees a downscaled preview (≤1024 px, no metadata), numbers and parameters, never the original file or GPS.
+- **Private by default.** The AI only sees a downscaled preview (≤1024 px, no metadata), numbers and parameters, never the original file or GPS. `[privacy] faces = "blur"` or `"local-only"` in the config file also keeps faces from it.
 - **Tools only.** A graphical app (drag photos in, it asks a cloud model) will live in a separate repository and use this toolkit as its engine.
 
 ```bash
@@ -97,7 +97,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); the AI points at anything in the photo (a lake, a ridge, one building) and gets a clean mask of it; sky and main subject found automatically; depth from an ONNX model with the `masks` extra; rule-based sky/foreground/depth before any model is downloaded | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Sharpness where it matters (faces, a bird's eye and body), exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails; `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails, frame blending (sky and land from different frames, long exposure from a series); `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 

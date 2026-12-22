@@ -54,6 +54,14 @@ def _meteor_composite():
     return _plan_req()[0]
 
 
+def _frame_blend():
+    from lumora.ai.frame_blend import build_frame_blend_request
+    from tests.synthetic import landscape_scene
+
+    img = landscape_scene()[0]
+    return build_frame_blend_request([img * g for g in (0.5, 1.0, 1.6)])
+
+
 def _hdr():
     from lumora.ai.hdr import build_hdr_request
     from tests.synthetic import bracket, hdr_scene
@@ -199,7 +207,8 @@ def _cull_shortlist():
 
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
-    "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "focus_stack": _focus,
+    "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "frame_blend": _frame_blend,
+    "focus_stack": _focus,
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
@@ -210,6 +219,26 @@ EXAMPLES = {
 
 def test_every_task_has_an_example():
     assert sorted(EXAMPLES) == sorted(list_tasks())
+
+
+def test_blurred_faces_keep_the_preview_rules(monkeypatch, tmp_path):
+    """With faces = "blur" (#137), what goes out is still small JPEGs without metadata."""
+    import cv2
+
+    from lumora.ai.privacy import outgoing
+    from lumora.masks import portrait
+
+    monkeypatch.setenv("LUMORA_FACES", "blur")
+    monkeypatch.setattr(portrait, "yunet_path", lambda: tmp_path)
+    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path, min_score=0.7: [
+        portrait.Face((0.3, 0.3, 0.3, 0.3), {})])
+    req = EXAMPLES["edit"]()
+    _, images = get_task("edit").message(req)
+    sent = outgoing(images)
+    assert sent and all(a != b for a, b in zip(sent, images, strict=True))
+    for im in sent:
+        assert im[:2] == b"\xff\xd8" and b"Exif" not in im
+        assert max(cv2.imdecode(np.frombuffer(im, np.uint8), 1).shape) <= 1024
 
 
 @pytest.fixture(scope="module", params=sorted(EXAMPLES))

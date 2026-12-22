@@ -1,0 +1,14 @@
+id = "landscape/time-blend"
+title = "Several moments in one picture"
+zh = "多张融合、长曝光"
+aliases = ["long exposure", "silky water", "smooth water", "time blend", "light trails", "remove people", "长曝光", "慢门", "丝滑流水", "流水", "车轨", "去路人", "多张融合", "时间融合"]
+includes = ["landscape/general"]
+grading = "The blend is linear: grade it like a single photo. Keep one light direction; the sky never brighter than what lights the land."
+pitfalls = ["frames must be from the same tripod position", "a reflection must match the sky above it"]
+
+[[steps]]
+id = "blend"
+need = "must"
+stage = 20
+tools = ["prepare_frame_blend", "blend_frames"]
+why = "mean = long exposure, max = trails, median = moving people vanish; sky and land from different frames"

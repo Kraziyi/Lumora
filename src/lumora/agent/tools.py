@@ -395,7 +395,9 @@ class SyncInput(BaseModel):
     source: str = Field(description="Photo whose current edit (HEAD) is copied")
     targets: list[str] = Field(description="Photos that receive it")
     only: list[str] | None = Field(
-        None, description="Sections to copy (default: all but geometry, lens and local)")
+        None, description="Sections to copy (default: all but geometry, lens and local). Name "
+                          "heal to also copy wires/clutter spots to photos of the same view; "
+                          "sensor dust always goes along")
     exclude: list[str] | None = Field(None, description="Sections to leave out")
     match_skin: bool = Field(False, description=(
         "Then fine-tune each target's white balance shifts so the skin matches the source's "
@@ -842,6 +844,10 @@ class CloseupInput(BaseModel):
     max_side: int = Field(768, ge=256, le=2048)
     mark: bool = Field(False, description="Circle every heal spot (yellow: blemishes "
                                           "found, cyan: the AI's, magenta: by hand)")
+    view: Literal["color", "light", "uneven"] = Field("color", description=(
+        "light = lightness only, to judge where the light falls; uneven = blotches and hard "
+        "shadow edges exaggerated 4x, to see what to dodge and burn (even skin and "
+        "everything but skin is flat grey)"))
 
 
 @tool("edit_face_closeups", "Close-up of each face in a state of a photo's edit (default "
@@ -853,7 +859,7 @@ def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
 
     s = EditSession.open(inp.input_path)
     try:
-        paths = s.closeups(inp.node, inp.max_side, inp.mark)
+        paths = s.closeups(inp.node, inp.max_side, inp.mark, inp.view)
     except KeyError as e:
         return {"rejected": True, "reason": str(e)}
     out: dict[str, Any] = {"node": inp.node or s.state.head, "faces": len(s.faces()),
@@ -871,7 +877,7 @@ class DustInput(BaseModel):
 
 @tool("detect_sensor_dust", "Find sensor dust: dark soft spots at the same place in (nearly) "
       "every photo of a folder, in smooth areas such as the sky. Returns heal spots "
-      "(EditParams.heal entries, by=detect) to review and apply to the batch.",
+      "(EditParams.heal entries, by=detect) to review, apply to one photo and edit_sync to all.",
       DustInput, category="single")
 def detect_sensor_dust_tool(inp: DustInput) -> dict[str, Any]:
     from lumora.core.raw import load
@@ -1411,7 +1417,8 @@ class StackAstroInput(BaseModel):
       "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
       "or the rule fallback (which also rejects exposure outliers, a moved tripod and car "
       "lights, with a reason per frame in plan.exclude_reasons). frame_masks leave parts of "
-      "single frames out. save_layers also writes <out>_sky and <out>_ground. Runs on the "
+      "single frames out. save_layers also writes <out>_sky, <out>_ground and <out>_matte.png "
+      "(soft sky mask for sky-only steps). Runs on the "
       "GPU when there is one (device: auto/cpu/cuda/mps, default LUMORA_DEVICE or auto).",
       StackAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
@@ -1419,7 +1426,7 @@ class StackAstroInput(BaseModel):
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.accel.device import compute_device
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
-    from lumora.ai.frames import load_compact
+    from lumora.ai.frames import load_compact, save_mask
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
     from lumora.multi.frame_checks import frame_masks
@@ -1457,6 +1464,9 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
                                                       source=src))
+        if "matte" in layers:
+            result["matte_path"] = str(save_mask(layers["matte"], out.with_name(
+                f"{out.stem}_matte.png")))
     import numpy as np
 
     from lumora.ai.checks import star_metrics
@@ -1559,6 +1569,7 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
                                         source=files[0])),
         "decided_by": by, "plan": plan.model_dump(), "kept": res["kept"],
         "crop": res["crop"], "gains": res["gains"],
+        **({"ground_gains": res["ground_gains"]} if res["ground_gains"] else {}),
         "size": list(res["panorama"].shape[:2])}
     if inp.save_mask:
         result["mask_path"] = str(save_mask(res["mask"], out.with_name(f"{out.stem}_mask.png")))
@@ -2619,6 +2630,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
 
 # ---- tools kept in their own modules ---------------------------------------------------------
 from lumora.agent import (  # noqa: E402, F401
+    tools_blend,
     tools_cull,
     tools_export,
     tools_lens,

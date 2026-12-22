@@ -161,6 +161,7 @@ def build_chain(specs: list[ModelProvider | str] | str | None = None,
 def describe_chain(folder: Any = None) -> dict[str, Any]:
     """The effective chain without calling any model: what would be asked, in which order."""
     from lumora.ai.config import load_config, sources
+    from lumora.ai.privacy import face_policy
 
     config = load_config(folder)
     rows = []
@@ -173,7 +174,7 @@ def describe_chain(folder: Any = None) -> dict[str, Any]:
         else:
             rows.append({"provider": item[0], "ok": False, "error": item[1]})
     rows.append({"provider": "rule", "ok": True, "remote": False, "note": "always last"})
-    return {"sources": sources(folder), "allow_remote": config.allow_remote,
+    return {"sources": sources(folder), "allow_remote": config.allow_remote, "faces": face_policy(),
             "mode": config.mode, "chain": rows,
             "tasks": {t: config.chain_for(t) for t in sorted(config.tasks)}}
 

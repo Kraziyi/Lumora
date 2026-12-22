@@ -237,13 +237,78 @@ def estimate_gains(corners, imgs, masks, sigma_n: float = 0.1, sigma_g: float = 
     return (g / np.exp(np.mean(np.log(g)))).astype(np.float32)
 
 
-def _seam_masks(frames, model, projection, masks_full, corners_full, seam_megapix=0.1):
+SPLIT_MIN = 1.03  # sky and ground gains closer than this are one exposure
+SPLIT_MAX = 2.0  # more is a wrong sky mask rather than changed light
+SKYLINE_COST = 90.0  # of 255: how unlike each other neighbours are made along the skyline
+
+
+def warp_skies(skies: Sequence[np.ndarray], frames, model: PanoModel, projection: str,
+               scale: float) -> list[np.ndarray]:
+    """Sky masks (0..1, any size) of the frames, warped like the frames."""
+    rgb = []
+    for m, f in zip(skies, frames, strict=True):
+        h, w = f.shape[:2]
+        m = np.asarray(m, np.float32)
+        m = m if m.shape == (h, w) else cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+        rgb.append(np.repeat(m[..., None], 3, axis=2))
+    _, warped, _ = _warp_all(rgb, model, projection, scale)
+    return [np.clip(w[..., 0], 0, 1) for w in warped]
+
+
+def split_gains(corners, imgs, masks, skies: Sequence[np.ndarray]
+                ) -> tuple[np.ndarray, np.ndarray] | None:
+    """(ground gains, sky gains) equalising ground and sky each on its own, or None when one
+    gain per frame does: light on the land and in the sky change apart between the frames."""
+    both = []
+    for part in (lambda s: s < 0.1, lambda s: s > 0.9):
+        ms = [np.where(part(s), m, 0).astype(np.uint8) for m, s in zip(masks, skies, strict=True)]
+        seen = {i for a, b, _, _, k in _overlaps(corners, imgs, ms) if k >= 200 for i in (a, b)}
+        if len(seen) < len(imgs):  # a frame's sky or ground meets no other frame's
+            return None
+        both.append(estimate_gains(corners, imgs, ms))
+    ground, sky = both
+    apart = float(np.max(np.maximum(ground / sky, sky / ground)))
+    return (ground, sky) if SPLIT_MIN < apart <= SPLIT_MAX else None
+
+
+def gain_map(ground: float, sky: float, sky_mask: np.ndarray) -> np.ndarray:
+    """H x W x 1 gain of one frame; ground and sky meet along the (soft) skyline."""
+    return (ground + (sky - ground) * sky_mask)[..., None].astype(np.float32)
+
+
+def frame_gains(frames, model, projection, scale, corners, imgs, masks, skies):
+    """(gains, ground gains or None, what to multiply each warped frame with)."""
+    if skies is not None:
+        warped = warp_skies(skies, frames, model, projection, scale)
+        split = split_gains(corners, imgs, masks, warped)
+        if split is not None:
+            ground, sky = split
+            return sky, ground, [gain_map(g, s, m) for g, s, m in
+                                 zip(ground, sky, warped, strict=True)]
+    gains = estimate_gains(corners, imgs, masks)
+    return gains, None, list(gains)
+
+
+def _skyline_band(sky: np.ndarray) -> np.ndarray:
+    on = (sky > 0.5).astype(np.uint8)
+    k = max(3, round(0.03 * max(sky.shape))) | 1
+    kernel = np.ones((k, k), np.uint8)
+    return (cv2.dilate(on, kernel) - cv2.erode(on, kernel)).astype(np.float32)
+
+
+def _seam_masks(frames, model, projection, masks_full, corners_full, seam_megapix=0.1,
+                skies: Sequence[np.ndarray] | None = None):
     h, w = frames[0].shape[:2]
     s = _work_scale(h, w, seam_megapix)
     corners, imgs, masks = _warp_all(frames, model, projection, s)
     finder = cv2.detail_GraphCutSeamFinder("COST_COLOR")
     um = [cv2.UMat(m) for m in masks]
     imgs_f = [np.clip(im, 0, 1).astype(np.float32) * 255 for im in imgs]
+    if skies is not None:
+        # a cut may cross the skyline but not run along it: frames look unlike each other there
+        warped = warp_skies(skies, frames, model, projection, s)
+        imgs_f = [im + _skyline_band(sk)[..., None] * SKYLINE_COST * (i % 3)
+                  for i, (im, sk) in enumerate(zip(imgs_f, warped, strict=True))]
     um = finder.find(imgs_f, corners, um)
     from lumora.ai.checks import observe_seams
 
@@ -285,10 +350,14 @@ def _canvas(corners, imgs):
 def render_panorama(frames: Sequence[np.ndarray], model: PanoModel,
                     projection: str = "spherical", blend: str = "multiband",
                     exposure: bool = True, seams: bool = True, scale: float = 1.0, *,
-                    device: str | None = None
+                    device: str | None = None, skies: Sequence[np.ndarray] | None = None
                     ) -> dict[str, np.ndarray]:
     """Stitch the kept frames (pass all frames; model.kept selects). Returns {'panorama'
-    (float32, zero outside), 'mask' (float 0..1 coverage), 'gains'}."""
+    (float32, zero outside), 'mask' (float 0..1 coverage), 'gains'}.
+
+    skies: a sky mask (0..1) per frame. Then seams do not run along the skyline, and when the
+    light on the land and in the sky changed apart, each gets its own gain per frame
+    ('ground_gains'; 'gains' are the sky's)."""
     from lumora.accel.photo import photo_device
 
     backend = photo_device(device)
@@ -298,17 +367,18 @@ def render_panorama(frames: Sequence[np.ndarray], model: PanoModel,
         from lumora.accel.panorama import stitch
 
         try:
-            return stitch(frames, model, projection, exposure, seams, scale, backend)
+            return stitch(frames, model, projection, exposure, seams, scale, backend, skies)
         except torch.OutOfMemoryError:
             pass  # Rebuild on the host without retaining partially blended pyramids.
 
     fs = [frames[i] for i in model.kept]
+    sk = [skies[i] for i in model.kept] if skies is not None else None
     corners, imgs, masks = _warp_all(fs, model, projection, scale)
-    gains = np.ones(len(imgs), np.float32)
+    gains, ground = np.ones(len(imgs), np.float32), None
     if exposure and len(imgs) > 1:
-        gains = estimate_gains(corners, imgs, masks)
-        imgs = [im * g for im, g in zip(imgs, gains, strict=True)]
-    blend_masks = _seam_masks(fs, model, projection, masks, corners) if seams and \
+        gains, ground, maps = frame_gains(fs, model, projection, scale, corners, imgs, masks, sk)
+        imgs = [im * g for im, g in zip(imgs, maps, strict=True)]
+    blend_masks = _seam_masks(fs, model, projection, masks, corners, skies=sk) if seams and \
         len(imgs) > 1 else masks
     X, Y, W, H = _canvas(corners, imgs)
     cover = np.zeros((H, W), np.float32)
@@ -355,7 +425,8 @@ def render_panorama(frames: Sequence[np.ndarray], model: PanoModel,
     else:
         raise ValueError(f"unknown blend {blend!r}")
     out = np.clip(out, 0, None) * cover[..., None]
-    return {"panorama": out.astype(np.float32), "mask": cover, "gains": gains}
+    return {"panorama": out.astype(np.float32), "mask": cover, "gains": gains,
+            "ground_gains": ground}
 
 
 def largest_valid_rect(mask: np.ndarray, max_side: int = 400) -> tuple[int, int, int, int]:

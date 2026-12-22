@@ -25,7 +25,7 @@
 - **谁都可以当大脑。** 同一个请求文件夹和 schema，既可以给对话里的 Claude、Claude Code 或任何通过 MCP（`lumora mcp`）、命令行接入的 agent 使用，也可以通过内置 provider 无人值守批处理（`lumora ai auto`：Claude API，以及 GPT、Gemini、Ollama、LM Studio 等 OpenAI 兼容接口）。完全没有 AI 时，回退到规则默认做法。
 - **人始终在回路里。** 每次编辑是一棵状态树（`lumora ai log`）：中间状态看得见，可以从任何状态继续，AI 尊重人的手动修改和锁定，什么都不会被删除。见 [docs/ai-core.md](docs/ai-core.md)。
 - **AI 改参数，不改像素。** 决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
-- **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。
+- **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。在配置文件里设 `[privacy] faces = "blur"` 或 `"local-only"`，还可以不让它看到人脸。
 - **只做工具。** 图形界面 app（拖入照片、调用云端模型）以后放在单独的 repo，以本工具集为引擎。
 
 ```bash
@@ -92,7 +92,7 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；AI 指着照片里的任何东西（湖、山脊、某栋房子）就能得到干净的蒙版；自动找出天空和主体；装 `masks` 扩展后用 ONNX 模型估计深度；没下载模型时用规则给出天空、前景和深度 | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 关键位置（人脸、鸟眼和鸟身）的清晰度、曝光、是否睁眼、星点与云；每组由 AI 或规则挑选；可撤销、可锁定、精选、写回 XMP 星级、直接给出合成和调色任务 | `lumora/cull` |
-| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨；`run_pipeline` 一次跑完一组照片的全部技术步骤 | `lumora/multi` |
+| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨、同机位多帧融合（天空和地面取自不同帧、连拍合成长曝光）；`run_pipeline` 一次跑完一组照片的全部技术步骤 | `lumora/multi` |
 | 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
 

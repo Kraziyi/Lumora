@@ -128,6 +128,30 @@ def _set_path(d: dict[str, Any], path: str, value: Any) -> None:
     cur[keys[-1]] = _parse_value(cur[keys[-1]], value)
 
 
+def _check_view(disp: np.ndarray, view: str, face_px: float,
+                skin: np.ndarray | None = None) -> np.ndarray:
+    """A retoucher's helper view of a display-referred close-up (#153): "light" is CIELAB
+    lightness as grey; "uneven" lifts what differs from the wide surroundings 4x and leaves
+    out pores, so blotches and hard shadow edges stand out and even skin is flat grey. With
+    a `skin` mask only skin is compared with skin, and the rest of the picture is grey."""
+    import cv2
+
+    from lumora.core.color import rgb_to_lab, srgb_to_work
+    from lumora.core.image import srgb_to_linear
+
+    light = rgb_to_lab(srgb_to_work(srgb_to_linear(np.clip(disp, 0, 1))))[..., 0] / 100
+    if view == "uneven":
+        light = light.astype(np.float32)
+        on = np.ones_like(light) if skin is None else (skin > 0.9).astype(np.float32)
+
+        def blur(sigma: float) -> np.ndarray:
+            return cv2.GaussianBlur(light * on, (0, 0), sigma) / np.maximum(
+                cv2.GaussianBlur(on, (0, 0), sigma), 1e-3)
+
+        light = 0.5 + 4 * on * (blur(max(0.8, face_px / 100)) - blur(max(4.0, face_px / 8)))
+    return np.repeat(np.clip(light, 0, 1)[..., None], 3, axis=2).astype(np.float32)
+
+
 def _side_by_side(images: list[np.ndarray], gap: int = 8) -> np.ndarray:
     h = max(im.shape[0] for im in images)
     padded = [np.pad(im, ((0, h - im.shape[0]), (0, 0), (0, 0)), constant_values=1.0)
@@ -705,13 +729,14 @@ class EditSession:
         return p
 
     def closeups(self, node_id: str | None = None, max_side: int = 768,
-                 mark: bool = False) -> list[Path]:
+                 mark: bool = False, view: str = "color") -> list[Path]:
         """sRGB close-ups of each face in a state (default HEAD), at up to `max_side` px.
 
         For checking skin, eyes and blemishes at a resolution the whole-frame preview does
         not have. The state is rendered on the face's region of the source (geometry and
         vignette left out); `mark` circles every heal spot (blemishes found, the AI's and
-        the photographer's) so they can be checked.
+        the photographer's) so they can be checked. `view` "light" shows lightness only
+        and "uneven" exaggerates patches and shadows in it (`_check_view`).
         """
         import cv2
 
@@ -746,7 +771,8 @@ class EditSession:
             if x1 - x0 < 8 or y1 - y0 < 8:
                 continue
             p = self.dir_for(self.image) / "nodes" / n.id / (
-                f"face{i}_{max_side}{'_marked' if mark else ''}.jpg")
+                f"face{i}_{max_side}"
+                f"{'' if view == 'color' else '_' + view}{'_marked' if mark else ''}.jpg")
             if not p.exists():
                 crop = healed[y0:y1, x0:x1]
                 sub = None if masks is None else {
@@ -763,6 +789,13 @@ class EditSession:
 
                 disp = to_display(render(crop, params, masks=sub, meta=fr.exif)).astype(
                     np.float32)
+                if view != "color":
+                    skin = self.masks().get("skin")
+                    if skin is not None:
+                        skin = cv2.resize(cv2.resize(
+                            warp_mask_for_lens(np.asarray(skin, np.float32), lens), (w, h)
+                        )[y0:y1, x0:x1], disp.shape[1::-1], interpolation=cv2.INTER_AREA)
+                    disp = _check_view(disp, view, bw * w * s, skin)
                 if mark:
                     disp = np.ascontiguousarray(disp)
                     colours = {"blemish": (1.0, 0.85, 0.0), "ai": (0.0, 0.9, 1.0)}

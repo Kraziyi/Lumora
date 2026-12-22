@@ -170,7 +170,7 @@ def portrait_session(tmp_path, monkeypatch):
     weights = tmp_path / "y.onnx"
     weights.write_bytes(b"x")
     monkeypatch.setattr(portrait, "yunet_path", lambda: weights)
-    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path: [
+    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path, *_: [
         Face.from_landmarks(truth["landmarks"], source="model")])
     return EditSession.open(src), truth
 
@@ -227,3 +227,38 @@ def test_no_face_warns_instead_of_silently_doing_nothing(tmp_path):
     n = s.tweak({"retouch.blemish_removal": 0.5})
     assert not n.params.heal and any("no face" in w for w in n.warnings)
     assert s.closeups() == []
+
+
+def test_closeup_check_views(portrait_session):
+    """#153: helper views show light alone, and patches far more than pores."""
+    import cv2
+
+    from lumora.agent.tools import run_tool
+    from lumora.ai.session import _check_view
+
+    s, _ = portrait_session
+    s.tweak({"tone.contrast": 0.1})
+    shots = {v: run_tool("edit_face_closeups", {"input_path": str(s.image), "view": v,
+                                                "max_side": 320})["images"][0]
+             for v in ("color", "light", "uneven")}
+    assert len(set(shots.values())) == 3
+    img = cv2.imread(shots["light"])
+    assert np.ptp(img.astype(int), axis=2).max() <= 2  # grey
+
+    rng = np.random.default_rng(0)
+    skin = np.full((300, 300, 3), (0.8, 0.6, 0.5), np.float32)
+    even = _check_view(skin, "uneven", 250)
+    assert np.allclose(even, 0.5, atol=0.01)
+    yy, xx = np.mgrid[:300, :300]
+    patch = np.exp(-((yy - 150) ** 2 + (xx - 150) ** 2) / (2 * 12 ** 2))[..., None]
+    blotch = _check_view((skin - 0.04 * patch).astype(np.float32), "uneven", 250)
+    light = _check_view((skin - 0.04 * patch).astype(np.float32), "light", 250)
+    assert 0.5 - blotch[150, 150, 0] > 2 * (light[5, 5, 0] - light[150, 150, 0])
+    hair = skin.copy()
+    hair[:60] = 0.1  # dark hair must not make the forehead look bright
+    mask = np.ones((300, 300), np.float32)
+    mask[:60] = 0
+    assert np.allclose(_check_view(hair, "uneven", 250, mask), 0.5, atol=0.01)
+    pores = _check_view((skin + rng.normal(0, 0.02, (300, 300, 1))).astype(np.float32),
+                        "uneven", 250)
+    assert pores.std() < 0.03
