@@ -13,7 +13,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import mimetypes
 import sys
 from pathlib import Path
 from typing import Any
@@ -88,6 +87,7 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
     import mcp.types as types
 
     from lumora.agent.tools import REGISTRY
+    from lumora.ai.privacy import PrivacyError, outgoing
 
     if name not in REGISTRY:
         from lumora.agent.disclosure import closest
@@ -104,16 +104,23 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
         raise RuntimeError(f"{type(e).__name__}: {e}") from e
     files = [Path(p) for p in (result.get("images", []) if isinstance(result, dict) else [])]
     send, skip = _inline(name, [p for p in files if p.is_file()], policy)
+    data, refused = [], None
+    for path in send:
+        try:
+            data += outgoing([path.read_bytes()])
+        except PrivacyError as e:
+            refused = str(e)
+    if refused:
+        result = {**result, "images_withheld": refused}
     if skip:
         result = {**result, "unchanged_images": [str(p) for p in skip]}
     content: list[Any] = [types.TextContent(type="text",
                                             text=json.dumps(result, default=str,
                                                             separators=(",", ":")))]
-    for path in send:
-        mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+    for raw in data:
         content.append(types.ImageContent(
-            type="image", data=base64.b64encode(path.read_bytes()).decode("ascii"),
-            mimeType=mime))
+            type="image", data=base64.b64encode(raw).decode("ascii"),
+            mimeType="image/png" if raw[:4] == b"\x89PNG" else "image/jpeg"))
     return content
 
 

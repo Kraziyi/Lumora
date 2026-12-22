@@ -204,6 +204,13 @@ class VisionLanguageProvider(GradingProvider):
 - Only a ≤1024 px sRGB JPEG re-encoded from pixels (no EXIF, no GPS), statistics,
   parameters and an EXIF summary (camera, focal length, ISO, shutter, time, as-shot white
   balance) are sent.
+- Faces (`[privacy] faces` in the user's config file, or `$LUMORA_FACES`): `send` (default)
+  leaves previews as they are and mentions the option once; `blur` makes every face
+  unrecognisable in pictures for remote providers, request folders and MCP image replies;
+  `local-only` gives a picture with a face only to a provider on this machine (otherwise the
+  rules decide). The last two fetch the face detector (230 KB); without it nothing is sent.
+  Very small, turned-away or covered faces can be missed, and preview files on disk stay as
+  they are: an agent that opens those files itself sees them.
 - Cloud models are called only when the user configured them; `allow_remote = false`
   keeps previews on the machine. Fully offline works with a local model or rules only.
 

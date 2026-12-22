@@ -25,7 +25,7 @@
 - **谁都可以当大脑。** 同一个请求文件夹和 schema，既可以给对话里的 Claude、Claude Code 或任何通过 MCP（`lumora mcp`）、命令行接入的 agent 使用，也可以通过内置 provider 无人值守批处理（`lumora ai auto`：Claude API，以及 GPT、Gemini、Ollama、LM Studio 等 OpenAI 兼容接口）。完全没有 AI 时，回退到规则默认做法。
 - **人始终在回路里。** 每次编辑是一棵状态树（`lumora ai log`）：中间状态看得见，可以从任何状态继续，AI 尊重人的手动修改和锁定，什么都不会被删除。见 [docs/ai-core.md](docs/ai-core.md)。
 - **AI 改参数，不改像素。** 决定都落在 `EditParams` 里，可以查看、手动微调、撤销、导出 LUT，也能在延时关键帧之间插值。
-- **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。
+- **默认保护隐私。** AI 只看到缩小的预览图（≤1024px，不带元数据）、统计数字和参数，看不到原片和 GPS。在配置文件里设 `[privacy] faces = "blur"` 或 `"local-only"`，还可以不让它看到人脸。
 - **只做工具。** 图形界面 app（拖入照片、调用云端模型）以后放在单独的 repo，以本工具集为引擎。
 
 ```bash

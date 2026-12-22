@@ -111,9 +111,9 @@ def faces_from_yunet(rows: np.ndarray | None, w: int, h: int) -> list[Face]:
     return out
 
 
-def _detect_yunet(bgr: np.ndarray, path: Path) -> list[Face]:
+def _detect_yunet(bgr: np.ndarray, path: Path, min_score: float = 0.7) -> list[Face]:
     h, w = bgr.shape[:2]
-    det = cv2.FaceDetectorYN.create(str(path), "", (w, h), 0.7, 0.3, 100)
+    det = cv2.FaceDetectorYN.create(str(path), "", (w, h), min_score, 0.3, 100)
     _, rows = det.detect(bgr)
     return faces_from_yunet(rows, w, h)
 
