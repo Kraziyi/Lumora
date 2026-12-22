@@ -27,8 +27,13 @@ KINDS = ("halo", "banding", "noise", "clipping", "over_processed", "colour_cast"
          "transition", "flat", "grey", "dark", "tilt", "composition", "other")
 SIDE = 1024
 PAIR = 500  # each half of the comparison
-CLOSE_PX = 220
-CLOSE_SHOWN = 480
+CLOSE_PX = 220  # at SIDE
+CLOSE_FROM = 2048  # close looks are cut from a render of this size
+CLOSE_SHOWN = 440
+DARK = 0.35  # a dark place is brightened (both halves alike) until its lights reach this
+GRAIN_MORE = 1.6  # times grainier than the start: worth a look
+COLOUR_MOVED = 5.0  # CIELAB a, b away from what a plain change of brightness gives
+SHADE_TINT = 0.25  # colour (CIELAB chroma) for its lightness in the darkest parts
 FACE_SIDE = 640
 MAX_FACES = 2
 
@@ -40,6 +45,7 @@ class ReviewRequest(BaseModel):
     presence: dict[str, float] = Field({}, description="Current values the rule may lower")
     locked: list[str] = []
     close_looks: list[tuple[float, float]] = Field([], description="Centres of images 2..")
+    close_why: list[str] = Field([], description="Why each was picked")
     face_looks: int = Field(0, description="Last images: close-ups of this many faces")
     healed: int = Field(0, description="Healed spots, circled in the face close-ups")
     finish: str = "natural"
@@ -63,11 +69,16 @@ class ReviewResult(BaseModel):
 
 
 SYSTEM = """You check a finished photo edit before it is exported. Be a strict picture editor.
-Image 0: left the photo as the camera rendered it, right the edited result. Images 2 and up,
-if any (image 1 is the result alone): enlarged looks at the light source, when it is in the
-frame, and at the places most likely damaged. The last face_looks images are faces of the
-result; circles mark what was healed. A circle around a smear, a disc of another colour, a
-copied eyelash or a missing mole is damage: lower retouch.blemish_removal or set it to 0.
+Image 0: left the photo as the camera rendered it, right the edited result. Image 1 is the
+result alone. Images 2 and up, if any: enlarged pairs, left the start, right the result, dark
+places brightened alike in both; close_why says why each was picked (light: the light source;
+rim: brightest rims; noise: grainier or blotchier than the start; colour: colour moved
+most; shade: the most coloured deep shade).
+Go through every pair before the verdict and name each fault the right half has and the left
+has not: mask edges, ridge lines, borders of beams, blotches, smeared texture, shade that
+turned grey, green, purple or muddy, lost detail in the dark. The last face_looks images are
+faces of the result; circles mark what was healed. A circle around a smear, a disc of another
+colour, a copied eyelash or a missing mole is damage: lower retouch.blemish_removal or set it to 0.
 measured: numbers of the result; checks: those past their limit. halo is the brightness of
 rims along edges (0..255), noise_gain how many times grainier smooth areas became, cast how
 far neutral tones moved in CIELAB a, b. intent: what the edits were meant to do.
@@ -83,7 +94,8 @@ picture of its own, not by its distance from the left one; be strict about rims,
 coloured blacks, bands, beams that ignore the light and masks that show.
 An edit that is no better than the left one is "worse_than_start": then the plan goes back
 towards the start.
-verdict: "good" = export it; "fix" = better than the start but something needs repair;
+verdict: "good" = export it, nothing left worth repairing; "fix" = better than the start but
+something needs repair;
 "worse_than_start" = an ordinary viewer would prefer the left one.
 issues: kind is one of """ + ", ".join(KINDS) + """; at = where, 0..1 of the result.
 plan: required unless the verdict is "good". An edit plan of small corrections to the current
@@ -215,19 +227,14 @@ def _light_source(start: np.ndarray) -> tuple[float, float] | None:
     return round(float(x + 0.5) / w, 3), round(float(y + 0.5) / h, 3)
 
 
-def _worst_places(before: np.ndarray, after: np.ndarray, n: int = 3) -> list[tuple[float, float]]:
-    """Centres of the areas with the strongest rims, apart from each other."""
-    import cv2
-
-    from lumora.ai.artifacts import halo_map
-
-    rim, _ = halo_map(before, after)
-    h, w = rim.shape
-    amount = cv2.blur(rim.astype(np.float32), (31, 31))
+def _peaks(amount: np.ndarray, n: int, least: float) -> list[tuple[float, float]]:
+    """Centres of the strongest areas of a map, apart from each other."""
+    h, w = amount.shape
+    amount = amount.copy()
     out: list[tuple[float, float]] = []
     for _ in range(n):
         y, x = np.unravel_index(int(np.argmax(amount)), amount.shape)
-        if amount[y, x] * 255 < 0.5:
+        if amount[y, x] < least:
             break
         out.append((round(float(x + 0.5) / w, 3), round(float(y + 0.5) / h, 3)))
         r = CLOSE_PX // 2
@@ -235,18 +242,84 @@ def _worst_places(before: np.ndarray, after: np.ndarray, n: int = 3) -> list[tup
     return out
 
 
-def _close_look(img: np.ndarray, at: tuple[float, float]) -> bytes:
+def _grain_gain(before: np.ndarray, after: np.ndarray) -> np.ndarray:
+    """How many times grainier or blotchier each area became, beyond its change of contrast."""
+    import cv2
+
+    def rough(img: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        y = img @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        d = cv2.GaussianBlur(y, (0, 0), 1.0) - cv2.GaussianBlur(y, (0, 0), 4.0)
+        return cv2.blur(np.abs(d), (61, 61)), cv2.blur(y, (61, 61))
+
+    (a, ya), (b, yb) = rough(before), rough(after)
+    smooth = a < 0.012  # texture that was there is no noise
+    lifted = np.clip(yb / np.maximum(ya, 0.02), 1, 3)
+    return np.where(smooth, (b + 0.001) / (a * lifted + 0.001), 0)
+
+
+def _colour_places(before: np.ndarray, after: np.ndarray) -> list[tuple[Any, str]]:
+    """Where colour moved most, and the most coloured deep shade.
+
+    Moved: distance in CIELAB a, b from the start's colour at the new brightness (darkening
+    alone takes colour down in step with lightness), less what the whole picture did."""
+    import cv2
+
+    from lumora.core.color import rgb_to_lab, srgb_to_work
+    from lumora.core.image import srgb_to_linear
+
+    def lab(img: np.ndarray) -> np.ndarray:
+        return rgb_to_lab(srgb_to_work(srgb_to_linear(
+            cv2.blur(np.clip(img, 0, 1).astype(np.float32), (41, 41)))))
+
+    a, b = lab(before), lab(after)
+    scale = np.clip(b[..., :1] / np.maximum(a[..., :1], 1), 0, 1.5)
+    # what burnt out has no colour to lose, what is black shows none
+    seen = (a[..., 0] > 8) & (b[..., 0] > 8) & (a[..., 0] < 92)
+    out: list[tuple[Any, str]] = []
+    if seen.any():
+        d = (b - a * scale)[..., 1:]
+        d = d - np.median(d[seen], axis=0)
+        moved = np.where(seen, np.hypot(d[..., 0], d[..., 1]), 0)
+        out += [(p, "colour") for p in _peaks(moved, 1, COLOUR_MOVED)]
+    deep = (b[..., 0] > 0.5) & (b[..., 0] < 14)
+    if deep.mean() > 0.03:  # nobody sees a purple black until the picture is printed
+        tinted = np.hypot(b[..., 1], b[..., 2]) / (b[..., 0] + 2)
+        out += [(p, "shade") for p in _peaks(np.where(deep, tinted, 0), 1, SHADE_TINT)]
+    return out
+
+
+def _places(before: np.ndarray, after: np.ndarray) -> list[tuple[tuple[float, float], str]]:
+    """Where to look closely, and why."""
+    import cv2
+
+    from lumora.ai.artifacts import halo_map
+
+    light = _light_source(before)
+    out = [(light, "light")] if light else []
+    rim = cv2.blur(halo_map(before, after)[0].astype(np.float32), (31, 31)) * 255
+    out += [(p, "rim") for p in _peaks(rim, 2, 0.5)]
+    out += [(p, "noise") for p in _peaks(_grain_gain(before, after), 1, GRAIN_MORE)]
+    return out + _colour_places(before, after)
+
+
+def _close_look(before: np.ndarray, after: np.ndarray, at: tuple[float, float]) -> bytes:
+    """The same place of both pictures side by side, enlarged."""
     import cv2
 
     from lumora.ai.request import encode_jpeg
 
-    h, w = img.shape[:2]
-    side = min(CLOSE_PX, h, w)
+    h, w = after.shape[:2]
+    side = min(round(CLOSE_PX * max(h, w) / SIDE), h, w)
     x0 = int(np.clip(at[0] * w - side / 2, 0, w - side))
     y0 = int(np.clip(at[1] * h - side / 2, 0, h - side))
-    part = np.ascontiguousarray(img[y0:y0 + side, x0:x0 + side], np.float32)
-    return encode_jpeg(cv2.resize(part, (CLOSE_SHOWN, CLOSE_SHOWN),
-                                  interpolation=cv2.INTER_CUBIC))
+    pair = [np.ascontiguousarray(img[y0:y0 + side, x0:x0 + side], np.float32)
+            for img in (before, after)]
+    gain = float(np.clip(DARK / max(float(np.percentile(pair[1], 90)), 1e-3), 1, 4))
+    how = cv2.INTER_CUBIC if side < CLOSE_SHOWN else cv2.INTER_AREA
+    pair = [cv2.resize(np.clip(p * gain, 0, 1), (CLOSE_SHOWN, CLOSE_SHOWN), interpolation=how)
+            for p in pair]
+    line = np.ones((CLOSE_SHOWN, 8, 3), np.float32)
+    return encode_jpeg(np.hstack([pair[0], line, pair[1]]).clip(0, 1))
 
 
 def build_review_request(session, node_id: str | None = None, prompt: str | None = None
@@ -262,8 +335,9 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
     cam = session.camera_view(PAIR)
     left = cam if cam is not None else downscale(start, PAIR)
     got = session.measure(n.id)
-    light = _light_source(start)
-    spots = ([light] if light else []) + _worst_places(start, after, 2 if light else 3)
+    places = _places(start, after)
+    big = [session.start_view(n.params, CLOSE_FROM), session.display(n.params, CLOSE_FROM)
+           ] if places else []
     faces = [p.read_bytes() for p in
              session.closeups(n.id, FACE_SIDE, mark=bool(n.params.heal))[:MAX_FACES]]
     now = flatten(n.params.model_dump(mode="json"))
@@ -272,11 +346,12 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
         intent=[t for p in session.path(n.id) if (t := (p.plan.intent if p.plan else "")
                                                  or p.prompt)],
         presence={p: float(now[p]) for p in _RULE_FIELDS}, locked=list(session.state.locks),
-        close_looks=spots, face_looks=len(faces),
+        close_looks=[at for at, _ in places],
+        close_why=[why for _, why in places], face_looks=len(faces),
         healed=len(n.params.heal) if faces else 0, prompt=prompt,
         finish=session.finish(n.id), light_design=session.light_design(n.id),
         thumbnails=[encode_jpeg(_side_by_side([left, downscale(after, PAIR)])),
-                    encode_jpeg(after)] + [_close_look(after, s) for s in spots]
+                    encode_jpeg(after)] + [_close_look(*big, at) for at, _ in places]
         + faces)
 
 
@@ -295,6 +370,10 @@ def _record(session, node_id: str, res: ReviewResult, by: str, prompt: str | Non
                                          "metrics", "checks", "clamped") if k in done})
     session.note_review(node_id, {**report, "by": by})
     out["head"] = session.state.head
+    if out.get("nodes"):
+        out["next"] = ["prepare_review again: did the repair work, and what shows now? Repeat "
+                       "until the verdict is good, then show the photographer; after three "
+                       "rounds say what is left."]
     return out
 
 

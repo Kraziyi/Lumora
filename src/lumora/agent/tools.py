@@ -267,8 +267,8 @@ class SubmitEditInput(BaseModel):
       "photo's edit tree (one per stage or variant), returns their previews and a before/"
       "after image, and renders output_path if given (max_side, e.g. 1024, for a fast "
       "check of a large RAW). Also returns `metrics` (tone and its change, horizon tilt, "
-      "frame lost to crop) and `checks`: look at the images only when `checks` is not "
-      "empty, or for the final review. Returned images are 512 px looks at the new "
+      "frame lost to crop) and `checks`. Numbers miss much: after each turn look "
+      "closely with prepare_review. Returned images are 512 px looks at the new "
       "states; full-size previews are listed in preview_paths.", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:

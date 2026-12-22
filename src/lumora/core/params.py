@@ -454,11 +454,14 @@ class LightRays(BaseModel):
 
 class LightParams(BaseModel):
     """Shape the light that is in the picture (issue #125), after the local adjustments and
-    in this order: sculpt, rays, glow. Everything 0 is identity."""
+    in this order: sculpt, haze, rays, glow. Everything 0 is identity."""
 
     sculpt: float = Field(0.0, ge=0, le=1, description=(
         "Dodge and burn along the light that is there: lit slopes, clouds and walls get "
         "brighter, shaded ones darker, at most 1 stop; edges stay clean. 0.3-0.6 typical"))
+    haze: float = Field(0.0, ge=0, le=1, description=(
+        "Air between near and far: distant land takes the colour of the sky behind it, near "
+        "land stays clear; needs masks sky and depth. 0.2-0.5 typical"))
     rays: list[LightRays] = Field(default_factory=list, max_length=4)
     glow: float = Field(0.0, ge=0, le=1, description=(
         "Soft bloom around bright areas (Orton effect); 0.15-0.4 typical"))
@@ -468,7 +471,7 @@ class LightParams(BaseModel):
     glow_warmth: float = Field(0.0, ge=-1, le=1)
 
     def is_identity(self) -> bool:
-        return not (self.sculpt or self.glow or any(r.strength for r in self.rays))
+        return not (self.sculpt or self.haze or self.glow or any(r.strength for r in self.rays))
 
 
 class HealSpot(BaseModel):

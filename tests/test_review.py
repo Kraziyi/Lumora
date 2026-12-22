@@ -179,6 +179,75 @@ def test_the_sun_gets_a_close_look_but_glints_do_not():
     assert abs(x - 215 / 600) < 0.03 and abs(y - 95 / 400) < 0.04
 
 
+def _kinds(before, after):
+    from lumora.ai.review import _places
+
+    return {why: at for at, why in _places(before, after)}
+
+
+def test_grainier_smooth_areas_and_drained_shade_get_a_close_look():
+    img, _ = ridge(noise=0)
+    start = to_display(img)
+    assert _kinds(start, start) == {}
+    rng = np.random.default_rng(0)
+    grainy = start.copy()  # mottled sky at the right
+    grainy[60:200, 500:680] += cv2.GaussianBlur(
+        rng.normal(0, 0.25, (140, 180)).astype(np.float32), (0, 0), 2)[..., None]
+    x, y = _kinds(start, grainy.clip(0, 1))["noise"]
+    assert 0.65 < x < 0.98 and 0.08 < y < 0.45
+    drained = start.copy()  # the blue at the upper left goes grey, as bright as before
+    area = drained[20:180, 40:260]
+    area[:] = area.mean(axis=2, keepdims=True)
+    x, y = _kinds(start, drained)["colour"]
+    assert x < 0.4 and y < 0.42
+
+
+def test_coloured_blacks_get_a_close_look():
+    img, sky = ridge()
+    img[sky == 0] *= 0.08
+    start = to_display(img)
+    purple = start.copy()
+    purple[400:, 100:400] = (0.09, 0.03, 0.1)
+    x, y = _kinds(start, purple)["shade"]
+    assert 0.1 < x < 0.6 and y > 0.75
+
+
+def test_a_darker_picture_is_no_colour_damage():
+    img, _ = ridge()
+    p = EditParams(tone=ToneParams(exposure_ev=-0.8))
+    assert "colour" not in _kinds(to_display(img), to_display(render(img, p)))
+
+
+def test_close_looks_show_before_and_after(photo):
+    from lumora.ai.review import CLOSE_SHOWN, build_review_request
+
+    s = EditSession.open(photo)
+    n = s.tweak({"presence.texture": 1.0, "presence.clarity": 0.9})
+    req = build_review_request(s, n.id)
+    assert req.close_looks and len(req.close_why) == len(req.close_looks)
+    pair = cv2.imdecode(np.frombuffer(req.thumbnails[2], np.uint8), 1)
+    assert pair.shape[0] == CLOSE_SHOWN and pair.shape[1] > 2 * CLOSE_SHOWN
+
+
+def test_the_check_is_asked_for_until_it_is_good(photo):
+    """Every change is looked at again, a repair too (owner rule, 2026-12-22)."""
+    from lumora.ai.edit import prepare_edit, submit_edit
+    from lumora.ai.review import prepare_review, submit_review
+
+    def asked(res):
+        return any("prepare_review" in t for t in res.get("next", []))
+
+    plan = {"adjustments": {"tone": {"contrast": 0.2}}}
+    assert asked(submit_edit(prepare_edit(photo), plan))
+    fixed = submit_review(prepare_review(photo), {
+        "verdict": "fix", "issues": [{"kind": "flat"}],
+        "plan": {"deltas": {"tone": {"contrast": 0.1}}}})
+    assert asked(fixed)
+    assert not asked(submit_review(prepare_review(photo), {"verdict": "good"}))
+    assert asked(submit_edit(prepare_edit(photo, "warmer"), {
+        "adjustments": {"color": {"temperature_shift": 0.1}}}))
+
+
 def test_after_an_edit_the_next_steps_are_named(photo):
     from lumora.ai.edit import prepare_edit, submit_edit
 

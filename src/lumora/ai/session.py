@@ -693,6 +693,8 @@ class EditSession:
 
         if (any(named_in(la.mask) for la in params.local) or params.retouch != RetouchParams()
                 or params.protect.skin > 0 or params.protect.feathers > 0
+                or params.light.haze > 0
+                or any(r.mask is not None and named_in(r.mask) for r in params.light.rays)
                 or params.deblur.amount > 0 or params.lens.defringe_mask):
             return self.masks()
         return None
@@ -1224,7 +1226,7 @@ class EditSession:
                 ) -> dict[str, Any]:
         """{"metrics", "checks"} of a state (lumora.ai.checks): tone (with the change from
         `against`, default its parent), remaining horizon tilt and frame lost to geometry.
-        Measured on a small render; look at the image only when `checks` is not empty."""
+        Measured on a small render; what it misses shows in the close looks of the review."""
         from lumora.ai.artifacts import SIDE, artifact_metrics
         from lumora.ai.checks import (
             ANALYSIS_SIDE,
