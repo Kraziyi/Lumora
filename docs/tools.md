@@ -309,7 +309,9 @@ highlight/shadow clipping %, mean saturation; `submit_edit` adds `delta` vs the 
 state), `geometry` (residual horizon tilt, % of frame lost to rotation + crop), `stars`
 (`stack_astro`: count, FWHM, elongation, FWHM growth vs reference), `merge` (% frames
 rejected), `regions` and `mask` (`process_milky_way`: sky/ground L, a*, b*, noise, sky
-clipping; mask coverage, edge ratio, confidence, uncertain band). All thresholds live in
+clipping; mask coverage, edge ratio, confidence, uncertain band), `camera` (`submit_edit`:
+contrast and colourfulness lost and middle tone darkened compared with the camera's own
+rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06). All thresholds live in
 one table, `THRESHOLDS` in `lumora/ai/checks.py`: e.g. highlight clipping > 1 %, star
 elongation > 1.3, alignment residual > 1 px, horizon tilt > 1°, crop loss > 30 %, mask
 uncertainty > 5 %. `alignment_residual` is the phase-correlation residual after alignment,
