@@ -120,7 +120,9 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
     small: dict[str, np.ndarray] = {}
     if want & set(PORTRAIT_NAMES):
         out.masks.update(_portrait(img, want, backend, faces, out))
-        want -= set(PORTRAIT_NAMES)
+        # "background" is shared with birds: the person's background wins when a face gave
+        # one, otherwise a bird may still provide it
+        want -= set(PORTRAIT_NAMES) - ({"background"} - set(out.masks))
         if not want:
             return out
     if backend != "rule":
