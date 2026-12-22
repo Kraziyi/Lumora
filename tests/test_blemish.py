@@ -714,3 +714,25 @@ def test_every_heal_spot_can_be_looked_at_enlarged(portrait_session):
     s.tweak({"retouch.blemish_removal": 0})
     none = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals"})
     assert none["images"] == [] and none["spots"] == []
+
+
+def test_a_heal_beside_a_bright_edge_does_not_lighten_the_shadow():
+    """Round 7 (9362): a spot in the shadow beside a lit fingertip was healed into a pale
+    disc, the rebuilt level taking in the bright side of its ring. A heal may lighten a
+    mark up to the shadow it sits in, never above it."""
+    rng = np.random.default_rng(5)
+    n = 160
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    skin = np.array([0.30, 0.17, 0.11], np.float32)
+    lit = xx > 86 + 0.15 * (yy - 80)  # a lit finger's edge, slightly slanted
+    level = np.where(lit, 1.0, 0.18).astype(np.float32)
+    level = cv2.GaussianBlur(level, (0, 0), 1.2)
+    img = skin * level[..., None] * rng.normal(1, 0.02, (n, n, 1)).astype(np.float32)
+    c = (76, 80)  # in the shadow, its ring reaching onto the lit side
+    d2 = (xx - c[0]) ** 2 + (yy - c[1]) ** 2
+    marked = img * (1 - 0.3 * np.exp(-d2 / (2 * 3.0 ** 2)))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(c[0] / n, c[1] / n)],
+                                                    radius=7 / n, by="blemish")])
+    spot = (d2 <= 6 ** 2) & ~lit
+    shade = luminance(img)[spot].mean()
+    assert luminance(out)[spot].mean() < 1.06 * shade

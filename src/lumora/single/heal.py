@@ -152,11 +152,29 @@ def _shows(result: np.ndarray, hole: np.ndarray, r: int) -> float:
     return max(step, PATCH_TEXTURE / max(ratio, 1e-6))
 
 
+CAP_MARGIN = 0.03  # log: how far a heal may lift a mark above its ring's darker side
+
+
 def _plane_fill(v: np.ndarray, known: np.ndarray, fit: np.ndarray, sig: float
                 ) -> np.ndarray:
     """`v` (one channel) inside the unknown part rebuilt from around it: the plane fitted
     on `fit` (so the light's fall-off goes on through) plus a smooth membrane of what the
     plane misses."""
+    plane, e, use, mad = _robust_plane(v, fit)
+    b = v[fit]
+    # only skin like the ring's goes into the membrane (not hair or an eye in the box)
+    k = (known & (np.abs(v - plane - np.median(e[use])) <= 3 * mad)).astype(np.float32)
+    res = cv2.GaussianBlur((v - plane) * k, (0, 0), sig) / np.maximum(
+        cv2.GaussianBlur(k, (0, 0), sig), 1e-6)
+    lo, hi = np.percentile(b[use], [2, 98])
+    span = hi - lo
+    return np.clip(plane + res, lo - span, hi + span).astype(np.float32)
+
+
+def _robust_plane(v: np.ndarray, fit: np.ndarray
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """A plane fitted to `v` on `fit`, leaving out what does not follow it; returns the
+    plane, the residuals on `fit`, which of them were used, and their spread."""
     hh, ww = v.shape
     yy, xx = np.mgrid[0:hh, 0:ww].astype(np.float32)
     a = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
@@ -171,13 +189,7 @@ def _plane_fill(v: np.ndarray, known: np.ndarray, fit: np.ndarray, sig: float
             break
         use = nxt
     plane = coef[0] * xx + coef[1] * yy + coef[2]
-    # only skin like the ring's goes into the membrane (not hair or an eye in the box)
-    k = (known & (np.abs(v - plane - np.median(e[use])) <= 3 * mad)).astype(np.float32)
-    res = cv2.GaussianBlur((v - plane) * k, (0, 0), sig) / np.maximum(
-        cv2.GaussianBlur(k, (0, 0), sig), 1e-6)
-    lo, hi = np.percentile(b[use], [2, 98])
-    span = hi - lo
-    return np.clip(plane + res, lo - span, hi + span).astype(np.float32)
+    return plane, e, use, mad
 
 
 def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
@@ -203,12 +215,23 @@ def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
     lg = np.log(np.maximum(box, 1e-6)).astype(np.float32)
     sig = max(1.0, r / 6)  # pores and grain finer than this stay
     new = np.empty_like(lg)
+    lows = np.empty_like(lg)
+    fills = np.empty_like(lg)
     for k in range(3):
         low = cv2.GaussianBlur(lg[..., k], (0, 0), sig)
         hf = lg[..., k] - low
         lim = 2.0 * float(np.std(hf[fit]))
-        new[..., k] = _plane_fill(low, known, fit, max(2.0, float(r))) + np.clip(
-            hf, -lim, lim)
+        lows[..., k] = low
+        fills[..., k] = _plane_fill(low, known, fit, max(2.0, float(r)))
+        new[..., k] = fills[..., k] + np.clip(hf, -lim, lim)
+    # Never lighten a mark above the shadow it sits in (round 7, 9362: a spot in the shade
+    # beside a lit fingertip became a pale disc). The cap is a plane through the ring's
+    # darker half: on a smooth fall-off it is the same plane, across a step it is the shade.
+    y0_, yf = lows.mean(axis=2), fills.mean(axis=2)
+    dark = fit & (y0_ <= np.median(y0_[fit]))
+    cap = _robust_plane(y0_, dark)[0] if dark.sum() >= 12 else yf
+    excess = np.maximum(yf - np.maximum(y0_, cap + CAP_MARGIN), 0)
+    new -= excess[..., None]
     t = np.clip((1.0 - d) / 0.35, 0, 1)
     alpha = (t * t * (3 - 2 * t) * np.float32(s.strength))[..., None]
     box[:] = np.exp(lg + (new - lg) * alpha)
