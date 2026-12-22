@@ -52,6 +52,11 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
                               "look at sky and skin"),
     "darker_by": (0.06, "darker than the camera JPEG: middle tone -{v:.2f} (> {t:g}): "
                         "look at both"),
+    "colour_gain_pct": (40.0, "much more colourful than the camera JPEG: +{v:.0f} % (> {t:g} %): "
+                              "does it still look natural? edit_strength 0.5 or less warmth "
+                              "and saturation"),
+    "went_black_pct": (10.0, "{v:.0f} % of the picture went black (> {t:g} %) though the camera "
+                             "JPEG shows shapes there: lift it locally"),
 }
 LOWER_LIMITS = {"mask_coverage_pct"}
 
@@ -250,21 +255,30 @@ def _colourfulness(d: np.ndarray) -> float:
 def camera_metrics(display: np.ndarray, camera: np.ndarray) -> dict[str, Any]:
     """How an edit compares with the camera's own rendering (both sRGB display, 0..1, any
     size): contrast (spread of display luminance) and colourfulness lost, in %, and how
-    much darker the middle tone got. Positive = worse than the camera.
+    much darker the middle tone got. Positive = worse than the camera. The other way round,
+    colour gained and the share of the picture that lost its shapes to black: edits that
+    start from a good picture more often go too far than not far enough (landscape retest,
+    2026-12-22).
 
     Real-photo review (2026-12-21): four of five portrait edits ended flatter, greyer or
     darker than the camera JPEG without any check noticing. A deliberate moody look may
     trip these; they only ask the AI to look at both."""
-    def stats(img: np.ndarray) -> tuple[float, float, float]:
+    def stats(img: np.ndarray) -> tuple[float, float, float, np.ndarray]:
         d = _small(np.clip(img, 0, 1), 256)
         y = 0.2126 * d[..., 0] + 0.7152 * d[..., 1] + 0.0722 * d[..., 2]
-        return float(y.std()), _colourfulness(d), float(np.median(y))
+        return float(y.std()), _colourfulness(d), float(np.median(y)), y
 
-    c, k, m = stats(display)
-    c0, k0, m0 = stats(camera)
+    c, k, m, y = stats(display)
+    c0, k0, m0, y0 = stats(camera)
+    # shares, not pixel pairs: the edit may be cropped or straightened
+    black = float((y < 0.03).mean() - (y0 < 0.03).mean()) - float((y0 < 0.05).mean()
+                                                                  - (y0 < 0.03).mean())
     return {"contrast_loss_pct": _r(100 * (1 - c / max(c0, 1e-6)), 1),
             "colour_loss_pct": _r(100 * (1 - k / max(k0, 1e-6)), 1),
-            "darker_by": _r(m0 - m)}
+            "darker_by": _r(m0 - m),
+            # a nearly grey photo gains a lot in % from very little
+            "colour_gain_pct": _r(100 * max(0.0, (k - k0) / max(k0, 0.08)), 1),
+            "went_black_pct": _r(100 * max(0.0, black), 1)}
 
 
 def _walk(metrics: dict[str, Any]):

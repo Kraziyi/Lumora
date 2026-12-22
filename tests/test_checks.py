@@ -182,3 +182,19 @@ def test_railings_behind_a_person_are_not_a_tilt():
     assert "tilt_deg" not in geometry_metrics(flat, level=for_portrait(level))
     level["rotate_deg"] = 2.0
     assert geometry_metrics(flat, level=for_portrait(level))["tilt_deg"] == 2.0
+
+
+def test_going_too_far_from_the_camera_fires():
+    from lumora.ai.checks import camera_metrics
+
+    cam = _camera()
+    y = (0.2126 * cam[..., 0] + 0.7152 * cam[..., 1] + 0.0722 * cam[..., 2])[..., None]
+
+    def checks(img, ref=cam):
+        return run_checks({"camera": camera_metrics(np.clip(img, 0, 1), ref)})
+
+    assert _fires(checks(y + (cam - y) * 1.8), "more colourful")
+    assert not _fires(checks(y + (cam - y) * 1.2), "more colourful")
+    night = cam * 0.12
+    assert _fires(checks(night * 0.2, night), "went black")
+    assert not _fires(checks(night * 0.9, night), "went black")

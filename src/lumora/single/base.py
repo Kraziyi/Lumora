@@ -82,6 +82,8 @@ def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarr
 
     a, b = curve(lo), curve(hi)
     out = a + (x - lo) / np.maximum(hi - lo, 1e-9) * (b - a)
+    if p.per_channel:
+        out = out + np.float32(p.per_channel) * (curve(x) - out)
     return out.astype(np.float32, copy=False)
 
 

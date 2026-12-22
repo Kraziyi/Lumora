@@ -217,3 +217,20 @@ def test_a_dark_face_does_not_burn_out_the_picture():
     assert 0 < ev < 0.55 and (img * 2 ** ev).max() <= 1.0
     img[:20] = 1.0  # already white: does not hold the rest back
     assert face_exposure(img, skin) == pytest.approx(ev, abs=0.02)
+
+
+def test_the_glow_of_a_low_sun_turns_yellow_like_in_the_camera():
+    """A hue-preserving curve keeps it orange up to a hard white disc (real sunset, 2026-12-22)."""
+    yy, xx = np.mgrid[0:200, 0:300].astype(np.float32)
+    r = np.hypot(xx - 180, yy - 80)
+    glow = 0.1 + 2.2 * np.exp(-r / 14) + 0.55 * np.exp(-r / 70)
+    img = glow[..., None] * np.array([1, 0.52, 0.16], np.float32) * (0.3 + 0.7 * np.exp(
+        -((yy - 80) / 45) ** 2))[..., None]
+    img = np.clip(srgb_to_work(img.astype(np.float32)), 0, 1)
+    x = np.clip(work_to_srgb(img) * 1.5, 0, None)
+    cam = linear_to_srgb(1 - np.exp(-1.25 * x)).astype(np.float32)  # each channel by itself
+    base, _ = fit_camera_look(img, cam)
+    assert base.per_channel > 0
+    got = linear_to_srgb(np.clip(work_to_srgb(render(img, EditParams(base=base), meta=RAW)), 0, 1))
+    for d in (15, 25, 40):  # green says yellow or orange
+        assert abs(got[80, 180 + d, 1] - cam[80, 180 + d, 1]) < 0.04, d

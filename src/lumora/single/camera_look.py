@@ -30,6 +30,8 @@ MIN_LIKE = 0.8  # correlation of the coarse picture with the camera's
 MAX_OFF = 0.08  # mean difference of the coarse lightness
 RIDGE = 0.002  # how much evidence it takes to change colours
 MAX_MIX = 0.6
+MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
+GENERAL_MIX = 0.7
 
 
 def _fit_size(img: np.ndarray, side: int = SIDE) -> np.ndarray:
@@ -109,20 +111,25 @@ def _colors(a: np.ndarray, cam: np.ndarray, base: BaseParams) -> list[tuple[floa
 
 
 def _color_error(img: np.ndarray, cam: np.ndarray) -> float:
-    a, b = (rgb_to_lab(np.clip(_tiny(x), 0, None)[None])[0, :, 1:] for x in (img, cam))
-    return float(np.hypot(*(a - b).T).mean())
+    """Mean CIELAB a, b difference. The brightest twentieth (the glow around a low sun, where
+    cameras turn orange into yellow) counts as much as all the rest."""
+    a, b = (rgb_to_lab(np.clip(_tiny(x), 0, None)[None])[0] for x in (img, cam))
+    off = np.hypot(*(a - b)[:, 1:].T)
+    bright = b[:, 0] >= np.percentile(b[:, 0], 95)
+    return float(0.5 * off.mean() + 0.5 * off[bright].mean())
 
 
-def _tone(a: np.ndarray, want: np.ndarray, color: list) -> BaseParams:
+def _tone(a: np.ndarray, want: np.ndarray, color: list, mix: float = 0.0) -> BaseParams:
     src = _light(a)
     curve = _curve(src, want)
     q = np.linspace(0.2, 99.8, 400)
     # the curve acts on the largest and smallest channel: correct for coloured pictures
     for _ in range(2):
-        got = _light(apply_base(a, BaseParams(profile="camera", curve=curve, color=color)))
+        got = _light(apply_base(a, BaseParams(profile="camera", curve=curve, color=color,
+                                               per_channel=mix)))
         curve = _curve(src, np.interp(_curve_y(curve, src), np.percentile(got, q),
                                       np.percentile(want, q)))
-    return BaseParams(profile="camera", curve=curve, color=color)
+    return BaseParams(profile="camera", curve=curve, color=color, per_channel=mix)
 
 
 def fit_camera_look(img: np.ndarray, camera: np.ndarray) -> tuple[BaseParams | None, dict]:
@@ -135,14 +142,16 @@ def fit_camera_look(img: np.ndarray, camera: np.ndarray) -> tuple[BaseParams | N
     want = _light(cam)
     if float(want.std()) < 0.01 or float(_light(a).std()) < 0.002:
         return None, {"note": "no contrast to fit"}
-    base = _tone(a, want, [])
-    error = _color_error(apply_base(a, base), cam)
-    color = _colors(a, cam, base)
-    if color:
-        better = _tone(a, want, color)
-        now = _color_error(apply_base(a, better), cam)
-        if now < 0.9 * error:
-            base, error = better, now
+    base, error = BaseParams(), np.inf
+    for mix in MIXES:
+        plain = _tone(a, want, [], mix)
+        tries = [plain]
+        if color := _colors(a, cam, plain):
+            tries.append(_tone(a, want, color, mix))
+        for tried in tries:
+            now = _color_error(apply_base(a, tried), cam)
+            if now < 0.95 * error:  # only for a visible gain: simpler looks come first
+                base, error = tried, now
     got = _coarse(_light(apply_base(a, base)))
     ref = _coarse(want)
     like = float(np.corrcoef(got.ravel(), ref.ravel())[0, 1])
@@ -167,7 +176,7 @@ def start_look(img: np.ndarray, camera: np.ndarray | None) -> tuple[BaseParams, 
             return base, {"decided_by": "camera", **info}
     else:
         info = {"note": "the file has no camera JPEG"}
-    return BaseParams(profile="camera", curve=[]), {"decided_by": "general", **info}
+    return BaseParams(profile="camera", per_channel=GENERAL_MIX), {"decided_by": "general", **info}
 
 
 __all__ = ["GENERAL_CURVE", "fit_camera_look", "start_look"]

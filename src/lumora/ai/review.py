@@ -74,7 +74,10 @@ and pleasant?) and as a photographer (light, depth, colour harmony, attention on
 Look for: bright or dark rims at the skyline and around the subject, bands in the sky, crunchy
 or plastic texture, grey sky or skin, green or orange skin, a visible seam between sky and
 land, a sun or moon gone grey or ringed, lost highlights,
-a flat or dull result. A look that was asked for is not a fault.
+colour pushed past what is natural (a sunset as one flat orange), a flat or dull result.
+A look that was asked for is not a fault.
+An edit that is no better than the left one is "worse_than_start": then the plan goes back
+towards the start.
 verdict: "good" = export it; "fix" = better than the start but something needs repair;
 "worse_than_start" = an ordinary viewer would prefer the left one.
 issues: kind is one of """ + ", ".join(KINDS) + """; at = where, 0..1 of the result.
@@ -91,6 +94,7 @@ Answer with one JSON object only:
 _KIND = {"halo": "halo", "banding_pct": "banding", "noise_gain": "noise",
          "highlights_clipped_pct": "clipping", "shadows_clipped_pct": "clipping",
          "contrast_loss_pct": "flat", "colour_loss_pct": "grey", "darker_by": "dark",
+         "colour_gain_pct": "over_processed", "went_black_pct": "dark",
          "tilt_deg": "tilt", "frame_lost_pct": "composition"}
 
 

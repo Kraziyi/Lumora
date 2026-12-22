@@ -156,8 +156,13 @@ class TorchRender:
             self.tables[key] = self.tensor(camera_table(p))
         table = self.tables[key]
         lo, hi = x.amin(-1, keepdim=True), x.amax(-1, keepdim=True)
-        a, b = (table[(v.clamp(0, 1).sqrt() * (len(table) - 1) + 0.5).int()] for v in (lo, hi))
-        return a + (x - lo) / (hi - lo).clamp_min(1e-9) * (b - a)
+
+        def curve(v):
+            return table[(v.clamp(0, 1).sqrt() * (len(table) - 1) + 0.5).int()]
+
+        a, b = curve(lo), curve(hi)
+        out = a + (x - lo) / (hi - lo).clamp_min(1e-9) * (b - a)
+        return out + p.per_channel * (curve(x) - out) if p.per_channel else out
 
     def dehaze(self, x, amount, key):
         field = current_region(*x.shape[:2]).fields.get(f"dehaze:{key}")

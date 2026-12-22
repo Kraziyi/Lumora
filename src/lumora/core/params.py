@@ -33,6 +33,10 @@ class BaseParams(BaseModel):
     color: list[tuple[float, float, float]] = Field(
         default_factory=list, description="profile 'camera': 3x3 matrix to the camera's own "
                                           "colours, greys unchanged; empty = none")
+    per_channel: float = Field(
+        0.0, ge=0, le=1, description="How far the curve acts on each channel by itself, as in "
+                                     "a camera: a bright orange glow turns yellow, then "
+                                     "white. 0 keeps the hue")
     baseline_exposure_ev: float | None = Field(
         None, ge=-3, le=3, description="Override the file's BaselineExposure (DNG)")
 
