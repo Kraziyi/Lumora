@@ -134,7 +134,7 @@ not done yet.
 | single | `auto_tone` | exposure, highlights and shadows from the histogram | is itself the rule fallback |
 | single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without downloaded models, rules give sky, foreground and depth; a photo without sky has neither sky nor foreground. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
 | single | `segment_object` | cut out whatever the AI points at (a lake, a ridge, one building) as a named mask of this photo, then usable as a local target. `points` are joined, `exclude` points left out, or a `box`; coordinates are those of the picture `prepare_edit` shows, also after straightening and cropping. Returns the photo with the rest darkened. EfficientSAM, 41 MB, downloaded with `models: true` | the AI points |
-| single | `detect_objects` | people, birds, animals, vehicles and everyday objects with label, score, box and the main subject. YOLOX-s, 36 MB, downloaded with `models: true` | — |
+| single | `detect_objects` | people, birds, animals, vehicles and everyday objects with label, score, box and the main subject; `birds` adds the eye, head and which way each bird looks. YOLOX-s, 36 MB, downloaded with `models: true` | — |
 | single | `detect_sensor_dust` | sensor dust: dark spots fixed in position across a batch (smooth areas such as sky only); returns `EditParams.heal` entries (`by: detect`) to confirm and apply to the batch | — |
 | single | `measure_portrait_tone` | portrait tone numbers: skin zone p5/p50/p95, lighting ratio and key side, shine (clipped %, largest hotspot), skin unevenness vs. texture (scaled to the face), subject/background separation, skin colour (CIELAB hue, chroma, green/magenta lean), warnings; `null` without a face, with `reason`. The same block goes into AI requests as `stats.portrait` when the photo has portrait masks | — |
 | single | `detect_blemishes` | blemishes (acne, red marks, small dark spots) on each face's skin and the body skin away from the faces, found at the face's scale (round, 2-12 % of the eye distance, darker or redder than the skin around); moles listed apart and kept. Returns the spots and their heal entries | which to remove: a plan's `retouch.blemish_removal` (strength, `keep_moles`) or its `heal` list; nothing is removed otherwise |
@@ -253,6 +253,9 @@ and why; `cull_undo` steps back.
   are black, blown or without any focus. The AI may keep a softer frame for its moment.
 - With faces, exposure and focus are judged on the faces, so a backlit portrait with a blown
   sky is not marked down (#183). Eyes are measured only when a face is large enough.
+- With a bird (detector downloaded), its eye, head and body are measured at full resolution:
+  `eye`, `body`, `sharp_part` (share of the bird that is sharp), blown feathers. The sheet shows
+  the heads. By rule a sharp eye on a blurred body never wins a burst (#119).
 - Photos the person decided are never changed; a model answer that contradicts one is
   refused with the frame named.
 - `lumora cull FOLDER` runs the same steps by rule (or `--provider`) and prints one line per
@@ -307,6 +310,21 @@ turned, and where neck, elbows, wrists, knees and ankles would be for an upright
 is refused. `submit_framing`, `auto_framing` and `set_geometry` return `checks` for too little
 or too much space above the head, a lower edge at a joint, and a turned face with little room
 in front; these are advice, not errors. A crop set by hand stays locked as before.
+
+## Birds (#118-#121)
+
+Once the object detector is there (`detect_objects` with `models: true`), a photo with a bird
+has the local targets `bird`, `bird_head`, `bird_eye` and `background`. The eye is found without
+a model; when no spot is convincing there is no head or eye mask, and `segment_object` with the
+name `bird_eye` sets it by hand.
+
+- `protect.feathers` (1 on photos with a bird) keeps feather hues within 10 degrees of their own,
+  white feathers untinted and highlights below clipping; a plan may set it to 0 for a look.
+- `deblur.amount` takes a slight, even movement (3-25 px) out of the bird. Length and direction
+  are measured on the photo; a longer or unclear one is refused in `warnings`.
+- Sharpening in a local adjustment never overshoots an edge by more than 7 % of its height.
+- `prepare_framing` lists the bird's box, eye and gaze; `checks` tell when it has too little room
+  in front. The rule crops only when the eye can go on a third with the whole bird in the frame.
 
 ## Metrics and checks (#73)
 
