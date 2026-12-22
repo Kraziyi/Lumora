@@ -30,6 +30,7 @@ from lumora.core.io import to_display
 
 CLIP = 0.995
 SKIN_HUE_RANGE = (35.0, 72.0)  # CIELAB hue angle of skin across skin types, D65
+SKIN_SAMPLE_HUES = (340.0, 110.0)  # hues sampled as skin at all (wraps through 0)
 SKIN_CLIPPED_WARN_PCT = 0.5
 ZONE_RANGE = (4.0, 7.5)
 
@@ -70,6 +71,16 @@ def measure_skin(img: np.ndarray, skin: np.ndarray) -> dict[str, Any] | None:
     if sel.sum() < 50:
         return None
     lab = rgb_to_lab(img[sel][None])[0]
+    # Only plausible skin: not dark lenses, brows or hair in the mask, nor a burnt backlit
+    # rim (real-photo round 2: sunglasses read as "leans magenta"). Middle lightness, some
+    # chroma, a hue within a wide band around skin's (green and magenta leans still pass).
+    L, ca, cb = lab[:, 0], lab[:, 1], lab[:, 2]
+    lo, hi = np.percentile(L, [15, 90])
+    hue_all = np.degrees(np.arctan2(cb, ca)) % 360
+    ok = (L >= lo) & (L <= hi) & (np.hypot(ca, cb) >= 4) \
+        & ((hue_all <= SKIN_SAMPLE_HUES[1]) | (hue_all >= SKIN_SAMPLE_HUES[0]))
+    if ok.sum() >= 50:
+        lab = lab[ok]
     a, b = float(np.median(lab[:, 1])), float(np.median(lab[:, 2]))
     hue = float(np.degrees(np.arctan2(b, a))) % 360
     lean = None

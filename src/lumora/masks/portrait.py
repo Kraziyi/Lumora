@@ -309,8 +309,15 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     from lumora.masks.person import PERSON_NAMES, person_masks
 
     wanted_person = [k for k in names if k in PERSON_NAMES]
-    if wanted_person:
-        out.update(person_masks(img, faces, acc["skin"], wanted_person))
+    if wanted_person or "skin" in names:
+        pm = person_masks(img, faces, acc["skin"], PERSON_NAMES)
+        out.update({k: v for k, v in pm.items() if k in wanted_person})
+        if "person" in pm:
+            # skin-coloured pixels off the person (a warm backlit sky, a wall) are not skin
+            # (real-photo round 2: the skin mask was an ellipse over the sky round the head)
+            on = cv2.resize(pm["person"], (sw, sh), interpolation=cv2.INTER_AREA) \
+                if s < 1 else pm["person"]
+            acc["skin"] = acc["skin"] * np.clip(on, 0, 1)
     for k in names:
         if k not in acc or k in PERSON_NAMES:
             continue

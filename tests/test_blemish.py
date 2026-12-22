@@ -262,3 +262,69 @@ def test_closeup_check_views(portrait_session):
     pores = _check_view((skin + rng.normal(0, 0.02, (300, 300, 1))).astype(np.float32),
                         "uneven", 250)
     assert pores.std() < 0.03
+
+
+# ---- real-photo round 2 (2026-12-22): freckles, safe sources, skin on the person ----------
+
+def test_freckles_are_healed_not_kept_as_moles():
+    img, truth, faces, masks = _scene(freckles=12, mole=True)
+    res = detect_blemishes(img, masks, faces, 0.5)
+    mx, my = truth["mole"]
+    assert [b for b in res.kept if np.hypot(b.x - mx, b.y - my) * SIDE < 6]
+    assert len(res.kept) == 1  # only the mole
+    near = [b for b in res.found if any(np.hypot(b.x - fx, b.y - fy) * SIDE < 6
+                                        for fx, fy in truth["freckles"])]
+    assert len(near) >= 10 and {b.kind for b in near} == {"freckle"}
+
+
+def _iod_px(truth):
+    lm = truth["landmarks"]
+    return np.hypot(lm["eye_right"][0] - lm["eye_left"][0],
+                    lm["eye_right"][1] - lm["eye_left"][1]) * SIDE
+
+
+def test_heal_sources_stay_on_clean_skin_away_from_the_eyes():
+    import cv2
+
+    img, truth, faces, masks = _scene(blemishes=12, pores=0.04)
+    # a spot right beside the inner corner of the left eye (the pasted-eye case on 9369)
+    lm = truth["landmarks"]
+    ex, ey = lm["eye_left"][0] + 0.32 * (lm["eye_right"][0] - lm["eye_left"][0]), \
+        lm["eye_left"][1] + 0.1 * _iod_px(truth) / SIDE
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE]
+    sig = 0.018 * _iod_px(truth)
+    bump = np.exp(-((xx - ex * SIDE) ** 2 + (yy - ey * SIDE) ** 2) / (2 * sig * sig))
+    img = img * (1 - 0.3 * bump)[..., None] ** truth["skin"][..., None]
+    res = detect_blemishes(img, masks, faces, 0.6)
+    assert res.spots
+    eyes = cv2.dilate(truth["eyes"].astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    for s in res.spots:
+        assert s.source is not None
+        (x, y), = s.points
+        cx, cy = (x + s.source[0]) * SIDE, (y + s.source[1]) * SIDE
+        r = s.radius * SIDE * 1.2
+        disk = (xx - cx) ** 2 + (yy - cy) ** 2 <= r * r
+        assert truth["skin"][disk].mean() > 0.97, "source leaves the skin"
+        assert not (disk & eyes).any(), "source on an eye"
+
+
+def test_no_blemishes_off_the_person_or_on_hair():
+    img, truth, faces, masks = _scene(blemishes=12)
+    left = np.zeros((SIDE, SIDE), np.float32)
+    left[:, : SIDE // 2] = 1.0
+    res = detect_blemishes(img, {**masks, "hair": left}, faces, 0.5)
+    assert res.found and all(b.x > 0.5 - 4 / SIDE for b in res.found)
+    res = detect_blemishes(img, {**masks, "person": 1.0 - left}, faces, 0.5)
+    assert res.found and all(b.x > 0.5 - 4 / SIDE for b in res.found)
+
+
+def test_a_spot_without_clean_skin_around_is_left_alone():
+    img, truth, faces, masks = _scene(blemishes=12)
+    x, y, sig, _ = truth["blemishes"][0]
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE]
+    island = ((xx - x * SIDE) ** 2 + (yy - y * SIDE) ** 2 <= (6 * sig) ** 2)
+    others = np.hypot(xx - x * SIDE, yy - y * SIDE) > 60
+    skin = masks["skin"] * (island | others)
+    res = detect_blemishes(img, {**masks, "skin": skin}, faces, 0.5)
+    assert not any(np.hypot(b.x - x, b.y - y) * SIDE < 4 for b in res.found)
+    assert any("no clean skin" in n for n in res.notes)

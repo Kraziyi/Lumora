@@ -87,7 +87,8 @@ def test_body_skin_blemishes_are_found_at_the_face_scale():
     for x, y in spots:
         bump = np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 2.6 ** 2))
         img *= (1 - 0.3 * bump * arm)[..., None]
-    masks = dict(masks, skin=np.maximum(masks["skin"], arm.astype(np.float32)))
+    masks = dict(masks, skin=np.maximum(masks["skin"], arm.astype(np.float32)),
+                 person=np.maximum(masks["person"], arm.astype(np.float32)))
     res = detect_blemishes(img, masks, faces, 0.5)
     body = [b for b in res.found if b.face == -1]
     for x, y in spots:

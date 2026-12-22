@@ -11,8 +11,15 @@ smooth estimate of itself made only from skin (normalised convolution, so eyes, 
 lips and hair do not leak in). Luminance darker than that, or redder (log R/G), by more
 than `threshold` robust standard deviations of the skin's own texture makes a candidate.
 A candidate is kept when it is round (creases and hairs are long), between about 2 % and
-12 % of the IOD across, and surrounded by skin. Moles (much darker, not red) are kept on
-the photo unless asked, as they are part of a person's identity.
+12 % of the IOD across, and surrounded by skin. Moles (much darker, not red, larger than a
+freckle, or alone) are kept on the photo unless asked, as they are part of a person's
+identity; freckles (small dark marks, usually many) are healed like spots.
+
+Only skin on the person is searched (skin x person x (1 - hair) when those masks exist), and
+every spot gets its source here: a nearby disk of clean skin (no feature, hair or other
+spot in it) whose colour matches the spot's rim. A spot with no such source is left alone,
+since a heal from the wrong place (an eye, a lip, hair) is worse than the spot (real-photo
+round 2, 2026-12-22).
 """
 
 from __future__ import annotations
@@ -33,6 +40,12 @@ MIN_IOD = 40.0  # below this a blemish is a pixel or two: nothing can be told ap
 SIZE_RANGE = (0.02, 0.12)  # spot diameter, in IOD
 MAX_ELONGATION = 2.6
 MOLE_DARK = 0.35  # log darkness of a mole's core (about 30 % darker than the skin)
+MOLE_MIN = 0.065  # a dark mark this wide (IOD) is a mole; smaller ones are freckles
+MOLE_ALONE = 0.35  # unless no other dark mark lies within this distance (IOD)
+SOURCE_DIST = (2.5, 3.5, 5.0)  # source distances tried, in heal radii (as lumora.single.heal)
+SOURCE_MARGIN = 1.3  # the source disk, this many heal radii, must lie on clean skin
+SOURCE_MAX_DIFF = (0.12, 0.05)  # max log-luminance / log R/G difference source vs. rim
+RIM_SKIN = 0.7  # share of the spot's rim that must be skin
 MAX_SPOTS_PER_FACE = 300
 FEATURES = ("eyes", "brows", "lips", "teeth")
 
@@ -42,7 +55,7 @@ class Blemish:
     x: float  # normalised centre
     y: float
     diameter_iod: float
-    kind: str  # "spot" (darker) | "red" | "mole"
+    kind: str  # "spot" (darker) | "red" | "freckle" (small, dark) | "mole"
     score: float  # peak contrast in robust standard deviations
     face: int
 
@@ -153,6 +166,10 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         close = max(3, int(round(SIZE_RANGE[1] * iod * 1.5)) | 1)
         skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, cv2.getStructuringElement(
             cv2.MORPH_ELLIPSE, (close, close)))
+        if "person" in masks:
+            skin = skin * np.clip(sub(masks["person"]), 0, 1)
+        if "hair" in masks:
+            skin = skin * (1.0 - np.clip(sub(masks["hair"]), 0, 1))
         feat = np.zeros_like(skin)
         for k in FEATURES:
             if k in masks:
@@ -201,9 +218,9 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             continue
         peak = np.zeros(n, np.float32)
         np.maximum.at(peak, lab[seeds], z[seeds])
-        count = 0
+        cands = []
         for i in np.argsort(-peak):
-            if i == 0 or peak[i] <= 0 or count >= MAX_SPOTS_PER_FACE:
+            if i == 0 or peak[i] <= 0 or len(cands) >= MAX_SPOTS_PER_FACE:
                 continue
             area = stats[i, cv2.CC_STAT_AREA]
             diam = 2 * np.sqrt(area / np.pi)
@@ -225,17 +242,73 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                 kind = "mole"
             else:
                 kind = "red" if core_zr > core_zd else "spot"
-            cx, cy = cents[i]
+            cands.append((i, cents[i], diam, d_iod, kind, float(peak[i])))
+        # a mole is large, or alone; small dark marks near each other are freckles
+        dark_at = [c[1] for c in cands if c[4] in ("mole", "spot")]
+        for k, (i, cen, diam, d_iod, kind, pk) in enumerate(cands):
+            if kind != "mole":
+                continue
+            alone = sum(np.hypot(*(np.asarray(q) - cen)) < MOLE_ALONE * iod
+                        for q in dark_at) <= 1
+            if d_iod < MOLE_MIN and not alone:
+                cands[k] = (i, cen, diam, d_iod, "freckle", pk)
+        # clean skin to copy from: no feature, hair, crop edge or other mark within reach
+        clean = valid.copy()
+        marks = np.isin(lab, [c[0] for c in cands])
+        clean &= ~(cv2.dilate(marks.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        clean[[0, -1], :] = False
+        clean[:, [0, -1]] = False
+        room = cv2.distanceTransform(clean.astype(np.uint8), cv2.DIST_L2, 5)
+        low_y = cv2.GaussianBlur(y, (0, 0), 1.5)
+        low_rg = cv2.GaussianBlur(rg, (0, 0), 1.5)
+        hh, ww = y.shape
+        yy_, xx_ = np.mgrid[0:hh, 0:ww].astype(np.float32)
+        dropped = 0
+        for i, (cx, cy), diam, d_iod, kind, pk in cands:
             fx, fy = (x0 + (cx + 0.5) / sx) / w, (y0 + (cy + 0.5) / sy) / h
             b = Blemish(x=float(fx), y=float(fy), diameter_iod=float(d_iod), kind=kind,
-                        score=float(peak[i]), face=fi)
+                        score=pk, face=fi)
             if kind == "mole" and not include_moles:
                 res.kept.append(b)
                 continue
-            count += 1
+            r_w = 0.75 * diam + 1.0  # a margin round the visible edge (work px)
+            r_px = r_w / sx
+            r_h = r_w * 1.2  # lumora.single.heal widens the hole by 1.2
+            rr = np.hypot(xx_ - cx, yy_ - cy)
+            ring = (rr > r_h) & (rr <= 2.2 * r_h)
+            rim = ring & clean
+            src = None
+            # the heal blends its patch into the rim: a rim on an eye, lip or hair would
+            # carry that colour in (the orange disc beside the nose on 9390)
+            if rim.sum() >= 8 and (m[ring] > 0.5).mean() >= RIM_SKIN:
+                ty, trg = float(low_y[rim].mean()), float(low_rg[rim].mean())
+                best = np.inf
+                for dist in SOURCE_DIST:
+                    for a in np.arange(16) * (np.pi / 8):
+                        qx, qy = cx + dist * r_h * np.cos(a), cy + dist * r_h * np.sin(a)
+                        ix, iy = int(round(qx)), int(round(qy))
+                        if not (0 <= ix < ww and 0 <= iy < hh):
+                            continue
+                        if room[iy, ix] < SOURCE_MARGIN * r_h:
+                            continue
+                        dy_ = abs(float(low_y[iy, ix]) - ty)
+                        drg = abs(float(low_rg[iy, ix]) - trg)
+                        if dy_ > SOURCE_MAX_DIFF[0] or drg > SOURCE_MAX_DIFF[1]:
+                            continue
+                        cost = (dy_ / SOURCE_MAX_DIFF[0]) ** 2 + (drg / SOURCE_MAX_DIFF[1]) \
+                            ** 2 + 0.02 * dist
+                        if cost < best:
+                            best, src = cost, (qx - cx, qy - cy)
+            if src is None:
+                dropped += 1
+                continue
             res.found.append(b)
-            r_px = (0.75 * diam + 1.0) / sx  # a margin round the visible edge
             res.spots.append(HealSpot(points=[(b.x, b.y)],
                                       radius=float(min(max(r_px, 1.5) / w, 0.25)),
+                                      source=(float(src[0] / sx / w), float(src[1] / sy / h)),
                                       by="blemish"))
+        if dropped:
+            who = f"face {fi}" if fi >= 0 else "body"
+            res.notes.append(f"{who}: {dropped} spot(s) left alone: no clean skin of the "
+                             "same colour nearby to copy from")
     return res
