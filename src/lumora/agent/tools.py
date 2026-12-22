@@ -236,7 +236,7 @@ class PrepareEditInput(BaseModel):
       "branches from an earlier state.", PrepareEditInput,
       category="ai",
       decision=Decision("How to edit this photo (scene, issues, look, prompt).", "grading",
-                        "auto_tone + rule-based grade"))
+                        "rule-based grade"))
 def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.edit import prepare_edit
@@ -294,7 +294,7 @@ class AutoEditInput(BaseModel):
       "edit a photo without you deciding. Records the step in the edit history.",
       AutoEditInput, category="ai",
       decision=Decision("How to edit this photo, by a built-in provider.", "grading",
-                        "auto_tone + rule-based grade"))
+                        "rule-based grade"))
 def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
     from lumora.ai.edit import edit_with_providers
     from lumora.ai.session import EditSession

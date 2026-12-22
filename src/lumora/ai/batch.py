@@ -3,7 +3,9 @@
 Sync is the photographer's choice (like Lightroom's Sync Settings), not a judgement, so no
 AI task is involved: the chosen sections of the source's HEAD replace the same sections of
 each target's HEAD, as a new `sync` state. Fields the photographer locked on a target are
-kept. Framing (`geometry`), lens corrections and local masks are per photo and are left out
+kept. The starting look taken from each
+photo's own camera JPEG (`base`), framing (`geometry`), lens corrections and local masks are
+per photo and are left out
 unless named in `only`.
 
 Healing (`heal`) is added to a target's own spots, never replaces them. Sensor dust
@@ -31,7 +33,7 @@ from lumora.core.export import ExportConfig, ExportOptions, load_export_config
 from lumora.core.params import EditParams, HealSpot
 
 SECTIONS = [k for k in EditParams.model_fields if k != "version"]
-PER_PHOTO = ("geometry", "lens", "local")
+PER_PHOTO = ("base", "geometry", "lens", "local")
 DEFAULT_SECTIONS = [s for s in SECTIONS if s not in PER_PHOTO]
 
 

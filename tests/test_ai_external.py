@@ -49,7 +49,7 @@ def test_submit_validates_records_and_renders(photo, tmp_path):
     s = EditSession.open(photo)
     p = s.current()
     assert p.color.temperature_shift == -0.3 and len(p.local) == 1
-    assert p.tone.exposure_ev != 0  # started from per-image auto exposure
+    assert p.tone.exposure_ev == 0  # a finished picture keeps the exposure it was given
     assert s.node().plan.intent == "cool and clear"
 
 

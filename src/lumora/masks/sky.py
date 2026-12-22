@@ -110,6 +110,50 @@ def sky_rule(img: np.ndarray, side: int = SIDE) -> np.ndarray:
     return cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 0.7)
 
 
+def _solid(logits: np.ndarray) -> np.ndarray:
+    """One guess as a clean mask. Where the model hesitates (clouds, calm water) its output
+    flips from cell to cell of its 4 px grid; averaged over a few cells it is one or the
+    other."""
+    raw = logits > 0
+    soft = cv2.GaussianBlur(np.clip(logits, -8, 8).astype(np.float32), (0, 0), 5.0) > 0
+    # firm pixels keep the sharp outline, hesitant areas take the average
+    hesitant = cv2.blur((np.abs(cv2.blur(raw.astype(np.float32), (13, 13)) - 0.5) < 0.4)
+                        .astype(np.float32), (13, 13)) > 0.8
+    return np.where(hesitant, soft, raw)
+
+
+def _join(taken: np.ndarray, like: np.ndarray) -> np.ndarray:
+    """The part of the pieces that hangs together from the top edge down, with the sky-like
+    holes in it (clouds) filled.
+
+    Water is as blue and as smooth as the sky; a piece that runs from one into the other does
+    so through a few weak pixels, which are cut here."""
+    h, w = taken.shape
+    r = max(2, round(0.006 * max(h, w)))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    m = cv2.copyMakeBorder(taken.astype(np.uint8), r, r, r, r, cv2.BORDER_REPLICATE)
+    core = cv2.morphologyEx(m, cv2.MORPH_OPEN, k)[r:-r, r:-r] > 0
+    main = _from_top(core)
+    if not main.any():
+        return _from_top(taken)
+    near = cv2.dilate(main.astype(np.uint8), k) > 0
+    out = taken & near
+    # gaps between branches: small separate pieces no lower than the sky itself
+    lowest = np.where(main.any(axis=1))[0].max()
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((taken & ~out).astype(np.uint8))
+    for i in range(1, n):
+        x, y, bw, bh, area = stats[i]
+        if area < 0.01 * h * w and y + bh <= lowest:
+            out |= lab == i
+    big = cv2.resize(like, (w, h), interpolation=cv2.INTER_LINEAR)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((~out).astype(np.uint8), connectivity=4)
+    for i in range(1, n):
+        x, y, bw, bh, _ = stats[i]
+        if y + bh < h and x > 0 and x + bw < w and big[lab == i].mean() > 0.35:
+            out |= lab == i
+    return out
+
+
 def sky_model(img: np.ndarray) -> np.ndarray | None:
     """Sky mask at the size of `img` from lumora.masks.segment, None when no piece at the top
     edge looks like sky."""
@@ -132,7 +176,7 @@ def sky_model(img: np.ndarray) -> np.ndarray | None:
             continue
         logits, _ = segment._candidates(small, np.array([[x * sw, py * sh]]), np.array([1]))
         best, top = None, 0.0
-        for m in logits > 0:
+        for m in (_solid(x) for x in logits):
             low = cv2.resize(m.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.5
             gain = _gain(low, like)
             if gain > top and _plausible(low, d, like):
@@ -141,6 +185,7 @@ def sky_model(img: np.ndarray) -> np.ndarray | None:
             taken |= best
     if not taken.any():
         return None
+    taken = _join(taken, like)
     low = cv2.resize(taken.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.5
     if not _plausible(low, d, like):
         return None

@@ -41,7 +41,7 @@ from lumora.accel.render_context import RenderContext, context
 from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import grow_px, rasterize
-from lumora.single.base import apply_base
+from lumora.single.base import apply_base, resolve_profile
 from lumora.single.blend import (
     REGRAIN_HALO,
     apply_gradient_map,
@@ -69,9 +69,29 @@ from lumora.single.skin_colour import (
     protect_skin,
 )
 from lumora.single.stars import separate_stars, star_halo, star_noise
-from lumora.single.tone import apply_curve, apply_tone
+from lumora.single.tone import apply_curve, apply_tone, expose, exposed_white
 
 __all__ = ["render", "render_global_color", "apply_tone", "apply_color"]
+
+
+def current_white() -> float:
+    reg = _REGION.get()
+    return 1.0 if reg is None else reg.white
+
+
+def white_level(img) -> float:
+    """Luminance of the whitest part of a source frame: 1 for a photo, more for a merged
+    HDR or a linear file that holds detail above white. `img`: an array or a tensor."""
+    few = img[::4, ::4] if min(img.shape[:2]) > 64 else img
+    few = few if isinstance(few, np.ndarray) else few.cpu().numpy()
+    return max(1.0, float(np.percentile(luminance(few), 99.99)))
+
+
+def late_white(p: EditParams, meta: dict[str, Any] | None, white: float) -> float:
+    """Where white is after exposure and base look."""
+    if resolve_profile(p.base, meta) != "linear":
+        return 1.0
+    return exposed_white(white, p.tone.exposure_ev)
 
 
 def _resolve_mask(adj: LocalAdjustment, base: np.ndarray,
@@ -94,7 +114,7 @@ def _apply_local(img: np.ndarray, adj: LocalAdjustment, key: str = "local",
     if backend:
         out = backend.grade(out, adj, local=True)
     else:
-        out = apply_tone(out, adj.tone)
+        out = apply_tone(out, adj.tone, current_white())
         out = apply_curve(out, adj.curve)
         out = apply_color(out, adj.color)
     out = (backend.hsl(out, adj.hsl) if backend and not adj.hsl.is_identity()
@@ -111,9 +131,11 @@ def render_global_color(img: np.ndarray, params: EditParams,
     """
     out = apply_white_balance(img, params.white_balance, meta)
     out = apply_calibration(out, params.calibration)
-    out = out * np.float32(2.0 ** params.tone.exposure_ev)
-    out = apply_base(out, params.base, meta)
-    out = apply_tone(out, params.tone.model_copy(update={"exposure_ev": 0.0}))
+    white, ev = white_level(img) if img.ndim == 3 else 1.0, params.tone.exposure_ev
+    out = expose(out, ev, white)
+    out = apply_base(out, params.base, meta, exposed_white(white, ev))
+    out = apply_tone(out, params.tone.model_copy(update={"exposure_ev": 0.0}),
+                     late_white(params, meta, white))
     out = apply_curve(out, params.curve)
     out = apply_color(out, params.color)
     out = apply_hsl(out, params.hsl)
@@ -227,8 +249,8 @@ def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.nd
     """Steps 2-5a: white balance, exposure, base look, noise reduction, dehaze."""
     out = apply_white_balance(img, p.white_balance, meta)
     out = apply_calibration(out, p.calibration)
-    out = out * np.float32(2.0 ** p.tone.exposure_ev)
-    out = apply_base(out, p.base, meta)
+    out = expose(out, p.tone.exposure_ev, current_white())
+    out = apply_base(out, p.base, meta, exposed_white(current_white(), p.tone.exposure_ev))
     if p.detail.noise_luminance or p.detail.noise_color:
         out = reduce_noise(out, p.detail.noise_luminance, p.detail.noise_color)
     if p.presence.dehaze:
@@ -240,8 +262,9 @@ def _star_tone(starless: np.ndarray, stars: np.ndarray, p: EditParams) -> np.nda
     """The star layer after the global tone and curve and its own controls:
     T(starless + stars) - T(starless), so a tone-only edit renders as without separation."""
     tone = p.tone.model_copy(update={"exposure_ev": 0.0})
-    with_stars = apply_curve(apply_tone(starless + stars, tone), p.curve)
-    stars = with_stars - apply_curve(apply_tone(starless, tone), p.curve)
+    white = current_white()
+    with_stars = apply_curve(apply_tone(starless + stars, tone, white), p.curve)
+    stars = with_stars - apply_curve(apply_tone(starless, tone, white), p.curve)
     sp = p.stars
     if sp.saturation:
         y = luminance(stars)[..., None]
@@ -272,7 +295,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         reg = _REGION.get()
         if reg is not None:
             _REGION.set(Region(reg.full_h, reg.full_w, reg.y0 + top, reg.x0 + left,
-                               reg.fields, reg.analysis, reg.wanted, sampling))
+                               reg.fields, reg.analysis, reg.wanted, sampling, reg.white))
     elif sampling is not None:
         reg = _REGION.get()
         if reg is not None:
@@ -285,7 +308,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
             if feathers else out
         out = backend.grade(out, p)
     else:
-        out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}))
+        out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}), current_white())
         out = own = apply_curve(out, p.curve)
         out = apply_color(out, p.color)
     looks_from = out
@@ -339,7 +362,11 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
 def _steps(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
            meta: dict[str, Any] | None, seed: int) -> np.ndarray:
     """Steps 2-12 on a whole lens-corrected image."""
-    return _late(_early(img, p, meta), p, masks, meta, seed)
+    out = _early(img, p, meta)
+    reg = _REGION.get()
+    if reg is not None:
+        reg.white = late_white(p, meta, reg.white)
+    return _late(out, p, masks, meta, seed)
 
 
 def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int) -> None:
@@ -391,7 +418,8 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
         wanted |= {"backdrop"}
     if p.retouch.under_eye > 0 and masks and {"under_eyes", "skin", "face"} <= set(masks):
         wanted |= {"under_eye"}
-    reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted))
+    reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted),
+                 white=white_level(img))
     try:
         with region(reg):
             _steps(small, p, masks, meta, seed)
@@ -486,6 +514,8 @@ def render(img: np.ndarray, params: EditParams,
     img = repair_source(img, p, masks)
     if masks and p.lens != type(p.lens)():
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}
+    white = white_level(img if shifted is None else shifted)
+    white_late = late_white(p, meta, white)
     h, w = img.shape[:2]
     size = DEFAULT_TILE if tile is None else tile
     size = max(h, w) if size <= 0 else size
@@ -523,7 +553,8 @@ def render(img: np.ndarray, params: EditParams,
         y0, y1, x0, x1 = rect
         sub = (shifted[y0:y1, x0:x1] if shifted is not None
                else lens_rect(src, p.lens, y0, y1, x0, x1))
-        with region(Region(h, w, y0, x0, fields, sampling=sampling(_core, pad1))):
+        with region(Region(h, w, y0, x0, fields, sampling=sampling(_core, pad1),
+                           white=white)):
             sub = defringe(sub, p.lens, masks)
             out = backend.early(sub, p, meta) if backend else None
             return (_early(sub, p, meta) if out is None else out), y0, x0
@@ -538,7 +569,7 @@ def render(img: np.ndarray, params: EditParams,
             x0, x1 = max(x0, grid[2]), min(x1, grid[3])
         trim = (max(0, ty - y0 - late_pad), max(0, y1 - ty1 - late_pad),
                 max(0, tx - x0 - late_pad), max(0, x1 - tx1 - late_pad))
-        with region(Region(h, w, y0, x0, fields, sampling=grid)):
+        with region(Region(h, w, y0, x0, fields, sampling=grid, white=white_late)):
             out = _late(src[y0:y1, x0:x1], p, masks, meta, seed, trim=trim, noise=noise,
                         backend=backend, sampling=sampling(core, late_pad))
         return out, y0 + trim[0], x0 + trim[2]

@@ -165,3 +165,22 @@ def test_good_adds_no_state(photo):
     req = run_tool("prepare_review", {"input_path": str(photo)})
     res = run_tool("submit_review", {"request": req["request"], "plan": {"verdict": "good"}})
     assert res["verdict"] == "good" and session(photo).state.head == head
+
+
+def test_the_sun_gets_a_close_look_but_glints_do_not():
+    from lumora.ai.review import _light_source
+
+    img = np.full((400, 600, 3), 0.4, np.float32)
+    img[300:, ::9] = 1.0  # glints on the sea
+    assert _light_source(img) is None
+    img[80:110, 200:230] = 1.0
+    x, y = _light_source(img)
+    assert abs(x - 215 / 600) < 0.03 and abs(y - 95 / 400) < 0.04
+
+
+def test_after_an_edit_the_next_steps_are_named(photo):
+    from lumora.ai.edit import prepare_edit, submit_edit
+
+    done = submit_edit(prepare_edit(photo), {"adjustments": {"tone": {"contrast": 0.2}}})
+    assert [n.split(":")[0].split()[0] for n in done["next"]] == ["prepare_framing",
+                                                                 "prepare_review"]

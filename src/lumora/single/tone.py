@@ -11,19 +11,49 @@ from lumora.single.filters import smoothstep
 _MID_GREY = 0.18
 
 
-def apply_tone(img: np.ndarray, p: ToneParams) -> np.ndarray:
+def white_stops(white: float) -> float:
+    """Stops from middle grey to white (at least display white)."""
+    return float(np.log2(max(white, 1.0) / _MID_GREY))
+
+
+def expose(img: np.ndarray, ev: float, white: float = 1.0) -> np.ndarray:
+    """Exposure in linear light. Darkening holds white: what is white because the sensor or
+    the file ran out of range (the sun, the moon, a pale sky) has no detail to bring back
+    and would only turn grey. The hold fades out quickly below white and is monotone."""
+    if ev >= 0:
+        return img * np.float32(2.0 ** ev) if ev else img
+    ly = np.log2(np.maximum(luminance(img), 1e-6) / _MID_GREY)
+    t = np.clip(ly / white_stops(white), 0, 1)
+    return img * np.power(2.0, ev * (1 - t ** 4))[..., None].astype(np.float32, copy=False)
+
+
+def exposed_white(white: float, ev: float) -> float:
+    """Where white is after `expose`."""
+    return white * 2.0 ** max(ev, 0.0)
+
+
+def apply_tone(img: np.ndarray, p: ToneParams, white: float = 1.0) -> np.ndarray:
     """Exposure in linear light, then region-weighted moves in log2 luminance.
 
-    Works on luminance and scales RGB by the ratio, so hue and saturation are kept.
+    Works on luminance and scales RGB by the ratio, so hue and saturation are kept. `white`
+    is the luminance of white in `img`: pulling highlights or contrast leaves it white.
     """
-    out = img * np.float32(2.0 ** p.exposure_ev)
+    out = expose(img, p.exposure_ev, white)
+    white = exposed_white(white, p.exposure_ev)
     if not (p.contrast or p.highlights or p.shadows or p.whites or p.blacks):
         return out
     y = np.maximum(luminance(out), 1e-6)
     ly = np.log2(y / _MID_GREY)  # stops from middle grey
-    ly = ly * (1.0 + 0.5 * p.contrast)
+    top = white_stops(white)
+    hold = np.clip(ly / top, 0, 1) ** 6
+    ly = ly * (1.0 + 0.5 * p.contrast * (1 - hold if p.contrast < 0 else 1.0))
     ly += p.shadows * 1.5 * (1 - smoothstep(ly, -6, 0)) * smoothstep(ly, -12, -6)
-    ly += p.highlights * 1.0 * smoothstep(ly, 0, 2.5)
+    if p.highlights < 0:
+        # full strength on bright detail, white itself only as far as it is over range
+        over = min(-p.highlights, top - white_stops(1.0))
+        ly -= -p.highlights * smoothstep(ly, 0, 2.5) * (1 - hold) + over * hold
+    else:
+        ly += p.highlights * 1.0 * smoothstep(ly, 0, 2.5)
     ly += p.whites * 0.5 * smoothstep(ly, 1.5, 2.5)
     ly += p.blacks * 0.5 * (1 - smoothstep(ly, -8, -5))
     ny = _MID_GREY * np.power(2.0, ly)

@@ -94,7 +94,7 @@ The model writes only the fields it changes; everything else keeps its current v
 
 ```
 EditSession (one photo, or one merge output)
-  n0  neutral base + per-image auto exposure (or a merge node from a tool)
+  n0  the starting look, see below (or a merge node from a tool)
    ├─ n1  AI: base grade
    │   ├─ n2  AI: "darker sky"
    │   │   └─ n3  user: exposure +0.3 (locks tone.exposure_ev)
@@ -102,6 +102,18 @@ EditSession (one photo, or one merge output)
    │   └─ n5  AI: "back to n1, warmer"       (branch)
    └─ v1 v2 v3  variants waiting for a pick
 ```
+
+The starting look keeps what the photographer saw and the exposure they chose:
+
+- RAW: tone curve and colour matrix fitted to the camera's own JPEG inside the file
+  (`single/camera_look.py`, stored in `base` as profile `camera`), all sliders at 0. Without
+  a JPEG, or when it does not look like the RAW: a general camera curve and half the
+  automatic exposure.
+- JPEG, HEIC, PNG: the picture as it is.
+- TIFF (a merge, a stack): neutral with automatic exposure (`auto_tone`).
+- With a face that is more than half a stop off, exposure moves up to one stop towards it.
+
+White without detail (the sun, the moon) stays white when exposure or highlights go down.
 
 | Concept | Meaning |
 | --- | --- |

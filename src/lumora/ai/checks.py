@@ -187,19 +187,23 @@ def alignment_residual(ref: np.ndarray, frames: list[np.ndarray]) -> float:
 def geometry_metrics(display: np.ndarray, rotate_deg: float = 0.0,
                      crop: tuple[float, float, float, float] | None = None,
                      size: tuple[int, int] | None = None,
-                     perspective: tuple[float, float] = (0.0, 0.0)) -> dict[str, Any]:
+                     perspective: tuple[float, float] = (0.0, 0.0),
+                     level: dict[str, Any] | None = None) -> dict[str, Any]:
     """Remaining horizon tilt of a (rotated, cropped) result, when a horizon is found with
     some confidence, and the share of the source frame lost to rotate + perspective + crop.
-    size: (h, w) of the source before geometry (default: the display's)."""
+    size: (h, w) of the source before geometry (default: the display's).
+    level: `estimate_level` of the photo itself, what framing decides from. The tilt left is
+    then what the rotation did not correct, whatever grading did to the lines since."""
 
     from lumora.single.level import estimate_level
 
     m: dict[str, Any] = {}
     d = np.asarray(display, np.float32)
     dh, dw = d.shape[:2]
-    lv = estimate_level(d, max_side=min(ANALYSIS_SIDE, max(dh, dw)))
+    known = level is not None and not any(perspective)
+    lv = level if known else estimate_level(d, max_side=min(ANALYSIS_SIDE, max(dh, dw)))
     if lv["source"] is not None and lv["confidence"] >= 0.3:
-        m["tilt_deg"] = _r(abs(lv["rotate_deg"]), 2)
+        m["tilt_deg"] = _r(abs(lv["rotate_deg"] - (rotate_deg if known else 0.0)), 2)
     h, w = size or display.shape[:2]
     keep = 1.0
     if rotate_deg or any(perspective):

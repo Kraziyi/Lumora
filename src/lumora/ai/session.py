@@ -47,9 +47,9 @@ from lumora.ai.plan import (
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
-from lumora.core.params import EditParams, RetouchParams
+from lumora.core.params import EditParams, RetouchParams, ToneParams
 
-SESSION_VERSION = "lumora.session/1"
+SESSION_VERSION = "lumora.session/2"
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
@@ -224,10 +224,24 @@ def add_taste(folder: Path | str, note: str, source: str = "") -> Path:
     return p
 
 
+def _upgrade(state: SessionState) -> SessionState:
+    """Version 1 stored white_balance.tint with the opposite sign: + turned the picture
+    green. Turn it round so that old edits look the same."""
+    if state.version == "lumora.session/1":
+        for n in state.nodes.values():
+            wb = n.params.white_balance
+            if wb.tint:
+                n.params = n.params.model_copy(update={
+                    "white_balance": wb.model_copy(update={"tint": -wb.tint})})
+        state.version = SESSION_VERSION
+    return state
+
+
 def _read_state(p: Path) -> SessionState:
     for attempt in range(20):  # Windows: the file may be mid-replace for a moment
         try:
-            return SessionState.model_validate_json(p.read_text(encoding="utf-8"))
+            state = SessionState.model_validate_json(p.read_text(encoding="utf-8"))
+            return _upgrade(state)
         except PermissionError:
             if attempt == 19:
                 raise
@@ -258,6 +272,7 @@ class EditSession:
         self.state = state
         self._frame = None
         self._camera: np.ndarray | None | bool = False  # False: not looked up yet
+        self._level: dict[str, Any] | None = None  # tilt of the photo itself
         self._masks: dict[str, np.ndarray] | None = None
         self._faces: list | None = None
         self._birds: list | None = None
@@ -414,7 +429,7 @@ class EditSession:
         if self.root is not None:
             return self.root
         from lumora.core.raw import is_raw
-        from lumora.single.grading import auto_tone, merge_auto_tone
+        from lumora.single.grading import auto_tone, face_exposure, merge_auto_tone
 
         img = self.frame().data
         skin = None
@@ -422,11 +437,38 @@ class EditSession:
             from lumora.masks.portrait import portrait_masks
 
             skin = portrait_masks(img, self.faces(), ("skin",)).get("skin")
-        params = merge_auto_tone(EditParams(), auto_tone(img, skin=skin))  # outside the lock
+        # outside the lock from here on. A finished picture (the camera's JPEG) and a RAW,
+        # which gets the look of the camera's JPEG, keep the exposure the photographer
+        # chose; only a file without a look of its own is exposed by its histogram.
+        extra: dict[str, Any] = {}
+        label = "as the camera rendered it"
+        if is_raw(self.image):
+            from lumora.single.camera_look import start_look
+            from lumora.single.render import render
+
+            look, how = start_look(img, self.camera_view(CAMERA_SIDE))
+            extra["base_look"] = how
+            params = EditParams(base=look)
+            if how["decided_by"] == "general":
+                label = "general camera look with half the automatic exposure"
+                ev = auto_tone(img).tone.exposure_ev / 2
+                params = params.model_copy(update={"tone": ToneParams(exposure_ev=round(ev, 3))})
+            shown = render(downscale(img, CAMERA_SIDE), params, meta=self.frame().exif)
+        elif self.image.suffix.lower() in (".tif", ".tiff"):
+            label = "neutral start with per-image auto exposure"
+            params, shown = merge_auto_tone(EditParams(), auto_tone(img, skin=skin)), None
+        else:
+            params, shown = EditParams(), img
+        if skin is not None and shown is not None:
+            ev = face_exposure(shown, skin)
+            if ev:
+                params = params.model_copy(update={"tone": params.tone.model_copy(update={
+                    "exposure_ev": round(params.tone.exposure_ev + ev, 3)})})
+            else:
+                skin = None
         if self.birds():  # a look must not recolour the bird (#121)
             params = params.model_copy(update={
                 "protect": params.protect.model_copy(update={"feathers": 1.0})})
-        extra = {}
         if is_raw(self.image):  # cameras correct the lens in their own JPEGs
             from lumora.single import lens_profile
 
@@ -440,7 +482,7 @@ class EditSession:
                 return self.root
             root = self._add(Node(id="", kind="root", by="rule", at=datetime.now(),
                                   params=params, extra=extra,
-                                  label="neutral start with per-image auto exposure"
+                                  label=label
                                   + (" (exposed for the skin)" if skin is not None else "")))
             self.state.head = root.id
         return root
@@ -1175,9 +1217,17 @@ class EditSession:
             self.start_view(n.params, SIDE), self._display(n.params, SIDE))
         return measure(tone=tone_metrics(disp, parent),
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
-                                                 (g.perspective_v, g.perspective_h)),
+                                                 (g.perspective_v, g.perspective_h),
+                                                 self._photo_level()),
                        camera=camera_metrics(disp, cam) if cam is not None else {},
                        artifacts=damage, bird=bird)
+
+    def _photo_level(self) -> dict[str, Any]:
+        if self._level is None:
+            from lumora.single.level import estimate_level
+
+            self._level = estimate_level(self.frame().data)
+        return self._level
 
     def display(self, params: EditParams, max_side: int) -> np.ndarray:
         """sRGB display values of `params` on this photo."""
