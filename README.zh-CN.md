@@ -41,6 +41,7 @@ lumora ai compare photo.ARW n5       # 前后对比图（还有 preview、streng
 lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # 同步设置（构图、镜头、局部蒙版各张保留）
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # 批量导出；也可 ai auto *.ARW --out-dir out
+lumora ai export *.ARW --out-dir out --recipe web --recipe print   # 一次导出多个版本：2048 像素锐化 JPEG + 16 位 Adobe RGB TIFF
 lumora ai config --init              # 一次性选好内置模型（模型链、选项、allow_remote）
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # 会话和笔记不写在照片文件夹里（或设 LUMORA_HOME）
 lumora ai taste photos/ --add "天空不要发紫"   # 口味笔记，这个文件夹里每轮 AI 都能看到
@@ -72,13 +73,13 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
 | `framing` | 拉直角度（参考测得的地平线/竖线）、透视校正、裁切框和比例；你手动设过的值锁住不改 | 已实现 |
 | `qa_review` | 导出前最后检查：成片是否比相机直出更好，有没有光晕、色阶断层、噪点、发灰，并给出修正 | 已实现 |
+| `caption` | 标题、说明和关键词，你确认后才写进导出文件 | 已实现 |
 | `emission_nebulae` | 可选的 Hα 星云增强强度（0 = 不做）；只增强照片自己的红色信号，巡天图只指出位置 | 已实现 |
 | `milky_way_plan` | 只在天空去光污染（地平线光罩和梯度，地景不动）、星点缩小（所有星，或只缩小暗星）、下一步调色的 prompt | 已实现 |
 | `background_plan` | 叠加图、全景、合成图的背景提取：能跟住角落光罩的平滑曲面、除掉暗角、银河核心不参与取样；只改天空 | 已实现 |
 | `timelapse_plan` | 关键帧与分段意图、昼夜亮度过渡、去闪烁、稳定 | 已实现 |
 | `panorama_plan` | 投影方式、剔除哪些帧、波形校正、融合方式、曝光补偿、裁切 | 已实现 |
 | `grouping_review`、`cull_group`、`cull_shortlist` | 判断不确定的分组是什么、连拍里留哪几张及理由、整组照片里最好的 N 张；你自己的选择会锁定 | 已实现 |
-| `qa_review` | 成片自检 | 计划（#32） |
 
 ## 模块
 
@@ -143,7 +144,7 @@ lumora bake-lut look.json --out look.cube              # 把色彩部分导出�
 
 处理顺序：镜头校正、去色边、白平衡、曝光、RAW 基础影调、降噪、去朦胧/清晰度/纹理、影调、曲线、色彩、HSL、色彩分级、局部调整、胶片/LUT、锐化、拉直/透视/裁剪、暗角与颗粒。纯 NumPy + OpenCV 实现，各系统结果一致。
 
-色彩：RAW 解码不截断，进入线性 Rec.2020 工作空间（按文件默认裁切，记录拍摄白平衡），并默认套用类似相机配置文件的基础影调曲线（`base.profile`，默认 `auto`）：中间灰保持不变，只柔化高光，不统一提亮。亮度由 `--auto` 或 `auto_tone` 工具按每张图的直方图单独决定曝光、高光和阴影。导出时转成 sRGB 并做色域映射，饱和度很高的天空也不会变色。导出的 JPEG/TIFF 带 sRGB ICC 配置文件和原片的 EXIF（相机、镜头、曝光、拍摄时间和 GPS；`--strip-gps` 去掉位置），TIFF 用 deflate 压缩。输入按 EXIF 方向转正；JPEG/TIFF/PNG 自带色彩配置文件（Adobe RGB、Display P3、ProPhoto、灰度）时按它转换，不再一律当 sRGB。HEIC/HEIF/HIF（手机、佳能 HIF）装上 `heif` 扩展即可读取：保留 10 位精度、配置文件或色彩信息、EXIF 和旋转（HDR 的 PQ/HLG 暂不支持）。发给 AI 的预览不带任何元数据。大图分块渲染和导出：2400 万像素照片的常规调色峰值内存不到 1 GB，1 亿像素文件也只需要自身大小的几倍。
+色彩：RAW 解码不截断，进入线性 Rec.2020 工作空间（按文件默认裁切，记录拍摄白平衡），并默认套用类似相机配置文件的基础影调曲线（`base.profile`，默认 `auto`）：中间灰保持不变，只柔化高光，不统一提亮。亮度由 `--auto` 或 `auto_tone` 工具按每张图的直方图单独决定曝光、高光和阴影。导出时转成 sRGB（或用 `--color-space` 选 Display P3、Adobe RGB、Rec. 2020）并做色域映射，饱和度很高的天空也不会变色。导出的 JPEG/TIFF 带 ICC 配置文件和原片的 EXIF（相机、镜头、曝光、拍摄时间和 GPS），也可带上你设置的作者、版权和确认过的说明（`lumora ai caption`）。`--strip-gps` 去掉位置；关键词提到鸟巢、濒危物种，或照片位于配置里的私密区域时会自动去掉。`--sharpen screen|glossy|matte`、`--upscale 2|4` 和 `--hdr`（在 HDR 屏幕上高光更亮的 JPEG）只影响导出文件，不改变编辑。TIFF 用 deflate 压缩。输入按 EXIF 方向转正；JPEG/TIFF/PNG 自带色彩配置文件（Adobe RGB、Display P3、ProPhoto、灰度）时按它转换，不再一律当 sRGB。HEIC/HEIF/HIF（手机、佳能 HIF）装上 `heif` 扩展即可读取：保留 10 位精度、配置文件或色彩信息、EXIF 和旋转（HDR 的 PQ/HLG 暂不支持）。发给 AI 的预览不带任何元数据。大图分块渲染和导出：2400 万像素照片的常规调色峰值内存不到 1 GB，1 亿像素文件也只需要自身大小的几倍。
 
 ## 开发规范
 

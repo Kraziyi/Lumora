@@ -134,6 +134,15 @@ def _defringe():
     return build_fringing_request(fringed(), masks=["sky"])
 
 
+def _caption():
+    from lumora.ai.caption import CaptionRequest
+    from lumora.ai.frames import thumbnail_jpeg
+    from tests.synthetic import landscape_scene
+
+    return CaptionRequest(captured="2026-05-01 06:10", prompt="heron at the lake",
+                          thumbnails=[thumbnail_jpeg(landscape_scene()[0])])
+
+
 def _review():
     import tempfile
     from pathlib import Path
@@ -194,7 +203,7 @@ EXAMPLES = {
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
-    "defringe": _defringe, "qa_review": _review,
+    "defringe": _defringe, "caption": _caption, "qa_review": _review,
     "grouping_review": _grouping, "cull_group": _cull_group, "cull_shortlist": _cull_shortlist,
 }
 

@@ -11,6 +11,7 @@ No dependency beyond NumPy: the TIFF/EXIF structures and the ICC profile are bui
 from __future__ import annotations
 
 import struct
+import zlib
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -128,6 +129,9 @@ def _entries(meta: dict[str, Any], gps: dict[int, Any]):
         ifd0.append(_entry(0x010F, ASCII, meta["make"]))
     if meta.get("camera"):
         ifd0.append(_entry(0x0110, ASCII, meta["camera"]))
+    for tag, key in ((0x013B, "author"), (0x8298, "copyright")):
+        if meta.get(key):
+            ifd0.append(_entry(tag, ASCII, meta[key]))
     exif = [(0x9000, 7, 4, b"0231")]  # ExifVersion, type UNDEFINED
     if meta.get("exposure_time"):
         exif.append(_entry(0x829A, RATIONAL, _rational(meta["exposure_time"])))
@@ -157,8 +161,53 @@ def _entries(meta: dict[str, Any], gps: dict[int, Any]):
 
 
 # ---- writing into files -------------------------------------------------------------------
-def jpeg_add(jpeg: bytes, exif: bytes | None, icc: bytes | None) -> bytes:
-    """Insert APP1 Exif and APP2 ICC_PROFILE segments right after the JPEG's SOI marker."""
+def xmp_packet(credit, extra: str = "") -> bytes:
+    """An XMP packet (Dublin Core, Photoshop and IPTC Core fields) for a
+    `lumora.core.export.Credit`. extra: more rdf:Description elements."""
+    from xml.sax.saxutils import escape
+
+    # characters XML cannot hold at all would make the whole packet unreadable
+    def text(v: str) -> str:
+        return escape("".join(c for c in v if c in "\t\n" or c >= " "))
+
+    def alt(tag: str, v: str) -> str:
+        return (f'<{tag}><rdf:Alt><rdf:li xml:lang="x-default">{text(v)}</rdf:li></rdf:Alt>'
+                f"</{tag}>") if v else ""
+
+    from lumora.core.export import Credit
+
+    c = credit or Credit()
+    body = alt("dc:title", c.title) + alt("dc:description", c.caption)
+    body += alt("dc:rights", c.copyright)
+    if c.author:
+        body += f"<dc:creator><rdf:Seq><rdf:li>{text(c.author)}</rdf:li></rdf:Seq></dc:creator>"
+    if c.keywords:
+        items = "".join(f"<rdf:li>{text(k)}</rdf:li>" for k in c.keywords)
+        body += f"<dc:subject><rdf:Bag>{items}</rdf:Bag></dc:subject>"
+    if c.copyright:
+        body += "<xmpRights:Marked>True</xmpRights:Marked>"
+    if c.contact:
+        kind = ("CiEmailWork" if "@" in c.contact and "/" not in c.contact else "CiUrlWork")
+        body += ('<Iptc4xmpCore:CreatorContactInfo rdf:parseType="Resource">'
+                 f"<Iptc4xmpCore:{kind}>{text(c.contact)}</Iptc4xmpCore:{kind}>"
+                 "</Iptc4xmpCore:CreatorContactInfo>")
+    if c.note:
+        body += f"<photoshop:Instructions>{text(c.note)}</photoshop:Instructions>"
+    own = (f'<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+           'xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/" '
+           'xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" '
+           'xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/">'
+           f"{body}</rdf:Description>") if body else ""
+    return ('<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+            '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+            '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            f'{own}{extra}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>').encode()
+
+
+def jpeg_add(jpeg: bytes, exif: bytes | None, icc: bytes | None,
+             xmp: bytes | None = None) -> bytes:
+    """Insert APP1 Exif, APP1 XMP and APP2 ICC_PROFILE segments right after the JPEG's SOI
+    marker."""
     if jpeg[:2] != b"\xff\xd8":
         raise ValueError("not a JPEG stream")
     segs = b""
@@ -166,6 +215,11 @@ def jpeg_add(jpeg: bytes, exif: bytes | None, icc: bytes | None) -> bytes:
         payload = b"Exif\0\0" + exif
         if len(payload) + 2 > 0xFFFF:
             raise ValueError("EXIF block too large for one APP1 segment")
+        segs += b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
+    if xmp:
+        payload = b"http://ns.adobe.com/xap/1.0/\0" + xmp
+        if len(payload) + 2 > 0xFFFF:
+            raise ValueError("caption and keywords are too long for a JPEG")
         segs += b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
     if icc:
         chunk = 0xFFFF - 2 - 14
@@ -176,12 +230,26 @@ def jpeg_add(jpeg: bytes, exif: bytes | None, icc: bytes | None) -> bytes:
     return jpeg[:2] + segs + jpeg[2:]
 
 
+def png_add(png: bytes, icc: bytes, xmp: bytes | None = None) -> bytes:
+    """Insert iCCP and (for XMP) iTXt chunks right after the PNG's header chunk."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data)))
+
+    head = 8 + 25  # signature, IHDR
+    add = chunk(b"iCCP", b"ICC Profile\0\0" + zlib.compress(icc))
+    if xmp:
+        add += chunk(b"iTXt", b"XML:com.adobe.xmp\0\0\0\0\0" + xmp)
+    return png[:head] + add + png[head:]
+
+
 # tifffile will not write the ExifIFD / GPSInfo pointer tags itself, so it writes these
 # neighbouring tag numbers (same sort position) and `tiff_append_exif` renames them.
 _PLACEHOLDER = {34665: 34664, 34853: 34852}
 
 
-def tiff_extratags(meta: dict[str, Any] | None, gps: bool = False) -> list[tuple]:
+def tiff_extratags(meta: dict[str, Any] | None, gps: bool = False,
+                   xmp: bytes | None = None) -> list[tuple]:
     """IFD0 tags for tifffile.imwrite: make, model, orientation and placeholder pointers to
     the EXIF (and GPS) IFDs, which `tiff_append_exif` appends and links afterwards."""
     meta = meta or {}
@@ -192,6 +260,12 @@ def tiff_extratags(meta: dict[str, Any] | None, gps: bool = False) -> list[tuple
         tags.append((271, "s", 0, str(meta["make"]), True))
     if meta.get("camera"):
         tags.append((272, "s", 0, str(meta["camera"]), True))
+    if meta.get("author"):
+        tags.append((315, "s", 0, str(meta["author"]).encode(), True))
+    if meta.get("copyright"):
+        tags.append((33432, "s", 0, str(meta["copyright"]).encode(), True))
+    if xmp:
+        tags.append((700, "B", len(xmp), xmp, True))
     return tags
 
 
@@ -236,6 +310,23 @@ def _s15(x: float) -> bytes:
 
 def _xyz(x: float, y: float, z: float) -> bytes:
     return b"XYZ \0\0\0\0" + _s15(x) + _s15(y) + _s15(z)
+
+
+@lru_cache(maxsize=8)
+def space_icc(space: str) -> bytes:
+    """The ICC profile written into exports in one of `lumora.core.io.SPACES`."""
+    from lumora.core.icc import curv_gamma, curv_table, rgb_profile
+    from lumora.core.io import SPACES
+
+    if space == "srgb":
+        return srgb_icc()
+    s = SPACES[space]
+    if s.gamma is not None:
+        trc = curv_gamma(s.gamma)
+    else:
+        x = np.linspace(0, 1, 1024)
+        trc = curv_table(np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4))
+    return rgb_profile(f"{s.title} (Lumora)", s.to_xyz, trc)
 
 
 @lru_cache(maxsize=1)

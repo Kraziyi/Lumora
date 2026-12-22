@@ -1,0 +1,103 @@
+"""Tools for what goes into exported files (#130, #134)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from lumora.agent.tools import Decision, tool
+
+_CAPTION = Decision("Title, caption and keywords for the file; nothing is written before the "
+                    "user agrees.", "caption", "no suggestion")
+
+
+class PrepareCaptionInput(BaseModel):
+    input_path: str
+    prompt: str | None = Field(None, description="What the photographer says about the photo")
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
+
+
+@tool("prepare_caption", "Start suggesting a title, caption and keywords for a photo. Look at "
+      "the preview, then call submit_caption.", PrepareCaptionInput, category="export",
+      decision=_CAPTION)
+def prepare_caption_tool(inp: PrepareCaptionInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.caption import prepare_caption
+
+    return external.describe(prepare_caption(inp.input_path, inp.prompt), inp.include_spec)
+
+
+class SubmitCaptionInput(BaseModel):
+    request: str
+    plan: dict[str, Any] = Field(..., description="{title, caption, keywords, reason}")
+    decided_by: str = "external-agent"
+
+
+@tool("submit_caption", "Submit the suggestion for a prepare_caption request. It is kept, not "
+      "written: show it to the user, then call set_caption.", SubmitCaptionInput,
+      category="export")
+def submit_caption_tool(inp: SubmitCaptionInput) -> dict[str, Any]:
+    from lumora.ai.caption import submit_caption
+    from lumora.ai.task import TaskError
+
+    try:
+        return submit_caption(inp.request, inp.plan, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class SetCaptionInput(BaseModel):
+    input_path: str
+    title: str | None = None
+    caption: str | None = None
+    keywords: list[str] | None = None
+    use_suggestion: bool = Field(False, description="Take the suggested words for the fields "
+                                                    "not given here")
+    clear: bool = False
+
+
+@tool("set_caption", "Set the title, caption and keywords written into every export of a photo. "
+      "Only call it with words the user gave or agreed to.", SetCaptionInput, category="export")
+def set_caption_tool(inp: SetCaptionInput) -> dict[str, Any]:
+    from lumora.ai.caption import confirm_caption
+
+    try:
+        return confirm_caption(inp.input_path, inp.title, inp.caption, inp.keywords,
+                               inp.use_suggestion, inp.clear)
+    except ValueError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class SoftProofInput(BaseModel):
+    input_path: str
+    printer_icc: str = Field(..., description="ICC profile of the printer and paper")
+    output_path: str = Field(..., description="JPEG: the picture with colours the printer "
+                                              "cannot reproduce painted magenta")
+    node: str | None = Field(None, description="State to proof (default HEAD)")
+
+
+@tool("soft_proof", "Before printing: which colours of an edit the printer and paper cannot "
+      "reproduce, as a share of the picture and a marked image. Changes nothing.",
+      SoftProofInput, category="export")
+def soft_proof_tool(inp: SoftProofInput) -> dict[str, Any]:
+    from pathlib import Path
+
+    from lumora.ai.request import encode_jpeg
+    from lumora.ai.session import EditSession
+    from lumora.core.io import to_display
+    from lumora.single.proof import out_of_gamut, proof_view
+
+    s = EditSession.open(inp.input_path)
+    out = Path(inp.output_path)
+    if out.resolve() == s.image:
+        return {"rejected": True, "reason": "refusing to overwrite the source image"}
+    try:
+        s._ensure_root()
+        img = s.rendered(inp.node, 1600)
+        mask = out_of_gamut(img, inp.printer_icc)
+    except (KeyError, ValueError, OSError, RuntimeError) as e:
+        return {"rejected": True, "reason": str(e)}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(encode_jpeg(proof_view(to_display(img), mask), 90))
+    return {"output": str(out), "out_of_gamut_pct": round(float(mask.mean()) * 100, 2)}

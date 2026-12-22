@@ -156,6 +156,7 @@ def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
 
 
 # ---- built-in tools -------------------------------------------------------------------
+from lumora.core.export import ExportOptions  # noqa: E402
 from lumora.core.params import EditParams  # noqa: E402
 from lumora.multi.frame_checks import FrameMask  # noqa: E402
 from lumora.multi.meteor_filters import CompositeFilters  # noqa: E402
@@ -167,7 +168,8 @@ class RenderInput(BaseModel):
     output_path: str
     max_side: int | None = None
     quality: int = Field(95, ge=1, le=100, description="JPEG quality")
-    strip_gps: bool = Field(False, description="Leave the GPS position out of the file")
+    strip_gps: bool | None = Field(None, description="Leave the GPS position out of the file "
+                                   "(default: only when the place is sensitive)")
 
 
 @tool("render_image", "Render edit parameters onto a RAW/TIFF/JPEG and write a new file "
@@ -370,25 +372,21 @@ def edit_preview_tool(inp: PreviewInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e).strip("'\"")}
 
 
-class RenderEditInput(BaseModel):
+class RenderEditInput(ExportOptions):
     input_path: str
     output_path: str
     node: str | None = Field(None, description="State to render (default HEAD)")
-    max_side: int | None = None
-    quality: int = Field(95, ge=1, le=100, description="JPEG quality")
-    strip_gps: bool = Field(False, description="Leave the GPS position out of the file")
 
 
 @tool("edit_render", "Export a state of a photo's edit (default HEAD) at full size: 16-bit "
-      ".tif, or .jpg/.png, with an sRGB profile and the source's EXIF (GPS unless "
-      "strip_gps).", RenderEditInput, category="export")
+      ".tif, or .jpg/.png, with colour profile, EXIF and the confirmed caption.", RenderEditInput,
+      category="export")
 def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
     try:
-        return {"output": str(s.render(inp.output_path, inp.node, inp.max_side,
-                                       inp.quality, inp.strip_gps))}
+        return s.export(inp.output_path, inp.node, inp)
     except (KeyError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
 
@@ -418,24 +416,27 @@ def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
 
 
-class ExportManyInput(BaseModel):
+class ExportManyInput(ExportOptions):
     device: str | None = None
     images: list[str]
     out_dir: str
     format: Literal["jpg", "png", "tif"] = Field("jpg", description="tif = 16-bit")
-    max_side: int | None = None
-    quality: int = Field(95, ge=1, le=100, description="JPEG quality")
-    strip_gps: bool = Field(False, description="Leave the GPS position out of the files")
+    recipes: list[str] | None = Field(None, description=(
+        "Write one file per named recipe instead: web (2048 px, sharpened), wide (Display P3), "
+        "print (16-bit Adobe RGB TIFF), or one from config.toml"))
 
 
 @tool("edit_export_many", "Export the current edit (HEAD) of many photos into one folder as "
-      "<name>.<format>, with an sRGB profile and each source's EXIF; a file that fails is "
-      "reported and the rest still export.", ExportManyInput, category="export")
+      "<name>.<format>, or as several versions with recipes; a file that fails is reported and "
+      "the rest still export.", ExportManyInput, category="export")
 def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
     from lumora.ai.batch import export
 
-    res = export(inp.images, inp.out_dir, inp.format, inp.max_side, inp.quality,
-                 inp.strip_gps, device=inp.device)
+    try:
+        res = export(inp.images, inp.out_dir, inp.format, opts=inp, recipes=inp.recipes,
+                     device=inp.device)
+    except ValueError as e:
+        return {"rejected": True, "reason": str(e)}
     return {"exported": [r for r in res if "output" in r],
             "failed": [r for r in res if "error" in r]}
 
@@ -2595,4 +2596,11 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
 
 
 # ---- tools kept in their own modules ---------------------------------------------------------
-from lumora.agent import tools_cull, tools_lens, tools_masks, tools_pipeline, tools_review  # noqa: E402, F401
+from lumora.agent import (  # noqa: E402, F401
+    tools_cull,
+    tools_export,
+    tools_lens,
+    tools_masks,
+    tools_pipeline,
+    tools_review,
+)

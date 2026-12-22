@@ -124,6 +124,7 @@ def _load_builtin() -> None:
     import lumora.ai.answer  # noqa: F401
     import lumora.ai.astro  # noqa: F401
     import lumora.ai.background  # noqa: F401
+    import lumora.ai.caption  # noqa: F401
     import lumora.ai.cull  # noqa: F401
     import lumora.ai.emission  # noqa: F401
     import lumora.ai.focus  # noqa: F401

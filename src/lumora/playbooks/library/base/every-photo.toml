@@ -42,4 +42,4 @@ id = "export"
 need = "optional"
 stage = 90
 tools = ["edit_render"]
-why = "write the final file"
+why = "write the final file; color_space, sharpen and hdr fit it to where it will be seen"

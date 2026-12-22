@@ -21,6 +21,7 @@ import numpy as np
 
 from lumora.ai.plan import changed_paths, is_locked
 from lumora.ai.session import EditSession
+from lumora.core.export import ExportConfig, ExportOptions, load_export_config
 from lumora.core.params import EditParams
 
 SECTIONS = [k for k in EditParams.model_fields if k != "version"]
@@ -173,28 +174,55 @@ def _unique(dst: Path, used: set[Path]) -> Path:
 
 def export(images: list[Path | str], out_dir: Path | str, fmt: str = "jpg",
            max_side: int | None = None, quality: int = 95,
-           strip_gps: bool = False, *, device: str | None = None) -> list[dict[str, Any]]:
-    """Render each image's HEAD to OUT_DIR/<stem>.<fmt>; a failing file is reported in its
-    entry ({"image", "error"}) and the rest still export."""
+           strip_gps: bool | None = None, *, opts: ExportOptions | None = None,
+           recipes: list[str] | None = None, device: str | None = None
+           ) -> list[dict[str, Any]]:
+    """Render each image's HEAD to OUT_DIR/<stem>.<fmt>, or with `recipes` to one
+    <stem>_<recipe>.<format> per recipe. `opts` replaces max_side, quality and strip_gps; an
+    explicit strip_gps wins over the recipe's. A failing file is reported in its entry
+    ({"image", "error"}) and the rest still export."""
     from lumora.accel.render_context import RenderContext
 
     ctx = RenderContext(device)
     fmt = fmt.lower().lstrip(".")
     if fmt not in ("jpg", "jpeg", "png", "tif", "tiff"):
         raise ValueError(f"unknown format '{fmt}' (jpg, png or tif)")
+    opts = opts or ExportOptions(max_side=max_side, quality=quality, strip_gps=strip_gps)
+    if recipes is not None and not recipes:
+        raise ValueError("recipes is empty")
     out_dir = Path(out_dir)
     used: set[Path] = set()
     res = []
     for image in images:
         image = Path(image)
-        dst = _unique(out_dir / f"{image.stem}.{fmt}", used)
-        try:
-            if not image.exists():
-                raise FileNotFoundError(2, "file not found", str(image))
-            path = EditSession.open(image).render(dst, max_side=max_side, quality=quality,
-                                                  strip_gps=strip_gps, device=ctx)
-            res.append({"image": str(image), "output": str(path)})
-        except Exception as e:  # noqa: BLE001 - one bad file must not stop a batch
-            msg = f"file not found: {image}" if isinstance(e, FileNotFoundError) else str(e)
-            res.append({"image": str(image), "error": " ".join(msg.split())})
+        jobs: list[tuple[str | None, str, ExportOptions]] = [(None, fmt, opts)]
+        config = None
+        if image.exists():
+            config = load_export_config(image.parent)
+            if recipes:
+                jobs = [(n, *_recipe(n, config, opts)) for n in dict.fromkeys(recipes)]
+        for name, ext, o in jobs:
+            stem = image.stem + (f"_{name}" if name else "")
+            dst = _unique(out_dir / f"{stem}.{ext}", used)
+            entry: dict[str, Any] = {"image": str(image), **({"recipe": name} if name else {})}
+            try:
+                if not image.exists():
+                    raise FileNotFoundError(2, "file not found", str(image))
+                entry.update(EditSession.open(image).export(dst, None, o, config=config,
+                                                            device=ctx))
+            except Exception as e:  # noqa: BLE001 - one bad file must not stop a batch
+                msg = (f"file not found: {image}" if isinstance(e, FileNotFoundError)
+                       else str(e))
+                entry["error"] = " ".join(msg.split())
+            res.append(entry)
     return res
+
+
+def _recipe(name: str, config: ExportConfig, opts: ExportOptions) -> tuple[str, ExportOptions]:
+    if name not in config.recipes:
+        raise ValueError(f"no export recipe '{name}'; there are: "
+                         + ", ".join(sorted(config.recipes)))
+    r = config.recipes[name]
+    if opts.strip_gps is not None:
+        r = r.model_copy(update={"strip_gps": opts.strip_gps})
+    return r.format, r

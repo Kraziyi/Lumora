@@ -14,6 +14,19 @@ app = typer.Typer(
 )
 
 
+# options that describe the exported file, shared by the export commands
+StripGps = Annotated[bool | None, typer.Option(
+    "--strip-gps/--keep-gps", help="Leave the GPS position out, or keep it whatever the place "
+    "(default: kept, except for sensitive places)")]
+ColorSpaceOpt = Annotated[str, typer.Option(help="srgb, display-p3, adobe-rgb or rec2020")]
+UpscaleOpt = Annotated[int, typer.Option(help="1, 2 or 4")]
+SharpenOpt = Annotated[str | None, typer.Option(
+    help="Output sharpening for: screen, matte or glossy")]
+SharpenAmountOpt = Annotated[float, typer.Option(min=0, max=1)]
+HdrOpt = Annotated[bool, typer.Option(
+    "--hdr", help="JPEG with a gain map: brighter highlights on HDR screens")]
+
+
 def _one_line(e: BaseException) -> str:
     if isinstance(e, FileNotFoundError):
         return f"file not found: {e.filename or e}"
@@ -161,7 +174,7 @@ def focus(files: list[Path], out: Path = Path("focus.tif"),
 def edit(image: Path, params: Path, out: Path = Path("edit.tif"),
          max_side: int | None = None, auto: bool = False,
          quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
-         strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+         strip_gps: StripGps = None,
          ) -> None:
     """Render the EditParams JSON file PARAMS onto IMAGE.
 
@@ -345,17 +358,31 @@ def ai_export(
     images: list[Path],
     out_dir: Annotated[Path, typer.Option(help="Folder for the exports")],
     format: Annotated[str, typer.Option(help="jpg, png or tif (16-bit)")] = "jpg",
+    recipe: Annotated[list[str] | None, typer.Option(
+        help="Write one file per recipe instead (repeatable): web, wide, print, or your own "
+             "from config.toml")] = None,
     max_side: int | None = None,
     quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
-    strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+    strip_gps: StripGps = None,
+    color_space: ColorSpaceOpt = "srgb",
+    upscale: UpscaleOpt = 1,
+    sharpen: SharpenOpt = None,
+    sharpen_amount: SharpenAmountOpt = 0.5,
+    hdr: HdrOpt = False,
     device: str | None = None,
 ) -> None:
     """Export the current edit of many photos into OUT_DIR as <name>.<format>. A photo that
     fails is reported (exit 1) and the rest still export."""
     from lumora.ai.batch import export
+    from lumora.core.export import ExportOptions
 
-    res = export(images, out_dir, format, max_side, quality, strip_gps, device=device)
+    opts = ExportOptions(max_side=max_side, quality=quality, strip_gps=strip_gps,
+                         color_space=color_space, upscale=upscale, sharpen=sharpen,
+                         sharpen_amount=sharpen_amount, hdr=hdr)
+    res = export(images, out_dir, format, opts=opts, recipes=recipe, device=device)
     for r in res:
+        for note in r.get("notes", []):
+            typer.echo(f"note: {Path(r['image']).name}: {note}", err=True)
         if "error" in r:
             typer.echo(f"error: {r['error']}", err=True)
     _echo_json(res)
@@ -539,11 +566,45 @@ def ai_compare(image: Path, a: str, b: Annotated[str | None, typer.Argument(
 def ai_render(image: Path, out: Path, node: Annotated[str | None, typer.Option(
         help="State to render (default HEAD)")] = None, max_side: int | None = None,
         quality: Annotated[int, typer.Option(min=1, max=100, help="JPEG quality")] = 95,
-        strip_gps: Annotated[bool, typer.Option(help="Leave the GPS position out")] = False,
+        strip_gps: StripGps = None, color_space: ColorSpaceOpt = "srgb",
+        upscale: UpscaleOpt = 1, sharpen: SharpenOpt = None,
+        sharpen_amount: SharpenAmountOpt = 0.5, hdr: HdrOpt = False,
         ) -> None:
-    """Export a state of IMAGE: 16-bit .tif or .jpg/.png, with an sRGB profile and IMAGE's
-    EXIF (GPS unless --strip-gps)."""
-    typer.echo(_session(image).render(out, node, max_side, quality, strip_gps))
+    """Export a state of IMAGE: 16-bit .tif or .jpg/.png, with its colour profile, IMAGE's
+    EXIF and the confirmed caption."""
+    from lumora.core.export import ExportOptions
+
+    res = _session(image).export(out, node, ExportOptions(
+        max_side=max_side, quality=quality, strip_gps=strip_gps, color_space=color_space,
+        upscale=upscale, sharpen=sharpen, sharpen_amount=sharpen_amount, hdr=hdr))
+    for note in res.get("notes", []):
+        typer.echo(f"note: {note}", err=True)
+    typer.echo(res["output"])
+
+
+@ai_app.command("caption")
+def ai_caption(
+    image: Path,
+    title: str | None = None,
+    caption: str | None = None,
+    keyword: Annotated[list[str] | None, typer.Option(help="Repeatable")] = None,
+    suggest: Annotated[bool, typer.Option(
+        help="Ask the configured model for a suggestion; it is shown, not written")] = False,
+    accept: Annotated[bool, typer.Option(help="Accept the last suggestion")] = False,
+    clear: Annotated[bool, typer.Option(help="Remove the caption")] = False,
+    prompt: Annotated[str | None, typer.Option(help="With --suggest: your note")] = None,
+    provider: Annotated[str | None, typer.Option(help="With --suggest: model chain")] = None,
+) -> None:
+    """Set the title, caption and keywords written into every export of IMAGE."""
+    from lumora.ai.caption import auto_caption, confirm_caption
+
+    if suggest:
+        from lumora.ai.config import load_config
+
+        chain = provider or ",".join(load_config(image.parent).chain_for("caption")) or None
+        _echo_json(auto_caption(image, prompt, chain))
+        return
+    _echo_json(confirm_caption(image, title, caption, keyword, accept, clear))
 
 
 tool_app = typer.Typer(help="Call any Lumora tool with JSON arguments (same tools as MCP).",

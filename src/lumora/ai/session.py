@@ -102,6 +102,8 @@ class SessionState(BaseModel):
     next_id: int = 0
     pending_clarify: dict[str, Any] | None = None
     guide: list[str] = []  # guide fragment ids chosen for this photo (#167)
+    caption: dict[str, Any] | None = None  # confirmed by the user; written into exports
+    caption_suggestion: dict[str, Any] | None = None  # from the `caption` task; never written
 
 
 def _parse_value(current: Any, value: Any) -> Any:
@@ -578,12 +580,19 @@ class EditSession:
 
     def _display(self, params: EditParams, max_side: int) -> np.ndarray:
         from lumora.core.io import to_display
+
+        return to_display(self._render_small(params, max_side)).astype(np.float32)
+
+    def rendered(self, node_id: str | None = None, max_side: int = PREVIEW_SIDE) -> np.ndarray:
+        """A state at a reduced size, in the linear working space."""
+        return self._render_small(self.node(node_id).params, max_side)
+
+    def _render_small(self, params: EditParams, max_side: int) -> np.ndarray:
         from lumora.single.render import render
 
         fr = self.frame()
         small = downscale(np.asarray(fr.data, np.float32), max_side)
-        return to_display(render(small, params, masks=self._masks_for(params),
-                                 meta=fr.exif)).astype(np.float32)
+        return render(small, params, masks=self._masks_for(params), meta=fr.exif)
 
     def _write(self, display: np.ndarray, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -725,13 +734,24 @@ class EditSession:
 
     def render(self, out: Path | str, node_id: str | None = None,
                max_side: int | None = None, quality: int = 95,
-               strip_gps: bool = False, *, device=None) -> Path:
-        from lumora.single.pipeline import render_file
+               strip_gps: bool | None = None, *, device=None) -> Path:
+        from lumora.core.export import ExportOptions
+
+        opts = ExportOptions(max_side=max_side, quality=quality, strip_gps=strip_gps)
+        return Path(self.export(out, node_id, opts, device=device)["output"])
+
+    def export(self, out: Path | str, node_id: str | None = None, opts=None, *, config=None,
+               device=None) -> dict[str, Any]:
+        """Write a state as a file (`lumora.core.export.ExportOptions`), with the caption the
+        user confirmed. Changes nothing in the session."""
+        from lumora.single.pipeline import export_file
 
         params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
-        return render_file(self.image, params, out, masks=self._masks_for(params),
-                           max_side=max_side, quality=quality, strip_gps=strip_gps,
-                           device=device)
+        sug = self.state.caption_suggestion or {}  # never written, but it may say "nest"
+        return export_file(self.image, params, out, opts, masks=self._masks_for(params),
+                           caption=self.state.caption, config=config, device=device,
+                           private_words=[sug.get("title", ""), sug.get("caption", ""),
+                                          *sug.get("keywords", [])])
 
     # ---- what the AI sees -------------------------------------------------------------
 

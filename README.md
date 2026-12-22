@@ -44,6 +44,7 @@ lumora ai compare photo.ARW n5       # before | after image (also: preview, stre
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # sync settings (framing, lens, masks stay per photo)
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # export many; also: ai auto *.ARW --out-dir out
+lumora ai export *.ARW --out-dir out --recipe web --recipe print   # several versions: 2048 px sharpened JPEG + 16-bit Adobe RGB TIFF
 lumora ai config --init              # choose built-in models once (chain, options, allow_remote)
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # keep sessions/notes off the photo folder (or LUMORA_HOME)
 lumora ai taste photos/ --add "skies never purple"   # taste notes every AI turn in the folder sees
@@ -76,6 +77,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals), perspective and crop box and aspect; fields you set by hand stay locked | done |
 | `qa_review` | final check before export: is the result better than the camera's picture, rims, bands, grain, grey or dull colour, and the corrections that repair it | done |
+| `caption` | title, caption and keywords, written into exports only after you agree | done |
 | `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
 | `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction (all stars, or only the faint ones), prompt for the grading step | done |
 | `background_plan` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
@@ -159,10 +161,14 @@ Colour: RAW files are decoded without clipping into a linear Rec.2020 working sp
 crop applied, as-shot white balance recorded), and get a camera-profile-like base curve
 (`base.profile`, `auto` by default) that keeps middle grey where it is and only rolls off
 highlights. Brightness is never pushed by a blanket default: `--auto` / the `auto_tone`
-tool chooses exposure, highlights and shadows for each image from its histogram. Export converts to sRGB with gamut mapping, so very
-saturated skies keep their hue. Exported JPEG/TIFF files
-carry an sRGB ICC profile and the source's EXIF (camera, lens, exposure, capture time and
-GPS; `--strip-gps` leaves the position out); TIFFs are deflate-compressed. Inputs are read
+tool chooses exposure, highlights and shadows for each image from its histogram. Export converts to sRGB (or Display P3, Adobe RGB, Rec. 2020 with `--color-space`) with gamut
+mapping, so very saturated skies keep their hue. Exported JPEG/TIFF files carry the ICC
+profile, the source's EXIF (camera, lens, exposure, capture time and GPS) and, if you set
+them, author, copyright and a caption you confirmed (`lumora ai caption`). `--strip-gps`
+leaves the position out; it is left out on its own when the keywords mention a nest or an
+endangered species, or inside a private area of your config. `--sharpen screen|glossy|matte`,
+`--upscale 2|4` and `--hdr` (a JPEG whose highlights glow on HDR screens) shape the file, not
+the edit. TIFFs are deflate-compressed. Inputs are read
 upright by their EXIF orientation, and JPEG/TIFF/PNG inputs with an embedded colour profile
 (Adobe RGB, Display P3, ProPhoto, gray) are converted from that profile instead of being
 assumed sRGB. HEIC/HEIF/HIF (phones, Canon HIF) are read with the `heif` extra: 10-bit

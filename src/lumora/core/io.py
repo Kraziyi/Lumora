@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import struct
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from lumora.core.color import srgb_to_work, work_to_srgb
+from lumora.core.color import (
+    REC2020_TO_XYZ,
+    SRGB_TO_XYZ,
+    primaries_to_xyz,
+    srgb_to_work,
+    work_to_space,
+    work_to_srgb,
+)
 from lumora.core.image import Frame, linear_to_srgb, srgb_to_linear
 
 
@@ -101,13 +109,43 @@ def _input_profile(path: Path, data: bytes):
         return None
 
 
+@dataclass(frozen=True)
+class Space:
+    """An export colour space: D65 primaries and a pure gamma (None = the sRGB curve)."""
+
+    title: str
+    to_xyz: np.ndarray
+    gamma: float | None = None
+
+
+SPACES = {
+    "srgb": Space("sRGB", SRGB_TO_XYZ),
+    "display-p3": Space("Display P3", primaries_to_xyz((0.680, 0.320), (0.265, 0.690),
+                                                       (0.150, 0.060))),
+    "adobe-rgb": Space("Adobe RGB (1998)", primaries_to_xyz((0.64, 0.33), (0.21, 0.71),
+                                                            (0.15, 0.06)), 563 / 256),
+    "rec2020": Space("Rec. 2020", REC2020_TO_XYZ),
+}
+
+
+def encode_space(data: np.ndarray, space: str) -> np.ndarray:
+    """Working space -> gamut-mapped, encoded values in [0, 1] of an export colour space."""
+    if space == "srgb":
+        return to_display(data)
+    s = SPACES[space]
+    lin = work_to_space(data, s.to_xyz)
+    if s.gamma is None:
+        return linear_to_srgb(lin)
+    return np.power(np.clip(lin, 0, 1), np.float32(1 / s.gamma))
+
+
 def to_display(data: np.ndarray) -> np.ndarray:
     """Working space -> gamut-mapped, sRGB-encoded values in [0, 1]."""
     return linear_to_srgb(work_to_srgb(data))
 
 
 def encode_display(data: np.ndarray, dtype=np.uint16, rows: int | None = None,
-                   gamma: bool = True) -> np.ndarray:
+                   gamma: bool = True, space: str = "srgb") -> np.ndarray:
     """`(to_display(data) * max + 0.5).astype(dtype)`, computed in strips of rows so a large
     export needs only the integer output plus one strip of float temporaries.
     gamma=False: linear sRGB values instead (clipped, not gamut mapped)."""
@@ -122,6 +160,10 @@ def encode_display(data: np.ndarray, dtype=np.uint16, rows: int | None = None,
     while y < h:
         y1 = h if h - y < 2 * rows else y + rows  # the last strip takes the remainder
         part = data[y:y1]
+        if space != "srgb":
+            out[y:y1] = encode_space(part, space) * scale + np.float32(0.5)
+            y = y1
+            continue
         enc = to_display(part) if gamma else np.clip(work_to_srgb(part), 0, 1)
         if part.size < _LUT_MIN_SIZE <= data.size and gamma:
             from lumora.core.image import _lookup
@@ -132,6 +174,10 @@ def encode_display(data: np.ndarray, dtype=np.uint16, rows: int | None = None,
         out[y:y1] = enc
         y = y1
     return out
+
+
+def _credit_meta(meta: dict, credit) -> dict:
+    return {**meta, "author": credit.author, "copyright": credit.copyright} if credit else meta
 
 
 def _source_meta(source: Path | str | None, strip_gps: bool) -> tuple[dict, dict]:
@@ -145,20 +191,23 @@ def _source_meta(source: Path | str | None, strip_gps: bool) -> tuple[dict, dict
 
 
 def write_tiff16(frame: Frame | np.ndarray, path: Path, gamma: bool = True,
-                 source: Path | str | None = None, strip_gps: bool = False) -> Path:
-    """Write a 16-bit TIFF for other apps: sRGB-encoded (gamma=True, what PS/LR expect) with
-    an sRGB ICC profile, deflate-compressed, with the capture metadata of `source`."""
+                 source: Path | str | None = None, strip_gps: bool = False,
+                 space: str = "srgb", credit=None) -> Path:
+    """Write a 16-bit TIFF for other apps: encoded in `space` (gamma=True, what PS/LR expect)
+    with its ICC profile, deflate-compressed, with the capture metadata of `source`."""
     import tifffile
 
-    from lumora.core.metadata import srgb_icc, tiff_append_exif, tiff_extratags
+    from lumora.core.metadata import space_icc, tiff_append_exif, tiff_extratags, xmp_packet
 
     data = frame.data if isinstance(frame, Frame) else frame
-    out = encode_display(data, np.uint16, gamma=gamma)
+    out = encode_display(data, np.uint16, gamma=gamma, space=space)
     meta, gps = _source_meta(source, strip_gps)
+    xmp = xmp_packet(credit) if credit else None
     tifffile.imwrite(str(path), out, photometric="rgb",
                      compression="zlib", predictor=True,
-                     iccprofile=srgb_icc() if gamma else None,
-                     software="Lumora", extratags=tiff_extratags(meta, bool(gps)),
+                     iccprofile=space_icc(space) if gamma else None,
+                     software="Lumora",
+                     extratags=tiff_extratags(_credit_meta(meta, credit), bool(gps), xmp),
                      metadata=None)
     tiff_append_exif(Path(path), meta, gps)
     return Path(path)
@@ -224,15 +273,17 @@ def write_output(frame: Frame | np.ndarray, path: Path, linear: bool = True,
 
 def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048,
                   source: Path | str | None = None, quality: int = 95, icc: bool = False,
-                  strip_gps: bool = False) -> Path:
+                  strip_gps: bool = False, space: str = "srgb", credit=None,
+                  stops: np.ndarray | None = None) -> Path:
     """Write an 8-bit JPEG/PNG. Without `source` and `icc` the file carries no metadata at
-    all (what AI previews need); exports pass `source` for EXIF and get an sRGB profile."""
+    all (what AI previews need); exports pass `source` for EXIF and get the profile of
+    `space`. stops: H x W highlight gain; the JPEG gets a gain map (lumora.core.gainmap)."""
     data = frame.data if isinstance(frame, Frame) else frame
     h, w = data.shape[:2]
     s = min(1.0, max_side / max(h, w))
     if s < 1.0:
         data = cv2.resize(data, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
-    out = encode_display(data, np.uint8)
+    out = encode_display(data, np.uint8, space=space)
     suffix = (Path(path).suffix or ".jpg").lower()
     params = [cv2.IMWRITE_JPEG_QUALITY, int(quality)] if suffix in (".jpg", ".jpeg") else []
     cv2.cvtColor(out, cv2.COLOR_RGB2BGR, dst=out)
@@ -240,10 +291,27 @@ def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048,
     if not ok:
         raise ValueError(f"cannot encode {path}")
     if suffix in (".jpg", ".jpeg") and (source is not None or icc):
-        from lumora.core.metadata import exif_tiff, jpeg_add, srgb_icc
+        from lumora.core.metadata import exif_tiff, jpeg_add, space_icc, xmp_packet
 
         meta, gps = _source_meta(source, strip_gps)
-        Path(path).write_bytes(jpeg_add(enc.tobytes(), exif_tiff(meta, gps), srgb_icc()))
+        gain, extra = b"", ""
+        if stops is not None:
+            from lumora.core.gainmap import gain_jpeg, join, primary_xmp
+
+            gain = gain_jpeg(stops, max(float(stops.max()), 0.1))
+            extra = primary_xmp(len(gain))
+        data_out = jpeg_add(
+            enc.tobytes(), exif_tiff(_credit_meta(meta, credit), gps), space_icc(space),
+            xmp_packet(credit, extra) if credit or extra else None)
+        if gain:
+            data_out = join(data_out, gain)
+        Path(path).write_bytes(data_out)
+        return Path(path)
+    if suffix == ".png" and (space != "srgb" or credit):  # no profile means sRGB in a PNG
+        from lumora.core.metadata import png_add, space_icc, xmp_packet
+
+        Path(path).write_bytes(png_add(enc.tobytes(), space_icc(space),
+                                       xmp_packet(credit) if credit else None))
         return Path(path)
     enc.tofile(str(path))
     return Path(path)
