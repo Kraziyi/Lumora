@@ -9,6 +9,7 @@ from lumora.accel.stack import to_device, torch_name
 from lumora.core.color import LUMA, WORK_TO_SRGB, relative_shift_matrix, white_balance_matrix
 from lumora.core.image import _LUT_MIN_SIZE, _table
 from lumora.single.base import (
+    MAX_SHIFT,
     ROLL_KNEE,
     SHOULDER_KNEE,
     TOE_CONTRAST,
@@ -162,7 +163,16 @@ class TorchRender:
 
         a, b = curve(lo), curve(hi)
         out = a + (x - lo) / (hi - lo).clamp_min(1e-9) * (b - a)
-        return out + p.per_channel * (curve(x) - out) if p.per_channel else out
+        if p.per_channel:
+            out = out + p.per_channel * (curve(x) - out)
+        if p.shift:
+            e = out.clamp(0, 1).sqrt()
+            y, u, v = _y(e), e[..., 0] - e[..., 1], e[..., 2] - e[..., 1]
+            terms = torch.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v],
+                                -1)
+            d = (terms @ self.tensor(p.shift)).clamp(-MAX_SHIFT, MAX_SHIFT)
+            out = (e + d).clamp(0, 1) ** 2
+        return out
 
     def dehaze(self, x, amount, key):
         field = current_region(*x.shape[:2]).fields.get(f"dehaze:{key}")

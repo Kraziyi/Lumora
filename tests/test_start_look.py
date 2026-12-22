@@ -234,3 +234,36 @@ def test_the_glow_of_a_low_sun_turns_yellow_like_in_the_camera():
     got = linear_to_srgb(np.clip(work_to_srgb(render(img, EditParams(base=base), meta=RAW)), 0, 1))
     for d in (15, 25, 40):  # green says yellow or orange
         assert abs(got[80, 180 + d, 1] - cam[80, 180 + d, 1]) < 0.04, d
+
+
+def _low_sun(colour, scale=1.0):
+    yy, xx = np.mgrid[0:200, 0:300].astype(np.float32)
+    r = np.hypot(xx - 180, yy - 80)
+    glow = 0.06 + 1.2 * np.exp(-r / 14) + 0.5 * np.exp(-((yy - 80) / 9) ** 2)
+    img = glow[..., None] * np.array(colour, np.float32) + np.array([0.02, 0.035, 0.07])
+    img[yy > 100] = np.array([0.012, 0.016, 0.03])
+    return np.clip(srgb_to_work((img * scale).astype(np.float32)), 0, 1)
+
+
+@pytest.mark.parametrize("pink", [False, True])
+def test_a_narrow_glow_keeps_the_colour_the_camera_gave_it(pink):
+    """The same orange light: one camera picture shows it yellow, another one pink under blue
+    clouds (real sunsets, 2026-12-22: the fix for the first washed out the second)."""
+    img = _low_sun([1, 0.42, 0.2], 0.8)
+    x = np.clip(work_to_srgb(img), 0, None)
+    if pink:
+        red = np.clip((x[..., :1] - x[..., 2:]) / np.maximum(x[..., :1], 1e-3), 0, 1)
+        x = x * np.concatenate([1 + 0 * red, 1 - 0.3 * red, 1 + 1.4 * red], axis=-1)
+    cam = linear_to_srgb(1 - np.exp(-1.6 * x)).astype(np.float32)
+    base, info = fit_camera_look(img, cam)
+    assert base is not None, info
+    got = linear_to_srgb(np.clip(work_to_srgb(render(img, EditParams(base=base), meta=RAW)), 0, 1))
+    for y, x0 in ((80, 40), (80, 280), (30, 100)):  # the band twice, the blue clouds
+        assert np.abs(got[y, x0] - cam[y, x0]).max() < 0.05, (y, x0, got[y, x0], cam[y, x0])
+
+
+def test_the_colour_change_leaves_greys_alone():
+    base, _ = fit_camera_look(_low_sun([1, 0.42, 0.2]), _camera(_low_sun([1, 0.42, 0.2])))
+    base = base.model_copy(update={"shift": [(0.5, -0.4, 0.3)] * 9})
+    ramp = np.repeat(np.linspace(0, 1, 100, dtype=np.float32)[None, :, None], 3, axis=2)
+    assert np.ptp(render(ramp, EditParams(base=base), meta=RAW)[0], axis=1).max() < 2e-3

@@ -51,11 +51,11 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "colour_loss_pct": (10.0, "less colourful than the camera JPEG: -{v:.0f} % (> {t:g} %): "
                               "look at sky and skin"),
     "darker_by": (0.06, "darker than the camera JPEG: middle tone -{v:.2f} (> {t:g}): "
-                        "look at both"),
-    "colour_gain_pct": (40.0, "much more colourful than the camera JPEG: +{v:.0f} % (> {t:g} %): "
+                        "fine when the mood asks for it, otherwise look at both"),
+    "colour_gain_pct": (30.0, "much more colourful than the camera JPEG: +{v:.0f} % (> {t:g} %): "
                               "does it still look natural? edit_strength 0.5 or less warmth "
                               "and saturation"),
-    "went_black_pct": (10.0, "{v:.0f} % of the picture went black (> {t:g} %) though the camera "
+    "went_black_pct": (8.0, "{v:.0f} % of the picture went black (> {t:g} %) though the camera "
                              "JPEG shows shapes there: lift it locally"),
 }
 LOWER_LIMITS = {"mask_coverage_pct"}
@@ -270,9 +270,14 @@ def camera_metrics(display: np.ndarray, camera: np.ndarray) -> dict[str, Any]:
 
     c, k, m, y = stats(display)
     c0, k0, m0, y0 = stats(camera)
-    # shares, not pixel pairs: the edit may be cropped or straightened
-    black = float((y < 0.03).mean() - (y0 < 0.03).mean()) - float((y0 < 0.05).mean()
-                                                                  - (y0 < 0.03).mean())
+    # pixel by pixel; by shares when the edit was cropped
+    if y.shape == y0.shape:
+        black = float(((y0 > 0.04) & (y < 0.03) & (y < 0.5 * y0)).mean())
+    else:
+        black = float((y < 0.025).mean() - (y0 < 0.04).mean())
+    # a darker picture has less contrast and colour in numbers without being flat or grey
+    dim = min(1.0, max(float(y.mean()) / max(float(y0.mean()), 1e-6), 0.4))
+    c0, k0 = c0 * dim, k0 * dim
     return {"contrast_loss_pct": _r(100 * (1 - c / max(c0, 1e-6)), 1),
             "colour_loss_pct": _r(100 * (1 - k / max(k0, 1e-6)), 1),
             "darker_by": _r(m0 - m),

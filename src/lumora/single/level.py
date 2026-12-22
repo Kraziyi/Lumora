@@ -15,6 +15,7 @@ from lumora.core.color import luminance
 
 MAX_TILT = 20.0  # lines further from horizontal/vertical are not level references
 STEEP_DEG = 3.0  # handheld tilt is rarely more; steeper needs better evidence
+MAX_ALONE_DEG = 8.0  # nobody holds a camera this far off unnoticed: a shore, a slope, a roof
 AGREE_DEG = 2.0  # horizon and verticals further apart than this contradict each other
 UNTRUSTED = 0.25  # confidence cap below every auto-apply and warning threshold
 
@@ -192,6 +193,9 @@ def _judge(fams: dict[str, tuple[float, float]], share: float, width: float
             src = "horizon"
         else:
             conf = {k: min(c, UNTRUSTED) for k, c in conf.items()}
+    lone = len(fams) < 2 or abs(hdeg - vdeg) > AGREE_DEG
+    if abs(fams[src][0]) > MAX_ALONE_DEG and lone:
+        conf[src] = min(conf[src], UNTRUSTED)
     return src, conf[src]
 
 

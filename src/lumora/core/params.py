@@ -37,6 +37,10 @@ class BaseParams(BaseModel):
         0.0, ge=0, le=1, description="How far the curve acts on each channel by itself, as in "
                                      "a camera: a bright orange glow turns yellow, then "
                                      "white. 0 keeps the hue")
+    shift: list[tuple[float, float, float]] = Field(
+        default_factory=list, description="profile 'camera': 9 x 3 weights of the colour "
+                                          "change after the curve (lumora.single.base."
+                                          "colour_terms), greys unchanged; empty = none")
     baseline_exposure_ev: float | None = Field(
         None, ge=-3, le=3, description="Override the file's BaselineExposure (DNG)")
 
@@ -455,6 +459,10 @@ def _mix_base(a: BaseParams, b: BaseParams, mixed: dict, t: float) -> dict:
         ys = (1 - t) * np.interp(xs, *ca.T) + t * np.interp(xs, *cb.T)
         mixed["curve"] = a.curve if t <= 0 else b.curve if t >= 1 else [
             (float(x), float(y)) for x, y in zip(xs, ys, strict=True)]
+    if a.shift != b.shift:
+        none = [(0.0, 0.0, 0.0)] * max(len(a.shift), len(b.shift))
+        mixed["shift"] = [tuple(x + (y - x) * t for x, y in zip(r, s, strict=True))
+                          for r, s in zip(a.shift or none, b.shift or none, strict=True)]
     if a.color != b.color:
         same = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
         mixed["color"] = [tuple(x + (y - x) * t for x, y in zip(r, s, strict=True))

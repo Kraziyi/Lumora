@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from lumora.core.color import LUMA
 from lumora.core.params import BaseParams
 
 # (scene, picture) lightness of a typical camera JPEG, for files without one inside
@@ -32,7 +33,9 @@ GENERAL_CURVE = [(0.0, 0.0), (0.05, 0.025), (0.1, 0.06), (0.2, 0.165), (0.3, 0.3
 ROLL_KNEE = 0.5  # raised exposure: linear value from where white is approached softly
 TOE_CONTRAST = 0.08  # extra log-contrast around middle grey
 SHOULDER_KNEE = 0.6  # linear value where highlight compression starts
+MAX_SHIFT = 0.25  # of a channel, encoded: a fit never runs away on colours it did not see
 _MID = 0.18
+_LUMA = np.asarray(LUMA, np.float32)
 
 
 def resolve_profile(p: BaseParams, meta: dict[str, Any] | None) -> str:
@@ -62,6 +65,15 @@ def camera_baseline(p: BaseParams, meta: dict[str, Any] | None) -> float:
     return 0.0 if p.curve else float((meta or {}).get("baseline_exposure_ev", 0.0))
 
 
+def colour_terms(e: np.ndarray) -> np.ndarray:
+    """What the camera's colour change (`BaseParams.shift`) is made of, for a picture encoded
+    by square root: colour differences, alone, by lightness and by each other. All are 0 for
+    grey, so greys and white never change; H x W x 9."""
+    y = e @ _LUMA
+    u, v = e[..., 0] - e[..., 1], e[..., 2] - e[..., 1]
+    return np.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v], axis=-1)
+
+
 def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarray:
     x = np.maximum(img, 0) * np.float32(2.0 ** ev)
     if p.color:
@@ -84,6 +96,10 @@ def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarr
     out = a + (x - lo) / np.maximum(hi - lo, 1e-9) * (b - a)
     if p.per_channel:
         out = out + np.float32(p.per_channel) * (curve(x) - out)
+    if p.shift:
+        e = np.sqrt(np.clip(out, 0, 1))
+        d = colour_terms(e) @ np.asarray(p.shift, np.float32)
+        out = np.clip(e + np.clip(d, -MAX_SHIFT, MAX_SHIFT), 0, 1) ** 2
     return out.astype(np.float32, copy=False)
 
 
