@@ -47,7 +47,7 @@ gets every scenario right, in English and Chinese, at a fraction of the full too
 
 The same fragments reach every client (#167):
 
-- `prepare_edit {guide: [ids]}` (and `auto_edit`) remembers the ids in the photo's session;
+- `prepare_edit {guide: [ids]}` (`lumora ai prepare --guide ids`, and `auto_edit`) remembers the ids in the photo's session;
   every grading request then carries the fragments' grading hints and pitfalls (≤ ~300
   tokens). Without ids, a `genre_hint` such as "流星雨" is looked up the same way.
 - MCP: prompt `lumora_start` (how to begin any job) and one Markdown resource per fragment,
@@ -143,7 +143,7 @@ not done yet.
 | single | `lens_profile` | correct distortion, corner darkening and lateral colour with the lens's measured profile (lensfun, `lens` extra), found by camera, lens, focal length and aperture; `lens` names it when EXIF does not, `remove` takes it off; `note` says what was done or why nothing was | never the AI: a profile or the user |
 | single | `measure_fringing` | purple and green fringes along high-contrast edges: share of edges, chroma, worst places; measures only | — |
 | ai | `portrait_looks` | editorial portrait recipes (high-key beauty, low-key dramatic, matte editorial, clean commercial, B&W editorial): partial plan adjustments plus target ranges for `measure_portrait_tone`; starting points, never renderer defaults | the AI picks one; rule fallback only heals shine when skin clips > 0.5 % |
-| ai | `prepare_edit` | prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback), previews of the current state and the base, answer schema; `from_node` branches from an older state, `kind: variants` asks for directions | how to edit the photo / `edit` (answer envelope `lumora.answer/2`), fallback `auto_tone` + rule grade |
+| ai | `prepare_edit` | prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback), previews of the current state and the base, answer schema; `from_node` branches from an older state, `kind: variants` asks for directions | how to edit the photo / `edit` (answer envelope `lumora.answer/2`), fallback: rule grade |
 | ai | `submit_edit` | submit an answer: validate (including locks), one node per stage or variant, previews and before/after. Saturation guard (#63): if the plan raised saturation and clipping per channel > 0.1 % or gamut-edge pixels > 1 % got worse, raised saturation fields are scaled back into range, reported in `clamped` with a warning; locked fields are untouched. HSL hue shifts (global + local) total at most 20° per band (or the largest single source, up to ±30°) | rule: those thresholds |
 | ai | `auto_edit` | grade with the built-in provider chain | same, decided by a built-in provider |
 | ai | `edit_history` | each state from root to HEAD: who, prompt, intent, changed fields | — |
@@ -165,7 +165,7 @@ not done yet.
 | ai | `submit_framing` | submit a framing plan: check locks, crop inside the frame, aspect matches pixels; recorded as a state (a branch if the edit moved on) | — |
 | ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule; `upright` as above | same |
 | ai | `set_geometry` | the user straightens, corrects perspective or crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg`, `perspective_v`, `perspective_h`, `crop`) until `unlock` | — |
-| ai | `prepare_review` | the final check before export: the camera's picture beside the result, enlarged looks at likely damage, metrics and checks | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
+| ai | `prepare_review` | the final check before export: the camera's picture beside the result, enlarged looks at likely damage, metrics and checks; the sun or moon always gets an enlarged look | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
 | ai | `submit_review` | submit a review: the verdict (`good`, `fix`, `worse_than_start`) is kept with the state, a repair plan becomes a new state through the usual guards and locks, with its own metrics | — |
 | ai | `auto_review` | check and repair in one step by a built-in provider or the rule | same |
 | ai | `prepare_defringe` | prepare a decision on colour fringes: the measurement and enlarged looks at the worst edges | how much purple/green to remove, optionally only in a mask / `defringe`, fallback: amounts from the measured strength, none when invisible |

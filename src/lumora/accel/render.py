@@ -8,11 +8,24 @@ import torch
 from lumora.accel.stack import to_device, torch_name
 from lumora.core.color import LUMA, WORK_TO_SRGB, relative_shift_matrix, white_balance_matrix
 from lumora.core.image import _LUT_MIN_SIZE, _table
-from lumora.single.base import SHOULDER_KNEE, TOE_CONTRAST, resolve_profile
+from lumora.single.base import (
+    ROLL_KNEE,
+    SHOULDER_KNEE,
+    TOE_CONTRAST,
+    camera_baseline,
+    camera_table,
+    resolve_profile,
+)
 from lumora.single.color import _hue_tint, as_shot_white
 from lumora.single.filters import current_region, sample_resized
 from lumora.single.gamut import CEILING, KNEE
-from lumora.single.tone import _CURVE_N, _linear_domain_table, pchip
+from lumora.single.tone import (
+    _CURVE_N,
+    _linear_domain_table,
+    exposed_white,
+    pchip,
+    white_stops,
+)
 
 
 def _y(x):
@@ -25,14 +38,27 @@ def _smooth(x, lo, hi):
     return t * t * (3 - 2 * t)
 
 
-def _tone(x, p):
+def _expose(x, ev, white):
+    if ev >= 0:
+        return x * (2.0 ** ev)
+    t = ((_y(x).clamp_min(1e-6) / 0.18).log2() / white_stops(white)).clamp(0, 1)
+    return x * (ev * (1 - t ** 4)).exp2()[..., None]
+
+
+def _tone(x, p, white=1.0):
     if not (p.contrast or p.highlights or p.shadows or p.whites or p.blacks):
         return x
     y = _y(x).clamp_min(1e-6)
-    z = (y / 0.18).log2() * (1 + 0.5 * p.contrast)
+    z = (y / 0.18).log2()
+    top = white_stops(white)
+    hold = (z / top).clamp(0, 1) ** 6
+    z = z * (1 + 0.5 * p.contrast * (1 - hold if p.contrast < 0 else 1))
     if p.shadows:
         z += p.shadows * 1.5 * (1 - _smooth(z, -6, 0)) * _smooth(z, -12, -6)
-    if p.highlights:
+    if p.highlights < 0:
+        over = min(-p.highlights, top - white_stops(1.0))
+        z -= -p.highlights * _smooth(z, 0, 2.5) * (1 - hold) + over * hold
+    elif p.highlights:
         z += p.highlights * _smooth(z, 0, 2.5)
     if p.whites:
         z += p.whites * 0.5 * _smooth(z, 1.5, 2.5)
@@ -97,8 +123,12 @@ class TorchRender:
             from lumora.single.skin_colour import calibration_matrix
 
             x = x @ self.tensor(calibration_matrix(p.calibration)).T
-        x = x * (2.0 ** p.tone.exposure_ev)
-        if raw:
+        white = current_region(*x.shape[:2]).white
+        x = _expose(x, p.tone.exposure_ev, white)
+        if resolve_profile(p.base, meta) == "camera":
+            x = self.camera(x, p.base, camera_baseline(p.base, meta),
+                            exposed_white(white, p.tone.exposure_ev))
+        elif raw:
             ev = p.base.baseline_exposure_ev
             if ev is None:
                 ev = float((meta or {}).get("baseline_exposure_ev", 0))
@@ -111,6 +141,23 @@ class TorchRender:
         if p.presence.dehaze:
             x = self.dehaze(x, p.presence.dehaze, "global")
         return x.cpu().numpy()
+
+    def camera(self, x, p, ev, white):
+        x = x.clamp_min(0) * (2.0 ** ev)
+        if p.color:
+            x = (x @ self.tensor(p.color).T).clamp_min(0)
+        top = (white * 2.0 ** ev - ROLL_KNEE) / (1 - ROLL_KNEE)
+        if top > 1 + 1e-6:
+            s = (x - ROLL_KNEE).clamp_min(0) / (1 - ROLL_KNEE)
+            x = torch.where(x > ROLL_KNEE, ROLL_KNEE + (1 - ROLL_KNEE) * s * (1 + s / top ** 2)
+                            / (1 + s), x)
+        key = "camera:" + repr(p.curve)
+        if key not in self.tables:
+            self.tables[key] = self.tensor(camera_table(p))
+        table = self.tables[key]
+        lo, hi = x.amin(-1, keepdim=True), x.amax(-1, keepdim=True)
+        a, b = (table[(v.clamp(0, 1).sqrt() * (len(table) - 1) + 0.5).int()] for v in (lo, hi))
+        return a + (x - lo) / (hi - lo).clamp_min(1e-9) * (b - a)
 
     def dehaze(self, x, amount, key):
         field = current_region(*x.shape[:2]).fields.get(f"dehaze:{key}")
@@ -211,12 +258,16 @@ class TorchRender:
         if (not moves and p.curve.is_identity() and p.color == type(p.color)()
                 and not (local and tone.exposure_ev and not self.auto)):
             if local and p.tone.exposure_ev:
-                return img * np.float32(2 ** p.tone.exposure_ev)
+                from lumora.single.tone import expose
+
+                return expose(img, tone.exposure_ev, current_region(*img.shape[:2]).white)
             return img
         x = self.upload(img)
+        white = current_region(*img.shape[:2]).white
         if local:
-            x = x * (2 ** p.tone.exposure_ev)
-        x = self.curve(_tone(x, p.tone), p.curve)
+            x = _expose(x, tone.exposure_ev, white)
+            white = exposed_white(white, tone.exposure_ev)
+        x = self.curve(_tone(x, tone, white), p.curve)
         return self.color(x, p.color).cpu().numpy()
 
     def denoise(self, x, d):

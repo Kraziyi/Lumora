@@ -25,7 +25,8 @@ def _session(photo):
 
 def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
     """prepare -> answer -> submit --out -> prompt turn -> render: the chat/Claude Code loop."""
-    req = cli("ai", "prepare", photo).json()
+    req = cli("ai", "prepare", photo, "--guide", "landscape/general").json()
+    assert "Portrait controls" not in req["message"]  # no face, no portrait text
     rdir = tmp_path / req["request"]
     for f in ("image_0.jpg", "instructions.md", "message.md", "schema.json"):
         assert (rdir / f).is_file(), f
@@ -37,6 +38,7 @@ def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
     # numbers first: the AI looks at the images only when a check fires (#73)
     assert {"p50", "highlights_clipped_pct", "delta"} <= set(res["metrics"]["tone"])
     assert isinstance(res["checks"], list)
+    assert any("prepare_review" in n for n in res["next"])  # what is left before export
 
     req2 = cli("ai", "prepare", photo, "--prompt", "warmer").json()
     res2 = cli("ai", "submit", req2["request"], answer({"color": {"temperature_shift": 0.3}}),

@@ -72,6 +72,14 @@ def parameter_guide() -> str:
                  "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "
                  "yellows. calibration: primary hue/saturation (red_hue + turns skin "
                  "toward yellow). retouch.skin_color_evening needs the 'skin' mask.")
+    lines.append("Local adjustment fields (inside local[].adjustments): "
+                 + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
+    return "\n".join(lines)
+
+
+def portrait_guide() -> str:
+    """Sent only with a photo that has a face."""
+    lines: list[str] = []
     lines.append("Blemishes (acne, red marks, spots) are removed by healing, not smoothing: "
                  "retouch.blemish_removal 0..1 finds and heals them on every face (0.5 "
                  "typical, higher = fainter ones too; moles kept unless keep_moles false). "
@@ -102,8 +110,6 @@ def parameter_guide() -> str:
                  "backdrop {mask: MaskSpec (e.g. a colour range of the backdrop), amount} "
                  "evens a studio backdrop (wrinkles, uneven light), grain kept. Clothes: a "
                  "local edit with band low smooths creases.")
-    lines.append("Local adjustment fields (inside local[].adjustments): "
-                 + ", ".join(ALLOWED_LOCAL) + " with the same sub-fields as globally.")
     return "\n".join(lines)
 
 
@@ -142,9 +148,15 @@ Use local adjustments when sky and foreground need different treatment.
 CIELAB (a*>0 magenta/red, b*>0 yellow).
 
 Things to know about the rendering:
-- The starting point is a neutral, scene-referred rendering with no look: it usually looks \
-flat and a little grey. Setting contrast and the black/white points deliberately is part of \
-your job; Lumora adds no contrast of its own.
+- The starting point is the picture as the camera rendered it, contrast and exposure \
+included (a merged or linear file without a camera look starts neutral and flat instead). \
+Improve on it; do not rebuild it. The photographer exposed on purpose: dusk, night and \
+silhouettes stay dark, and going darker with deep blacks is often the stronger picture.
+- Commit to the look. Timid edits are the usual failure: if the change is hard to see beside \
+the start, it is too small, unless the photo is already good.
+- White without detail (the sun, the moon, a burnt-out sky) stays white under lower exposure \
+and highlights. Do not try to give it detail; shape the glow around it with colour and a \
+local mask.
 - White balance: "Capture" gives the as-shot white (as_shot_temperature_k, as_shot_tint). \
 white_balance.temperature_k is absolute (null = as shot), so start from the as-shot value \
 (e.g. 4300 K as shot -> 4800 K is warmer). For a creative tint on top, or inside a local \
@@ -155,8 +167,8 @@ keep their own colour and size; stars.brightness, stars.saturation and stars.red
 act on the stars only.
 - Night skies: H-alpha nebulae should read as a natural deep red, not magenta. Prefer local \
 masks over global saturation. Saturation rolls off softly near the gamut edge; a plan whose \
-result still clips colours (> 0.1 % per channel) or sits on the gamut edge (> 1 %) has its \
-raised saturation scaled back, and the answer lists it under "clamped": revise from there. \
+raised saturation adds clipped colours (> 0.1 % more) or gamut-edge pixels (> 1 % more) has \
+its saturation scaled back, and the answer lists it under "clamped": revise from there. \
 Stacked HSL hue shifts (global plus local) are capped per band at 20 degrees, or at the \
 strongest single shift if larger.
 - Targets "sky"/"foreground"/"ground" without a named mask are only a soft gradient at \
@@ -187,11 +199,10 @@ Answer with one JSON object and nothing else, following this shape:
 Values in "adjustments" are absolute: they replace the current value of that field. Fields \
 you leave out keep their current value. To undo a change, set the field back to its default.
 Values in "deltas" are relative: they are added to the current value (then clamped to the \
-range). Read "Current parameters" first: a fresh photo already carries automatic exposure in \
-tone.exposure_ev, tone.shadows and tone.highlights, and the preview shows it. To make the \
-picture you see brighter or darker, use deltas, e.g. {{"tone": {{"exposure_ev": -0.3}}}} \
-for a third of a stop darker; an absolute exposure_ev of -0.3 would throw the automatic \
-exposure away. Do not give the same field in both.
+range). Read "Current parameters" first: a photo may already carry an exposure, and the \
+preview shows it. To make the picture you see brighter or darker, use deltas, e.g. \
+{{"tone": {{"exposure_ev": -0.3}}}} for a third of a stop darker. \
+Do not give the same field in both.
 
 Semantic local targets: {", ".join(SEMANTIC_TARGETS)}. A target works when it is listed in \
 available_masks; "sky", "foreground" and "ground" also work without a mask if you give \
@@ -229,11 +240,14 @@ denoise 'background' (noise_luminance 0.5-0.9), hardly the bird (<= 0.2: barbs a
 
 
 def user_text(req: GradingRequest) -> str:
-    cur = req.current.model_dump(exclude_defaults=True, exclude={"local", "version"})
+    cur = req.current.model_dump(exclude_defaults=True, exclude={"local", "version", "base"})
+    lens = cur.get("lens", {})
+    if isinstance(lens.get("profile"), dict):  # its coefficients say nothing to a model
+        lens["profile"] = lens["profile"].get("name") or "applied"
     parts: list[str] = []
     if req.mode == "auto":
         parts.append("Task: propose a base grade for this photo. The preview shows it with the "
-                     "current parameters (a neutral rendering with automatic exposure).")
+                     "current parameters (the starting point, before any edit).")
     elif req.mode == "prompt":
         parts.append("Task: change the current edit as the photographer asks. Keep what they "
                      "did not ask to change. The preview shows the current edit.")
@@ -260,6 +274,8 @@ def user_text(req: GradingRequest) -> str:
     parts.append("Current local adjustments: " + json.dumps(
         [_local_summary(i, la) for i, la in enumerate(req.current.local)], default=str))
     parts.append("available_masks: " + json.dumps(req.available_masks))
+    if "face" in req.available_masks:
+        parts.append("Portrait controls:\n" + portrait_guide())
     if "bird" in req.available_masks:
         parts.append(BIRD_GUIDE)
     if req.exif:

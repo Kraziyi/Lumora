@@ -236,6 +236,8 @@ def ai_prepare(
     kind: Annotated[str, typer.Option(help="edit, or variants for several directions")]
     = "edit",
     n: Annotated[int, typer.Option(help="Number of variants")] = 3,
+    guide: Annotated[str | None, typer.Option(
+        help="Guide ids for this kind of photo, comma separated (see `lumora guide`)")] = None,
     full: Annotated[bool, typer.Option("--full", help="Include the full spec")] = False,
 ) -> None:
     """Prepare an edit turn for an AI: previews, instructions, the edit path, answer schema.
@@ -250,6 +252,8 @@ def ai_prepare(
     if kind not in ("edit", "variants"):
         _fail(ValueError("--kind must be edit or variants"))
     try:
+        if guide:
+            _session(image).set_guide([g.strip() for g in guide.split(",") if g.strip()])
         req = _session(image).prepare(prompt, kind, from_node, n, genre)  # type: ignore[arg-type]
     except KeyError as e:
         _fail(e)

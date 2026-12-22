@@ -1,0 +1,208 @@
+"""The starting point of an edit: the camera's own look, and light that stays light
+(real-photo landscape test, 2026-12-21)."""
+
+import io
+
+import cv2
+import numpy as np
+import pytest
+
+from lumora.ai.session import EditSession, SessionState, _upgrade
+from lumora.core.color import luminance, rgb_to_lab, srgb_to_work, work_to_srgb
+from lumora.core.image import linear_to_srgb, srgb_to_linear
+from lumora.core.params import (
+    BaseParams,
+    ColorParams,
+    EditParams,
+    ToneParams,
+    WhiteBalanceParams,
+)
+from lumora.single.camera_look import fit_camera_look, start_look
+from lumora.single.grading import FACE_EV_MAX, face_exposure
+from lumora.single.render import render
+
+RAW = {"raw": True}
+
+
+def _landscape(ev: float = 0.0) -> np.ndarray:
+    """Linear sky gradient, hills and coloured patches, like a RAW before any look."""
+    h, w = 200, 300
+    rng = np.random.default_rng(0)
+    img = np.empty((h, w, 3), np.float32)
+    t = np.linspace(0, 1, 100)[:, None, None]
+    img[:100] = (1 - t) * np.array([0.12, 0.2, 0.4]) + t * np.array([0.5, 0.52, 0.55])
+    coarse = rng.uniform(0.02, 0.2, (10, 15, 3)).astype(np.float32)
+    img[100:] = cv2.resize(coarse, (w, 100), interpolation=cv2.INTER_LINEAR)
+    return img * 2.0 ** ev
+
+
+def _camera(img: np.ndarray) -> np.ndarray:
+    """A camera JPEG of `img`: brighter, an S-curve and stronger colour."""
+    y = luminance(img)[..., None]
+    enc = linear_to_srgb(np.clip(work_to_srgb(np.maximum(y + 1.3 * (img - y), 0) * 1.6), 0, 1))
+    return (enc + 0.12 * np.sin(2 * np.pi * (enc - 0.5)) * enc).clip(0, 1).astype(np.float32)
+
+
+# ---- the camera's look ----------------------------------------------------------------
+
+def test_a_raw_starts_as_the_camera_showed_it():
+    img = _landscape()
+    cam = _camera(img)
+    base, info = fit_camera_look(img, cam)
+    assert base is not None and base.profile == "camera", info
+    want = srgb_to_work(srgb_to_linear(cam))
+    got = render(img, EditParams(base=base), meta=RAW)
+    neutral = render(img, EditParams(), meta=RAW)
+
+    def lab(x):
+        return rgb_to_lab(np.clip(x, 0, 1))
+
+    err = np.abs(lab(got) - lab(want)).mean()
+    assert err < 3 and err < 0.4 * np.abs(lab(neutral) - lab(want)).mean()
+
+
+def test_a_dark_scene_stays_dark():
+    img = _landscape(-4)
+    base, _ = fit_camera_look(img, _camera(img))
+    assert base is not None
+    got = render(img, EditParams(base=base), meta=RAW)
+    assert float(np.median(linear_to_srgb(luminance(got).clip(0, 1)))) < 0.25
+
+
+def test_another_picture_is_not_a_look():
+    img = _landscape()
+    base, info = start_look(img, _camera(img)[::-1, ::-1])
+    assert info["decided_by"] == "general" and base.curve == [] and "note" in info
+    assert start_look(img, None)[1]["decided_by"] == "general"
+
+
+def test_greys_stay_grey_and_steps_stay_in_order():
+    img = _landscape()
+    base, _ = fit_camera_look(img, _camera(img))
+    ramp = np.repeat(np.linspace(0, 2, 200, dtype=np.float32)[None, :, None], 3, axis=2)
+    out = render(ramp, EditParams(base=base), meta=RAW)[0]
+    assert np.ptp(out, axis=1).max() < 2e-3
+    assert np.diff(out[:, 1]).min() > -1e-5
+
+
+def test_looks_fade_between_keyframes():
+    a = EditParams(base=BaseParams(profile="camera", curve=[(0, 0), (0.5, 0.4), (1, 1)]))
+    b = EditParams(base=BaseParams(profile="camera", curve=[(0, 0), (0.3, 0.4), (1, 1)],
+                                   color=[(1.2, -0.1, -0.1), (0, 1, 0), (0, 0, 1)]))
+    img = _landscape()
+    steps = [render(img, a.lerp(b, t), meta=RAW).mean() for t in np.linspace(0, 1, 11)]
+    jumps = np.abs(np.diff(steps))
+    assert jumps.max() < 2.5 * jumps.mean()
+    assert a.lerp(b, 0).base.curve == a.base.curve and a.lerp(b, 1).base.curve == b.base.curve
+
+
+# ---- the session --------------------------------------------------------------------------
+
+def _raw_session(tmp_path, monkeypatch, img, camera):
+    from lumora.core.image import Frame
+
+    p = tmp_path / "a.dng"
+    p.write_bytes(b"not decoded in this test")
+    s = EditSession.open(p)
+    monkeypatch.setattr(EditSession, "frame", lambda self: Frame(img, exif=dict(RAW)))
+    monkeypatch.setattr(EditSession, "camera_view", lambda self, side=512: camera)
+    monkeypatch.setattr(EditSession, "faces", lambda self: [])
+    return s
+
+
+def test_session_starts_a_raw_from_the_camera_look(tmp_path, monkeypatch):
+    img = _landscape(-3)
+    s = _raw_session(tmp_path, monkeypatch, img, _camera(img))
+    s._ensure_root()
+    p = s.root.params
+    assert p.base.profile == "camera" and p.base.curve and p.tone == ToneParams()
+    assert s.root.extra["base_look"]["decided_by"] == "camera"
+
+
+def test_session_without_a_camera_jpeg_exposes_half_way(tmp_path, monkeypatch):
+    s = _raw_session(tmp_path, monkeypatch, _landscape(-3), None)
+    s._ensure_root()
+    t = s.root.params.tone
+    assert 0.3 < t.exposure_ev <= 1.0 and t.highlights == 0 and t.shadows == 0
+    assert "general" in s.root.label
+
+
+def test_a_face_moves_the_exposure_only_when_it_is_off():
+    skin = np.zeros((60, 60), np.float32)
+    skin[20:40, 20:40] = 1
+    want = 0.18 * 2 ** 0.7
+    for level, low, high in ((want, 0, 0), (want / 1.3, 0, 0), (want / 2, 0.5, 1.0),
+                             (want / 16, FACE_EV_MAX, FACE_EV_MAX), (want * 2, -1.0, -0.5)):
+        ev = face_exposure(np.full((60, 60, 3), level, np.float32), skin)
+        assert low <= ev <= high, level
+
+
+def test_old_sessions_keep_their_white_balance():
+    old = SessionState.model_validate({
+        "version": "lumora.session/1", "image": "a.jpg", "nodes": {"n0": {
+            "id": "n0", "kind": "root", "by": "rule", "at": "2026-12-01T00:00:00",
+            "params": {"white_balance": {"temperature_k": 5000, "tint": 12}}}}})
+    new = _upgrade(old)
+    assert new.nodes["n0"].params.white_balance.tint == -12
+    assert _upgrade(new).nodes["n0"].params.white_balance.tint == -12  # only once
+
+
+# ---- white stays white ------------------------------------------------------------------
+
+@pytest.mark.parametrize("tone", [
+    ToneParams(exposure_ev=-1.5), ToneParams(highlights=-1), ToneParams(contrast=-0.6),
+    ToneParams(exposure_ev=-1, highlights=-0.8)])
+def test_darkening_never_turns_the_sun_grey(tone):
+    ramp = np.repeat(np.linspace(0, 1, 256, dtype=np.float32)[None, :, None], 3, axis=2)
+    out = render(ramp, EditParams(tone=tone))[0, :, 1]
+    plain = render(ramp, EditParams())[0, :, 1]
+    assert out[-1] > 0.97  # burnt-out white
+    assert out[128:200].mean() < plain[128:200].mean() - 0.02  # the rest did get darker
+    assert np.diff(out).min() > -1e-4  # nothing turned round
+
+
+# ---- white balance ------------------------------------------------------------------------
+
+def test_plus_tint_is_magenta_like_the_relative_shift():
+    grey = np.full((8, 8, 3), 0.3, np.float32)
+    meta = {"as_shot_temperature_k": 5500.0, "as_shot_tint": 0.0}
+    for p in (EditParams(white_balance=WhiteBalanceParams(temperature_k=5500, tint=30)),
+              EditParams(color=ColorParams(tint_shift=0.5))):
+        out = render(grey, p, meta=meta)[0, 0]
+        assert out[1] < min(out[0], out[2])
+
+
+# ---- the camera's JPEG is upright ---------------------------------------------------------
+
+@pytest.mark.parametrize("flip,tag", [(6, 1), (5, 1), (3, 1), (6, 6), (0, 1)])
+def test_embedded_preview_is_upright(monkeypatch, tmp_path, flip, tag):
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    rawpy = pytest.importorskip("rawpy")
+    from lumora.core.raw import embedded_preview
+
+    upright = np.zeros((90, 60, 3) if flip in (5, 6) else (60, 90, 3), np.uint8)
+    upright[:20, :20] = 255  # a white top left corner
+    turns = {6: 1, 5: -1, 3: 2, 0: 0}[flip]  # as the sensor recorded it
+    buf, exif = io.BytesIO(), Image.Exif()
+    exif[0x0112] = tag
+    Image.fromarray(np.rot90(upright, turns).copy()).save(buf, "JPEG", quality=95, exif=exif)
+
+    class Fake:
+        sizes = SimpleNamespace(flip=flip)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def extract_thumb(self):
+            return SimpleNamespace(format=rawpy.ThumbFormat.JPEG, data=buf.getvalue())
+
+    monkeypatch.setattr(rawpy, "imread", lambda *_a, **_k: Fake())
+    got = embedded_preview(tmp_path / "a.dng")
+    assert got.shape == upright.shape
+    assert got[:18, :18].mean() > 0.9 and got[-18:, -18:].mean() < 0.1

@@ -229,3 +229,15 @@ def test_both_at_once_scale_saturation_only_for_its_own_part():
     kept_alone, _ = guard_saturation(EditParams(), only_sat, _display(img))
     # exposure's own clipping does not make the guard take away more saturation
     assert kept.color.saturation >= kept_alone.color.saturation - 0.05
+
+
+def test_a_photo_that_starts_at_the_gamut_edge_can_still_get_more_colour():
+    # a deep blue lake: a quarter of the frame sits at the edge before any edit
+    img = np.full((64, 96, 3), 0.2, np.float32) * np.array([1.0, 0.95, 0.9], np.float32)
+    img[40:, :64] = srgb_to_work(np.array([[[0.0, 0.05, 0.6]]], np.float32))
+    before, after = EditParams(), EditParams(color=ColorParams(vibrance=0.2, saturation=0.1))
+    from lumora.ai import color_guard
+
+    assert color_guard.over_limit(color_metrics(_display(img)(before)))
+    kept, rep = guard_saturation(before, after, _display(img))
+    assert rep is None and kept == after

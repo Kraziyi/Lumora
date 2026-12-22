@@ -165,3 +165,10 @@ def test_session_compares_each_state_with_the_camera(tmp_path):
     out = s.measure()
     assert "camera" in out["metrics"]
     assert _fires(out["checks"], "than the camera")
+
+
+def test_tilt_left_is_what_framing_measured_minus_the_rotation():
+    level = {"source": "horizon", "confidence": 0.9, "rotate_deg": 1.5}
+    flat = np.full((100, 150, 3), 0.4, np.float32)
+    assert geometry_metrics(flat, level=level)["tilt_deg"] == 1.5
+    assert geometry_metrics(flat, 1.4, level=level)["tilt_deg"] == 0.1

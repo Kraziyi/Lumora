@@ -25,12 +25,28 @@ def highlight_stops(img: np.ndarray, params, meta: dict | None = None) -> np.nda
     took from the highlights of the linear image `img`, in the geometry of the export."""
     from lumora.core.color import luminance
     from lumora.core.params import BaseParams, EditParams
-    from lumora.single.base import _MID, SHOULDER_KNEE, TOE_CONTRAST, _shoulder, resolve_profile
+    from lumora.single.base import (
+        _MID,
+        SHOULDER_KNEE,
+        TOE_CONTRAST,
+        _shoulder,
+        camera_baseline,
+        camera_table,
+        resolve_profile,
+    )
     from lumora.single.render import render
 
     y = np.maximum(luminance(img), 1e-6) * np.float32(2.0 ** params.tone.exposure_ev)
     if resolve_profile(params.base, meta) == "linear":
         gain = np.maximum(y, 1.0)
+    elif resolve_profile(params.base, meta) == "camera":
+        # against the scene at the brightness the curve gives middle grey
+        table = camera_table(params.base)
+        y = y * np.float32(2.0 ** camera_baseline(params.base, meta))
+        mid = (np.searchsorted(table, _MID) / (len(table) - 1)) ** 2
+        x = np.sqrt(np.clip(y, 0, 1)) * (len(table) - 1)
+        shown = np.maximum(table[(x + 0.5).astype(np.uint16)], 1e-6)
+        gain = np.where(shown > _MID, y * (_MID / mid) / shown, 1.0)
     else:
         ev = params.base.baseline_exposure_ev
         ev = float((meta or {}).get("baseline_exposure_ev", 0.0)) if ev is None else ev

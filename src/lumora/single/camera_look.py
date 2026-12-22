@@ -1,0 +1,173 @@
+"""The camera's own look as the starting point of a RAW (real-photo test, 2026-12-21).
+
+A RAW rendered neutrally is flat and grey next to what the photographer saw on the camera and
+what a RAW editor's profile shows. The camera's JPEG is inside the file, so its rendering can
+be measured: `fit_camera_look` finds the tone curve (brightness and contrast in one) and the
+colour matrix that take the neutral picture to it. They become `EditParams.base`, all other
+settings stay at 0, and an edit only has to add what the photo needs. The exposure the
+photographer chose is kept: dusk stays dusk.
+
+The curve is fitted on the distribution of lightness, not pixel by pixel, because the
+camera also corrects the lens and may trim the edges. A fit that does not look like the
+JPEG (another crop, a picture style with local tone mapping, black and white) is refused.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import cv2
+import numpy as np
+
+from lumora.core.color import luminance, rgb_to_lab, srgb_to_work
+from lumora.core.image import linear_to_srgb, srgb_to_linear
+from lumora.core.params import BaseParams
+from lumora.single.base import GENERAL_CURVE, apply_base
+
+SIDE = 512
+GRID = (0.03, 0.06, 0.1, 0.15, 0.2, 0.28, 0.36, 0.45, 0.55, 0.65, 0.75, 0.85, 0.93)
+MIN_LIKE = 0.8  # correlation of the coarse picture with the camera's
+MAX_OFF = 0.08  # mean difference of the coarse lightness
+RIDGE = 0.002  # how much evidence it takes to change colours
+MAX_MIX = 0.6
+
+
+def _fit_size(img: np.ndarray, side: int = SIDE) -> np.ndarray:
+    s = side / max(img.shape[:2])
+    if s >= 1:
+        return np.asarray(img, np.float32)
+    return cv2.resize(np.asarray(img, np.float32), None, fx=s, fy=s,
+                      interpolation=cv2.INTER_AREA)
+
+
+def _same_frame(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Both cut around the centre to the aspect ratio they share."""
+    ra, rb = a.shape[1] / a.shape[0], b.shape[1] / b.shape[0]
+
+    def cut(img: np.ndarray, ratio: float) -> np.ndarray:
+        h, w = img.shape[:2]
+        nw, nh = min(w, round(h * ratio)), min(h, round(w / ratio))
+        y, x = (h - nh) // 2, (w - nw) // 2
+        return img[y:y + nh, x:x + nw]
+
+    return (cut(a, rb), b) if ra > rb else (a, cut(b, ra)) if rb > ra * 1.002 else (a, b)
+
+
+def _light(img: np.ndarray) -> np.ndarray:
+    return linear_to_srgb(np.clip(luminance(img), 0, 1)).astype(np.float32)
+
+
+def _coarse(x: np.ndarray) -> np.ndarray:
+    return cv2.resize(x, (24, 24), interpolation=cv2.INTER_AREA)
+
+
+def _curve(src: np.ndarray, dst: np.ndarray) -> list[tuple[float, float]]:
+    """Monotone (in, out) points taking the distribution of `src` to that of `dst`."""
+    q = np.linspace(0.2, 99.8, 400)
+    xs, ys = np.percentile(src, q), np.percentile(dst, q)
+    lo, hi = float(xs[0]), float(xs[-1])
+    pts = []
+    for x in GRID:
+        if lo + 0.005 < x < hi - 0.005:
+            pts.append((x, float(np.interp(x, xs, ys))))
+    ends = [(lo, float(ys[0])), (hi, float(ys[-1]))]
+    pts = sorted(pts + [e for e in ends if 0.004 < e[0] < 0.985])
+    out = [(0.0, 0.0)]
+    for x, y in pts:
+        if x - out[-1][0] >= 0.012:
+            out.append((round(x, 4), round(float(np.clip(max(y, out[-1][1]), 0, 1)), 4)))
+    return [*out, (1.0, 1.0)]
+
+
+def _tiny(img: np.ndarray, side: int = 48) -> np.ndarray:
+    """Small enough that the camera's lens correction does not matter."""
+    return cv2.resize(img, (side, side), interpolation=cv2.INTER_AREA).reshape(-1, 3)
+
+
+def _colors(a: np.ndarray, cam: np.ndarray, base: BaseParams) -> list[tuple[float, ...]]:
+    """Matrix (greys unchanged) from the RAW's colours to the camera's, before the curve."""
+    xs, ys = np.array(base.curve).T
+    ys = np.maximum.accumulate(ys + np.arange(len(ys)) * 1e-6)
+    src, dst = _tiny(a), _tiny(cam)
+    # where the camera's colours come from: its picture taken back through the curve
+    enc = linear_to_srgb(np.clip(dst, 0, 1))
+    back = srgb_to_linear(np.interp(enc, ys, xs).astype(np.float32))
+    use = (enc.max(axis=1) < 0.95) & (enc.max(axis=1) > 0.08)
+    if use.sum() < 100:
+        return []
+    src, back = src[use], back[use]
+    weight = 1 / np.maximum(src.max(axis=1), 0.01)[:, None]  # by ratio, not brightness
+    m = np.eye(3)
+    for c in range(3):
+        o1, o2 = (i for i in range(3) if i != c)
+        d = np.stack([src[:, o1] - src[:, c], src[:, o2] - src[:, c]], axis=1) * weight
+        t = ((back - src)[:, c:c + 1] * weight)
+        ridge = RIDGE * len(src) * np.eye(2)
+        k = np.clip(np.linalg.solve(d.T @ d + ridge, d.T @ t)[:, 0], -MAX_MIX, MAX_MIX)
+        m[c, o1], m[c, o2], m[c, c] = k[0], k[1], 1 - k.sum()
+    return [tuple(round(float(v), 4) for v in row) for row in m]
+
+
+def _color_error(img: np.ndarray, cam: np.ndarray) -> float:
+    a, b = (rgb_to_lab(np.clip(_tiny(x), 0, None)[None])[0, :, 1:] for x in (img, cam))
+    return float(np.hypot(*(a - b).T).mean())
+
+
+def _tone(a: np.ndarray, want: np.ndarray, color: list) -> BaseParams:
+    src = _light(a)
+    curve = _curve(src, want)
+    q = np.linspace(0.2, 99.8, 400)
+    # the curve acts on the largest and smallest channel: correct for coloured pictures
+    for _ in range(2):
+        got = _light(apply_base(a, BaseParams(profile="camera", curve=curve, color=color)))
+        curve = _curve(src, np.interp(_curve_y(curve, src), np.percentile(got, q),
+                                      np.percentile(want, q)))
+    return BaseParams(profile="camera", curve=curve, color=color)
+
+
+def fit_camera_look(img: np.ndarray, camera: np.ndarray) -> tuple[BaseParams | None, dict]:
+    """(base look, info) that takes the neutral linear picture `img` to `camera` (sRGB
+    display values, upright). None with the reason in info["note"] when they do not match."""
+    a, cam = _same_frame(_fit_size(img), _fit_size(camera))
+    cam = srgb_to_work(srgb_to_linear(np.clip(cam, 0, 1)).astype(np.float32))
+    cam = cv2.resize(cam, a.shape[1::-1], interpolation=cv2.INTER_AREA)
+    a = np.maximum(a, 0)
+    want = _light(cam)
+    if float(want.std()) < 0.01 or float(_light(a).std()) < 0.002:
+        return None, {"note": "no contrast to fit"}
+    base = _tone(a, want, [])
+    error = _color_error(apply_base(a, base), cam)
+    color = _colors(a, cam, base)
+    if color:
+        better = _tone(a, want, color)
+        now = _color_error(apply_base(a, better), cam)
+        if now < 0.9 * error:
+            base, error = better, now
+    got = _coarse(_light(apply_base(a, base)))
+    ref = _coarse(want)
+    like = float(np.corrcoef(got.ravel(), ref.ravel())[0, 1])
+    off = float(np.abs(got - ref).mean())
+    info: dict[str, Any] = {"match": round(like, 3), "off": round(off, 3),
+                            "color_off": round(error, 2)}
+    if not np.isfinite(like) or like < MIN_LIKE or off > MAX_OFF:
+        return None, {**info, "note": "the camera's JPEG does not look like the RAW"}
+    return base, info
+
+
+def _curve_y(curve: list[tuple[float, float]], x: np.ndarray) -> np.ndarray:
+    xs, ys = zip(*curve, strict=True)
+    return np.interp(x, xs, ys)
+
+
+def start_look(img: np.ndarray, camera: np.ndarray | None) -> tuple[BaseParams, dict]:
+    """The base look a RAW starts from, and how it was found."""
+    if camera is not None:
+        base, info = fit_camera_look(img, camera)
+        if base is not None:
+            return base, {"decided_by": "camera", **info}
+    else:
+        info = {"note": "the file has no camera JPEG"}
+    return BaseParams(profile="camera", curve=[]), {"decided_by": "general", **info}
+
+
+__all__ = ["GENERAL_CURVE", "fit_camera_look", "start_look"]

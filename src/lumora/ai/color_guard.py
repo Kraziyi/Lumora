@@ -1,8 +1,9 @@
 """Saturation guard for submitted plans (issue #63).
 
 After a plan is applied, the new state is rendered small and its colour clipping measured
-(`lumora.single.gamut.color_metrics`). When the plan raised saturation and the result
-clips colours or sits on the gamut edge beyond the limits (and worse than before the plan),
+(`lumora.single.gamut.color_metrics`). When the plan raised saturation and that pushes more
+pixels to clipped colours or the gamut edge than the limits allow, on top of what the photo
+had without it (a blue lake or a sun may sit there from the start),
 the saturation fields the plan raised are scaled back towards their previous values until
 the result is within the limits. The answer then reports `clamped` with the fields and the
 reason, so the model can revise. Fields the photographer locked are never touched.
@@ -27,6 +28,7 @@ from lumora.single.gamut import color_metrics
 
 CLIP_LIMIT_PCT = 0.1  # coloured pixels clipped, per channel
 OVERSAT_LIMIT_PCT = 1.0  # pixels on the gamut edge
+SHARE = 0.1  # of what is already there may be added
 GUARD_SIDE = 256  # render size for the measurement
 _STEPS = 6  # bisection steps on the scale-back factor
 
@@ -71,13 +73,12 @@ def raised_saturation(before: EditParams, after: EditParams,
     return sorted(out)
 
 
-def over_limit(m: dict[str, Any]) -> bool:
-    return max(m["clip_pct"]) > CLIP_LIMIT_PCT or m["oversat_pct"] > OVERSAT_LIMIT_PCT
-
-
-def _worse(m: dict[str, Any], ref: dict[str, Any]) -> bool:
-    return (max(m["clip_pct"]) > max(ref["clip_pct"]) + 1e-6
-            or m["oversat_pct"] > ref["oversat_pct"] + 1e-6)
+def over_limit(m: dict[str, Any], ref: dict[str, Any] | None = None) -> bool:
+    """Past the limits, counted from what `ref` already has. A photo that is mostly at the
+    edge may add a little more: a tenth of its own share."""
+    clip, edge = (max(ref["clip_pct"]), ref["oversat_pct"]) if ref else (0.0, 0.0)
+    return (max(m["clip_pct"]) > clip + max(CLIP_LIMIT_PCT, SHARE * clip)
+            or m["oversat_pct"] > edge + max(OVERSAT_LIMIT_PCT, SHARE * edge))
 
 
 def guard_saturation(before: EditParams, after: EditParams,
@@ -95,7 +96,7 @@ def guard_saturation(before: EditParams, after: EditParams,
     if not over_limit(m_after):
         return after, None
     m_before = color_metrics(display(before))
-    if not _worse(m_after, m_before):
+    if not over_limit(m_after, m_before):
         return after, None
     a = _local_paths(before)
     base = after.model_dump(mode="json")
@@ -112,14 +113,14 @@ def guard_saturation(before: EditParams, after: EditParams,
     m_before = {"clip_pct": [max(x, y) for x, y in zip(m_before["clip_pct"],
                                                        m_zero["clip_pct"], strict=True)],
                 "oversat_pct": max(m_before["oversat_pct"], m_zero["oversat_pct"])}
-    if not _worse(m_after, m_before):
+    if not over_limit(m_after, m_before):
         return after, None
 
     lo, hi = 0.0, 1.0
     for _ in range(_STEPS):
         mid = (lo + hi) / 2
         m = color_metrics(display(at(mid)))
-        if over_limit(m) and _worse(m, m_before):
+        if over_limit(m, m_before):
             hi = mid
         else:
             lo = mid
@@ -129,10 +130,11 @@ def guard_saturation(before: EditParams, after: EditParams,
     report = {
         "kind": "chroma",
         "fields": {k: [round(_get(base, k), 3), round(_get(kept, k), 3)] for k in fields},
-        "reason": (f"colour clipping {max(m_after['clip_pct']):.2f} % (limit "
-                   f"{CLIP_LIMIT_PCT:g} %), gamut edge {m_after['oversat_pct']:.2f} % "
-                   f"(limit {OVERSAT_LIMIT_PCT:g} %): raised saturation scaled back to "
-                   f"{lo:.0%} of the change"),
+        "reason": (f"colour clipping {max(m_after['clip_pct']):.2f} % (was "
+                   f"{max(m_before['clip_pct']):.2f} %), gamut edge "
+                   f"{m_after['oversat_pct']:.2f} % (was {m_before['oversat_pct']:.2f} %; "
+                   f"limit +{CLIP_LIMIT_PCT:g} and +{OVERSAT_LIMIT_PCT:g}): raised saturation "
+                   f"scaled back to {lo:.0%} of the change"),
         "metrics": {"proposed": m_after, "kept": m_out, "before": m_before}}
     return out, report
 

@@ -22,9 +22,17 @@ class BaseParams(BaseModel):
 
     `auto` uses `standard` for RAW files (meta["raw"]) and `linear` (identity) otherwise,
     mirroring how RAW editors apply a camera profile tone curve before any user edit.
+    `camera` applies `curve` (and `color`), fitted to the camera's own JPEG inside the RAW
+    (lumora.single.camera_look), so an edit starts from what the photographer saw.
     """
 
-    profile: Literal["auto", "standard", "linear"] = "auto"
+    profile: Literal["auto", "standard", "linear", "camera"] = "auto"
+    curve: list[tuple[float, float]] = Field(
+        default_factory=list, description="profile 'camera': (scene, picture) lightness, both "
+                                          "sRGB-encoded 0..1; empty = a general camera curve")
+    color: list[tuple[float, float, float]] = Field(
+        default_factory=list, description="profile 'camera': 3x3 matrix to the camera's own "
+                                          "colours, greys unchanged; empty = none")
     baseline_exposure_ev: float | None = Field(
         None, ge=-3, le=3, description="Override the file's BaselineExposure (DNG)")
 
@@ -64,7 +72,8 @@ class WhiteBalanceParams(BaseModel):
     """
 
     temperature_k: float | None = Field(None, ge=2000, le=25000)
-    tint: float = Field(0.0, ge=-150, le=150, description="+ magenta, - green (LR-like units)")
+    tint: float = Field(0.0, ge=-150, le=150,
+                        description="+ more magenta, - more green (LR-like units)")
 
 
 class ColorParams(BaseModel):
@@ -428,6 +437,27 @@ class HealSpot(BaseModel):
                             "again when those change")
 
 
+def _mix_base(a: BaseParams, b: BaseParams, mixed: dict, t: float) -> dict:
+    """Two camera looks fade into each other; a switch would show as a jump in a timelapse."""
+    if a.profile != "camera" or b.profile != "camera":
+        return mixed
+    if a.curve != b.curve:
+        import numpy as np
+
+        from lumora.single.base import GENERAL_CURVE
+
+        ca, cb = (np.array(p.curve or GENERAL_CURVE) for p in (a, b))
+        xs = np.linspace(0, 1, 21)
+        ys = (1 - t) * np.interp(xs, *ca.T) + t * np.interp(xs, *cb.T)
+        mixed["curve"] = a.curve if t <= 0 else b.curve if t >= 1 else [
+            (float(x), float(y)) for x, y in zip(xs, ys, strict=True)]
+    if a.color != b.color:
+        same = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+        mixed["color"] = [tuple(x + (y - x) * t for x, y in zip(r, s, strict=True))
+                          for r, s in zip(a.color or same, b.color or same, strict=True)]
+    return mixed
+
+
 class EditParams(BaseModel):
     base: BaseParams = BaseParams()
     lens: LensParams = LensParams()
@@ -458,8 +488,8 @@ class EditParams(BaseModel):
     def lerp(self, other: EditParams, t: float) -> EditParams:
         """Linear interpolation between two parameter sets (used for timelapse keyframes).
 
-        Numbers are interpolated; everything else (curves, crops, masks, look ids) switches
-        at t = 0.5.
+        Numbers and the camera look (base) are interpolated; everything else (curves,
+        crops, masks, look ids) switches at t = 0.5.
         """
         a, b = self.model_dump(), other.model_dump()
 
@@ -472,5 +502,6 @@ class EditParams(BaseModel):
             return x if t < 0.5 else y
 
         merged = {k: mix(a[k], b[k]) for k in a if k not in ("local", "version")}
+        merged["base"] = _mix_base(self.base, other.base, merged["base"], t)
         merged["local"] = a["local"] if t < 0.5 else b["local"]
         return EditParams.model_validate(merged)
