@@ -605,3 +605,32 @@ def test_j16_straight_buildings_and_clean_edges(cli, tmp_path):
     assert out.is_file()
     params = _session(photo).current()
     assert params.geometry.perspective_v > 0.3 and params.lens.defringe_purple > 0
+
+
+def test_j17_timelapse_with_even_light(cli, tmp_path):
+    """A timelapse from the plan to numbered frames: a car lights up part of the scene for a
+    moment, the rest of the picture must not get darker, and the check says how even the
+    result is."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import gradient_sky_scene
+
+    base = gradient_sky_scene(60, 90) * 0.5
+    files = []
+    for i in range(10):
+        f = base.astype(np.float32).copy()
+        if i == 5:
+            f[35:, 20:75] += 0.4
+        files.append(str(write_linear_tiff(f, tmp_path / f"t{i}.tif")))
+    req = cli("tool", "run", "prepare_timelapse", json.dumps({"files": files})).json()
+    planned = cli("tool", "run", "plan_timelapse", json.dumps({"request": req["request"], "plan": {
+        "keyframes": [0, 9], "deflicker_window": 5, "ignore_passing_lights": True,
+        "limit_corrections": True}})).json()
+    assert [k["index"] for k in planned["keyframes"]] == [0, 9]
+    out = tmp_path / "frames"
+    res = cli("tool", "run", "render_timelapse", json.dumps(
+        {"request": req["request"], "output_dir": str(out), "format": "tif"})).json()
+    sky = [float(read_image(out / f"{i:05d}.tif").data[:20].mean()) for i in range(10)]
+    assert max(sky) / min(sky) < 1.02
+    assert res["exposure"]["largest_jump_ev"]["after"] < 0.05
+    assert Path(res["exposure"]["chart_path"]).is_file()
+    assert len(json.loads(Path(res["exposure"]["data_path"]).read_text())["gain_ev"]) == 10
