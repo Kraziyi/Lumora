@@ -52,3 +52,48 @@ def test_plans_can_target_person_and_background():
         {"target": "backdrop", "adjustments": {"color": {"saturation": -0.2}}}]})
     new, warnings = apply_plan(EditParams(), plan, {"person", "background", "face", "skin"})
     assert [la.mask for la in new.local] == ["person", "background"], warnings
+
+
+def _fake_models(monkeypatch, truth, calls):
+    """Pretend the detector and EfficientSAM weights are cached: the detector finds the
+    person (and a second person elsewhere), the segmenter cuts out the true person."""
+    from lumora.masks import objects, person, segment
+
+    person_true = (~truth["background"]).astype(np.float32)
+    ys, xs = np.nonzero(person_true)
+    h, w = person_true.shape
+    box = (xs.min() / w, ys.min() / h, (xs.max() - xs.min()) / w, (ys.max() - ys.min()) / h)
+    stranger = (0.0, 0.0, 0.08, 0.08)  # no face inside: not this portrait's person
+
+    monkeypatch.setattr(segment, "ready", lambda: True)
+    monkeypatch.setattr(person, "_detector_ready", lambda: True)
+    monkeypatch.setattr(objects, "detect_objects", lambda img, backend="auto": (
+        [objects.Found("person", 0.9, box), objects.Found("person", 0.8, stranger),
+         objects.Found("dog", 0.9, (0.0, 0.0, 0.2, 0.2))], "model"))
+
+    def cut(img, b, backend="auto"):
+        calls.append(b)
+        return person_true.copy()
+
+    monkeypatch.setattr(objects, "object_mask", cut)
+
+
+def test_person_mask_uses_the_segmentation_model_when_cached(monkeypatch):
+    img, truth = portrait_scene(320, 240)
+    calls: list = []
+    _fake_models(monkeypatch, truth, calls)
+    m = portrait_masks(img, [Face.from_landmarks(truth["landmarks"])])
+    assert len(calls) == 1  # only the person whose box holds the face
+    assert np.array_equal(m["person"] > 0.5, ~truth["background"])
+    assert np.allclose(m["background"], 1 - m["person"], atol=1e-5)
+
+
+def test_person_mask_falls_back_to_grabcut_without_the_models(monkeypatch):
+    from lumora.masks import person, segment
+
+    monkeypatch.setattr(segment, "ready", lambda: False)
+    monkeypatch.setattr(person, "_detector_ready", lambda: False)
+    img, truth = portrait_scene(320, 240)
+    m = portrait_masks(img, [Face.from_landmarks(truth["landmarks"])])
+    p, t = m["person"] > 0.5, ~truth["background"]
+    assert (p & t).sum() / (p | t).sum() > 0.9

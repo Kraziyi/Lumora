@@ -1,4 +1,9 @@
-"""Person / background separation for portraits, without a segmentation model.
+"""Person / background separation for portraits.
+
+When the object detector (YOLOX-s) and EfficientSAM weights are cached
+(`lumora.masks.objects` / `lumora.masks.segment`, both Apache-2.0), each person box that
+holds a detected face is cut out by the segmenter, with its edge laid on the photo's edge.
+Otherwise (the default, nothing downloaded) the split is built without a model:
 
 Grading a portrait well means grading the person and the background apart: a look that
 suits the backdrop (teal shadows, a cooler sky, more contrast) rarely suits skin and
@@ -70,6 +75,36 @@ def _seeds(shape: tuple[int, int], faces: list) -> tuple[np.ndarray, list]:
     return gc, cores
 
 
+def _detector_ready() -> bool:
+    from lumora.masks import objects
+
+    return objects.model_path().exists()
+
+
+def _model_person(img: np.ndarray, faces: list) -> np.ndarray | None:
+    """Full-size person mask from the detector + segmenter, or None when their weights are
+    not cached or no detected person holds one of the faces."""
+    from lumora.masks import objects, segment
+
+    if not (segment.ready() and _detector_ready()):
+        return None
+    try:
+        found, _ = objects.detect_objects(img, "auto")
+    except Exception:  # noqa: BLE001 - a broken model falls back to the rule split
+        return None
+    centres = [tuple(np.mean(list(f.landmarks.values()), axis=0)) for f in faces]
+    out = None
+    for f in found:
+        if f.label != "person":
+            continue
+        x, y, bw, bh = f.box
+        if not any(x <= cx <= x + bw and y <= cy <= y + bh for cx, cy in centres):
+            continue
+        m = objects.object_mask(img, f.box, "auto")
+        out = m if out is None else np.maximum(out, m)
+    return out
+
+
 def person_masks(img: np.ndarray, faces: list, skin: np.ndarray | None = None,
                  names=PERSON_NAMES) -> dict[str, np.ndarray]:
     """Person / background / hair / clothes masks (H x W float32 in [0, 1]) of linear
@@ -87,7 +122,10 @@ def person_masks(img: np.ndarray, faces: list, skin: np.ndarray | None = None,
     bgr = np.ascontiguousarray((np.clip(to_display(small), 0, 1) * 255 + 0.5)
                                .astype(np.uint8)[..., ::-1])
     gc, cores = _seeds((sh, sw), faces)
-    if (gc == cv2.GC_PR_BGD).sum() + (gc == cv2.GC_BGD).sum() < 50:
+    full = _model_person(img, faces)
+    if full is not None:
+        person = cv2.resize(full, (sw, sh), interpolation=cv2.INTER_AREA) if s < 1 else full
+    elif (gc == cv2.GC_PR_BGD).sum() + (gc == cv2.GC_BGD).sum() < 50:
         person = (gc != cv2.GC_BGD).astype(np.float32)
     else:
         bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
@@ -104,7 +142,8 @@ def person_masks(img: np.ndarray, faces: list, skin: np.ndarray | None = None,
             keep[np.unique(lab[core & (fg > 0)])] = True
         keep[0] = False
         person = keep[lab].astype(np.float32)
-    person = cv2.GaussianBlur(person, (0, 0), 0.8)
+    if full is None:
+        person = cv2.GaussianBlur(person, (0, 0), 0.8)
     out: dict[str, np.ndarray] = {}
     yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) + 0.5
     head = np.zeros((sh, sw), np.float32)
@@ -127,6 +166,10 @@ def person_masks(img: np.ndarray, faces: list, skin: np.ndarray | None = None,
         guide = cv2.cvtColor(to_display(img), cv2.COLOR_RGB2GRAY).astype(np.float32)
     for k in names:
         if k not in parts:
+            continue
+        if full is not None and k in ("person", "background"):
+            # the segmenter's edge already lies on the photo's edge at full size
+            out[k] = (full if k == "person" else 1.0 - full).astype(np.float32)
             continue
         m = parts[k].astype(np.float32)
         if guide is not None:
