@@ -442,16 +442,37 @@ def ai_taste(
     folder: Path,
     add: Annotated[str | None, typer.Option(help="Add a note, e.g. 'skies never purple'")]
     = None,
+    learn_from: Annotated[Path | None, typer.Option(help="Folder with finished versions of the "
+                          "photos in FOLDER: learn what they have in common")] = None,
+    kind: Annotated[str, typer.Option(help="What the photos show: landscape or portrait")]
+    = "landscape",
+    forget: Annotated[bool, typer.Option("--forget", help="Delete what was learned")] = False,
 ) -> None:
     """Show or add the photographer's taste notes for a folder (every AI turn there sees them).
 
-    Ratings with `lumora ai rate --good/--bad --note` are added automatically.
+    Ratings with `lumora ai rate --good/--bad --note` are added automatically. With
+    --learn-from, natural edits also follow what the finished photos have in common; only
+    numbers are kept, on this computer.
     """
+    from lumora.ai import habits
     from lumora.ai.session import add_taste, read_taste
 
     if add:
         add_taste(folder, add, source="by hand")
+    if kind not in ("landscape", "portrait"):
+        _fail(ValueError("--kind must be landscape or portrait"))
+    if forget:
+        typer.echo("forgotten" if habits.forget() else "nothing was learned yet")
+        return
+    if learn_from:
+        try:
+            _echo_json(habits.learn(folder, learn_from, kind))
+        except OSError as e:
+            _fail(e)
+        return
     typer.echo(read_taste(folder) or "no taste notes yet")
+    if learned := habits.describe(habits.load(kind)):
+        typer.echo(learned)
 
 
 @ai_app.command("log")

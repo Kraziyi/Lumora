@@ -1,0 +1,225 @@
+"""Taste learned from the photographer's finished photos (lumora.ai.habits)."""
+
+import json
+import shutil
+
+import cv2
+import numpy as np
+import pytest
+
+from lumora.agent.tools import run_tool
+from lumora.ai import habits
+from lumora.ai.session import EditSession
+
+
+def picture(seed, h=360, w=540):
+    """A landscape with enough shapes to be recognised after a crop, sRGB 0..1."""
+    rng = np.random.default_rng(seed)
+    yy = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+    img = np.ones((h, w, 3), np.float32) * (0.45, 0.55, 0.7) * (0.75 + 0.3 * yy[..., None])
+    for _ in range(45):
+        c = (int(rng.integers(0, w)), int(rng.integers(0, h)))
+        col = tuple(float(v) for v in rng.uniform(0.1, 0.85, 3))
+        cv2.ellipse(img, c, (int(rng.integers(8, 50)), int(rng.integers(6, 30))),
+                    float(rng.integers(0, 180)), 0, 360, col, -1, cv2.LINE_AA)
+    return np.clip(img, 0, 1)
+
+
+def graded(img, ev=0.0, warm=0.0, grey=0.0):
+    """`img` as finished in another program: exposure, warmth (stops red over blue), less
+    colour."""
+    lin = np.where(img <= 0.04045, img / 12.92, ((img + 0.055) / 1.055) ** 2.4)
+    lin = lin * 2.0 ** (ev + np.array([warm / 2, 0, -warm / 2]))
+    y = (lin @ np.array([0.2126, 0.7152, 0.0722]))[..., None]
+    lin = np.clip(y + (lin - y) * (1 - grey), 0, 1)
+    return np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+
+
+def save(img, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), (np.clip(img, 0, 1)[..., ::-1] * 255 + 0.5).astype(np.uint8),
+                [cv2.IMWRITE_JPEG_QUALITY, 95] if path.suffix == ".jpg" else [])
+    return path
+
+
+@pytest.fixture(autouse=True)
+def own_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUMORA_CONFIG", str(tmp_path / "conf" / "config.toml"))
+
+
+@pytest.fixture
+def shoot(tmp_path):
+    """make(n, change) -> (originals, finished): n photos and their finished versions."""
+    def make(n=6, change=lambda i, img: graded(img, ev=-0.5), name="{}.jpg"):
+        a, b = tmp_path / "raw", tmp_path / "done"
+        for i in range(n):
+            img = picture(i)
+            save(img, a / f"IMG_{i}.png")
+            save(change(i, img), b / name.format(f"IMG_{i}"))
+        return a, b
+    return make
+
+
+def by_name(kind="landscape"):
+    return {h.name: h for h in habits.load(kind)}
+
+
+def test_a_steady_habit_is_found_with_its_size(shoot):
+    a, b = shoot(change=lambda i, img: graded(img, ev=-0.5 + 0.05 * (i % 3), warm=0.3))
+    res = habits.learn(a, b)
+    got = by_name()
+    assert res["learned_from"] == 6 and not res["skipped"]
+    assert got["light"].value == pytest.approx(-0.45, abs=0.06)
+    assert got["light"].low <= got["light"].value <= got["light"].high
+    assert got["warmth"].value == pytest.approx(0.3, abs=0.08)
+    text = habits.describe(habits.load("landscape"))
+    assert "0.4" in text and "darker" in text and "warmer" in text and "6" in text
+
+
+def test_less_colour_is_not_mistaken_for_darkness(shoot):
+    a, b = shoot(change=lambda i, img: graded(img, grey=0.4))
+    habits.learn(a, b)
+    got = by_name()
+    assert "light" not in got and got["colour"].value < -15
+    a, b = shoot(change=lambda i, img: graded(img, ev=-0.6))
+    habits.learn(a, b)
+    assert "colour" not in by_name()  # darker is not greyer
+
+
+def test_what_varies_or_is_rare_is_no_habit(shoot):
+    a, b = shoot(8, change=lambda i, img: graded(img, ev=-0.5 if i % 2 else 0.4))
+    assert habits.learn(a, b)["habits"] == [] and habits.load("landscape") == []
+    shutil.rmtree(a), shutil.rmtree(b), habits.forget()
+    a, b = shoot(3)
+    res = habits.learn(a, b)
+    assert res["habits"] == [] and "5" in res["message"]  # says how many it takes
+
+
+def test_cropped_and_straightened_photos_compare_the_same_place(shoot):
+    """The bright sky is cut off: compared as a whole, a brighter photo would look darker."""
+    def crop(i, img):
+        h, w = img.shape[:2]
+        m = cv2.getRotationMatrix2D((w / 2, h / 2), 2.0, 1.0)
+        out = cv2.warpAffine(graded(img, ev=0.4).astype(np.float32), m, (w, h))
+        return out[120:330, 60:400]
+
+    a, b = shoot(change=crop)
+    res = habits.learn(a, b)
+    assert res["learned_from"] == 6
+    assert by_name()["light"].value == pytest.approx(0.4, abs=0.08)
+
+
+def test_only_real_pairs_count(shoot, tmp_path):
+    a, b = shoot(6, name="{}-Edit.jpg")
+    save(picture(0), b / "IMG_00.jpg")  # another photo whose name only starts alike
+    save(picture(77), b / "IMG_1-2.jpg")  # shows something else
+    save(picture(2), a / "IMG_9.png")
+    save(picture(2), b / "IMG_9.jpg")  # exported without an edit
+    res = habits.learn(a, b)
+    assert res["learned_from"] == 6
+    why = {s["file"]: s["reason"] for s in res["skipped"]}
+    assert set(why) == {"IMG_00.jpg", "IMG_1-2.jpg", "IMG_9.jpg"}
+    assert "original" in why["IMG_00.jpg"] and "same" in why["IMG_1-2.jpg"]
+    assert "unedited" in why["IMG_9.jpg"]
+
+
+def test_photos_stay_untouched_and_the_profile_holds_numbers_only(shoot):
+    a, b = shoot()
+    before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for d in (a, b) for p in d.iterdir()}
+    habits.learn(a, b)
+    after = {p: (p.stat().st_mtime_ns, p.read_bytes()) for d in (a, b) for p in d.iterdir()}
+    assert before == after  # nothing written next to them either
+    text = habits.profile_path().read_text()
+    assert str(a) not in text and str(b) not in text and "IMG_" not in text
+    habits.learn(a, b)  # again: the same photos do not count twice
+    assert len(json.loads(habits.profile_path().read_text())["photos"]) == 6
+    habits.forget()
+    assert habits.load("landscape") == [] and not habits.profile_path().exists()
+
+
+def test_a_calm_picture_and_an_unlike_one():
+    """Nearly nothing to hold on to: the same frame is recognised, a stranger is not."""
+    yy, xx = np.mgrid[0:300, 0:450].astype(np.float32)
+    sea = np.where(yy < 180, 0.8 - yy / 400, 0.2 + yy / 2000)[..., None] * (1.0, 0.8, 0.7)
+    dunes = (0.5 + 0.3 * np.sin(xx / 60 + yy / 40))[..., None] * (0.9, 0.8, 0.6)
+    assert habits.lay_over(sea, graded(sea, ev=-0.7)) is not None
+    assert habits.lay_over(sea, dunes) is None
+
+
+def test_a_broken_profile_never_stops_an_edit(shoot):
+    habits.profile_path().parent.mkdir(parents=True, exist_ok=True)
+    habits.profile_path().write_text("{not json")
+    assert habits.load("landscape") == []
+    a, b = shoot()
+    assert habits.learn(a, b)["learned_from"] == 6
+
+
+# ---- in an edit --------------------------------------------------------------------------
+
+def test_the_natural_finish_sees_the_habits_and_how_far_it_is(shoot, tmp_path):
+    a, b = shoot()
+    photo = save(picture(50), tmp_path / "new" / "x.jpg")
+    before = run_tool("prepare_edit", {"input_path": str(photo)})["message"]
+    assert "finished landscape photos" not in before
+    habits.learn(a, b)
+    msg = run_tool("prepare_edit", {"input_path": str(photo)})["message"]
+    assert "finished landscape photos" in msg and "darker" in msg
+    crafted = run_tool("prepare_edit", {"input_path": str(photo), "finish": "crafted"})
+    assert "finished landscape photos" not in crafted["message"]
+    req = run_tool("prepare_edit", {"input_path": str(photo)})
+    run_tool("submit_edit", {"request": req["request"],
+                             "plan": {"adjustments": {"tone": {"exposure_ev": -0.5}}}})
+    now = {h["name"]: h["now"] for h in EditSession.open(photo).habits()}
+    assert now["light"] == pytest.approx(-0.5, abs=0.12)
+
+
+def test_landscape_habits_do_not_darken_portraits(shoot, tmp_path, monkeypatch):
+    a, b = shoot()
+    habits.learn(a, b, kind="landscape")
+    s = EditSession.open(save(picture(50), tmp_path / "new" / "x.jpg"))
+    assert s.habits()
+    monkeypatch.setattr(EditSession, "faces", lambda self: [object()])
+    assert s.habits() == []
+
+
+def test_the_rule_fallback_follows_a_light_habit(shoot, tmp_path):
+    photo = save(picture(50), tmp_path / "new" / "x.jpg")
+    a, b = shoot()
+    habits.learn(a, b)
+    run_tool("auto_edit", {"input_path": str(photo), "provider": "rule"})
+    s = EditSession.open(photo)
+    assert s.node(None).params.tone.exposure_ev == pytest.approx(-0.5, abs=0.1)
+
+
+def test_being_as_dark_as_usual_is_no_warning(shoot, tmp_path):
+    photo = save(picture(50), tmp_path / "new" / "x.jpg")
+
+    def warned(ev):
+        req = run_tool("prepare_edit", {"input_path": str(photo), "from_node": "n0"})
+        res = run_tool("submit_edit", {"request": req["request"], "plan": {
+            "adjustments": {"tone": {"exposure_ev": ev}}}})
+        return any("darker than the camera" in c for c in res["checks"])
+
+    assert warned(-0.6)
+    a, b = shoot()
+    habits.learn(a, b)
+    assert not warned(-0.55)
+    assert warned(-1.6)  # far beyond the habit it still asks
+
+
+def test_the_final_check_knows_the_habits(shoot, tmp_path):
+    from lumora.ai.review import build_review_request
+
+    photo = save(picture(50), tmp_path / "new" / "x.jpg")
+    a, b = shoot()
+    habits.learn(a, b)
+    run_tool("auto_edit", {"input_path": str(photo), "provider": "rule"})
+    assert "darker" in build_review_request(EditSession.open(photo)).habits
+
+
+def test_the_tool_learns_and_forgets(shoot):
+    a, b = shoot()
+    out = run_tool("taste_notes", {"folder": str(a), "learn_from": str(b)})
+    assert out["learned"]["learned_from"] == 6 and out["learned"]["habits"]
+    assert "darker" in run_tool("taste_notes", {"folder": str(a)})["habits"]
+    assert run_tool("taste_notes", {"folder": str(a), "forget_learned": True})["habits"] == ""

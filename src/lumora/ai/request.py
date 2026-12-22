@@ -39,6 +39,9 @@ class GradingRequest:
     prompt: str | None = None
     history: list[Turn] = field(default_factory=list)
     taste: str = ""
+    # learned from finished photos (lumora.ai.habits), natural finish only: Habit fields and
+    # `now`, the same measure of the current edit
+    habits: list[dict[str, Any]] = field(default_factory=list)
     available_masks: list[str] = field(default_factory=list)
     exif: dict[str, Any] = field(default_factory=dict)
     genre_hint: str | None = None

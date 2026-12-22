@@ -49,6 +49,23 @@ def test_two_finishes_side_by_side(cli, photo, answer):
     assert cli("ai", "prepare", photo, "--finish", "wild", check=False).code != 0
 
 
+def test_taste_learned_from_finished_photos(cli, tmp_path):
+    """Finished versions of a few photos, then a new photo: the edit goes the same way."""
+    from tests.test_habits import graded, picture, save
+
+    for i in range(5):
+        save(picture(i), tmp_path / "raw" / f"P{i}.png")
+        save(graded(picture(i), ev=-0.5), tmp_path / "done" / f"P{i}-Edit.jpg")
+    res = cli("ai", "taste", tmp_path / "raw", "--learn-from", tmp_path / "done").json()
+    assert res["learned_from"] == 5 and "darker" in res["message"]
+    assert not (tmp_path / "raw" / ".lumora").exists()  # the photo folders stay clean
+    new = save(picture(9), tmp_path / "new" / "x.jpg")
+    assert "darker by" in cli("ai", "prepare", new).json()["message"]
+    assert "darker by" not in cli("ai", "prepare", new, "--finish", "crafted").json()["message"]
+    cli("ai", "taste", tmp_path / "raw", "--forget")
+    assert "darker by" not in cli("ai", "prepare", new).json()["message"]
+
+
 def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
     """prepare -> answer -> submit --out -> prompt turn -> render: the chat/Claude Code loop."""
     req = cli("ai", "prepare", photo, "--guide", "landscape/general").json()

@@ -336,17 +336,33 @@ class FolderInput(BaseModel):
 class TasteInput(BaseModel):
     folder: str
     add: str | None = Field(None, description="A note to remember, in the photographer's words")
+    learn_from: str | None = Field(None, description=(
+        "Folder with the photographer's finished versions (JPEG, TIFF, PNG) of the originals "
+        "in `folder`, paired by file name: measures what they have in common"))
+    kind: Literal["landscape", "portrait"] = Field("landscape", description=(
+        "What learn_from shows; learned and used apart"))
+    forget_learned: bool = Field(False, description="Delete everything learn_from learned")
 
 
-@tool("taste_notes", "Read the photographer's taste notes for a photo folder, or add one. Every "
-      "AI edit turn in that folder sees the newest notes; ratings add to them automatically.",
+@tool("taste_notes", "Taste notes of a folder; learns taste from finished photos. `add` a note: "
+      "every AI edit turn in that folder sees the newest ones; ratings add to them "
+      "automatically. `learn_from` a folder of finished photos: natural edits of every folder "
+      "then follow their common light, contrast and colour (numbers kept on this computer; "
+      "photos are only read). Takes a few seconds per photo.",
       TasteInput, category="ai")
 def taste_notes_tool(inp: TasteInput) -> dict[str, Any]:
+    from lumora.ai import habits
     from lumora.ai.session import add_taste, read_taste
 
     if inp.add:
         add_taste(inp.folder, inp.add, source="by hand")
-    return {"notes": read_taste(inp.folder)}
+    out: dict[str, Any] = {}
+    if inp.forget_learned:
+        out["forgotten"] = habits.forget()
+    if inp.learn_from:
+        out["learned"] = habits.learn(inp.folder, inp.learn_from, inp.kind)
+    return {"notes": read_taste(inp.folder),
+            "habits": habits.describe(habits.load(inp.kind)), **out}
 
 
 class PreviewInput(BaseModel):

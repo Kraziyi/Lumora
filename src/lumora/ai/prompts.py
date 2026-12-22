@@ -273,6 +273,13 @@ Lifted night foregrounds: take the colour out of the blacks (saturation -0.8 the
 answering look for rims, grey haze, coloured blacks, bands."""
 
 
+def habits_text(rows: list[dict[str, Any]]) -> str:
+    from lumora.ai.habits import Habit, describe
+
+    return describe([Habit(**{k: v for k, v in r.items() if k != "now"}) for r in rows],
+                    {r["name"]: r["now"] for r in rows})
+
+
 def finish_text(req: GradingRequest) -> str:
     if req.finish != "crafted":
         return NATURAL_GUIDE
@@ -314,6 +321,11 @@ def user_text(req: GradingRequest) -> str:
             f"- {t.prompt or '(auto)'} -> {t.intent}" for t in req.history[-8:]))
     if req.taste.strip():
         parts.append("Photographer's taste notes:\n" + req.taste.strip()[-2000:])
+    if req.habits:
+        parts.append(habits_text(req.habits) + "\nGo that way as far as this photo allows, "
+                     "mostly with global changes; stop where detail or mood would suffer, and "
+                     "leave it when this is another kind of photo. The request and the taste "
+                     "notes win.")
     parts.append("Current parameters (non-default only): " + json.dumps(cur, default=str))
     parts.append("Current local adjustments: " + json.dumps(
         [_local_summary(i, la) for i, la in enumerate(req.current.local)], default=str))

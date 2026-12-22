@@ -28,6 +28,7 @@ import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -937,6 +938,7 @@ class EditSession:
         return build_request(
             fr.data, node.params, mode, prompt, masks=self.masks(), meta=fr.exif,
             taste=self._taste(),
+            habits=self.habits(node.id, finish),
             history=[Turn(n.prompt, n.plan.intent if n.plan else "")
                      for n in self.path(node.id) if n.kind in ("ai", "variant")],
             genre_hint=genre_hint, guidance=self._guidance(genre_hint), max_side=max_side,
@@ -957,6 +959,23 @@ class EditSession:
         """The newest light design on the way to this state."""
         return next((n.plan.light_design.model_dump() for n in reversed(self.path(node_id))
                      if n.plan and n.plan.light_design), None)
+
+    def habits(self, node_id: str | None = None, finish: str | None = None
+               ) -> list[dict[str, Any]]:
+        """What the photographer's finished photos of this kind have in common
+        (lumora.ai.habits), each with `now`: the same measure of this state. Empty for a
+        crafted finish, which is meant to leave the usual behind."""
+        from lumora.ai import habits
+
+        if not habits.profile_path().exists() or (finish or self.finish(node_id)) == "crafted":
+            return []
+        found = habits.load("portrait" if self.faces() else "landscape")
+        if not found:
+            return []
+        params = self.node(node_id).params if (node_id or self.state.head) \
+            else self._ensure_root().params
+        now = habits.difference(self.start_view(params, 384), self._display(params, 384))
+        return [{**asdict(h), "now": now[h.name]} for h in found]
 
     def _taste(self) -> str:
         return read_taste(self.image.parent)
@@ -1247,6 +1266,9 @@ class EditSession:
         damage = {} if n.parent is None else artifact_metrics(
             self.start_view(n.params, SIDE), self._display(n.params, SIDE))
         skip = LOOK_CHECKS if self.finish(n.id) == "crafted" else frozenset()
+        light = next((h for h in self.habits(n.id) if h["name"] == "light"), None)
+        if light and light["value"] < 0 and light["now"] > light["low"] - 0.3:
+            skip = skip | {"darker_by"}  # as dark as this photographer's photos usually are
         return measure(skip, tone=tone_metrics(disp, parent),
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
                                                  (g.perspective_v, g.perspective_h),
