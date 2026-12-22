@@ -171,6 +171,12 @@ class FocusStackTask(AITask[FocusRequest, FocusPlan]):
         return FocusPlan(reference=ref, exclude=exclude, align=True,
                          reason=f"rule: most magnified frame as reference{why}")
 
+    def confidence(self, req: FocusRequest, out: FocusPlan) -> float:
+        kept = [f for f in req.frames if f.index not in out.exclude]
+        if any(_misaligned(f) for f in kept):
+            return 0.4
+        return 0.9 if len(out.exclude) * 2 <= len(req.frames) else 0.5
+
     def dump(self, req: FocusRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
 

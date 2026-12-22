@@ -11,7 +11,7 @@ id = "stack_sky"
 need = "must"
 stage = 20
 tools = ["stack_astro"]
-why = "sky registered and ground stacked separately; prepare_astro_stack only when it warns"
+why = "sky registered and ground stacked separately; prepare_astro_stack only when it warns. run_pipeline milky_way does this and the two sky steps in one call"
 
 [[steps]]
 id = "background"

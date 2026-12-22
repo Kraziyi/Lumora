@@ -123,19 +123,48 @@ class DetailParams(BaseModel):
     noise_color: float = Field(0.0, ge=0, le=1)
 
 
+class LensProfile(BaseModel):
+    """Corrections of one lens at one focal length and aperture (lumora.single.lens_profile).
+
+    Polynomials in the radius r (half-diagonal = 1), lowest power first. red/green/blue:
+    source radius / corrected radius of that channel; vignetting_ev: stops to add at the
+    source radius. The numbers are kept in the edit, so it renders the same on a computer
+    without the lens database."""
+
+    name: str
+    red: tuple[float, ...] = (1.0,)
+    green: tuple[float, ...] = (1.0,)
+    blue: tuple[float, ...] = (1.0,)
+    vignetting_ev: tuple[float, ...] = (0.0,)
+
+
 class LensParams(BaseModel):
-    """Manual lens corrections. Radii are normalised to the half-diagonal."""
+    """Lens corrections: a measured profile, manual values on top of it, and removal of
+    colour fringes. Radii are normalised to the half-diagonal."""
+
+    profile: LensProfile | None = Field(None, description="From the lens database")
 
     distortion: float = Field(0.0, ge=-1, le=1, description="+ fixes barrel, - fixes pincushion")
     vignetting: float = Field(0.0, ge=-1, le=1, description="+ brightens corners (+1 stop max)")
     ca_red: float = Field(0.0, ge=-1, le=1, description="Lateral CA, red channel scale")
     ca_blue: float = Field(0.0, ge=-1, le=1, description="Lateral CA, blue channel scale")
+    defringe_purple: float = Field(0.0, ge=0, le=1, description="Remove purple edge fringes")
+    defringe_green: float = Field(0.0, ge=0, le=1, description="Remove green edge fringes")
+    purple_hue: tuple[float, float] = Field(
+        (290.0, 345.0), description="CIELAB hue range treated as purple, degrees")
+    green_hue: tuple[float, float] = Field(
+        (138.0, 195.0), description="CIELAB hue range treated as green, degrees")
+    defringe_mask: str | None = Field(None, description="Only inside this named mask")
 
 
 class GeometryParams(BaseModel):
     rotate_deg: float = Field(0.0, ge=-45, le=45, description="Straighten")
+    perspective_v: float = Field(0.0, ge=-1, le=1, description="After rotation: + opens the top "
+                                 "(camera tilted up, buildings lean in), - the bottom")
+    perspective_h: float = Field(0.0, ge=-1, le=1, description="After rotation: + opens the "
+                                 "left side, - the right side")
     crop: tuple[float, float, float, float] | None = Field(
-        None, description="(x, y, w, h) normalised, applied after rotation")
+        None, description="(x, y, w, h) normalised, applied after rotation and perspective")
     flip_h: bool = False
 
 
@@ -292,6 +321,22 @@ class ProtectParams(BaseModel):
         "Take this share of the HSL, colour grading, gradient map, selective colour and "
         "film look changes back off the skin ('skin' mask, or skin-like hues without it); "
         "exposure and tone still apply"))
+    feathers: float = Field(0.0, ge=0, le=1, description=(
+        "Inside the 'bird' mask, colour looks turn feather hues by at most 10 degrees and do "
+        "not tint white ones, and highlights roll off before they clip. Set to 1 when a bird "
+        "is found; 0 lets a look recolour the bird"))
+
+
+class DeblurParams(BaseModel):
+    """Undo a slight movement of the subject (lumora.single.deblur, issue #120)."""
+
+    amount: float = Field(0.0, ge=0, le=1, description=(
+        "Take a slight motion blur (3-25 px) out of the bird or main subject; its length and "
+        "direction are measured. 0.5-0.8 is natural; does nothing for missed focus"))
+    mask: str = Field("bird", description="Named mask; 'subject' when there is no 'bird'")
+    length: float = Field(0.0, ge=0, le=0.05, description=(
+        "Measured movement, fraction of the longer side"))
+    deg: float = Field(0.0, ge=0, le=180, description="Measured direction, counter-clockwise")
 
 
 class BackdropParams(BaseModel):
@@ -402,6 +447,7 @@ class EditParams(BaseModel):
     protect: ProtectParams = ProtectParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
+    deblur: DeblurParams = DeblurParams()
     local: list[LocalAdjustment] = []
     heal: list[HealSpot] = []
     film: FilmParams = FilmParams()

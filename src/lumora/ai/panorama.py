@@ -117,6 +117,19 @@ class PanoramaTask(AITask[PanoramaRequest, PanoramaPlan]):
         return PanoramaPlan(projection=proj, wave="vert" if v > 1.5 * h else "horiz",
                             reason=why)
 
+    def confidence(self, req: PanoramaRequest, out: PanoramaPlan) -> float:
+        """How surely the frames belong together: a frame hanging on a weak match may sit in
+        the wrong place."""
+        if req.dropped:
+            return 0.4
+        best = {i: 0.0 for i in req.kept}
+        for p in req.pairs:
+            for i in (p["a"], p["b"]):
+                if i in best:
+                    best[i] = max(best[i], float(p["confidence"]))
+        weakest = min(best.values(), default=0.0)
+        return 0.9 if weakest >= 1.3 else 0.7 if weakest >= 1.0 else 0.5
+
     def dump(self, req: PanoramaRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
 

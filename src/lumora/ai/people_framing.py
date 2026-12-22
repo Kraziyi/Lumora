@@ -14,6 +14,8 @@ from typing import Any
 
 import numpy as np
 
+from lumora.core.params import GeometryParams
+
 Box = tuple[float, float, float, float]  # x, y, w, h in 0..1 of the straightened frame
 
 # distance below the chin in head heights, for an adult standing upright (7.5 heads tall)
@@ -41,26 +43,17 @@ class Person:
                 "likely_joints_y": {k: round(v, 3) for k, v in self.joints.items()}}
 
 
-def level_points(pts: np.ndarray, w: int, h: int, rotate_deg: float) -> np.ndarray:
-    """Pixel positions after `GeometryParams.rotate_deg` (which also zooms to fill)."""
-    if not rotate_deg:
-        return pts
-    import cv2
-
-    t = np.radians(abs(rotate_deg))
-    zoom = np.cos(t) + max(w / h, h / w) * np.sin(t)
-    m = cv2.getRotationMatrix2D(((w - 1) / 2.0, (h - 1) / 2.0), rotate_deg, zoom)
-    return pts @ m[:, :2].T + m[:, 2]
-
-
 def locate(landmarks: list[dict[str, tuple[float, float]]], w: int, h: int,
-           rotate_deg: float = 0.0) -> list[Person]:
+           geometry: GeometryParams | None = None) -> list[Person]:
+    """The people in the frame straightened by `geometry` (its crop is not applied)."""
     from lumora.masks.portrait import LANDMARKS, _frame
+    from lumora.single.lens import geometry_matrix, map_points
 
+    m = geometry_matrix(geometry or GeometryParams(), w, h)
     out = []
     for marks in landmarks:
         pts = np.array([marks[k] for k in LANDMARKS], np.float64) * (w, h)
-        pts = level_points(pts, w, h, rotate_deg) / (w, h)
+        pts = map_points(m, pts) / (w, h)
         f = _frame({k: tuple(p) for k, p in zip(LANDMARKS, pts, strict=True)}, w, h)
         chin = f.chin  # the eyes sit half way up the head
         corners = np.array([f.to_image(x, y) for x in (-0.75 * chin, 0.75 * chin)

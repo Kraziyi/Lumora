@@ -40,11 +40,13 @@ def tool_list() -> list[Any]:
 def _mcp_tool(t: Any) -> Any:
     import mcp.types as types
 
+    from lumora.ai.external import compact_schema
+
     desc = t.description
     if t.decision:
         task = f" (AI task `{t.decision.task}`)" if t.decision.task else ""
         desc += f"\n\nAI decision point: {t.decision.what}{task}"
-    schema = t.input_model.model_json_schema()
+    schema = compact_schema(t.input_model.model_json_schema(), "")  # without generated titles
     schema.setdefault("properties", {})["images"] = IMAGES_SCHEMA
     return types.Tool(name=t.name, description=desc, inputSchema=schema)
 

@@ -21,6 +21,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
+from lumora.cull.bird import usable
 from lumora.cull.catalog import Catalog, read_thumb
 from lumora.cull.measure import EYE_OPEN, rejects
 from lumora.ingest.grouping import KINDS, MERGE_KINDS
@@ -71,7 +72,15 @@ def _brief(m: dict[str, Any]) -> dict[str, Any]:
         out["faces"] = [{k: f[k] for k in ("sharp", "eyes_open", "smile", "cut") if k in f}
                         for f in m["faces"]]
     if "bird" in m:
-        out["bird"] = m["bird"]
+        b = m["bird"]
+        out["bird"] = {"eye": b["eye_sharpness"], "body": b["body_sharpness"],
+                       "sharp_part": b["subject_sharp_frac"], "size": b["subject_frac"]}
+        if not b["eye_visible"]:
+            out["bird"]["eye"] = "not found"
+        if b.get("white_clip_pct", 0) > 1:
+            out["bird"]["blown_pct"] = b["white_clip_pct"]
+        if not usable(b):  # soft body or blown feathers
+            out["bird"]["spoiled"] = True
     if "astro" in m:
         out["astro"] = {k: m["astro"][k] for k in ("stars", "fwhm_px", "elongation")}
     return out
@@ -252,7 +261,9 @@ Image 0 is a contact sheet; every tile carries its frame id. When there is an im
 shows the faces of the same frames close up (black where a frame has none).
 The table lists each group, its kind and per frame: score (technical, 0..1), focus (1.0+
 crisp, 0.5 soft, 0.35 blurred), motion_blur, brightness, clipped_pct, faces (sharp,
-eyes_open 0..1, smile = mouth width, cut = touches the frame edge), bird, astro, and
+eyes_open 0..1, smile = mouth width, cut = touches the frame edge), bird (eye and body
+sharpness, sharp_part = share of the bird that is sharp, size in the frame; spoiled =
+soft body or blown feathers), astro, and
 problem when a measurement says the frame is spoiled.
 Decide per frame: keep, rating, label (optional colour: red, yellow, green, blue, purple)
 and a short reason a photographer understands ("only frame with everyone's eyes open").
@@ -260,7 +271,9 @@ Ratings: 5 = edit carefully, 4 = the pick of its group, 3 = keep as material, 1-
 alternative (keep false), -1 = reject (technically hopeless).
 - burst / near_duplicate: normally keep one. Judge the moment first (expression, gesture,
   pose, nothing in the way), then sharpness where it matters. A soft frame never wins for
-  its moment unless every frame is soft. For people: everyone's eyes open.
+  its moment unless every frame is soft. For people: everyone's eyes open. For birds: a sharp
+  eye and a sharp body, then the pose, wings and where the bird looks; "not found" may only
+  mean the eye is hard to see, look at the crop.
 - bracket, focus_stack, panorama, astro_stack, timelapse are source frames of one picture:
   keep the set together, drop only frames that spoil it (shake, a car's lights, clouds)
   and say in "merge" whether to merge and which frame is the reference.
@@ -348,7 +361,8 @@ def _rule_set(s: CullSet) -> SetPick:
     picks: dict[str, FramePick] = {}
     bad = {f.id: f.problem for f in s.frames if f.problem}
     order = sorted((f for f in s.frames if not bad.get(f.id)),
-                   key=lambda f: (-_eyes_ok(f.metrics), -f.metrics.get("score", 0), f.id))
+                   key=lambda f: (f.metrics.get("bird", {}).get("spoiled", False),
+                                  -_eyes_ok(f.metrics), -f.metrics.get("score", 0), f.id))
     if s.kind in MERGE_KINDS and len(order) >= 2 or s.kind == "single":
         winners = {f.id for f in order}
     else:

@@ -6,6 +6,7 @@ unit tests (they are not committed).
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 
@@ -831,3 +832,44 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
         "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks,
         "shine": shine, "blemishes": spots, "mole": mole_at, "wrinkle": crease,
         "under_eye": circles > 0.3, "hairs": strands}
+
+
+def bird_scene(h: int = 480, w: int = 720, seed: int = 0, eye: bool = True, right: bool = True,
+               center: tuple[float, float] = (0.5, 0.55), tone: float = 0.25,
+               background: float = 0.08) -> tuple[np.ndarray, dict]:
+    """A bird: an oval body of fine feather lines, a round head with a dark eye and its
+    catchlight, on a backdrop with soft clutter. Returns linear RGB and the truth: `body`,
+    `head` and `bird` masks, `eye` (x, y, r in px), `box` (x, y, w, h in 0..1)."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    s = h / 480
+    flip = 1 if right else -1
+    cx, cy = center[0] * w, center[1] * h
+    hx, hy, hr = cx + flip * 120 * s, cy - 85 * s, 52 * s
+    ex, ey, er = hx + flip * 12 * s, hy - 8 * s, 8 * s
+
+    def soft(d):
+        return np.clip(0.5 - d, 0, 1).astype(np.float32)
+
+    body = soft((np.hypot((xx - cx) / 150, (yy - cy) / 85) / s - 1) * 85 * s)
+    head = soft(np.hypot(xx - hx, yy - hy) - hr)
+    bird = np.maximum(body, head)
+    lines = rng.normal(0, 1, (h, w)).astype(np.float32)  # barbs: fine lines at an angle
+    k = np.zeros((9, 9), np.float32)
+    for i in range(9):
+        k[i, min(8, 2 + i // 2)] = 1 / 3
+    lines = cv2.filter2D(lines, -1, k)
+    feathers = tone * np.clip(1 + 0.3 * lines, 0.2, 1.9)
+    clutter = cv2.GaussianBlur(rng.normal(0, 1, (h, w)).astype(np.float32), (0, 0), 1.2)
+    back = background * np.clip(1 + 0.6 * clutter, 0.2, 2)
+    img = back[..., None] * np.float32([0.7, 1.0, 0.6])
+    img = img * (1 - bird[..., None]) + (feathers * bird)[..., None] * np.float32([1.1, 0.95, 0.7])
+    if eye:
+        disc = soft(np.hypot(xx - ex, yy - ey) - er)[..., None]
+        img = img * (1 - disc) + 0.004 * disc
+        spark = soft(np.hypot(xx - ex + 2.5 * s, yy - ey + 2.5 * s) - 1.8 * s)[..., None]
+        img = img * (1 - spark) + 0.8 * spark
+    on_y, on_x = np.nonzero(bird > 0.5)
+    box = (on_x.min() / w, on_y.min() / h, np.ptp(on_x) / w, np.ptp(on_y) / h)
+    return img.astype(np.float32), {"body": body, "head": head, "bird": bird,
+                                    "eye": (ex, ey, er), "box": tuple(map(float, box))}

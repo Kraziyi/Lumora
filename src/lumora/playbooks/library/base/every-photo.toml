@@ -17,6 +17,13 @@ tools = ["measure_level", "auto_framing"]
 why = "straighten only when a horizon or verticals matter"
 
 [[steps]]
+id = "lens"
+need = "optional"
+stage = 11
+tools = ["lens_profile", "auto_defringe"]
+why = "RAW files get their lens profile by themselves; name the lens when it is missing. Purple or green lines on bright edges: auto_defringe"
+
+[[steps]]
 id = "grade"
 need = "must"
 stage = 80
@@ -24,8 +31,15 @@ tools = ["prepare_edit", "submit_edit"]
 why = "the look: read the preview, write the plan; refine with edit_tweak or another prompt"
 
 [[steps]]
+id = "review"
+need = "must"
+stage = 88
+tools = ["prepare_review", "submit_review"]
+why = "is it better than the camera's picture, for an ordinary viewer too? repair rims, grey sky, bad skin before export"
+
+[[steps]]
 id = "export"
 need = "optional"
 stage = 90
 tools = ["edit_render"]
-why = "write the final file"
+why = "write the final file; color_space, sharpen and hdr fit it to where it will be seen"

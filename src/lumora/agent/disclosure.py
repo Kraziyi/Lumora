@@ -22,7 +22,7 @@ CORE = frozenset({
     "edit_render",
 })
 
-SUMMARY_WORDS = 10
+SUMMARY_WORDS = 9
 
 # Opens several descriptions: advice on using the result, not what the tool does.
 _LOOK = "Inspect the image only for nonempty checks or final review. "
@@ -43,7 +43,7 @@ def _index_summary(tool: Any, following: str | None) -> str:
     """What the index says about a tool. A `prepare_*` tool only gathers what the AI needs for
     the tool registered after it, so naming that tool says more than its first words would."""
     if tool.name.startswith("prepare_") and following:
-        return f"AI decision before {following}"
+        return f"-> {following}"
     return summary(tool.description.removeprefix(_LOOK))
 
 
@@ -57,17 +57,28 @@ def index(exclude: frozenset[str] = CORE) -> list[dict[str, str]]:
             for t, then in zip(tools, after, strict=True) if t.name not in exclude]
 
 
+def _answer(name: str) -> str | None:
+    return name.replace("prepare_", "submit_", 1) if name.startswith("prepare_") else None
+
+
 def index_text(exclude: frozenset[str] = CORE) -> str:
-    """The index as compact text, grouped by category, for a tool description."""
+    """The index as compact text, grouped by category, for a tool description. A `prepare_x`
+    line names the tool that takes the answer; `submit_x` has no line of its own."""
     from lumora.agent.tools import CATEGORIES
 
     rows = index(exclude)
-    lines = []
+    names = {r["name"] for r in rows}
+    # `submit_x` only answers `prepare_x`: one line for the pair
+    rows = [{**r, "summary": f"-> {_answer(r['name'])}"}
+            if _answer(r["name"]) in names else r for r in rows
+            if not (r["name"].startswith("submit_")
+                    and r["name"].replace("submit_", "prepare_", 1) in names)]
+    lines = ["prepare_x -> y: x shows you what an AI decision needs; give the answer to y."]
     for cat in CATEGORIES:
         group = [r for r in rows if r["category"] == cat]
         if group:
             lines.append(f"[{cat}]")
-            lines += [f"- {r['name']}: {r['summary']}" for r in group]
+            lines += [f"{r['name']}: {r['summary']}" for r in group]
     return "\n".join(lines)
 
 

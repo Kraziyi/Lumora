@@ -43,6 +43,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "protect": None,
     "stars": None,
     "detail": None,
+    "deblur": {"amount"},
     "effects": None,
     "film": {"stock", "strength", "grain", "halation"},
 }
@@ -53,14 +54,14 @@ ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail", "selecti
 SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountain", "vegetation",
                     "people", "background", "face", "skin", "eyes", "brows", "under_eyes",
                     "nose", "lips", "teeth", "cheekbones", "jaw", "forehead", "person", "hair",
-                    "clothes")
+                    "clothes", "bird", "bird_head", "bird_eye")
 TARGET_ALIASES = {"mountains": "mountain", "trees": "vegetation", "ground": "foreground",
                   "eye": "eyes", "eyebrows": "brows", "brow": "brows", "lip": "lips",
                   "mouth": "lips", "under_eye": "under_eyes", "dark_circles": "under_eyes",
                   "cheeks": "cheekbones", "cheekbone": "cheekbones", "chin": "jaw",
                   "jawline": "jaw", "tooth": "teeth", "people": "person", "model": "person",
                   "body": "person", "subject": "person", "backdrop": "background",
-                  "clothing": "clothes", "outfit": "clothes"}
+                  "clothing": "clothes", "outfit": "clothes", "bird_body": "bird"}
 HORIZON_FALLBACK = {"sky": False, "foreground": True, "ground": True}  # value: invert
 
 

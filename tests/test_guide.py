@@ -81,10 +81,18 @@ def test_milky_way_and_meteors_compose_without_duplicates():
 
 
 def test_planned_tools_are_not_offered():
-    out = run_tool("guide", {"ids": ["bird/in-flight"]})
-    assert all("cull_burst" not in s["tools"] for s in out["steps"])
+    have = set(REGISTRY) - {"cull_scan"}
+    out = playbooks.compose(FRAGS, ["bird/in-flight"], available=have)
+    assert all("cull_scan" not in s["tools"] for s in out["steps"])
     assert any(p.startswith("pick") for p in out["planned"])
     assert out["grading"] and out["pitfalls"]
+
+
+@pytest.mark.parametrize("fid", ["bird/in-flight", "bird/perched"])
+def test_every_step_for_birds_exists(fid):
+    out = run_tool("guide", {"ids": [fid]})
+    assert not out.get("planned")
+    assert {"pick", "masks"} <= {s["id"] for s in out["steps"]}
 
 
 def test_group_photo_starts_with_the_frame_where_everyone_looks_good():
@@ -148,6 +156,6 @@ def test_index_says_what_each_tool_does():
     from lumora.agent.disclosure import index
 
     rows = {r["name"]: r["summary"] for r in index()}
-    assert rows["prepare_hdr"] == "AI decision before merge_hdr"
+    assert rows["prepare_hdr"] == "-> merge_hdr"
     assert rows["merge_hdr"].startswith("Merge a bracketed")
     assert not any(s.startswith("Inspect the image") for s in rows.values())

@@ -57,6 +57,36 @@ def _faces(img: np.ndarray) -> list:
     return detect_faces(img, "auto")[0]
 
 
+def _bird(img: np.ndarray):
+    """The main bird of a photo, when the object detector's weights are there."""
+    from lumora.masks.bird import detect_birds
+
+    birds, by = detect_birds(img)
+    return birds[0] if birds and by == "model" else None
+
+
+def _at_full_size(bird, full: np.ndarray):
+    """The same bird for the full-size photo (its places are relative; the mask is not)."""
+    from dataclasses import replace
+
+    import cv2
+
+    h, w = full.shape[:2]
+    if bird.mask.shape == (h, w):
+        return bird
+    return replace(bird, mask=cv2.resize(bird.mask, (w, h), interpolation=cv2.INTER_LINEAR))
+
+
+def _head_box(bird, img: np.ndarray) -> tuple[float, float, float, float]:
+    """What the sheet shows of a bird: its head, or all of it when no eye was found."""
+    if bird.head is None:
+        return bird.box
+    h, w = img.shape[:2]
+    x, y, r = bird.head
+    rx, ry = 1.3 * r * max(h, w) / w, 1.3 * r * max(h, w) / h
+    return x - rx, y - ry, 2 * rx, 2 * ry
+
+
 class Catalog:
     def __init__(self, folder: Path | str):
         self.folder = Path(folder).resolve()
@@ -142,19 +172,23 @@ class Catalog:
 
     def _read(self, p: Path, detect: Detector) -> dict[str, Any]:
         from lumora.ai.frames import downscale, thumbnail_jpeg
+        from lumora.cull.bird import bird_metrics
         from lumora.cull.measure import MEASURE_SIDE, load_preview, measure
 
         fr = load_preview(p)
-        img = downscale(fr.data, MEASURE_SIDE)
+        full = fr.data
+        img = downscale(full, MEASURE_SIDE)
         fr.data = img
         faces = detect(img)
-        m = measure(fr, faces)
+        bird = None if faces else _bird(img)
+        m = measure(fr, faces, bird=bird_metrics(full, _at_full_size(bird, full))
+                    if bird else None)
         y = linear_to_srgb(np.clip(luminance(img), 0, None).astype(np.float32))
         energy = sharp_energy(y)
         tp = self.thumb_path(p.name)
         tp.parent.mkdir(parents=True, exist_ok=True)
         tp.write_bytes(thumbnail_jpeg(img, THUMB_SIDE))
-        self._head(p.name, img, [f.box for f in faces])
+        self._head(p.name, img, [f.box for f in faces] or ([_head_box(bird, img)] if bird else []))
         ex = fr.exif
         when = ex.get("captured_at") or datetime.fromtimestamp(p.stat().st_mtime)
         return {"captured_at": when.isoformat(), "exif_time": "captured_at" in ex,

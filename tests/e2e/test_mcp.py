@@ -52,7 +52,7 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         print("J2: listed tools")
         assert set(tools) == CORE  # lazy tool loading (#163): the rest is indexed
         index = tools["list_tools"].description
-        assert all(f"- {n}:" in index for n in set(REGISTRY) - CORE)
+        assert all(f"{n}: " in index or f"-> {n}\n" in index for n in set(REGISTRY) - CORE)
         for name, t in tools.items():  # every tool advertises its real arguments
             want = set(REGISTRY[name].input_model.model_json_schema().get("properties", {}))
             # plus the MCP-level `images` policy (#72)

@@ -3,13 +3,26 @@ title = "Bird in flight"
 zh = "飞鸟、飞版"
 aliases = ["in flight", "flight", "flying", "bif", "飞版", "飞鸟", "飞行", "起飞"]
 includes = ["base/every-photo"]
-grading = "Crop for space in front of the bird; recover wing highlights on white birds; clean sky background."
+grading = "Crop for space in front of the bird; recover wing highlights on white birds; clean sky background; deblur.amount only for a slight, even streak."
 pitfalls = ["white birds clip easily: recover highlights first"]
 
 [[steps]]
 id = "pick"
 need = "should"
 stage = 15
-tools = ["cull_burst"]
-status = "planned"
-why = "pick the sharpest frame of the burst by eye focus (#119)"
+tools = ["cull_scan"]
+why = "of the burst: sharp eye and sharp body, then wings up or spread, bird coming towards you"
+
+[[steps]]
+id = "masks"
+need = "should"
+stage = 60
+tools = ["detect_objects"]
+why = "models: true once fetches the detector; then targets bird and background work"
+
+[[steps]]
+id = "crop"
+need = "should"
+stage = 80
+tools = ["prepare_framing"]
+why = "space in front of the bird; the request carries where it looks"

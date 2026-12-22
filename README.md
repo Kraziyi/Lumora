@@ -44,6 +44,8 @@ lumora ai compare photo.ARW n5       # before | after image (also: preview, stre
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # sync settings (framing, lens, masks stay per photo)
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # export many; also: ai auto *.ARW --out-dir out
+lumora ai export *.ARW --out-dir out --recipe web --recipe print   # several versions: 2048 px sharpened JPEG + 16-bit Adobe RGB TIFF
+lumora ai layers photo.ARW photo.psd --region sky   # layered 16-bit PSD for Photoshop
 lumora ai config --init              # choose built-in models once (chain, options, allow_remote)
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # keep sessions/notes off the photo folder (or LUMORA_HOME)
 lumora ai taste photos/ --add "skies never purple"   # taste notes every AI turn in the folder sees
@@ -55,7 +57,7 @@ lumora mcp                           # the same tools for Claude Desktop / Claud
 ### Use it from Claude Code or Claude Desktop
 
 ```bash
-uv sync --extra agent --extra raw            # in the cloned repo (add masks, heif, ml as needed)
+uv sync --extra agent --extra raw            # in the cloned repo (add masks, lens, heif, ml as needed)
 claude mcp add lumora -- /full/path/to/.venv/bin/lumora mcp
 ```
 
@@ -74,7 +76,9 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | `meteor_review` | meteor vs plane vs satellite vs noise, shower membership (radiant offset measured from an optional plate solve with ASTAP or astrometry.net, or from where the streak lines meet) | done |
 | `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
-| `framing` | straighten angle (from the measured horizon / verticals) and crop box and aspect; fields you set by hand stay locked | done |
+| `framing` | straighten angle (from the measured horizon / verticals), perspective and crop box and aspect; fields you set by hand stay locked | done |
+| `qa_review` | final check before export: is the result better than the camera's picture, rims, bands, grain, grey or dull colour, and the corrections that repair it | done |
+| `caption` | title, caption and keywords, written into exports only after you agree | done |
 | `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
 | `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction (all stars, or only the faint ones), prompt for the grading step | done |
 | `background_plan` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
@@ -89,11 +93,11 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | --- | --- | --- |
 | **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
 | Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
-| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, healing and sensor-dust removal, star layer controls, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, bird eye/body masks with feather protection and motion deblur, healing and sensor-dust removal, star layer controls, automatic lens profiles (`lens` extra), purple/green fringe removal, straighten, upright perspective, crop, vignette, grain, film looks, LUTs) | `lumora/single` |
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); the AI points at anything in the photo (a lake, a ridge, one building) and gets a clean mask of it; sky and main subject found automatically; depth from an ONNX model with the `masks` extra; rule-based sky/foreground/depth before any model is downloaded | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
-| Culling | Sharpness where it matters, exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails | `lumora/multi` |
+| Culling | Sharpness where it matters (faces, a bird's eye and body), exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails; `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 
@@ -112,7 +116,7 @@ For ONNX masks install one runtime in a clean environment. Use `pip install -e "
 ```bash
 # install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
-uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, heif (HEIC), claude, openai as needed
+uv sync --frozen --extra dev --extra raw --extra agent   # add astro, lens, ml, psd, heif (HEIC), claude, openai as needed
 uv run pytest                            # unit tests + end-to-end journeys on synthetic data, no photos needed
 source .venv/bin/activate                # or prefix commands with `uv run`
 lumora doctor                            # check accelerators and external tools
@@ -149,19 +153,23 @@ lumora edit photo.ARW look.json --out photo.jpg --auto # per-image exposure/high
 lumora bake-lut look.json --out look.cube              # colour part as a 3D LUT for other apps
 ```
 
-Render order: lens corrections, white balance, exposure, RAW base look, noise reduction,
+Render order: lens corrections, defringe, white balance, exposure, RAW base look, noise reduction,
 dehaze/clarity/texture, tone, curves, colour, HSL, colour grading, local adjustments,
-film/LUT, sharpening, crop/straighten, vignette and grain. Pure NumPy + OpenCV, so results
+film/LUT, sharpening, straighten/perspective/crop, vignette and grain. Pure NumPy + OpenCV, so results
 match on every OS.
 
 Colour: RAW files are decoded without clipping into a linear Rec.2020 working space (default
 crop applied, as-shot white balance recorded), and get a camera-profile-like base curve
 (`base.profile`, `auto` by default) that keeps middle grey where it is and only rolls off
 highlights. Brightness is never pushed by a blanket default: `--auto` / the `auto_tone`
-tool chooses exposure, highlights and shadows for each image from its histogram. Export converts to sRGB with gamut mapping, so very
-saturated skies keep their hue. Exported JPEG/TIFF files
-carry an sRGB ICC profile and the source's EXIF (camera, lens, exposure, capture time and
-GPS; `--strip-gps` leaves the position out); TIFFs are deflate-compressed. Inputs are read
+tool chooses exposure, highlights and shadows for each image from its histogram. Export converts to sRGB (or Display P3, Adobe RGB, Rec. 2020 with `--color-space`) with gamut
+mapping, so very saturated skies keep their hue. Exported JPEG/TIFF files carry the ICC
+profile, the source's EXIF (camera, lens, exposure, capture time and GPS) and, if you set
+them, author, copyright and a caption you confirmed (`lumora ai caption`). `--strip-gps`
+leaves the position out; it is left out on its own when the keywords mention a nest or an
+endangered species, or inside a private area of your config. `--sharpen screen|glossy|matte`,
+`--upscale 2|4` and `--hdr` (a JPEG whose highlights glow on HDR screens) shape the file, not
+the edit. TIFFs are deflate-compressed. Inputs are read
 upright by their EXIF orientation, and JPEG/TIFF/PNG inputs with an embedded colour profile
 (Adobe RGB, Display P3, ProPhoto, gray) are converted from that profile instead of being
 assumed sRGB. HEIC/HEIF/HIF (phones, Canon HIF) are read with the `heif` extra: 10-bit

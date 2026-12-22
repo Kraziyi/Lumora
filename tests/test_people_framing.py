@@ -80,10 +80,11 @@ def test_faces_are_located_after_the_rotation(deg):
     img[round(y * H) - 3:round(y * H) + 4, round(x * W) - 3:round(x * W) + 4] = 1
     out = apply_geometry(img, GeometryParams(rotate_deg=deg))[..., 0]
     yy, xx = np.mgrid[0:H, 0:W]
-    p = locate([marks], W, H, deg)[0]
-    from lumora.ai.people_framing import level_points
+    p = locate([marks], W, H, GeometryParams(rotate_deg=deg))[0]
+    from lumora.single.lens import geometry_matrix, map_points
 
-    ex, ey = level_points(np.array([[x * W, y * H]]), W, H, deg)[0]
+    ex, ey = map_points(geometry_matrix(GeometryParams(rotate_deg=deg), W, H),
+                        np.array([[x * W, y * H]]))[0]
     assert (out * xx).sum() / out.sum() == pytest.approx(ex, abs=1)
     assert (out * yy).sum() / out.sum() == pytest.approx(ey, abs=1)
     assert p.roll_deg == pytest.approx(-deg, abs=0.1)

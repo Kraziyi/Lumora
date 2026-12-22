@@ -18,16 +18,20 @@ class DetectInput(BaseModel):
 
 @tool("detect_objects", "Find people, birds, animals, vehicles and everyday objects in a photo: "
       "label, score and box (x, y, w, h in 0..1), largest first, and which one is the main "
-      "subject.", DetectInput, category="single")
+      "subject; for birds also the eye, head and gaze.", DetectInput, category="single")
 def detect_objects_tool(inp: DetectInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
+    from lumora.masks.bird import detect_birds
     from lumora.masks.objects import detect_objects, main_subject
 
-    objs, by = detect_objects(EditSession.open(inp.input_path).frame().data,
-                              "model" if inp.models else "auto")
+    img = EditSession.open(inp.input_path).frame().data
+    objs, by = detect_objects(img, "model" if inp.models else "auto")
     best = main_subject(objs)
     out: dict[str, Any] = {"objects": [o.to_json() for o in objs[:30]], "decided_by": by,
                            "main": objs.index(best) if best else None}
+    if by == "model" and any(o.label == "bird" for o in objs):
+        birds, _ = detect_birds(img, found=(objs, by))
+        out["birds"] = [b.to_json() for b in birds[:4]]
     if by == "none":
         out["reason"] = ("the detector is not downloaded; call detect_objects once with "
                          "models: true to fetch it (36 MB)")

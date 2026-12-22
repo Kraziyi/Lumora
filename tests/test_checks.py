@@ -117,3 +117,51 @@ def test_metrics_are_deterministic():
     a = [tone_metrics(img), star_metrics(good, frames[0]), geometry_metrics(tilt(seascape(), 2))]
     b = [tone_metrics(img), star_metrics(good, frames[0]), geometry_metrics(tilt(seascape(), 2))]
     assert json.dumps(a) == json.dumps(b)
+
+
+# ---- not worse than the camera (real-photo review, 2026-12-21) ---------------------------
+
+def _camera():
+    from tests.synthetic import portrait_scene
+
+    img, _ = portrait_scene(240, 240)
+    return to_display(img * 1.6)
+
+
+def test_matching_the_camera_fires_nothing():
+    from lumora.ai.checks import camera_metrics
+
+    cam = _camera()
+    assert run_checks({"camera": camera_metrics(cam, cam)}) == []
+
+
+def test_flatter_greyer_or_darker_than_the_camera_fires():
+    from lumora.ai.checks import camera_metrics
+
+    cam = _camera()
+    flat = 0.5 + (cam - 0.5) * 0.8  # contrast -20 %
+    y = (0.2126 * cam[..., 0] + 0.7152 * cam[..., 1] + 0.0722 * cam[..., 2])[..., None]
+    grey = y + (cam - y) * 0.7  # colour -30 %
+    dark = cam * 0.75
+    assert _fires(run_checks({"camera": camera_metrics(flat, cam)}), "flatter than the camera")
+    assert _fires(run_checks({"camera": camera_metrics(grey, cam)}), "less colourful")
+    assert _fires(run_checks({"camera": camera_metrics(dark, cam)}), "darker than the camera")
+    # a deliberate small change stays quiet
+    assert run_checks({"camera": camera_metrics(0.5 + (cam - 0.5) * 0.95, cam)}) == []
+
+
+def test_session_compares_each_state_with_the_camera(tmp_path):
+    import cv2
+
+    from lumora.ai.session import EditSession
+    from lumora.core.io import write_preview
+    from tests.synthetic import portrait_scene
+
+    img, _ = portrait_scene(240, 240)
+    (tmp_path / "shoot").mkdir()
+    path = write_preview(cv2.resize(img * 1.6, (240, 240)), tmp_path / "shoot" / "a.jpg")
+    s = EditSession.open(path)
+    s.tweak({"tone.contrast": -0.8, "color.saturation": -0.6})
+    out = s.measure()
+    assert "camera" in out["metrics"]
+    assert _fires(out["checks"], "than the camera")

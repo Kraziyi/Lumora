@@ -18,9 +18,12 @@ processes.
 | ASTAP (optional, external program) | plate solving (`detect_meteors` `plate_solve`) | MPL-2.0 | yes; separate process, installed by the user (needs a star database) |
 | astrometry.net `solve-field` (optional, external program) | plate solving | BSD-3-Clause (a few files GPL-2+/GPL-3+) | yes; separate process, installed by the user (needs index files) |
 | IMO meteor shower calendar (2023 working list) | shower maxima, activity, radiants and drift (`lumora.multi.radiant`, numbers only) | factual data, cite the source | yes |
+| lensfun library through lensfunpy (optional `lens`) | lens profiles by EXIF | lensfun LGPL-3, lensfunpy MIT | yes (dynamic linking) |
+| lensfun lens database (inside lensfunpy) | distortion, lateral colour, vignetting measurements | CC-BY-SA-3.0 | yes: credit the lensfun project; not copied into this repo, an edit stores only the few numbers of the lens used |
 | sep | source extraction | LGPL-3 + BSD | yes (dynamic linking) |
 | psd-tools | PSD | MIT | yes |
 | Finkbeiner (2003) all-sky H-alpha map (NASA LAMBDA `lambda_halpha_fwhm06_0512.fits`, optional) | guide for `enhance_emission_nebulae` (only a "where is H-alpha" weight, never written into pixels) | public research data (free from NASA LAMBDA, cite Finkbeiner 2003, ApJS 146, 407) | yes; not shipped, downloaded by the user |
+| Pillow / LittleCMS (optional `proof`) | print soft proof with a printer profile | MIT-CMU / MIT | yes |
 | pillow-heif / libheif / libde265 / x265 (optional `heif`) | read HEIC/HEIF/HIF | BSD-3 / LGPL-3 / LGPL-3 / GPL-2 (x265 encodes only; Lumora only decodes) | yes (dynamic linking; when shipping binaries note the GPL x265 encoder and use a build without it if needed) |
 | anthropic (Python SDK, optional) | Claude grading provider | MIT | yes (model use under Anthropic's terms) |
 | openai (Python SDK, optional) | OpenAI / OpenAI-compatible providers (GPT, Gemini compatible endpoint, Ollama, LM Studio, vLLM) | Apache-2.0 | yes (each connected model has its own licence/terms; check local open models one by one) |
