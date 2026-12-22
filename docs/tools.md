@@ -157,7 +157,7 @@ not done yet.
 | ai | `edit_strength` | re-apply a state's plan at 0–1 strength as a sibling | person decides |
 | ai | `edit_rate` | rate or comment on a state; later turns see it as feedback | person decides |
 | ai | `edit_compare` | side-by-side of two states (default HEAD vs parent) | — |
-| ai | `edit_sync` | sync settings: copy one photo's current grade (by group) to others, each gets a `sync` state; framing, lens and local masks are not synced by default; locked fields on the targets are kept; `match_skin` then fine-tunes each target's white balance shifts so the skin matches the source's colour (same person across a set) | — |
+| ai | `edit_sync` | sync settings: copy one photo's current grade (by group) to others, each gets a `sync` state; framing, lens and local masks are not synced by default; heal spots are added to the target's own: sensor dust always, spots on the scene (wires, clutter) only with `only: [heal]` and only to photos of the same view, moved to match; locked fields on the targets are kept; `match_skin` then fine-tunes each target's white balance shifts so the skin matches the source's colour (same person across a set) | — |
 | ai | `edit_preview` | preview of a state (default HEAD) | — |
 | ai | `edit_face_closeups` | close-up of each face of a state (default HEAD) at up to `max_side` px, to check skin, blemishes, eyes and teeth; `mark` circles every heal spot | — |
 | ai | `taste_notes` | read or add the folder's taste notes; ratings add to them automatically and every later turn sees them | person decides |

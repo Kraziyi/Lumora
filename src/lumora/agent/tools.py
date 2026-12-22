@@ -395,7 +395,9 @@ class SyncInput(BaseModel):
     source: str = Field(description="Photo whose current edit (HEAD) is copied")
     targets: list[str] = Field(description="Photos that receive it")
     only: list[str] | None = Field(
-        None, description="Sections to copy (default: all but geometry, lens and local)")
+        None, description="Sections to copy (default: all but geometry, lens and local). Name "
+                          "heal to also copy wires/clutter spots to photos of the same view; "
+                          "sensor dust always goes along")
     exclude: list[str] | None = Field(None, description="Sections to leave out")
     match_skin: bool = Field(False, description=(
         "Then fine-tune each target's white balance shifts so the skin matches the source's "
@@ -871,7 +873,7 @@ class DustInput(BaseModel):
 
 @tool("detect_sensor_dust", "Find sensor dust: dark soft spots at the same place in (nearly) "
       "every photo of a folder, in smooth areas such as the sky. Returns heal spots "
-      "(EditParams.heal entries, by=detect) to review and apply to the batch.",
+      "(EditParams.heal entries, by=detect) to review, apply to one photo and edit_sync to all.",
       DustInput, category="single")
 def detect_sensor_dust_tool(inp: DustInput) -> dict[str, Any]:
     from lumora.core.raw import load

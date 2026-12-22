@@ -97,7 +97,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); the AI points at anything in the photo (a lake, a ridge, one building) and gets a clean mask of it; sky and main subject found automatically; depth from an ONNX model with the `masks` extra; rule-based sky/foreground/depth before any model is downloaded | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Sharpness where it matters (faces, a bird's eye and body), exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails; `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails, frame blending (sky and land from different frames, long exposure from a series); `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 

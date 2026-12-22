@@ -34,11 +34,19 @@ def align_to(base: np.ndarray, frame: np.ndarray, name: str = "frame"
              ) -> tuple[np.ndarray, dict[str, float]]:
     """`frame` moved onto `base`, and how far it was off. Edges are compared, not
     brightness: the light may be another, the outlines of the scene stay."""
+    mov = np.asarray(frame, np.float32)
+    warp, info = same_view(base, mov, name)
+    return (warp_to(base.shape[:2], mov, warp) if info["moved_px"] else mov), info
+
+
+def same_view(base: np.ndarray, frame: np.ndarray, name: str = "frame"
+              ) -> tuple[np.ndarray, dict[str, float]]:
+    """2x3 shift and rotation from `base` to `frame` pixels; DifferentView when the two
+    were not taken from the same position."""
     if frame.shape != base.shape:
         raise DifferentView(f"{name} has another size than the base frame")
-    mov = np.asarray(frame, np.float32)
     a, s = _edges(base)
-    b, _ = _edges(mov)
+    b, _ = _edges(frame)
     warp = _motion(a, b)
     h, w = a.shape
     before = _match(a, b)
@@ -53,10 +61,10 @@ def align_to(base: np.ndarray, frame: np.ndarray, name: str = "frame"
                             f"{after:.2f}); only frames from the same position can be blended")
     info = {"moved_px": round(moved, 2), "match": round(after, 3)}
     if not moved:
-        return mov, info
+        return np.float32([[1, 0, 0], [0, 1, 0]]), info
     warp = warp.copy()
     warp[:, 2] /= s
-    return warp_to(base.shape[:2], mov, warp), info
+    return warp, info
 
 
 def _edges(img: np.ndarray) -> tuple[np.ndarray, float]:

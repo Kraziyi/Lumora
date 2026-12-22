@@ -6,6 +6,12 @@ each target's HEAD, as a new `sync` state. Fields the photographer locked on a t
 kept. Framing (`geometry`), lens corrections and local masks are per photo and are left out
 unless named in `only`.
 
+Healing (`heal`) is added to a target's own spots, never replaces them. Sensor dust
+(by `detect`) sits at the same place in every frame and is always taken along. Spots placed
+on the scene (a wire, clutter) go along only when `only` names `heal`, and only to photos
+taken from the same position, moved to where the scene is there. Blemishes and stray hairs
+belong to one face in one photo and are found again on each target.
+
 `match_skin` (issue #136) keeps one person's skin the same colour across a set: after the
 sync, each target's relative white balance (color.temperature_shift / tint_shift) is
 fine-tuned so the median skin colour (CIELAB a, b) matches the source's. It needs faces on
@@ -22,11 +28,62 @@ import numpy as np
 from lumora.ai.plan import changed_paths, is_locked
 from lumora.ai.session import EditSession
 from lumora.core.export import ExportConfig, ExportOptions, load_export_config
-from lumora.core.params import EditParams
+from lumora.core.params import EditParams, HealSpot
 
 SECTIONS = [k for k in EditParams.model_fields if k != "version"]
 PER_PHOTO = ("geometry", "lens", "local")
 DEFAULT_SECTIONS = [s for s in SECTIONS if s not in PER_PHOTO]
+
+
+def _near(a: HealSpot, b: HealSpot) -> bool:
+    """The same repair: every point of `a` lies on a point of `b`."""
+    return len(a.points) == len(b.points) and all(
+        np.hypot(p[0] - q[0], p[1] - q[1]) < max(a.radius, b.radius) / 2
+        for p, q in zip(a.points, b.points, strict=True))
+
+
+def sync_heal(src: EditSession, target: EditSession, scene: bool
+              ) -> tuple[list[HealSpot], dict[str, Any]]:
+    """The target's heal list with the source's dust (and, with `scene`, its scene spots)."""
+    spots = [s for s in src.current().heal if s.by not in ("blemish", "hair")]
+    dust = [s for s in spots if s.by == "detect"]
+    rest = [s for s in spots if s.by != "detect"]
+    own = list(target.current().heal)
+    notes = []
+    if not spots:
+        return own, {}
+    a, b = src.frame().data, target.frame().data
+    if a.shape != b.shape:
+        return own, {"added": 0, "notes": ["another size or orientation than the source: "
+                                           "heal spots were left out"]}
+    if rest and not scene:
+        notes.append(f"{len(rest)} spot(s) placed on the scene were left out; name heal in "
+                     "only to copy them to photos of the same view")
+        rest = []
+    if rest:
+        from lumora.multi.frame_blend import DifferentView, same_view
+
+        h, w = a.shape[:2]
+        try:
+            warp, _ = same_view(a, b, Path(target.image).name)
+            moved = []
+            for s in rest:
+                pts = [(warp @ (x * w, y * h, 1)) / (w, h) for x, y in s.points]
+                if any(((p < 0) | (p > 1)).any() for p in pts):
+                    notes.append("a spot outside this photo was left out")
+                    continue
+                moved.append(s.model_copy(update={
+                    "points": [(float(x), float(y)) for x, y in pts]}))
+            rest = moved
+        except DifferentView:
+            notes.append(f"{len(rest)} spot(s) placed on the scene were left out: this photo "
+                         "shows another view")
+            rest = []
+    new = [s for s in dust + rest if not any(_near(s, o) for o in own)]
+    info: dict[str, Any] = {"added": len(new)}
+    if notes:
+        info["notes"] = notes
+    return own + new, info
 
 
 def _sections(only: list[str] | None, exclude: list[str] | None) -> list[str]:
@@ -131,7 +188,12 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
             before = t.current()
             d = before.model_dump(mode="json")
             for s in sections:
-                d[s] = src_params[s]
+                if s != "heal":
+                    d[s] = src_params[s]
+            healed: dict[str, Any] = {}
+            if "heal" in sections:
+                spots, healed = sync_heal(src, t, scene="heal" in (only or []))
+                d["heal"] = [s.model_dump(mode="json") for s in spots]
             params = EditParams.model_validate(d)
             kept = [p for p in changed_paths(before, params) if is_locked(p, t.state.locks)]
             if kept:  # restore locked fields from the target
@@ -157,6 +219,10 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
             node.changed = changed_paths(before, params)
         item = {"image": str(target), "node": node.id, "changed": node.changed[:20],
                 "kept_locked": kept}
+        if healed:
+            if "heal" in kept:
+                healed = {"added": 0, "notes": ["heal is locked on this photo"]}
+            item["heal"] = healed
         if skin_info is not None:
             item["skin"] = skin_info
         out.append(item)
