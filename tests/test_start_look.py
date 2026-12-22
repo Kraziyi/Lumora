@@ -267,3 +267,18 @@ def test_the_colour_change_leaves_greys_alone():
     base = base.model_copy(update={"shift": [(0.5, -0.4, 0.3)] * 9})
     ramp = np.repeat(np.linspace(0, 1, 100, dtype=np.float32)[None, :, None], 3, axis=2)
     assert np.ptp(render(ramp, EditParams(base=base), meta=RAW)[0], axis=1).max() < 2e-3
+
+
+@pytest.mark.parametrize("tone", [ToneParams(highlights=-0.6), ToneParams(exposure_ev=-0.7)])
+def test_a_darkened_yellow_glow_turns_gold_not_green(tone):
+    from lumora.single.tone import apply_tone
+
+    glow = srgb_to_work(srgb_to_linear(np.array([[[1.0, 0.98, 0.5]]], np.float32)))
+    out = apply_tone(glow, tone)
+    shown = work_to_srgb(out)[0, 0]
+    first = work_to_srgb(glow)[0, 0]
+    assert shown[1] / shown[0] < first[1] / first[0] - 0.05
+    assert luminance(out)[0, 0] < 0.95 * luminance(glow)[0, 0]
+    leaf = srgb_to_work(srgb_to_linear(np.array([[[0.6, 0.9, 0.3]]], np.float32)))
+    a, b = apply_tone(leaf, tone)[0, 0], leaf[0, 0]
+    assert np.allclose(a / a.sum(), b / b.sum(), atol=1e-4)  # other colours keep their hue

@@ -22,6 +22,7 @@ from lumora.single.filters import current_region, sample_resized
 from lumora.single.gamut import CEILING, KNEE
 from lumora.single.tone import (
     _CURVE_N,
+    GOLD,
     _linear_domain_table,
     exposed_white,
     pchip,
@@ -71,6 +72,19 @@ def _tone(x, p, white=1.0):
 def _soft_knee(r, start, end):
     span = (end - start).clamp_min(1e-6)
     return torch.where(r <= start, r, start + span * ((r - start) / span).tanh())
+
+
+def _keep_gold(before, after):
+    r, g, b = before.unbind(-1)
+    y0, y1 = _y(before).clamp_min(1e-6), _y(after).clamp_min(1e-6)
+    cut = (y0 / y1).log2().clamp(0, 1.5)
+    ratio = g / r.clamp_min(1e-6)
+    w = (_smooth((y0 / 0.18).log2(), 0.3, 1.5)
+         * _smooth((torch.minimum(r, g) - b) / torch.maximum(r, g).clamp_min(1e-6), 0.15, 0.6)
+         * _smooth(ratio, 0.45, 0.75) * (1 - _smooth(ratio, 1.1, 1.3)))
+    out = torch.stack([after[..., 0], after[..., 1] * (-GOLD * cut * w).exp2(), after[..., 2]],
+                      -1)
+    return out * (y1 / _y(out).clamp_min(1e-6))[..., None]
 
 
 class TorchRender:
@@ -273,16 +287,19 @@ class TorchRender:
         if (not moves and p.curve.is_identity() and p.color == type(p.color)()
                 and not (local and tone.exposure_ev and not self.auto)):
             if local and p.tone.exposure_ev:
-                from lumora.single.tone import expose
+                from lumora.single.tone import apply_tone
 
-                return expose(img, tone.exposure_ev, current_region(*img.shape[:2]).white)
+                return apply_tone(img, tone, current_region(*img.shape[:2]).white)
             return img
-        x = self.upload(img)
+        x = start = self.upload(img)
         white = current_region(*img.shape[:2]).white
         if local:
             x = _expose(x, tone.exposure_ev, white)
             white = exposed_white(white, tone.exposure_ev)
-        x = self.curve(_tone(x, tone, white), p.curve)
+        x = _tone(x, tone, white)
+        if moves or (local and tone.exposure_ev < 0):
+            x = _keep_gold(start, x)
+        x = self.curve(x, p.curve)
         return self.color(x, p.color).cpu().numpy()
 
     def denoise(self, x, d):

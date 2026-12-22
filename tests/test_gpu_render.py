@@ -40,6 +40,7 @@ CAMERA = {"base": {"profile": "camera", "per_channel": 0.7,
 def test_camera_look_and_white(tone, tile):
     img = synthetic_frame(410, 305)
     img[:60, :80] = 1.0  # a burnt-out sun
+    img[60:80, :80] = (0.95, 0.9, 0.25)  # its glow
     p = EditParams.model_validate({**CAMERA, "tone": tone})
     cpu = render(img, p, meta={"raw": True}, device="cpu")
     got = render(img, p, meta={"raw": True}, tile=tile, device=DEVICE)

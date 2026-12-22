@@ -32,6 +32,29 @@ def exposed_white(white: float, ev: float) -> float:
     return white * 2.0 ** max(ev, 0.0)
 
 
+GOLD = 0.35  # stops of green less per stop of darkening
+
+
+def keep_gold(before: np.ndarray, after: np.ndarray) -> np.ndarray:
+    """Bright yellow that was darkened to `after`, turned towards gold at the same luminance.
+
+    The glow around a low sun is yellow only because red ran out of range; the light is
+    orange. Darkened with its ratios kept it would look olive green."""
+    r, g, b = (before[..., i] for i in range(3))
+    y0, y1 = np.maximum(luminance(before), 1e-6), np.maximum(luminance(after), 1e-6)
+    cut = np.clip(np.log2(y0 / y1), 0, 1.5)
+    top = np.maximum(np.maximum(r, g), 1e-6)
+    ratio = g / np.maximum(r, 1e-6)
+    w = (smoothstep(np.log2(y0 / _MID_GREY), 0.3, 1.5)
+         * smoothstep((np.minimum(r, g) - b) / top, 0.15, 0.6)
+         * smoothstep(ratio, 0.45, 0.75) * (1 - smoothstep(ratio, 1.1, 1.3)))
+    if not (w * cut).any():
+        return after
+    out = after.copy()
+    out[..., 1] *= np.power(2.0, -GOLD * cut * w).astype(np.float32, copy=False)
+    return out * (y1 / np.maximum(luminance(out), 1e-6))[..., None].astype(np.float32, copy=False)
+
+
 def apply_tone(img: np.ndarray, p: ToneParams, white: float = 1.0) -> np.ndarray:
     """Exposure in linear light, then region-weighted moves in log2 luminance.
 
@@ -41,7 +64,7 @@ def apply_tone(img: np.ndarray, p: ToneParams, white: float = 1.0) -> np.ndarray
     out = expose(img, p.exposure_ev, white)
     white = exposed_white(white, p.exposure_ev)
     if not (p.contrast or p.highlights or p.shadows or p.whites or p.blacks):
-        return out
+        return keep_gold(img, out) if p.exposure_ev < 0 else out
     y = np.maximum(luminance(out), 1e-6)
     ly = np.log2(y / _MID_GREY)  # stops from middle grey
     top = white_stops(white)
@@ -57,7 +80,7 @@ def apply_tone(img: np.ndarray, p: ToneParams, white: float = 1.0) -> np.ndarray
     ly += p.whites * 0.5 * smoothstep(ly, 1.5, 2.5)
     ly += p.blacks * 0.5 * (1 - smoothstep(ly, -8, -5))
     ny = _MID_GREY * np.power(2.0, ly)
-    return out * (ny / y)[..., None].astype(np.float32, copy=False)
+    return keep_gold(img, out * (ny / y)[..., None].astype(np.float32, copy=False))
 
 
 def pchip(points: list[tuple[float, float]], n: int = 4096) -> np.ndarray:
