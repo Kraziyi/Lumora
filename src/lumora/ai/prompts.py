@@ -101,7 +101,13 @@ def portrait_guide() -> str:
                  "local background if wanted. Leaning magenta: the reverse.")
     lines.append("After blemish_removal, stray_hair_removal or heal, always look at "
                  "edit_face_closeups {mark: true} before the review: a bad heal is worse than "
-                 "the spot; remove it from heal or lower blemish_removal.")
+                 "the spot. A circle off plain skin (hair, eye corner, lip line, jewellery, "
+                 "fabric): add its centre to retouch.heal_skip [[x, y]], do not drop "
+                 "blemish_removal. Body skin only with retouch.blemish_body true.")
+    lines.append("Each turn: tone.exposure_ev is the total, not a step (send the parent's "
+                 "value plus your change, or use deltas); local adjustments add up over "
+                 "turns, so replace one with remove_local + a new one rather than stacking. "
+                 "Stop lifting a face once metrics.camera.added_clipped_pct passes 1.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")

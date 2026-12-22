@@ -46,6 +46,12 @@ SOURCE_DIST = (2.5, 3.5, 5.0)  # source distances tried, in heal radii (as lumor
 SOURCE_MARGIN = 1.3  # the source disk, this many heal radii, must lie on clean skin
 SOURCE_MAX_DIFF = (0.12, 0.05)  # max log-luminance / log R/G difference source vs. rim
 RIM_SKIN = 0.7  # share of the spot's rim that must be skin
+RIM_TEXTURE = 2.5  # a rim busier than this many times the skin's own texture: hair, fabric
+RIM_COLOUR = 0.12  # max log R/G difference of the rim from the face's skin
+INNER_CORNER = 0.27  # inner eye corner, as a share of the way from one eye to the other
+EYE_CLEAR = 0.15  # IOD kept clear round each inner eye corner
+FACE_ONLY = 0.25  # face spots lie inside the face mask (above this value)
+MAX_SPOTS_SURE = 60  # more candidates than this on one face: keep the strongest
 MAX_SPOTS_PER_FACE = 300
 FEATURES = ("eyes", "brows", "lips", "teeth")
 
@@ -105,14 +111,15 @@ def _face_iod(face) -> tuple[np.ndarray, np.ndarray, float]:
 
 def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Sequence,
                      sensitivity: float = 0.5, include_moles: bool = False,
-                     include_body: bool = True) -> BlemishResult:
+                     include_body: bool = False) -> BlemishResult:
     """Blemishes on the skin of each face in linear working-space `img`.
 
     masks: needs "skin" (from `compute_masks`); "eyes", "brows", "lips", "teeth" are kept
            clear when present. Masks of another resolution are resized.
     faces: `lumora.masks.portrait.Face` list (landmarks normalised to the image).
     include_body: also the skin away from the faces (neck, shoulders, arms), at the scale
-           of the largest face; reported with face = -1.
+           of the largest face; reported with face = -1. Off by default: there skin-coloured
+           fabric and hair pass for skin too easily (real-photo round 3).
     """
     img = np.asarray(img, np.float32)
     h, w = img.shape[:2]
@@ -170,6 +177,9 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             skin = skin * np.clip(sub(masks["person"]), 0, 1)
         if "hair" in masks:
             skin = skin * (1.0 - np.clip(sub(masks["hair"]), 0, 1))
+        if face is not None and "face" in masks:
+            # spots of a face lie on that face, not on hair, ears, straps or jewellery
+            skin = skin * (sub(masks["face"]) > FACE_ONLY)
         feat = np.zeros_like(skin)
         for k in FEATURES:
             if k in masks:
@@ -177,8 +187,14 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         grow = max(3, int(round(0.08 * iod)) | 1)
         feat = cv2.dilate((feat > 0.25).astype(np.uint8), np.ones((grow, grow), np.uint8))
         if face is not None:
-            # nostrils: dark, round, on skin; keep clear of the area under the nose tip
             el, er, _ = _face_iod(face)
+            # the inner eye corners (caruncle, tear duct) are dark and round but outside
+            # the eyes mask: keep them clear
+            for a, b in ((el, er), (er, el)):
+                corner = ((a + INNER_CORNER * (b - a)) * (w, h) - (x0, y0)) * (sx, sy)
+                cv2.circle(feat, (int(round(corner[0])), int(round(corner[1]))),
+                           max(2, int(round(EYE_CLEAR * iod))), 1, -1)
+            # nostrils: dark, round, on skin; keep clear of the area under the nose tip
             nose = np.array(face.landmarks["nose"]) * (w, h)
             mouth = (np.array(face.landmarks["mouth_left"]) + np.array(
                 face.landmarks["mouth_right"])) / 2 * (w, h)
@@ -261,6 +277,15 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         room = cv2.distanceTransform(clean.astype(np.uint8), cv2.DIST_L2, 5)
         low_y = cv2.GaussianBlur(y, (0, 0), 1.5)
         low_rg = cv2.GaussianBlur(rg, (0, 0), 1.5)
+        # the skin's own fine texture and colour, to tell a busy or off-colour rim (hair,
+        # fabric, an edge) from skin
+        busy = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1.0))
+        tex = max(float(np.median(busy[valid])), 1e-4)
+        skin_rg = float(np.median(rg[valid]))
+        if len(cands) > MAX_SPOTS_SURE:
+            res.notes.append(f"face {fi}: {len(cands)} candidates is more than skin has; "
+                             f"only the {MAX_SPOTS_SURE} clearest kept")
+            cands = sorted(cands, key=lambda c: -c[5])[:MAX_SPOTS_SURE]
         hh, ww = y.shape
         yy_, xx_ = np.mgrid[0:hh, 0:ww].astype(np.float32)
         dropped = 0
@@ -280,7 +305,10 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             src = None
             # the heal blends its patch into the rim: a rim on an eye, lip or hair would
             # carry that colour in (the orange disc beside the nose on 9390)
-            if rim.sum() >= 8 and (m[ring] > 0.5).mean() >= RIM_SKIN:
+            sure = (rim.sum() >= 8 and (m[ring] > 0.5).mean() >= RIM_SKIN
+                    and float(np.median(busy[ring])) <= RIM_TEXTURE * tex
+                    and abs(float(np.median(rg[ring])) - skin_rg) <= RIM_COLOUR)
+            if sure:
                 ty, trg = float(low_y[rim].mean()), float(low_rg[rim].mean())
                 best = np.inf
                 for dist in SOURCE_DIST:
@@ -309,6 +337,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                                       by="blemish"))
         if dropped:
             who = f"face {fi}" if fi >= 0 else "body"
-            res.notes.append(f"{who}: {dropped} spot(s) left alone: no clean skin of the "
-                             "same colour nearby to copy from")
+            res.notes.append(f"{who}: {dropped} doubtful spot(s) left alone (rim not plain "
+                             "skin, or no clean skin of the same colour nearby to copy "
+                             "from)")
     return res

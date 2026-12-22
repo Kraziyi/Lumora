@@ -89,12 +89,11 @@ def test_body_skin_blemishes_are_found_at_the_face_scale():
         img *= (1 - 0.3 * bump * arm)[..., None]
     masks = dict(masks, skin=np.maximum(masks["skin"], arm.astype(np.float32)),
                  person=np.maximum(masks["person"], arm.astype(np.float32)))
-    res = detect_blemishes(img, masks, faces, 0.5)
+    res = detect_blemishes(img, masks, faces, 0.5, include_body=True)
     body = [b for b in res.found if b.face == -1]
     for x, y in spots:
         assert any(np.hypot(b.x * SIDE - x, b.y * SIDE - y) < 5 for b in body)
-    assert all(b.face >= 0 for b in detect_blemishes(img, masks, faces, 0.5,
-                                                     include_body=False).found)
+    assert all(b.face >= 0 for b in detect_blemishes(img, masks, faces, 0.5).found)
 
 
 # ---- dark circles, teeth, eyes ---------------------------------------------------------

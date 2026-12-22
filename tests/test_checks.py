@@ -210,3 +210,22 @@ def test_recovering_a_white_sky_is_not_called_flatter():
     assert _fires(checks, "white the camera clipped")
     raw = measure(camera=camera_metrics(grey, cam, raw=True))["checks"]
     assert not _fires(raw, "white the camera clipped")  # a RAW keeps detail up there
+
+
+def test_darkening_the_background_is_not_darker_than_the_camera():
+    """Round 3: the guide asks for the background 0.2-0.4 EV down on portraits, and
+    darker_by then warned. With a subject, darker_by is the subject's."""
+    from lumora.ai.checks import camera_metrics, run_checks
+
+    rng = np.random.default_rng(0)
+    cam = np.clip(rng.uniform(0.3, 0.7, (128, 128, 3)), 0, 1).astype(np.float32)
+    subject = np.zeros((128, 128), np.float32)
+    subject[32:96, 40:88] = 1
+    edit = cam.copy()
+    edit[subject == 0] *= 0.7  # background down, person as the camera had it
+    m = camera_metrics(edit, cam, subject=subject)
+    assert abs(m["darker_by"]) < 0.02 and m["background_darker_by"] > 0.1
+    assert not [c for c in run_checks({"camera": m}) if "darker" in c]
+    dim = cam * 0.7
+    assert any("darker" in c for c in run_checks({"camera": camera_metrics(
+        dim, cam, subject=subject)}))

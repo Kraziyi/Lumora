@@ -292,6 +292,13 @@ class RetouchParams(BaseModel):
         "Needs a detected face"))
     keep_moles: bool = Field(True, description=(
         "With blemish_removal: leave moles (much darker, not red) on the face"))
+    blemish_body: bool = Field(False, description=(
+        "With blemish_removal: also the skin away from the faces (neck, shoulders, arms). "
+        "Off by default: skin-coloured fabric and hair there pass for skin"))
+    heal_skip: list[tuple[float, float]] = Field(default_factory=list, max_length=64,
+                                                 description=(
+        "Points (x, y in 0..1) where spots found by blemish_removal / stray_hair_removal "
+        "are left alone, e.g. a spot the close-ups show is not on skin"))
     stray_hair_removal: float = Field(0.0, ge=0, le=1, description=(
         "Find and heal stray hairs (flyaways) over a plain backdrop and across the skin "
         "near each face; higher finds fainter ones. They become heal strokes (by='hair'). "

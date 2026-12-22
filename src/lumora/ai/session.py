@@ -593,15 +593,16 @@ class EditSession:
             self._faces = list(detect_faces(self.frame().data)[0])
         return list(self._faces)
 
-    def blemishes(self, sensitivity: float, keep_moles: bool = True):
-        """Blemishes on the faces of the source frame (lumora.single.blemish), cached."""
-        from lumora.single.blemish import detect_blemishes
+    def blemishes(self, sensitivity: float, keep_moles: bool = True, body: bool = False):
+        """Blemishes on the faces (and, with body, the other skin) of the source frame
+        (lumora.single.blemish), cached."""
+        from lumora.single import blemish
 
-        key = (round(float(sensitivity), 4), bool(keep_moles))
+        key = (round(float(sensitivity), 4), bool(keep_moles), bool(body))
         if key not in self._blemish_cache:
-            self._blemish_cache[key] = detect_blemishes(
+            self._blemish_cache[key] = blemish.detect_blemishes(
                 self.frame().data, self.masks(), self.faces(), sensitivity,
-                include_moles=not keep_moles)
+                include_moles=not keep_moles, include_body=bool(body))
         return self._blemish_cache[key]
 
     def stray_hairs(self, sensitivity: float):
@@ -634,14 +635,17 @@ class EditSession:
                 continue
             if parent is not None and have:
                 pr, cr = parent.params.retouch, p.retouch
-                same = getattr(pr, field) == want and (
-                    by != "blemish" or pr.keep_moles == cr.keep_moles)
+                same = (getattr(pr, field) == want and pr.heal_skip == cr.heal_skip
+                        and (by != "blemish" or (pr.keep_moles, pr.blemish_body)
+                             == (cr.keep_moles, cr.blemish_body)))
                 if same and have == [hs for hs in parent.params.heal if hs.by == by]:
                     continue
             if by == "blemish":
-                found = self.blemishes(want, p.retouch.keep_moles).spots
+                found = self.blemishes(want, p.retouch.keep_moles,
+                                       p.retouch.blemish_body).spots
             else:
                 found = self.stray_hairs(want).strokes
+            found = _skip_spots(found, p.retouch.heal_skip, self.frame().data.shape)
             node.params = p.model_copy(update={
                 "heal": [hs for hs in p.heal if hs.by != by] + list(found)})
             if not self.faces():
@@ -1220,9 +1224,18 @@ class EditSession:
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
                                                  (g.perspective_v, g.perspective_h),
                                                  self._photo_level()),
-                       camera=camera_metrics(disp, cam, raw=is_raw(self.image))
+                       camera=camera_metrics(disp, cam, raw=is_raw(self.image),
+                                             subject=self._subject(g))
                        if cam is not None else {},
                        artifacts=damage, bird=bird)
+
+    def _subject(self, g) -> np.ndarray | None:
+        """The person mask of the source frame when the photo has a face and the edit
+        keeps the frame as it is (no crop or turn), else None."""
+        if (not self.faces() or g.crop is not None or g.rotate_deg or g.perspective_v
+                or g.perspective_h):
+            return None
+        return self.masks().get("person")
 
     def _photo_level(self) -> dict[str, Any]:
         if self._level is None:
@@ -1431,3 +1444,19 @@ def record_tool_result(output: Path | str, state: dict[str, Any]) -> Node:
 
 def session_json(obj: Any) -> str:
     return json.dumps(obj, indent=2, ensure_ascii=False, default=str)
+
+
+def _skip_spots(spots, skip, shape) -> list:
+    """Auto-found heal spots without the ones at retouch.heal_skip points: a spot is left
+    out when a point lies within its radius (at least 1 % of the width) of any of its
+    points."""
+    if not skip:
+        return list(spots)
+    h, w = shape[:2]
+    out = []
+    for hs in spots:
+        r = max(hs.radius, 0.01) * w
+        if not any(np.hypot((px - sx) * w, (py - sy) * h) <= r
+                   for sx, sy in skip for px, py in hs.points):
+            out.append(hs)
+    return out

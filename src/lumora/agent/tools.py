@@ -780,6 +780,7 @@ class BlemishInput(BaseModel):
     input_path: str
     sensitivity: float = Field(0.5, ge=0, le=1, description="Higher finds fainter spots")
     keep_moles: bool = True
+    body: bool = Field(False, description="Also the skin away from the faces")
     models: bool = Field(False, description="Download the face detector on first use")
 
 
@@ -793,18 +794,20 @@ class BlemishInput(BaseModel):
                         "edit", "nothing is removed unless a plan or the photographer "
                         "asks"))
 def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
-    from lumora.core.raw import load
-    from lumora.masks.semantic import compute_masks
-    from lumora.single.blemish import detect_blemishes
+    from lumora.ai.session import EditSession
 
-    img = load(Path(inp.input_path), half_size=True).data
-    ms = compute_masks(img, ["face", "skin", "eyes", "brows", "lips", "teeth"],
-                       backend="model" if inp.models else "auto")
-    r = detect_blemishes(img, ms.masks, ms.faces, inp.sensitivity,
-                         include_moles=not inp.keep_moles)
-    out = {"faces": len(ms.faces), **r.to_json(), "face_detection": ms.face_detection}
-    if not ms.faces:
-        out["notes"] = [ms.face_detection["reason"]]
+    # the edit's own frame, masks and faces, so the list is what retouch.blemish_removal
+    # at this sensitivity heals
+    s = EditSession.open(inp.input_path)
+    if inp.models:
+        from lumora.masks.portrait import detect_faces
+
+        s._faces = list(detect_faces(s.frame().data, backend="model")[0])
+    r = s.blemishes(inp.sensitivity, inp.keep_moles, inp.body)
+    out = {"faces": len(s.faces()), **r.to_json()}
+    if not s.faces():
+        out["notes"] = ["no face found (the face detector's model is downloaded with "
+                        "models: true)"]
     return out
 
 

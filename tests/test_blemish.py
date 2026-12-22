@@ -1,5 +1,6 @@
 """Blemish detection and removal on portraits: find spots, heal them, AI heal spots."""
 
+import cv2
 import numpy as np
 import pytest
 
@@ -328,3 +329,151 @@ def test_a_spot_without_clean_skin_around_is_left_alone():
     res = detect_blemishes(img, {**masks, "skin": skin}, faces, 0.5)
     assert not any(np.hypot(b.x - x, b.y - y) * SIDE < 4 for b in res.found)
     assert any("no clean skin" in n for n in res.notes)
+
+
+# ---- real-photo round 3 (2026-12-22): a doubtful spot is left alone ---------------------
+
+def test_nothing_on_hair_that_the_skin_mask_took_for_skin():
+    """Brown hair has skin's chromaticity: spots were healed on hair (black discs on 9390,
+    9393). Hair texture over the forehead, inside the skin mask, gets no spot."""
+    img, truth, faces, masks = _scene(blemishes=12, pores=0.04)
+    rng = np.random.default_rng(5)
+    lm = truth["landmarks"]
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE]
+    fringe = (yy < (lm["eye_left"][1] - 0.09) * SIDE) & truth["skin"]
+    strands = 0.55 + 0.45 * np.sin(xx * 1.9 + rng.normal(0, 0.4, (SIDE, SIDE)))
+    img = img.copy()
+    img[fringe] = img[fringe] * (0.35 * strands[fringe])[:, None]
+    for _ in range(25):  # dark gaps between strands, round enough to look like spots
+        x, y = rng.integers(0, SIDE, 2)
+        if fringe[y, x]:
+            img[max(0, y - 2):y + 3, max(0, x - 2):x + 3] *= 0.5
+    res = detect_blemishes(img, masks, faces, 0.6)
+    assert not [b for b in res.found if fringe[int(b.y * SIDE), int(b.x * SIDE)]]
+
+
+def test_no_spot_near_an_eye_corner():
+    img, truth, faces, masks = _scene(blemishes=12)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE]
+    img = img.copy()
+    for k, d in (("eye_left", 1), ("eye_right", -1)):  # the inner corners (caruncle)
+        cx, cy = (lm[k][0] * SIDE + d * 0.27 * iod), lm[k][1] * SIDE + 0.02 * iod
+        sig = 0.015 * iod
+        img *= (1 - 0.35 * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sig * sig)))[
+            ..., None]
+    res = detect_blemishes(img, masks, faces, 0.8)
+    for b in res.found:
+        for k, d in (("eye_left", 1), ("eye_right", -1)):
+            cx, cy = lm[k][0] * SIDE + d * 0.27 * iod, lm[k][1] * SIDE + 0.02 * iod
+            assert np.hypot(b.x * SIDE - cx, b.y * SIDE - cy) > 0.1 * iod
+
+
+def test_body_skin_is_opt_in():
+    """Body skin away from the faces is where skin-coloured fabric and hair passed as skin
+    (round 3); it is searched only when asked (include_body)."""
+    img, truth, faces, masks = _scene(pores=0.04)
+    arm = np.zeros((SIDE, SIDE), bool)
+    arm[300:630, 10:80] = True
+    img = img.copy()
+    img[arm] = np.median(img[truth["skin"]], axis=0)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE]
+    for x, y in [(45, 380), (42, 470), (48, 560)]:
+        img *= (1 - 0.3 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 2.6 ** 2)) * arm)[
+            ..., None]
+    m = dict(masks, skin=np.maximum(masks["skin"], arm.astype(np.float32)),
+             person=np.maximum(masks["person"], arm.astype(np.float32)))
+    assert all(b.face >= 0 for b in detect_blemishes(img, m, faces, 0.5).found)
+    assert any(b.face == -1 for b in detect_blemishes(img, m, faces, 0.5,
+                                                      include_body=True).found)
+
+
+def test_a_skin_coloured_weave_is_not_skin_with_spots():
+    """9411: 259 'blemishes', most on the skin-coloured terry lining of a jacket, on the
+    person and inside the skin mask."""
+    img, truth, faces, masks = _scene(pores=0.04)
+    rng = np.random.default_rng(3)
+    skin_rgb = np.median(img[truth["skin"]], axis=0)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE]
+    lining = np.zeros((SIDE, SIDE), bool)
+    lining[400:620, 60:200] = True
+    loops = 1 + 0.25 * np.sin(xx * 1.3) * np.sin(yy * 1.3) + rng.normal(0, 0.06, (SIDE, SIDE))
+    img = img.copy()
+    img[lining] = skin_rgb * loops[lining][:, None]
+    m = dict(masks, skin=np.maximum(masks["skin"], lining.astype(np.float32)),
+             person=np.maximum(masks["person"], lining.astype(np.float32)))
+    for body in (False, True):
+        res = detect_blemishes(img, m, faces, 0.6, include_body=body)
+        assert not [b for b in res.found if lining[int(b.y * SIDE), int(b.x * SIDE)]]
+
+
+def test_face_spots_stay_on_the_face():
+    """Next to the face (an ear, a strap, an earring) is not the face: round 3 healed discs
+    on straps and earrings that the skin mask had taken in."""
+    img, truth, faces, masks = _scene(pores=0.04)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE]
+    beside = ~(cv2.dilate(truth["face"].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
+    x0 = int(lm["eye_left"][0] * SIDE - 0.75 * iod)
+    strap = beside & (xx > x0 - 30) & (xx < x0 + 30) & (yy > lm["eye_left"][1] * SIDE)
+    img = img.copy()
+    img[strap] = np.median(img[truth["skin"]], axis=0)
+    for y in range(int(lm["eye_left"][1] * SIDE) + 10, SIDE, 40):
+        img *= (1 - 0.3 * np.exp(-((xx - x0) ** 2 + (yy - y) ** 2) / (2 * 2.6 ** 2))
+                * strap)[..., None]
+    m = dict(masks, skin=np.maximum(masks["skin"], strap.astype(np.float32)),
+             person=np.maximum(masks["person"], strap.astype(np.float32)))
+    res = detect_blemishes(img, m, faces, 0.6)
+    assert not [b for b in res.found if strap[int(b.y * SIDE), int(b.x * SIDE)]]
+
+
+def test_a_plan_can_leave_single_auto_spots_alone(portrait_session):
+    """Round 3: one wrong auto spot could only be removed by dropping them all."""
+    from lumora.ai.edit import prepare_edit, submit_edit
+
+    s, _ = portrait_session
+    n = s.tweak({"retouch.blemish_removal": 0.5})
+    spots = [h for h in n.params.heal if h.by == "blemish"]
+    skip = [list(spots[0].points[0]), list(spots[1].points[0])]
+    req = prepare_edit(s.image)
+    res = submit_edit(req, {"adjustments": {"retouch": {"blemish_removal": 0.5,
+                                                        "heal_skip": skip}}})
+    left = [h["points"][0] for h in res["params"]["heal"] if h["by"] == "blemish"]
+    assert len(left) == len(spots) - 2
+    assert all(np.hypot(p[0] - q[0], p[1] - q[1]) > 1e-3 for p in left for q in skip)
+
+
+def test_session_body_blemishes_are_opt_in(portrait_session, monkeypatch):
+    from lumora.single import blemish
+
+    s, _ = portrait_session
+    seen = []
+    real = blemish.detect_blemishes
+    monkeypatch.setattr(blemish, "detect_blemishes",
+                        lambda *a, **k: seen.append(k.get("include_body")) or real(*a, **k))
+    s.tweak({"retouch.blemish_removal": 0.5})
+    s.tweak({"retouch.blemish_body": True})
+    assert seen == [False, True]
+
+
+def test_detect_blemishes_tool_lists_the_spots_an_edit_heals(portrait_session):
+    """Round 3: the tool's list differed from the edit's (other masks, no person/hair)."""
+    from lumora.agent.tools import run_tool
+
+    s, _ = portrait_session
+    n = s.tweak({"retouch.blemish_removal": 0.5})
+    edit = [h.model_dump(mode="json") for h in n.params.heal if h.by == "blemish"]
+    out = run_tool("detect_blemishes", {"input_path": str(s.image), "sensitivity": 0.5})
+    assert out["heal"] == edit
+
+
+def test_portrait_guide_names_only_real_retouch_fields():
+    import re
+
+    from lumora.ai.prompts import portrait_guide
+    from lumora.core.params import RetouchParams
+
+    named = set(re.findall(r"retouch\.(\w+)", portrait_guide()))
+    assert {"heal_skip", "blemish_body"} <= named <= set(RetouchParams.model_fields)

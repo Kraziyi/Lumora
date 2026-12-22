@@ -33,6 +33,9 @@ def _isolated_ai_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("LUMORA_CONFIG", str(tmp_path_factory.getbasetemp() / "no-config.toml"))
     monkeypatch.delenv("LUMORA_GRADER", raising=False)
     monkeypatch.delenv("LUMORA_HOME", raising=False)
+    # Nor the developer's downloaded model weights (face detector, segmenters): a cached
+    # model changes what synthetic scenes give, so results differ from CI's.
+    monkeypatch.setenv("LUMORA_CACHE", str(tmp_path_factory.getbasetemp() / "no-models"))
     # Exact CPU results unless a test asks for a device (the default is the GPU when present).
     monkeypatch.setenv("LUMORA_DEVICE", "cpu")
 

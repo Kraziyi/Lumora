@@ -55,8 +55,8 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "greyed_white_pct": (2.0, "white the camera clipped was pulled down to flat grey on "
                               "{v:.1f} % of the frame (> {t:g} %): a JPEG has no detail "
                               "there; keep it white"),
-    "darker_by": (0.06, "darker than the camera JPEG: middle tone -{v:.2f} (> {t:g}): "
-                        "look at both"),
+    "darker_by": (0.06, "darker than the camera JPEG: middle tone (of the person, when "
+                        "there is one) -{v:.2f} (> {t:g}): look at both"),
 }
 LOWER_LIMITS = {"mask_coverage_pct"}
 
@@ -255,8 +255,8 @@ def _colourfulness(d: np.ndarray) -> float:
 CAMERA_CLIP = 0.98  # a display value the camera rendering counts as burnt-out white
 
 
-def camera_metrics(display: np.ndarray, camera: np.ndarray, raw: bool = False
-                   ) -> dict[str, Any]:
+def camera_metrics(display: np.ndarray, camera: np.ndarray, raw: bool = False,
+                   subject: np.ndarray | None = None) -> dict[str, Any]:
     """How an edit compares with the camera's own rendering (both sRGB display, 0..1, any
     size): contrast (spread of display luminance) and colourfulness lost, in %, how much
     darker the middle tone got, highlights clipped beyond what the camera clipped and, for
@@ -268,7 +268,12 @@ def camera_metrics(display: np.ndarray, camera: np.ndarray, raw: bool = False
     sky the camera clipped is the photo's style, not a fault, and recovering it lowered
     the frame's spread; so contrast, colour and middle tone are compared where the camera
     did not clip, when both images are the same frame. A deliberate moody look may trip
-    these; they only ask the AI to look at both."""
+    these; they only ask the AI to look at both.
+
+    `subject` (0..1, the source frame's person mask): round 3 found the background darkening
+    the portrait guide asks for flagged as darker than the camera. With a subject covering
+    2-90 % of a same-shaped frame, darker_by is the subject's middle tone and
+    background_darker_by the rest's (no threshold)."""
     d = _small(np.clip(display, 0, 1), 256)
     c0d = _small(np.clip(camera, 0, 1), 256)
     same = abs(d.shape[0] / d.shape[1] - c0d.shape[0] / c0d.shape[1]) < 0.01
@@ -294,6 +299,21 @@ def camera_metrics(display: np.ndarray, camera: np.ndarray, raw: bool = False
 
     c, k, m = stats(d)
     c0, k0, m0 = stats(c0d)
+    if same and subject is not None:
+        import cv2
+
+        sub = cv2.resize(np.asarray(subject, np.float32), (c0d.shape[1], c0d.shape[0]),
+                         interpolation=cv2.INTER_AREA) > 0.5
+        if 0.02 < sub.mean() < 0.9:
+
+            def mid(img: np.ndarray, where: np.ndarray) -> float:
+                px = img[where & keep] if keep is not None and (where & keep).sum() > 20 \
+                    else img[where]
+                return float(np.median(0.2126 * px[:, 0] + 0.7152 * px[:, 1]
+                                       + 0.0722 * px[:, 2]))
+
+            m0, m = mid(c0d, sub), mid(d, sub)
+            out["background_darker_by"] = _r(mid(c0d, ~sub) - mid(d, ~sub))
     return {"contrast_loss_pct": _r(100 * (1 - c / max(c0, 1e-6)), 1),
             "colour_loss_pct": _r(100 * (1 - k / max(k0, 1e-6)), 1),
             "darker_by": _r(m0 - m), **out}
