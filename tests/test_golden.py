@@ -7,7 +7,14 @@ golden. When an intentional algorithm change alters output, regenerate with
 
 import numpy as np
 
-from lumora.core.params import ColorParams, EditParams, FilmParams, ToneParams
+from lumora.core.params import (
+    ColorParams,
+    EditParams,
+    FilmParams,
+    LightParams,
+    LightRays,
+    ToneParams,
+)
 from lumora.multi.hdr import fuse
 from lumora.single.film import apply_film
 from lumora.single.gradient import remove_gradient
@@ -31,6 +38,15 @@ def test_golden_render_color():
     p = EditParams(color=ColorParams(temperature_shift=0.3, tint_shift=-0.1, saturation=0.2,
                                      vibrance=0.3))
     assert_golden("render_color", render(color_checker(), p))
+
+
+def test_golden_light():
+    """Sculpting, one aimed beam and glow over a synthetic sunset."""
+    img = gradient_sky_scene()
+    img[20:26, 40:60] = (1.0, 0.8, 0.5)
+    p = EditParams(light=LightParams(sculpt=0.6, glow=0.3, glow_threshold=0.5, rays=[
+        LightRays(x=0.4, y=0.0, strength=0.6, aim_deg=80, spread_deg=90)]))
+    assert_golden("render_light", render(img, p))
 
 
 def test_golden_film_no_grain():

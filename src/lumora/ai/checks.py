@@ -58,6 +58,9 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "went_black_pct": (8.0, "{v:.0f} % of the picture went black (> {t:g} %) though the camera "
                              "JPEG shows shapes there: lift it locally"),
 }
+# differences from the camera JPEG that a deliberate look makes on purpose: measured, but no
+# warning on a crafted finish (a flat result and real damage still are)
+LOOK_CHECKS = {"colour_loss_pct", "darker_by", "colour_gain_pct", "went_black_pct"}
 LOWER_LIMITS = {"mask_coverage_pct"}
 
 
@@ -303,18 +306,21 @@ def run_check(name: str, value: float) -> str | None:
     return msg.format(v=value, t=limit) if past else None
 
 
-def run_checks(metrics: dict[str, Any]) -> list[str]:
+def run_checks(metrics: dict[str, Any], skip: set[str] | frozenset[str] = frozenset()
+               ) -> list[str]:
     """One-line warnings for every metric past its threshold (in THRESHOLDS order)."""
     seen = dict(_walk(metrics))
-    found = (run_check(name, seen[name]) for name in THRESHOLDS if name in seen)
+    found = (run_check(name, seen[name]) for name in THRESHOLDS
+             if name in seen and name not in skip)
     return [f for f in found if f]
 
 
-def measure(**parts: dict[str, Any]) -> dict[str, Any]:
+def measure(skip: set[str] | frozenset[str] = frozenset(), **parts: dict[str, Any]
+            ) -> dict[str, Any]:
     """{"metrics": {part: {...}}, "checks": [...]} from named metric groups (empty groups
-    are left out)."""
+    are left out); no warnings for the metrics in `skip`."""
     metrics = {k: v for k, v in parts.items() if v}
-    return {"metrics": metrics, "checks": run_checks(metrics)}
+    return {"metrics": metrics, "checks": run_checks(metrics, skip)}
 
 
 # Scope observers to a single executing tool. Camera previews and concurrent

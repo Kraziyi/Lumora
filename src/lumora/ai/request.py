@@ -50,6 +50,8 @@ class GradingRequest:
     locks: list[str] = field(default_factory=list)  # dotted EditParams paths the AI must keep
     path: list[str] = field(default_factory=list)  # summaries of every step root -> HEAD
     feedback: list[str] = field(default_factory=list)  # ratings, rejected variants, answers
+    finish: str = "natural"  # natural | crafted (lumora.ai.plan.Finish)
+    light_design: dict[str, Any] | None = None  # crafted: the design earlier turns follow
     base_preview_jpeg: bytes | None = None  # the starting point, for reference
 
 

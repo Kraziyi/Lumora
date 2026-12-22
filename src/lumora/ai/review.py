@@ -42,6 +42,8 @@ class ReviewRequest(BaseModel):
     close_looks: list[tuple[float, float]] = Field([], description="Centres of images 2..")
     face_looks: int = Field(0, description="Last images: close-ups of this many faces")
     healed: int = Field(0, description="Healed spots, circled in the face close-ups")
+    finish: str = "natural"
+    light_design: dict[str, Any] | None = None
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -76,6 +78,9 @@ or plastic texture, grey sky or skin, green or orange skin, a visible seam betwe
 land, a sun or moon gone grey or ringed, lost highlights,
 colour pushed past what is natural (a sunset as one flat orange), a flat or dull result.
 A look that was asked for is not a fault.
+finish "crafted" means an elaborate look on purpose: judge it against light_design and as a
+picture of its own, not by its distance from the left one; be strict about rims, haze, dirty or
+coloured blacks, bands, beams that ignore the light and masks that show.
 An edit that is no better than the left one is "worse_than_start": then the plan goes back
 towards the start.
 verdict: "good" = export it; "fix" = better than the start but something needs repair;
@@ -121,12 +126,14 @@ class ReviewTask(AITask[ReviewRequest, ReviewResult]):
                 raise TaskError("issues[].at is x, y in 0..1 of the result")
 
     def fallback(self, req: ReviewRequest) -> ReviewResult:
-        from lumora.ai.checks import run_check
+        from lumora.ai.checks import LOOK_CHECKS, run_check
         from lumora.ai.plan import is_locked
 
         found = {k: v for k, v in _numbers(req.measured).items() if k in _KIND}
         issues, deltas = [], {}
         for name, value in found.items():
+            if req.finish == "crafted" and name in LOOK_CHECKS:
+                continue
             text = run_check(name, value)
             if text is None:
                 continue
@@ -267,6 +274,7 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
         presence={p: float(now[p]) for p in _RULE_FIELDS}, locked=list(session.state.locks),
         close_looks=spots, face_looks=len(faces),
         healed=len(n.params.heal) if faces else 0, prompt=prompt,
+        finish=session.finish(n.id), light_design=session.light_design(n.id),
         thumbnails=[encode_jpeg(_side_by_side([left, downscale(after, PAIR)])),
                     encode_jpeg(after)] + [_close_look(after, s) for s in spots]
         + faces)

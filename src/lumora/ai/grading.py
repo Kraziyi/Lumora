@@ -13,6 +13,10 @@ from lumora.core.params import EditParams
 
 def validate_plan(req: GradingRequest, plan: EditPlan) -> EditParams:
     """Apply the plan to the request's state; raise TaskError the model can act on."""
+    if (req.finish == "crafted" and req.light_design is None and plan.light_design is None
+            and (plan.adjustments or plan.deltas or plan.local or plan.stages)):
+        raise TaskError("finish 'crafted' needs `light_design` in the plan: {light, first_look, "
+                        "quiet, depth, colour}. Decide it first, then derive the edit from it.")
     params, _ = apply_plan(req.current, plan, set(req.available_masks))
     bad = lock_violations(req.current, params, req.locks)
     if bad:
