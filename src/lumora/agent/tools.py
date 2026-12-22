@@ -848,10 +848,11 @@ class CloseupInput(BaseModel):
     max_side: int = Field(768, ge=256, le=2048)
     mark: bool = Field(False, description="Circle every heal spot (yellow: blemishes "
                                           "found, cyan: the AI's, magenta: by hand)")
-    view: Literal["color", "light", "uneven"] = Field("color", description=(
+    view: Literal["color", "light", "uneven", "heals"] = Field("color", description=(
         "light = lightness only, to judge where the light falls; uneven = blotches and hard "
         "shadow edges exaggerated 4x, to see what to dodge and burn (even skin and "
-        "everything but skin is flat grey)"))
+        "everything but skin is flat grey); heals = every heal spot enlarged, before | "
+        "after, numbered as in `spots`: look for discs, rims, smears, hair cut through"))
 
 
 @tool("edit_face_closeups", "Close-up of each face in a state of a photo's edit (default "
@@ -862,6 +863,13 @@ def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
+    if inp.view == "heals":
+        try:
+            sheet, spots = s.heal_closeups(inp.node)
+        except KeyError as e:
+            return {"rejected": True, "reason": str(e)}
+        return {"node": inp.node or s.state.head, "images": [str(sheet)] if sheet else [],
+                "spots": spots, **({} if sheet else {"notes": ["no heal spots"]})}
     try:
         paths = s.closeups(inp.node, inp.max_side, inp.mark, inp.view)
     except KeyError as e:

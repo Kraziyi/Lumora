@@ -299,8 +299,9 @@ def test_heal_sources_stay_on_clean_skin_away_from_the_eyes():
     res = detect_blemishes(img, masks, faces, 0.6)
     assert res.spots
     eyes = cv2.dilate(truth["eyes"].astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-    for s in res.spots:
-        assert s.source is not None
+    for s in res.spots:  # marks are healed in place; a source, when given, is clean skin
+        if s.source is None:
+            continue
         (x, y), = s.points
         cx, cy = (x + s.source[0]) * SIDE, (y + s.source[1]) * SIDE
         r = s.radius * SIDE * 1.2
@@ -591,3 +592,121 @@ def test_no_heal_under_hair_strands():
     res = detect_blemishes(img, masks, faces, 0.6)
     assert not [b for b in res.found if any(np.hypot(b.x * SIDE - x, b.y * SIDE - y)
                                             < 0.05 * iod for x, y in under)]
+
+
+# ---- yi 2026-12-22: a heal looked like a flat skin-coloured disc pasted on -------------
+
+def _graded_skin(seed=0):
+    """Skin under a strong light fall-off (the side of a nose), with pores."""
+    rng = np.random.default_rng(seed)
+    n = 160
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    light = np.exp(-0.006 * (xx - 40) - 0.002 * yy)  # ~60 % darker across, a bit down
+    pores = cv2.GaussianBlur(rng.normal(0, 1, (n, n)).astype(np.float32), (0, 0), 0.8)
+    pores = 1 + 0.05 * pores / pores.std()
+    skin = np.array([0.55, 0.36, 0.28], np.float32)
+    return (light * pores)[..., None] * skin, light, pores
+
+
+def _hf(y):
+    return y - cv2.GaussianBlur(y, (0, 0), 1.2)
+
+
+def test_a_heal_follows_the_light_and_keeps_the_skin_texture():
+    """The 9390 disc: round, flat, paler than its surroundings, with a hard rim. A healed
+    mark must take the light fall-off and colour of the skin round it, keep pores, and
+    leave no step at its edge, wherever the copied texture came from."""
+    img, light, pores = _graded_skin()
+    n = img.shape[0]
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = 80
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    mark = np.exp(-d2 / (2 * 4.5 ** 2))
+    marked = img * np.stack([1 - 0.15 * mark, 1 - 0.35 * mark, 1 - 0.3 * mark], -1)
+    r = 11 / n
+    # a source 2.5 radii toward the light: about 15 % brighter, as detect may give
+    for source in [(-2.5 * r, 0.0), None]:
+        out = heal(marked.astype(np.float32), [HealSpot(points=[(c / n, c / n)], radius=r,
+                                                        source=source, by="blemish")])
+        y_true = np.log(luminance(img) + 1e-6)
+        y_out = np.log(luminance(out) + 1e-6)
+        low_t = cv2.GaussianBlur(y_true, (0, 0), 3)
+        low_o = cv2.GaussianBlur(y_out, (0, 0), 3)
+        disc = d2 <= (1.6 * 11) ** 2
+        assert np.abs(low_o - low_t)[disc].max() < 0.03  # follows the light, no disc
+        rg = lambda x: np.log(x[..., 0] / x[..., 1])  # noqa: E731
+        assert np.abs(cv2.GaussianBlur(rg(out) - rg(img), (0, 0), 3))[disc].max() < 0.03
+        inner = d2 <= 9 ** 2
+        ring = (d2 > 16 ** 2) & (d2 <= 26 ** 2)
+        tex_in, tex_ring = _hf(y_out)[inner].std(), _hf(y_out)[ring].std()
+        assert 0.7 < tex_in / tex_ring < 1.3  # pores kept, not smoothed or doubled
+        assert np.abs(out[~disc] - marked[~disc]).max() < 1e-6  # nothing beyond the mark
+
+
+def test_a_copied_patch_that_would_show_is_not_pasted():
+    """The final check of a heal: a patch from a bad source (smoother, brighter skin) that
+    would stand out from the skin round it is not pasted; the mark is healed in place."""
+    img, light, pores = _graded_skin(1)
+    n = img.shape[0]
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = 80
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    mark = np.exp(-d2 / (2 * 4.5 ** 2))
+    marked = img * (1 - 0.3 * mark)[..., None]
+    smooth = (xx > 20) & (xx < 60) & (yy > 50) & (yy < 110)  # flat, brighter skin
+    marked[smooth] = (np.array([0.55, 0.36, 0.28]) * 1.25 * light[smooth][:, None])
+    r = 11 / n
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(c / n, c / n)], radius=r,
+                                                    source=(-40 / n, 0.0), by="ai")])
+    y_true = np.log(luminance(img) + 1e-6)
+    y_out = np.log(luminance(out) + 1e-6)
+    disc = d2 <= (1.6 * 11) ** 2
+    low = lambda y: cv2.GaussianBlur(y, (0, 0), 3)  # noqa: E731
+    assert np.abs(low(y_out) - low(y_true))[disc].max() < 0.04
+    inner, ring = d2 <= 9 ** 2, (d2 > 16 ** 2) & (d2 <= 26 ** 2)
+    assert _hf(y_out)[inner].std() > 0.6 * _hf(y_out)[ring].std()
+
+
+def test_dense_acne_is_healed_not_left_as_doubtful():
+    """Round 5, 9369: 27-32 bumps found on the temple, 1 healed: each bump's neighbours
+    are bumps, so no rim or source counted as clean skin."""
+    img, truth, faces, masks = _scene(pores=0.03)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    cx, cy = lm["eye_left"][0] * SIDE + 0.15 * iod, lm["eye_left"][1] * SIDE - 0.64 * iod
+    centres = [(cx + i * 0.075 * iod, cy + j * 0.075 * iod + (i % 2) * 0.035 * iod)
+               for i in range(-3, 4) for j in (-1, 0, 1)]
+    centres = [p for p in centres if truth["skin"][int(p[1]), int(p[0])]]
+    img = _bumps(img, centres, iod)
+    res = detect_blemishes(img, masks, faces, 0.6)
+    out = heal(img, res.spots)
+    y0, y1 = np.log(luminance(img) + 1e-6), np.log(luminance(out) + 1e-6)
+    r = int(0.03 * iod)
+
+    def bumpy(y, x, yy_):
+        return float(cv2.GaussianBlur(y, (0, 0), 1.5)[int(yy_) - r:int(yy_) + r,
+                                                        int(x) - r:int(x) + r].std())
+
+    gone = sum(bumpy(y1, x, y) < 0.6 * bumpy(y0, x, y) for x, y in centres)
+    assert gone >= 0.7 * len(centres), f"healed {gone} of {len(centres)}"
+
+
+def test_every_heal_spot_can_be_looked_at_enlarged(portrait_session):
+    """yi 2026-12-22: look closely at what each edit changed. view 'heals' gives one sheet
+    with every heal spot before | after, numbered as in `spots`."""
+    from PIL import Image
+
+    from lumora.agent.tools import run_tool
+
+    s, _ = portrait_session
+    n = s.tweak({"retouch.blemish_removal": 0.5})
+    count = len(n.params.heal)
+    out = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals"})
+    assert len(out["images"]) == 1 and len(out["spots"]) == count >= 5
+    assert [sp["n"] for sp in out["spots"]] == list(range(1, count + 1))
+    with Image.open(out["images"][0]) as im:
+        assert im.size[0] == 3 * (2 * 160 + 2)
+        assert im.size[1] == 160 * -(-count // 3)
+    s.tweak({"retouch.blemish_removal": 0})
+    none = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals"})
+    assert none["images"] == [] and none["spots"] == []

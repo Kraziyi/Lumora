@@ -56,6 +56,10 @@ EYE_CLEAR = 0.15  # IOD kept clear round each inner eye corner
 FACE_ONLY = 0.25  # face spots lie inside the face mask (above this value)
 MAX_SPOTS_SURE = 60  # more candidates than this on one face: keep the strongest
 MAX_SPOTS_PER_FACE = 300
+CLUSTER_NEAR = 0.15  # a bump with two others this close (IOD) is part of a patch of acne
+CLUSTER_STEP = 0.05  # spacing of the in-place heals over such a patch (IOD)
+SPLIT = 0.45  # a blob is split where z falls below this share of the nearest peak
+SPLIT_REACH = 0.05  # "nearest": within this distance (IOD)
 BUMP_REACH = 0.035  # a bump's highlight and shadow lie this close together (IOD)
 BUMP_SEEN = 0.03  # and both are at least this strong (log luminance)
 BUMP_GAIN = 1.0  # weight of a bump against the pores' own light/shade pairs
@@ -70,7 +74,8 @@ class Blemish:
     x: float  # normalised centre
     y: float
     diameter_iod: float
-    kind: str  # "spot" (darker) | "red" | "bump" (raised) | "freckle" (small, dark) | "mole"
+    kind: str  # "spot" (darker) | "red" | "bump" (raised, also in dense patches) | "freckle"
+    # (small, dark) | "mole"
     score: float  # peak contrast in robust standard deviations
     face: int
 
@@ -255,8 +260,12 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         bump_y = cv2.GaussianBlur(y, (0, 0), max(0.7, BUMP_SCALE * iod)) - bg_y
         lit, shade = np.maximum(bump_y, 0), np.maximum(-bump_y, 0)
         # both sides about as strong: a dark spot has shade only, a glint light only
-        pair = np.minimum(cv2.dilate(lit, pk_), cv2.dilate(shade, pk_)) * (
-            (lit > 0) | (shade > 0))
+        dl, ds = cv2.dilate(lit, pk_), cv2.dilate(shade, pk_)
+        balance = np.minimum(dl, ds) / np.maximum(np.maximum(dl, ds), 1e-6)
+        # the bump's light-and-shade energy, as compact as the bump itself
+        sb = max(0.7, BUMP_SCALE * iod)
+        energy = np.sqrt(cv2.GaussianBlur(bump_y * bump_y, (0, 0), sb))
+        pair = energy * balance
         # pores make small pairs everywhere: measured against the face's own
         pm_ = float(np.median(pair[valid])) if valid.any() else 0.0
         zb = BUMP_GAIN * np.maximum(pair - pm_, 0) / _robust_sigma(pair[valid], 0.004) * valid
@@ -264,8 +273,40 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         z = np.maximum(z, zb)
         seen |= pair > BUMP_SEEN
         seeds = (z > thr) & seen
-        n, lab, stats, cents = cv2.connectedComponentsWithStats(
-            ((z > max(0.5 * thr, 2.5)) & valid).astype(np.uint8), connectivity=8)
+        low_mask = (z > max(0.5 * thr, 2.5)) & valid
+        # dense acne joins up at the low threshold: split where z falls well below the
+        # nearest peak, then give each piece back the part of its blob round it
+        kz = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
+                                       (max(3, int(SPLIT_REACH * iod) | 1),) * 2)
+        cores = low_mask & (z >= SPLIT * cv2.dilate(z, kz))
+        _, lab = cv2.connectedComponents(cores.astype(np.uint8), connectivity=8)
+        lab = lab.astype(np.int32)
+        k3 = np.ones((3, 3), np.uint8)
+        for _ in range(max(2, int(0.05 * iod))):
+            grown = cv2.dilate(lab.astype(np.float32), k3).astype(np.int32)
+            free = (lab == 0) & low_mask & (grown > 0)
+            if not free.any():
+                break
+            lab[free] = grown[free]
+        n = int(lab.max()) + 1
+        ys_, xs_ = np.nonzero(lab)
+        li = lab[ys_, xs_]
+        area_ = np.bincount(li, minlength=n)
+        stats = np.zeros((n, 5), np.int64)
+        x_lo, y_lo = np.full(n, 1 << 30), np.full(n, 1 << 30)
+        x_hi, y_hi = np.full(n, -1), np.full(n, -1)
+        np.minimum.at(x_lo, li, xs_)
+        np.minimum.at(y_lo, li, ys_)
+        np.maximum.at(x_hi, li, xs_)
+        np.maximum.at(y_hi, li, ys_)
+        stats[:, 0], stats[:, 1] = x_lo, y_lo
+        stats[:, 2], stats[:, 3] = x_hi - x_lo + 1, y_hi - y_lo + 1
+        stats[:, 4] = area_
+        stats[area_ == 0] = 0
+        cents = np.zeros((n, 2), np.float64)
+        ok_ = area_ > 0
+        cents[ok_, 0] = np.bincount(li, xs_, n)[ok_] / area_[ok_]
+        cents[ok_, 1] = np.bincount(li, ys_, n)[ok_] / area_[ok_]
         if n <= 1:
             continue
         peak = np.zeros(n, np.float32)
@@ -277,10 +318,10 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             area = stats[i, cv2.CC_STAT_AREA]
             diam = 2 * np.sqrt(area / np.pi)
             d_iod = diam / iod
-            if not SIZE_RANGE[0] <= d_iod <= SIZE_RANGE[1]:
-                continue
             bx, by_, bw, bh = stats[i, :4]
             blob = lab[by_:by_ + bh, bx:bx + bw] == i
+            if not SIZE_RANGE[0] <= d_iod <= SIZE_RANGE[1]:
+                continue
             if area >= 5:
                 mu = cv2.moments(blob.astype(np.uint8), binaryImage=True)
                 cov = np.array([[mu["mu20"], mu["mu11"]], [mu["mu11"], mu["mu02"]]]) / area
@@ -297,6 +338,26 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             else:
                 kind = "red" if core_zr > core_zd else "spot"
             cands.append((i, cents[i], diam, d_iod, kind, float(peak[i])))
+        # dense acne: bumps with other bumps close by are healed as one patch, piece by
+        # piece over the whole patch (round 5: 9369's temple, 30 found, 1 healed)
+        bumps = [c for c in cands if c[4] == "bump"]
+        if len(bumps) >= 3:
+            pts_ = np.array([c[1] for c in bumps], np.float32)
+            dd_ = np.hypot(pts_[:, None, 0] - pts_[None, :, 0], pts_[:, None, 1] - pts_[None, :, 1])
+            dense_ = (dd_ < CLUSTER_NEAR * iod).sum(1) - 1 >= 2
+            if dense_.any():
+                ids_ = [bumps[k][0] for k in np.nonzero(dense_)[0]]
+                patch = cv2.dilate(np.isin(lab, ids_).astype(np.uint8), cv2.getStructuringElement(
+                    cv2.MORPH_ELLIPSE, (max(3, int(0.04 * iod) | 1),) * 2)) > 0
+                patch &= valid
+                cands = [c for c in cands if c[0] not in set(ids_)]
+                step = CLUSTER_STEP * iod
+                pk_c = max(bumps[k][5] for k in np.nonzero(dense_)[0])
+                for qy in np.arange(step / 2, patch.shape[0], step):
+                    for qx in np.arange(step / 2, patch.shape[1], step):
+                        if patch[int(qy), int(qx)]:
+                            cands.append((ids_[0], (float(qx), float(qy)), step * 1.15,
+                                          step * 1.15 / iod, "cluster", pk_c))
         # a mole is large, or alone; small dark marks near each other are freckles
         dark_at = [c[1] for c in cands if c[4] in ("mole", "spot")]
         for k, (i, cen, diam, d_iod, kind, pk) in enumerate(cands):
@@ -309,7 +370,8 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         # clean skin to copy from: no feature, hair, crop edge or other mark within reach
         clean = valid.copy()
         marks = np.isin(lab, [c[0] for c in cands])
-        clean &= ~(cv2.dilate(marks.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+        near_marks = cv2.dilate(marks.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        clean &= ~near_marks
         clean[[0, -1], :] = False
         clean[:, [0, -1]] = False
         room = cv2.distanceTransform(clean.astype(np.uint8), cv2.DIST_L2, 5)
@@ -339,20 +401,30 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             r_h = r_w * 1.2  # lumora.single.heal widens the hole by 1.2
             rr = np.hypot(xx_ - cx, yy_ - cy)
             ring = (rr > r_h) & (rr <= 2.2 * r_h)
-            rim = ring & clean
+            # the rim without the other marks: in dense acne every spot's neighbours are
+            # spots too (round 5, 9369: 30 bumps found, 1 healed)
+            rim = ring & valid & ~near_marks
             src = None
-            # the heal blends its patch into the rim: a rim on an eye, lip or hair would
+            # the heal rebuilds the mark from its rim: a rim on an eye, lip or hair would
             # carry that colour in (the orange disc beside the nose on 9390)
-            sure = (rim.sum() >= 8 and (m[ring] > 0.5).mean() >= RIM_SKIN
-                    and float(np.median(busy[ring])) <= RIM_TEXTURE * tex
-                    and abs(float(np.median(rg[ring])) - skin_rg) <= RIM_COLOUR)
+            if kind == "cluster":  # its rim is its neighbours: skin is what is asked
+                rim = ring & valid
+                sure = rim.sum() >= 8 and (m[ring] > 0.5).mean() >= 0.95 and abs(
+                    float(np.median(rg[rim])) - skin_rg) <= RIM_COLOUR
+                kind = b.kind = "bump"
+            else:
+                sure = (rim.sum() >= 8 and (m[ring] > 0.5).mean() >= RIM_SKIN
+                        and float(np.median(busy[rim])) <= RIM_TEXTURE * tex
+                        and abs(float(np.median(rg[rim])) - skin_rg) <= RIM_COLOUR)
             if sure:
                 # light falling off across the rim: the spot sits on a shadow's edge (side
                 # of the nose, eye corner, nostril rim), where a heal leaves a pale disc
-                ax_, ay_ = xx_[rim] - cx, yy_[rim] - cy
+                # (on the whole ring: a piece split off a spot has only one side as rim)
+                rw = ring & valid
+                ax_, ay_ = xx_[rw] - cx, yy_[rw] - cy
                 a = np.stack([ax_, ay_, np.ones_like(ax_)], 1)
-                gx, gy, _ = np.linalg.lstsq(a, low_y[rim], rcond=None)[0]
-                sure = float(np.hypot(gx, gy)) * 4.4 * r_h <= EDGE_RAMP
+                gx, gy, _ = np.linalg.lstsq(a, low_y[rw], rcond=None)[0]
+                sure = float(np.hypot(gx, gy)) * 4.4 * max(r_h, 0.04 * iod) <= EDGE_RAMP
             if sure:
                 ty, trg = float(low_y[rim].mean()), float(low_rg[rim].mean())
                 best = np.inf
@@ -372,7 +444,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                             ** 2 + 0.02 * dist
                         if cost < best:
                             best, src = cost, (qx - cx, qy - cy)
-            if src is None:
+            if not sure:
                 dropped += 1
                 continue
             res.found.append(b)
@@ -381,11 +453,11 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                 continue
             res.spots.append(HealSpot(points=[(b.x, b.y)],
                                       radius=float(min(max(r_px, 1.5) / w, 0.25)),
-                                      source=(float(src[0] / sx / w), float(src[1] / sy / h)),
+                                      source=None if src is None else (
+                                          float(src[0] / sx / w), float(src[1] / sy / h)),
                                       strength=float(min(fade, 1.0)), by="blemish"))
         if dropped:
             who = f"face {fi}" if fi >= 0 else "body"
             res.notes.append(f"{who}: {dropped} doubtful spot(s) left alone (rim not plain "
-                             "skin, or no clean skin of the same colour nearby to copy "
-                             "from)")
+                             "skin: an edge, hair, a feature; no clean skin round it)")
     return res

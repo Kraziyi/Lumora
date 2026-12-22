@@ -862,6 +862,76 @@ class EditSession:
             out.append(p)
         return out
 
+    def heal_closeups(self, node_id: str | None = None, tile: int = 160,
+                      limit: int = 24) -> tuple[Path | None, list[dict[str, Any]]]:
+        """One sheet of every heal spot of a state, enlarged: before and after side by side,
+        numbered, each about 5 heal radii across, rendered with the state's own retouching.
+
+        yi (2026-12-22): a heal read as a flat skin-coloured disc that the whole-face view
+        hid; every change is to be looked at closely. Returns the sheet (None without
+        spots) and the numbered spots (x, y, by) so a bad one can go into
+        retouch.heal_skip or be dropped from heal."""
+        import cv2
+
+        from lumora.core.io import to_display
+        from lumora.core.params import EffectsParams, GeometryParams
+        from lumora.single.heal import heal
+        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
+        from lumora.single.render import render
+
+        self._ensure_root()
+        n = self.node(node_id)
+        spots = list(n.params.heal)[:limit]
+        if not spots:
+            return None, []
+        p = self.dir_for(self.image) / "nodes" / n.id / f"heals_{tile}.jpg"
+        listed = [{"n": i + 1, "x": round(hs.points[0][0], 4), "y": round(hs.points[0][1], 4),
+                   "by": hs.by} for i, hs in enumerate(spots)]
+        if p.exists():
+            return p, listed
+        fr = self.frame()
+        src = np.asarray(fr.data, np.float32)
+        h, w = src.shape[:2]
+        lens = n.params.lens
+        healed = apply_lens(heal(src, n.params.heal), lens)
+        plain = apply_lens(src, lens)
+        params = n.params.model_copy(update={"geometry": GeometryParams(),
+                                             "lens": without_optics(lens),
+                                             "effects": EffectsParams(), "heal": []})
+        masks = self._masks_for(params)
+        if masks is not None:
+            masks = {k: cv2.resize(warp_mask_for_lens(np.asarray(m, np.float32), lens),
+                                   (w, h)) for k, m in masks.items()}
+        tiles = []
+        for i, hs in enumerate(spots):
+            xs = [x * w for x, _ in hs.points]
+            ys = [y * h for _, y in hs.points]
+            half = max(12.0, 2.5 * hs.radius * w * 1.2,
+                       (max(xs) - min(xs)) / 2 + 2 * hs.radius * w,
+                       (max(ys) - min(ys)) / 2 + 2 * hs.radius * w)
+            cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+            x0, x1 = int(max(0, cx - half)), int(min(w, cx + half))
+            y0, y1 = int(max(0, cy - half)), int(min(h, cy + half))
+            pair = []
+            for img in (plain, healed):
+                sub = None if masks is None else {k: v[y0:y1, x0:x1] for k, v in
+                                                  masks.items()}
+                d = to_display(render(img[y0:y1, x0:x1], params, masks=sub,
+                                      meta=fr.exif)).astype(np.float32)
+                pair.append(cv2.resize(d, (tile, tile), interpolation=cv2.INTER_CUBIC))
+            t = np.ascontiguousarray(np.concatenate([pair[0], np.ones((tile, 2, 3),
+                                                     np.float32), pair[1]], 1))
+            t8 = np.ascontiguousarray((np.clip(t, 0, 1) * 255).astype(np.uint8))
+            cv2.putText(t8, str(i + 1), (4, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                        (255, 255, 0), 2, cv2.LINE_AA)
+            tiles.append(t8.astype(np.float32) / 255)
+        cols = 3
+        blank = np.zeros_like(tiles[0])
+        rows = [np.concatenate((tiles[k:k + cols] + [blank] * cols)[:cols], 1)
+                for k in range(0, len(tiles), cols)]
+        self._write(np.concatenate(rows, 0), p)
+        return p, listed
+
     def contact_sheet(self, node_ids: list[str], max_side: int = 512) -> Path:
         p = self.dir_for(self.image) / "compare" / ("sheet_" + "_".join(node_ids) + ".jpg")
         if not p.exists():

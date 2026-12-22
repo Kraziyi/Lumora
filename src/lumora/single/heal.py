@@ -88,6 +88,9 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
     for s, r, _pts, hole in holes:
         avoid = pending > 0
         pending -= hole > 0
+        if s.by == "blemish" and s.type == "spot":
+            _blend_spot(out, s, r)
+            continue
         ys, xs = np.nonzero(hole)
         if not len(ys):
             continue
@@ -116,8 +119,99 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
         healed = np.maximum(src + fill, 0)
         alpha = np.maximum(cv2.GaussianBlur(sel.astype(np.float32), (0, 0), max(1.0, r / 4)),
                            cv2.erode(m, np.ones((3, 3), np.uint8)) > 0)[..., None]
-        tgt[:] = tgt + (healed - tgt) * (alpha * np.float32(s.strength))
+        result = tgt + (healed - tgt) * (alpha * np.float32(s.strength))
+        if s.type == "spot" and s.by == "ai" and _shows(result, sel, r) > 1:
+            # the patch would show: heal the mark in place instead, if that shows less
+            keep = out.copy()
+            _blend_spot(out, s, r)
+            if _shows(out[ty0:ty1, tx0:tx1], sel, r) < _shows(result, sel, r):
+                continue
+            out[:] = keep
+        tgt = out[ty0:ty1, tx0:tx1]
+        tgt[:] = result
     return out
+
+
+PATCH_STEP = 0.04  # log luminance a patch's smooth level may stand off the skin round it
+PATCH_TEXTURE = 0.6  # least share of the surrounding fine texture a patch must carry
+
+
+def _shows(result: np.ndarray, hole: np.ndarray, r: int) -> float:
+    """How much a healed patch stands out, > 1 when it shows: its smooth level off the
+    light fall-off round it (in PATCH_STEP), or much smoother than what is round it."""
+    y = np.log(np.maximum(luminance(result), 1e-6)).astype(np.float32)
+    d = cv2.distanceTransform((~hole).astype(np.uint8), cv2.DIST_L2, 5)
+    fit = (~hole) & (d <= 1.2 * r) & (d > 0.2 * r)
+    if fit.sum() < 12 or not hole.any():
+        return 0.0
+    low = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 4))
+    plane = _plane_fill(low, ~hole, fit, max(2.0, float(r)))
+    step = float(np.abs(low - plane)[hole].max()) / PATCH_STEP
+    hf = y - cv2.GaussianBlur(y, (0, 0), max(1.0, r / 8))
+    ratio = float(hf[hole].std()) / max(float(hf[fit].std()), 1e-6)
+    return max(step, PATCH_TEXTURE / max(ratio, 1e-6))
+
+
+def _plane_fill(v: np.ndarray, known: np.ndarray, fit: np.ndarray, sig: float
+                ) -> np.ndarray:
+    """`v` (one channel) inside the unknown part rebuilt from around it: the plane fitted
+    on `fit` (so the light's fall-off goes on through) plus a smooth membrane of what the
+    plane misses."""
+    hh, ww = v.shape
+    yy, xx = np.mgrid[0:hh, 0:ww].astype(np.float32)
+    a = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    b = v[fit]
+    use = np.ones(len(b), bool)
+    for _ in range(3):  # robust: hair, an eye or another mark in the ring is left out
+        coef = np.linalg.lstsq(a[use], b[use], rcond=None)[0]
+        e = b - a @ coef
+        mad = 1.4826 * float(np.median(np.abs(e[use] - np.median(e[use])))) + 1e-4
+        nxt = np.abs(e - np.median(e[use])) <= 2.5 * mad
+        if nxt.sum() < 12 or (nxt == use).all():
+            break
+        use = nxt
+    plane = coef[0] * xx + coef[1] * yy + coef[2]
+    # only skin like the ring's goes into the membrane (not hair or an eye in the box)
+    k = (known & (np.abs(v - plane - np.median(e[use])) <= 3 * mad)).astype(np.float32)
+    res = cv2.GaussianBlur((v - plane) * k, (0, 0), sig) / np.maximum(
+        cv2.GaussianBlur(k, (0, 0), sig), 1e-6)
+    lo, hi = np.percentile(b[use], [2, 98])
+    span = hi - lo
+    return np.clip(plane + res, lo - span, hi + span).astype(np.float32)
+
+
+def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
+    """Heal a skin mark in place without pasting anything (yi 2026-12-22: a copied patch
+    read as a flat skin-coloured disc). In log colour, the mark's smooth part is rebuilt
+    from the skin round it (its light fall-off and colour continue through), while the
+    skin's own fine texture stays, clipped to the strength of the texture round it so a
+    mark's sharp core goes too. It fades out to nothing at the hole's edge."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = 3 * r + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    box = out[y0:y1, x0:x1]
+    if box.shape[0] < 4 or box.shape[1] < 4:
+        return
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    known = d > 1.0
+    fit = known & (d <= 2.2)
+    if fit.sum() < 12:
+        return
+    lg = np.log(np.maximum(box, 1e-6)).astype(np.float32)
+    sig = max(1.0, r / 6)  # pores and grain finer than this stay
+    new = np.empty_like(lg)
+    for k in range(3):
+        low = cv2.GaussianBlur(lg[..., k], (0, 0), sig)
+        hf = lg[..., k] - low
+        lim = 2.0 * float(np.std(hf[fit]))
+        new[..., k] = _plane_fill(low, known, fit, max(2.0, float(r))) + np.clip(
+            hf, -lim, lim)
+    t = np.clip((1.0 - d) / 0.35, 0, 1)
+    alpha = (t * t * (3 - 2 * t) * np.float32(s.strength))[..., None]
+    box[:] = np.exp(lg + (new - lg) * alpha)
 
 
 def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 640,

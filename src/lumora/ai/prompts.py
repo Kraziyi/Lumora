@@ -99,11 +99,14 @@ def portrait_guide() -> str:
     lines.append("Skin leaning green (skin_colour.lean): move color.tint_shift toward "
                  "magenta (+0.1..+0.3) until lean is null; give the wall back its cast with "
                  "local background if wanted. Leaning magenta: the reverse.")
-    lines.append("After blemish_removal, stray_hair_removal or heal, always look at "
-                 "edit_face_closeups {mark: true} before the review: a bad heal is worse than "
-                 "the spot. A circle off plain skin (hair, eye corner, lip line, jewellery, "
-                 "fabric): add its centre to retouch.heal_skip [[x, y]], do not drop "
-                 "blemish_removal. Body skin only with retouch.blemish_body true.")
+    lines.append("After every retouching turn look closely at what changed, find what is "
+                 "wrong and fix it, then look again: edit_face_closeups {view: 'heals'} shows "
+                 "each heal spot enlarged, before | after, numbered. A bad heal is worse than "
+                 "the spot: a disc, a rim, a smear, a paler or flatter patch, hair cut "
+                 "through, a heal on an eye corner, lip line, jewellery or fabric. Put its x, "
+                 "y in retouch.heal_skip (keep blemish_removal); point heal at acne still "
+                 "left. Then edit_face_closeups at 100 % for seams from evening, folds or "
+                 "dodge and burn. Body skin only with retouch.blemish_body true.")
     lines.append("Each turn: tone.exposure_ev is the total, not a step (send the parent's "
                  "value plus your change, or use deltas); local adjustments add up over "
                  "turns, so replace one with remove_local + a new one rather than stacking. "
