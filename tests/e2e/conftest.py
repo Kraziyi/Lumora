@@ -44,6 +44,8 @@ def cli(tmp_path, monkeypatch):
            if not k.endswith("_API_KEY") and k not in ("LUMORA_HOME", "LUMORA_GRADER")}
     env["XDG_CONFIG_HOME"] = str(tmp_path / "config")
     env["APPDATA"] = str(tmp_path / "config")
+    # macOS keeps it in ~/Library: never read or write the developer's own
+    env["LUMORA_CONFIG"] = str(tmp_path / "config" / "lumora" / "config.toml")
     env["PYTHONIOENCODING"] = "utf-8"
     env["COLUMNS"] = "200"
 
