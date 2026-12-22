@@ -66,6 +66,11 @@ class RuleBasedProvider(GradingProvider):
         if genre != "night" and y_med < 0.3 and top < 0.7 \
                 and not request.current.tone.exposure_ev:
             adjustments["tone"] = {"exposure_ev": round(min(0.7, 2.2 * np.log2(0.8 / top)), 2)}
+        # How dark or bright this photographer usually finishes, measured on their photos.
+        light = next((h for h in request.habits if h["name"] == "light"), None)
+        if light and "tone" not in adjustments and not request.current.tone.exposure_ev:
+            adjustments["tone"] = {"exposure_ev": round(float(np.clip(light["value"], -0.7,
+                                                                      0.7)), 2)}
         # A touch of vibrance and clarity, the usual landscape starting point.
         adjustments.setdefault("color", {})["vibrance"] = 0.1
         adjustments["presence"] = {"clarity": 0.1}

@@ -21,6 +21,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from lumora.ai.plan import EditPlan
+from lumora.ai.prompts import habits_text
 from lumora.ai.task import AITask, TaskError, register_task
 
 KINDS = ("halo", "banding", "noise", "clipping", "over_processed", "colour_cast", "skin",
@@ -44,6 +45,7 @@ class ReviewRequest(BaseModel):
     healed: int = Field(0, description="Healed spots, circled in the face close-ups")
     finish: str = "natural"
     light_design: dict[str, Any] | None = None
+    habits: str = Field("", description="What the photographer's finished photos share")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -77,7 +79,8 @@ Look for: bright or dark rims at the skyline and around the subject, bands in th
 or plastic texture, grey sky or skin, green or orange skin, a visible seam between sky and
 land, a sun or moon gone grey or ringed, lost highlights,
 colour pushed past what is natural (a sunset as one flat orange), a flat or dull result.
-A look that was asked for is not a fault.
+A look that was asked for is not a fault, nor is going the way of `habits` (what this
+photographer's own finished photos have in common).
 finish "crafted" means an elaborate look on purpose: judge it against light_design and as a
 picture of its own, not by its distance from the left one; be strict about rims, haze, dirty or
 coloured blacks, bands, beams that ignore the light and masks that show.
@@ -274,6 +277,7 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
         presence={p: float(now[p]) for p in _RULE_FIELDS}, locked=list(session.state.locks),
         close_looks=spots, face_looks=len(faces),
         healed=len(n.params.heal) if faces else 0, prompt=prompt,
+        habits=habits_text(session.habits(n.id)),
         finish=session.finish(n.id), light_design=session.light_design(n.id),
         thumbnails=[encode_jpeg(_side_by_side([left, downscale(after, PAIR)])),
                     encode_jpeg(after)] + [_close_look(after, s) for s in spots]
