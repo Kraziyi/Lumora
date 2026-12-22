@@ -3,12 +3,14 @@
 `likeness` says per pixel how much a small copy looks like sky: blue, or bright against the
 rest of the photo; not green; without fine texture. Two ways to turn that into a mask:
 
-- with the weights of lumora.masks.segment cached, points along the top edge are cut out
-  one by one and the pieces that look like sky are joined; the skyline then follows roofs,
-  towers and tree tops;
-- otherwise GrabCut, seeded by the likeness, keeps what is connected to the top edge.
+- with the weights of lumora.masks.segment cached, points along the top edge and deeper in
+  the photo are cut out one by one. The pieces that look like sky are joined; if several
+  guesses agree on one shape that spans the top and is smoother than the rest, that is the
+  sky whatever its colour (storm clouds, sunset, stars);
+- otherwise GrabCut, seeded by the likeness, keeps what is connected to the top edge. Dark
+  clouds and night skies are neither blue nor bright and are not found this way.
 
-Either way the result must be believable (`_plausible`): reach the top edge, not be green or
+A mask found by its colour must be believable (`_plausible`): reach the top edge, not be green or
 dull, and hold most of the sky-like pixels. A bird before leaves or a wall has no sky.
 """
 
@@ -22,6 +24,8 @@ from lumora.core.io import to_display
 SIDE = 256
 MIN_SHARE = 0.02
 TOP_POINTS = (0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94)
+DEEP_POINTS = [(x, y) for y in (0.2, 0.35, 0.5) for x in (0.2, 0.5, 0.8)]
+AGREE = 3  # guesses that must show the same shape
 
 
 def _step(x, lo, hi):
@@ -84,10 +88,17 @@ def sky_rule(img: np.ndarray, side: int = SIDE) -> np.ndarray:
     d = _display(np.asarray(img, np.float32), side)
     like = likeness(d)
     h, w = like.shape
-    none = np.zeros((h, w), np.float32)
+    mask = _by_likeness(d, like)
+    if mask is None:
+        return np.zeros((h, w), np.float32)
+    return cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 0.7)
+
+
+def _by_likeness(d: np.ndarray, like: np.ndarray) -> np.ndarray | None:
+    h, w = like.shape
     seed = _from_top(like > 0.5)
     if seed.mean() < MIN_SHARE:
-        return none
+        return None
     gc = np.full((h, w), cv2.GC_PR_BGD, np.uint8)
     gc[like > 0.35] = cv2.GC_PR_FGD
     gc[(like < 0.05)] = cv2.GC_BGD
@@ -105,9 +116,7 @@ def sky_rule(img: np.ndarray, side: int = SIDE) -> np.ndarray:
         cut = _from_top((gc == cv2.GC_FGD) | (gc == cv2.GC_PR_FGD))
         if _plausible(cut, d, like):
             mask = cut
-    if not _plausible(mask, d, like):
-        return none
-    return cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 0.7)
+    return mask if _plausible(mask, d, like) else None
 
 
 def _solid(logits: np.ndarray) -> np.ndarray:
@@ -154,9 +163,121 @@ def _join(taken: np.ndarray, like: np.ndarray) -> np.ndarray:
     return out
 
 
+def _by_points(small: np.ndarray, d: np.ndarray, like: np.ndarray) -> tuple[np.ndarray | None,
+                                                                           list]:
+    """(union of the pieces under points along the top edge that look like sky, every guess
+    of the model as (mask, its own rating))."""
+    from lumora.masks import segment
+
+    h, w = like.shape
+    sh, sw = small.shape[:2]
+    taken, guesses = np.zeros((sh, sw), bool), []
+
+    def ask(x: float, y: float) -> list[np.ndarray]:
+        logits, rating = segment._candidates(small, np.array([[x * sw, y * sh]]), np.array([1]))
+        masks = [_solid(m) for m in logits]
+        guesses.extend(zip(masks, map(float, rating), strict=False))
+        return masks
+
+    for x in TOP_POINTS:
+        # the most sky-like height near the top edge in this column
+        col = like[:max(3, h // 8), int(x * w)]
+        found = col.max() >= 0.3
+        py = (int(col.argmax()) + 0.5) / h if found else 0.05
+        if found and taken[int(py * sh), int(x * sw)]:
+            continue
+        best, top = None, 0.0
+        for m in ask(x, py):
+            low = _small(m, w, h)
+            gain = _gain(low, like)
+            if found and gain > top and _plausible(low, d, like):
+                best, top = m, gain
+        if best is not None:
+            taken |= best
+    for x, y in DEEP_POINTS:
+        ask(x, y)
+    return (_join(taken, like) if taken.any() else None), guesses
+
+
+def _small(mask: np.ndarray, w: int, h: int) -> np.ndarray:
+    return cv2.resize(mask.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.5
+
+
+def _texture(y: np.ndarray) -> np.ndarray:
+    """Fine contrast relative to the brightness around it."""
+    mean = cv2.blur(y, (5, 5))
+    std = np.sqrt(np.maximum(cv2.blur(y * y, (5, 5)) - mean * mean, 0))
+    return cv2.GaussianBlur(std / np.maximum(mean, 0.04), (0, 0), 1.5)
+
+
+def _by_shape(guesses: list, d: np.ndarray) -> np.ndarray | None:
+    """The sky as the shape most guesses agree on, whatever its colour: storm clouds, sunset,
+    stars. It spans the top edge, reaches down without gaps, stops above the lower edge and
+    is smoother than the rest, or far brighter (stars)."""
+    h, w = d.shape[:2]
+    y = d @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    texture = _texture(y)
+    fit = []
+    for m, rating in guesses:
+        low = _small(m, w, h)
+        if not 0.08 < low.mean() < 0.95 or low[:3].any(axis=0).mean() < 0.8 or \
+                low[-3:].mean() > 0.05 or rating < 0.3:
+            continue
+        hangs = np.cumsum(low[::-1], axis=0)[::-1] > 0  # everything with sky below it
+        smoother = np.median(texture[~low]) > 1.4 * np.median(texture[low])
+        # stars are rough against black land, which they outshine by far
+        night = np.median(y[~low]) < 0.3 * np.median(y[low])
+        if low.sum() < 0.85 * hangs.sum() or not (smoother or night):
+            continue
+        fit.append((m, low, rating))
+    if len(fit) < AGREE:
+        return None
+    best, friends = 0.0, []
+    for _, a, _ in fit:
+        group = [c for c in fit if (a & c[1]).sum() > 0.85 * (a | c[1]).sum()]
+        worth = sum(c[2] for c in group) * a.mean()
+        if worth > best:
+            best, friends = worth, group
+    if len(friends) < AGREE:
+        return None
+    total = sum(c[2] for c in friends)
+    vote = sum(c[0].astype(np.float32) * c[2] for c in friends) / total
+    shape = _from_top(_without_specks(_fill_gaps(_without_specks(vote > 0.5), d)))
+    # it ends at a horizon; the wall behind a person runs down past them
+    cols = shape.any(axis=0)
+    ends = 1 - shape[::-1, cols].argmax(axis=0) / shape.shape[0]
+    first, last = np.percentile(ends, [5, 95])
+    return shape if last < 0.93 and last - first < 0.5 else None
+
+
+def _without_specks(mask: np.ndarray) -> np.ndarray:
+    """`mask` without single pixels and thin lines that stand apart from its solid parts."""
+    k = np.ones((5, 5), np.uint8)
+    core = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, k,
+                            borderType=cv2.BORDER_REPLICATE)
+    return mask & (cv2.dilate(core, k) > 0)
+
+
+def _fill_gaps(mask: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """Bright breaks in the clouds are sky too; dark things in front of the sky are not."""
+    sh, sw = mask.shape
+    h, w = d.shape[:2]
+    y = cv2.resize(d @ np.array([0.2126, 0.7152, 0.0722], np.float32), (sw, sh))
+    hangs = np.cumsum(mask[::-1], axis=0)[::-1] > 0
+    n, lab, _, _ = cv2.connectedComponentsWithStats((hangs & ~mask).astype(np.uint8),
+                                                    connectivity=4)
+    level = np.median(y[mask])
+    out = mask.copy()
+    for i in range(1, n):
+        part = lab == i
+        if np.median(y[part]) > level:
+            out |= part
+    return out
+
+
 def sky_model(img: np.ndarray) -> np.ndarray | None:
-    """Sky mask at the size of `img` from lumora.masks.segment, None when no piece at the top
-    edge looks like sky."""
+    """Sky mask at the size of `img` from lumora.masks.segment, None when the model finds
+    nothing that looks like sky or is shaped like one."""
     from lumora.masks import segment
 
     img = np.asarray(img, np.float32)
@@ -164,30 +285,13 @@ def sky_model(img: np.ndarray) -> np.ndarray | None:
     like = likeness(d)
     h, w = like.shape
     small = segment._shrink(img)
-    sh, sw = small.shape[:2]
-    taken = np.zeros((sh, sw), bool)
-    for x in TOP_POINTS:
-        # the most sky-like height near the top edge in this column
-        col = like[:max(3, h // 8), int(x * w)]
-        if col.max() < 0.3:
-            continue
-        py = (int(col.argmax()) + 0.5) / h
-        if taken[int(py * sh), int(x * sw)]:
-            continue
-        logits, _ = segment._candidates(small, np.array([[x * sw, py * sh]]), np.array([1]))
-        best, top = None, 0.0
-        for m in (_solid(x) for x in logits):
-            low = cv2.resize(m.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.5
-            gain = _gain(low, like)
-            if gain > top and _plausible(low, d, like):
-                best, top = m, gain
-        if best is not None:
-            taken |= best
-    if not taken.any():
-        return None
-    taken = _join(taken, like)
-    low = cv2.resize(taken.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.5
-    if not _plausible(low, d, like):
+    taken, guesses = _by_points(small, d, like)
+    if taken is not None and not _plausible(_small(taken, w, h), d, like):
+        taken = None
+    shaped = _by_shape(guesses, d)
+    if shaped is not None and (taken is None or (shaped & taken).sum() > 0.9 * taken.sum()):
+        taken = shaped
+    if taken is None:
         return None
     out = segment._tidy(taken.astype(np.uint8), [])
     return segment.full_size(out.astype(np.float32), img)
