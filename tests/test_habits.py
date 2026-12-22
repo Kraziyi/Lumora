@@ -119,7 +119,7 @@ def test_only_real_pairs_count(shoot, tmp_path):
     assert res["learned_from"] == 6
     why = {s["file"]: s["reason"] for s in res["skipped"]}
     assert set(why) == {"IMG_00.jpg", "IMG_1-2.jpg", "IMG_9.jpg"}
-    assert "original" in why["IMG_00.jpg"] and "same" in why["IMG_1-2.jpg"]
+    assert "original" in why["IMG_00.jpg"] and "lined up" in why["IMG_1-2.jpg"]
     assert "unedited" in why["IMG_9.jpg"]
 
 
@@ -223,3 +223,121 @@ def test_the_tool_learns_and_forgets(shoot):
     assert out["learned"]["learned_from"] == 6 and out["learned"]["habits"]
     assert "darker" in run_tool("taste_notes", {"folder": str(a)})["habits"]
     assert run_tool("taste_notes", {"folder": str(a), "forget_learned": True})["habits"] == ""
+
+
+# ---- by scene ----------------------------------------------------------------------------
+
+def taken(path, when):
+    """Turn a saved PNG into a JPEG with a capture time."""
+    from PIL import Image
+
+    im = Image.open(path)
+    exif = im.getexif()
+    exif.get_ifd(0x8769)[0x9003] = when
+    im.convert("RGB").save(path.with_suffix(".jpg"), exif=exif, quality=95)
+    path.unlink()
+
+
+def two_kinds(shoot):
+    """Three dark, cool peaks and three bright, warm streets: they cancel out on average."""
+    return shoot(change=lambda i, img: graded(img, ev=-1.2, warm=-0.4) if i < 3
+                 else graded(img, ev=0.4, warm=0.3))
+
+
+NAMES = {**{f"IMG_{i}": "Snow peak, blue hour" for i in range(3)},
+         **{f"IMG_{i}.png": "cherry street" for i in range(3, 6)}}
+
+
+def test_frames_of_one_occasion_have_one_vote(shoot):
+    a, b = shoot(10, change=lambda i, img: graded(img, ev=0.5 if i < 4 else -0.5))
+    for i in range(4):  # a burst; the other six were taken on other days
+        taken(a / f"IMG_{i}.png", f"2026:05:01 10:0{i}:00")
+    for i in range(4, 10):
+        taken(a / f"IMG_{i}.png", f"2026:06:0{i - 3} 10:00:00")
+    res = habits.learn(a, b)
+    assert res["photos"] == 10 and res["occasions"] == 7
+    assert by_name()["light"].value == pytest.approx(-0.5, abs=0.08)
+    habits.forget()
+    shutil.rmtree(a), shutil.rmtree(b)
+    shoot(10)
+    for i in range(10):  # all within a few minutes: one occasion is no habit
+        taken(a / f"IMG_{i}.png", f"2026:05:01 10:0{i}:00")
+    res = habits.learn(a, b)
+    assert res["habits"] == [] and "1 occasion" in res["message"]
+
+
+def test_opposite_kinds_of_scene_are_learned_apart(shoot):
+    a, b = two_kinds(shoot)
+    res = habits.learn(a, b, scenes=NAMES)
+    assert "light" not in by_name()  # no common direction
+    peak = {h.name: h.value for h in habits.load("landscape", "snow PEAK, blue hour ")}
+    street = {h.name: h.value for h in habits.load("landscape", "cherry street")}
+    assert peak["light"] == pytest.approx(-1.2, abs=0.12) and peak["warmth"] < -0.25
+    assert street["light"] == pytest.approx(0.4, abs=0.12) and street["warmth"] > 0.2
+    assert {s["scene"]: s["photos"] for s in res["scenes"]} == \
+        {"Snow peak, blue hour": 3, "cherry street": 3}
+    assert habits.load("landscape", "desert") == []
+
+
+def test_unnamed_photos_are_listed_by_occasion_and_can_be_named_later(shoot):
+    a, b = two_kinds(shoot)
+    for i in range(6):
+        taken(a / f"IMG_{i}.png", f"2026:05:0{1 + i // 3} 10:0{i}:00")
+    res = habits.learn(a, b)
+    assert res["unnamed"] == [["IMG_0.jpg", "IMG_1.jpg", "IMG_2.jpg"],
+                              ["IMG_3.jpg", "IMG_4.jpg", "IMG_5.jpg"]]
+    out = habits.name_scenes(a, {k.replace("png", "jpg"): v for k, v in NAMES.items()}
+                             | {"IMG_77": "desert"})
+    assert out["named"] == 6 and out["unknown"] == ["IMG_77"]
+    assert habits.load("landscape", "cherry street")
+    habits.learn(a, b)  # learning again keeps the names
+    assert habits.load("landscape", "cherry street")
+
+
+def test_the_editor_sees_the_scenes_and_names_the_one_that_fits(shoot, tmp_path):
+    a, b = two_kinds(shoot)
+    habits.learn(a, b, scenes=NAMES)
+    photo = save(picture(50), tmp_path / "new" / "x.jpg")
+    req = run_tool("prepare_edit", {"input_path": str(photo)})
+    msg = req["message"]
+    assert "Snow peak, blue hour" in msg and "cherry street" in msg and "scene.genre" in msg
+    crafted = run_tool("prepare_edit", {"input_path": str(photo), "finish": "crafted"})
+    assert "cherry street" not in crafted["message"]
+
+    def submit(genre):
+        req = run_tool("prepare_edit", {"input_path": str(photo), "from_node": "n0"})
+        return run_tool("submit_edit", {"request": req["request"], "plan": {
+            "scene": {"genre": genre}, "adjustments": {"tone": {"exposure_ev": -1.0}}}})
+
+    # as dark as this kind of scene usually is; for any other kind it still asks
+    dark = "darker than the camera"
+    assert not any(dark in c for c in submit("snow peak, blue hour")["checks"])
+    rows = EditSession.open(photo).habits()
+    assert {r["scene"] for r in rows} == {"Snow peak, blue hour"}
+    assert rows[0]["now"] == pytest.approx(-1.0, abs=0.2)
+    assert any(dark in c for c in submit("cherry street")["checks"])
+    assert any(dark in c for c in submit("mountain")["checks"])
+
+
+def test_the_person_names_the_scene(shoot, tmp_path):
+    a, b = two_kinds(shoot)
+    habits.learn(a, b, scenes=NAMES)
+    photo = save(picture(50), tmp_path / "new" / "x.jpg")
+    msg = run_tool("prepare_edit", {"input_path": str(photo),
+                                    "genre_hint": "cherry street"})["message"]
+    assert "finished cherry street photos" in msg and "Snow peak" not in msg
+
+
+def test_a_crop_that_cannot_be_matched_says_so(shoot):
+    a, b = shoot(1)
+    save(np.full((200, 200, 3), 0.02), b / "IMG_0.jpg")
+    assert "lined up" in habits.learn(a, b)["skipped"][0]["reason"]
+
+
+def test_the_tool_names_scenes(shoot):
+    a, b = two_kinds(shoot)
+    run_tool("taste_notes", {"folder": str(a), "learn_from": str(b), "scenes": NAMES})
+    text = run_tool("taste_notes", {"folder": str(a)})["habits"]
+    assert "cherry street" in text and "Snow peak" in text
+    out = run_tool("taste_notes", {"folder": str(a), "scenes": {"IMG_3": "flowers"}})
+    assert out["learned"]["named"] == 1 and "flowers" in out["habits"]

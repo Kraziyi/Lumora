@@ -120,7 +120,7 @@ White without detail (the sun, the moon) stays white when exposure or highlights
 | Node | immutable snapshot: full `EditParams` (or merge state), parent, who made it, prompt, plan, rationale, preview |
 | HEAD | the node the person sees and the next prompt applies to; undo = parent, redo = newest child, nothing is deleted |
 | Lock | fields the person set by hand (auto-locked) or locked explicitly; the AI cannot change them, the rule fallback removes them first |
-| Learned habits | `lumora.ai.habits`: what the photographer's finished photos have in common against the camera's picture. A natural finish sees them with how far the edit is (`GradingRequest.habits`), the rule fallback takes over the usual light, being as dark as usual raises no warning, and the final check knows them. A crafted finish does not see them |
+| Learned habits | `lumora.ai.habits`: what the photographer's finished photos have in common against the camera's picture. Photos taken together have one vote, and each kind of scene named by the person or an AI is learned apart. A natural finish sees the general habits with how far the edit is (`GradingRequest.habits`) and one line for each kind (`scene_habits`); once `scene.genre` or the hint names a learned kind, only that kind counts. For these edits the rule fallback takes over the usual light, being as dark as usual raises no warning, and the final check knows them. A crafted finish does not see them |
 | Rating | good/bad + note on a node; also appended to the folder's `.lumora/taste.md`, which every later turn sees |
 
 How far an edit goes is the person's choice per turn: finish `natural` (default) or `crafted`,

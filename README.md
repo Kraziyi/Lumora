@@ -51,6 +51,7 @@ lumora ai config --init              # choose built-in models once (chain, optio
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # keep sessions/notes off the photo folder (or LUMORA_HOME)
 lumora ai taste photos/ --add "skies never purple"   # taste notes every AI turn in the folder sees
 lumora ai taste raw/ --learn-from finished/          # learn how your finished photos differ from the camera's
+lumora ai taste raw/ --scene "IMG_1=snow peak, blue hour"   # name kinds of scene: each is learned apart
 lumora tool list                     # every tool, by category, with its AI decision point
 lumora tool run render_image @args.json   # call any tool with JSON arguments
 lumora mcp                           # the same tools for Claude Desktop / Claude Code

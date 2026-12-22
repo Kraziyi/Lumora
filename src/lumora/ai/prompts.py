@@ -326,6 +326,10 @@ def user_text(req: GradingRequest) -> str:
                      "mostly with global changes; stop where detail or mood would suffer, and "
                      "leave it when this is another kind of photo. The request and the taste "
                      "notes win.")
+    if req.scene_habits:
+        parts.append(req.scene_habits + "\nWhen this photo is clearly one of these kinds, put "
+                     "that name in scene.genre and go that way, before any general habit above, "
+                     "as far as the photo allows. When none fits, ignore the list.")
     parts.append("Current parameters (non-default only): " + json.dumps(cur, default=str))
     parts.append("Current local adjustments: " + json.dumps(
         [_local_summary(i, la) for i, la in enumerate(req.current.local)], default=str))

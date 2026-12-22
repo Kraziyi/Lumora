@@ -62,6 +62,8 @@ def test_taste_learned_from_finished_photos(cli, tmp_path):
     new = save(picture(9), tmp_path / "new" / "x.jpg")
     assert "darker by" in cli("ai", "prepare", new).json()["message"]
     assert "darker by" not in cli("ai", "prepare", new, "--finish", "crafted").json()["message"]
+    cli("ai", "taste", tmp_path / "raw", "--scene", "P1=dunes at dusk")
+    assert "dunes at dusk (1 photo): darker" in cli("ai", "prepare", new).json()["message"]
     cli("ai", "taste", tmp_path / "raw", "--forget")
     assert "darker by" not in cli("ai", "prepare", new).json()["message"]
 

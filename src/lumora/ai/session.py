@@ -938,7 +938,8 @@ class EditSession:
         return build_request(
             fr.data, node.params, mode, prompt, masks=self.masks(), meta=fr.exif,
             taste=self._taste(),
-            habits=self.habits(node.id, finish),
+            habits=self.habits(node.id, finish, genre_hint),
+            scene_habits=self.scene_habits(node.id, finish, genre_hint),
             history=[Turn(n.prompt, n.plan.intent if n.plan else "")
                      for n in self.path(node.id) if n.kind in ("ai", "variant")],
             genre_hint=genre_hint, guidance=self._guidance(genre_hint), max_side=max_side,
@@ -960,16 +961,39 @@ class EditSession:
         return next((n.plan.light_design.model_dump() for n in reversed(self.path(node_id))
                      if n.plan and n.plan.light_design), None)
 
-    def habits(self, node_id: str | None = None, finish: str | None = None
-               ) -> list[dict[str, Any]]:
-        """What the photographer's finished photos of this kind have in common
-        (lumora.ai.habits), each with `now`: the same measure of this state. Empty for a
-        crafted finish, which is meant to leave the usual behind."""
+    def _scene(self, node_id: str | None, hint: str | None) -> str | None:
+        """The learned kind of scene this photo was said to be: by the person's hint, else by
+        the newest plan."""
+        from lumora.ai import habits
+
+        kind = "portrait" if self.faces() else "landscape"
+        path = self.path(node_id) if (node_id or self.state.head) else []
+        said = hint or next((n.plan.scene.genre for n in reversed(path) if n.plan), None)
+        return said if said and habits.load(kind, said) else None
+
+    def scene_habits(self, node_id: str | None = None, finish: str | None = None,
+                     genre_hint: str | None = None) -> str:
+        """How the photographer finished each named kind of scene, for the AI to pick the one
+        this photo is; "" once it is known, and for a crafted finish."""
+        from lumora.ai import habits
+
+        if (not habits.profile_path().exists() or self._scene(node_id, genre_hint)
+                or (finish or self.finish(node_id)) == "crafted"):
+            return ""
+        return habits.describe_scenes("portrait" if self.faces() else "landscape")
+
+    def habits(self, node_id: str | None = None, finish: str | None = None,
+               genre_hint: str | None = None) -> list[dict[str, Any]]:
+        """What the photographer's finished photos have in common (lumora.ai.habits): those
+        of this kind of scene, or all when the scene is not a learned one. Each has `now`, the
+        same measure of this state. Empty for a crafted finish, which is meant to leave the
+        usual behind."""
         from lumora.ai import habits
 
         if not habits.profile_path().exists() or (finish or self.finish(node_id)) == "crafted":
             return []
-        found = habits.load("portrait" if self.faces() else "landscape")
+        found = habits.load("portrait" if self.faces() else "landscape",
+                            self._scene(node_id, genre_hint))
         if not found:
             return []
         params = self.node(node_id).params if (node_id or self.state.head) \
