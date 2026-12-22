@@ -72,6 +72,27 @@ def work_to_srgb(img: np.ndarray, gamut_map: bool = True) -> np.ndarray:
     return np.maximum(out, 0).astype(np.float32, copy=False)
 
 
+def work_to_space(img: np.ndarray, to_xyz: np.ndarray) -> np.ndarray:
+    """Linear working space -> linear RGB with other D65 primaries (columns of `to_xyz`),
+    out-of-gamut colours desaturated as in `work_to_srgb`."""
+    out = apply_matrix(np.asarray(img, np.float32), np.linalg.inv(to_xyz) @ RGB_TO_XYZ)
+    lo = out.min(-1)
+    bad = lo < 0
+    if np.any(bad):
+        wr, wg, wb = (float(v) for v in to_xyz[1])
+        y = np.maximum(out[..., 0] * wr + out[..., 1] * wg + out[..., 2] * wb, 0)
+        t = np.where(bad, y / np.maximum(y - lo, 1e-12), 1.0)[..., None]
+        out = np.where(bad[..., None], y[..., None] + (out - y[..., None]) * t, out)
+    return np.maximum(out, 0).astype(np.float32, copy=False)
+
+
+def primaries_to_xyz(r: tuple[float, float], g: tuple[float, float], b: tuple[float, float],
+                     white: tuple[float, float] = D65_XY) -> np.ndarray:
+    """RGB -> XYZ matrix of a colour space from the chromaticities of its primaries."""
+    cols = np.stack([xy_to_xyz(*c) for c in (r, g, b)], axis=1)
+    return cols * np.linalg.solve(cols, xy_to_xyz(*white))
+
+
 def luminance_srgb(img: np.ndarray) -> np.ndarray:
     return img[..., 0] * 0.2126729 + img[..., 1] * 0.7151522 + img[..., 2] * 0.0721750
 
@@ -196,3 +217,11 @@ def rgb_to_lab(img: np.ndarray) -> np.ndarray:
     lab[..., 1] = 500 * (f[..., 0] - f[..., 1])
     lab[..., 2] = 200 * (f[..., 1] - f[..., 2])
     return lab
+
+
+def lab_to_rgb(lab: np.ndarray) -> np.ndarray:
+    """CIELAB (D65) -> linear working space; colours outside of it get negative values."""
+    fy = (lab[..., 0] + 16) / 116
+    f = np.stack([fy + lab[..., 1] / 500, fy, fy - lab[..., 2] / 200], axis=-1)
+    xyz = np.where(f > 6 / 29, f ** 3, (116 * f - 16) / (24389 / 27))
+    return apply_matrix(xyz * xy_to_xyz(*D65_XY).astype(np.float32), XYZ_TO_RGB)

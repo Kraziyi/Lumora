@@ -160,6 +160,8 @@ def test_mcp_lists_core_tools_with_index(monkeypatch):
     monkeypatch.delenv("LUMORA_MCP_TOOLS", raising=False)
     listed = {t.name: t for t in tool_list()}
     assert set(listed) == CORE
-    assert all(f"- {n}:" in listed["list_tools"].description for n in set(REGISTRY) - CORE)
+    lines = listed["list_tools"].description.splitlines()
+    for n in set(REGISTRY) - CORE:  # submit_x shares the line of prepare_x
+        assert any(ln.startswith(f"{n}: ") or ln.endswith(f"-> {n}") for ln in lines), n
     monkeypatch.setenv("LUMORA_MCP_TOOLS", "all")
     assert {t.name for t in tool_list()} == set(REGISTRY)

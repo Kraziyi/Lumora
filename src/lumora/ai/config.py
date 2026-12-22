@@ -68,6 +68,19 @@ mode = "auto"
 # model = "haiku"
 # [ai.tasks.edit]
 # model = "opus"
+
+# Written into every export; recipes are named sets of export options.
+# [export]
+# author = "..."
+# copyright = "..."
+# contact = "https://..."
+# [[export.private_areas]]   # exports from here leave the position out
+# name = "home"
+# lat = 0.0
+# lon = 0.0
+# radius_km = 2.0
+# [export.recipes.web]       # built in: web, wide, print
+# max_side = 2048
 '''
 
 

@@ -21,7 +21,8 @@ every other tool in one line each, grouped by category. The agent calls `list_to
 validated either way and a misspelt name gets the closest match. `list_tools` with no
 arguments returns the short index. Set `LUMORA_MCP_TOOLS=all` for clients that need every
 tool listed up front. The core set lives in `lumora/agent/disclosure.py`; a new tool needs
-nothing extra, its index line is the first sentence of its description.
+nothing extra, its index line is the first sentence of its description (`prepare_x -> y` for a
+tool that only gathers what the AI needs before calling `y`).
 
 ## Guide (#165)
 
@@ -133,12 +134,14 @@ not done yet.
 | single | `auto_tone` | exposure, highlights and shadows from the histogram | is itself the rule fallback |
 | single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without downloaded models, rules give sky, foreground and depth; a photo without sky has neither sky nor foreground. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
 | single | `segment_object` | cut out whatever the AI points at (a lake, a ridge, one building) as a named mask of this photo, then usable as a local target. `points` are joined, `exclude` points left out, or a `box`; coordinates are those of the picture `prepare_edit` shows, also after straightening and cropping. Returns the photo with the rest darkened. EfficientSAM, 41 MB, downloaded with `models: true` | the AI points |
-| single | `detect_objects` | people, birds, animals, vehicles and everyday objects with label, score, box and the main subject. YOLOX-s, 36 MB, downloaded with `models: true` | — |
+| single | `detect_objects` | people, birds, animals, vehicles and everyday objects with label, score, box and the main subject; `birds` adds the eye, head and which way each bird looks. YOLOX-s, 36 MB, downloaded with `models: true` | — |
 | single | `detect_sensor_dust` | sensor dust: dark spots fixed in position across a batch (smooth areas such as sky only); returns `EditParams.heal` entries (`by: detect`) to confirm and apply to the batch | — |
 | single | `measure_portrait_tone` | portrait tone numbers: skin zone p5/p50/p95, lighting ratio and key side, shine (clipped %, largest hotspot), skin unevenness vs. texture (scaled to the face), subject/background separation, skin colour (CIELAB hue, chroma, green/magenta lean), warnings; `null` without a face, with `reason`. The same block goes into AI requests as `stats.portrait` when the photo has portrait masks | — |
 | single | `detect_blemishes` | blemishes (acne, red marks, small dark spots) on each face's skin and the body skin away from the faces, found at the face's scale (round, 2-12 % of the eye distance, darker or redder than the skin around); moles listed apart and kept. Returns the spots and their heal entries | which to remove: a plan's `retouch.blemish_removal` (strength, `keep_moles`) or its `heal` list; nothing is removed otherwise |
 | single | `detect_stray_hairs` | stray hairs (flyaways): thin strands over a plain backdrop around each head and across the skin, found with a fine-scale ridge filter (thinner than creases, standing out from a median-filtered copy); hair masses, brows and lashes left alone. Returns strands and heal strokes | which to remove: a plan's `retouch.stray_hair_removal` or its `heal` strokes; nothing is removed otherwise |
-| single | `measure_level` | tilt from the horizon and verticals: straighten angle (`rotate_deg` convention), basis, confidence, horizon height; measures only | — |
+| single | `measure_level` | tilt from the horizon and verticals: straighten angle (`rotate_deg` convention), basis, confidence, horizon height; `upright`: the rotation and `perspective_v` that make converging verticals parallel, how many lines agree; measures only | — |
+| single | `lens_profile` | correct distortion, corner darkening and lateral colour with the lens's measured profile (lensfun, `lens` extra), found by camera, lens, focal length and aperture; `lens` names it when EXIF does not, `remove` takes it off; `note` says what was done or why nothing was | never the AI: a profile or the user |
+| single | `measure_fringing` | purple and green fringes along high-contrast edges: share of edges, chroma, worst places; measures only | — |
 | ai | `portrait_looks` | editorial portrait recipes (high-key beauty, low-key dramatic, matte editorial, clean commercial, B&W editorial): partial plan adjustments plus target ranges for `measure_portrait_tone`; starting points, never renderer defaults | the AI picks one; rule fallback only heals shine when skin clips > 0.5 % |
 | ai | `prepare_edit` | prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback), previews of the current state and the base, answer schema; `from_node` branches from an older state, `kind: variants` asks for directions | how to edit the photo / `edit` (answer envelope `lumora.answer/2`), fallback `auto_tone` + rule grade |
 | ai | `submit_edit` | submit an answer: validate (including locks), one node per stage or variant, previews and before/after. Saturation guard (#63): if the plan raised saturation and clipping per channel > 0.1 % or gamut-edge pixels > 1 % got worse, raised saturation fields are scaled back into range, reported in `clamped` with a warning; locked fields are untouched. HSL hue shifts (global + local) total at most 20° per band (or the largest single source, up to ±30°) | rule: those thresholds |
@@ -158,13 +161,24 @@ not done yet.
 | ai | `edit_preview` | preview of a state (default HEAD) | — |
 | ai | `edit_face_closeups` | close-up of each face of a state (default HEAD) at up to `max_side` px, to check skin, blemishes, eyes and teeth; `mark` circles every heal spot | — |
 | ai | `taste_notes` | read or add the folder's taste notes; ratings add to them automatically and every later turn sees them | person decides |
-| ai | `prepare_framing` | prepare a framing decision: measured tilt, current geometry, user-locked fields, the original with detected lines and a straightened version with thirds | straighten angle, crop (aspect and box) / `framing`, fallback: straighten if the measurement is confident and within 10°, no crop |
+| ai | `prepare_framing` | prepare a framing decision: measured tilt and converging verticals, current geometry, user-locked fields, the original with detected lines and a straightened version with thirds; `upright: true` when the person wants vertical buildings | straighten angle, perspective, crop (aspect and box) / `framing`, fallback: straighten if the measurement is confident and within 10°, perspective only with `upright`, no crop |
 | ai | `submit_framing` | submit a framing plan: check locks, crop inside the frame, aspect matches pixels; recorded as a state (a branch if the edit moved on) | — |
-| ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule | same |
-| ai | `set_geometry` | the user straightens/crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg` / `geometry.crop`) until `unlock` | — |
-| export | `edit_render` | render a state (default HEAD) as a full-size 16-bit TIFF or JPG/PNG | — |
-| export | `edit_export_many` | export the current edit of many photos into a folder (`<name>.<format>`); one failure does not stop the rest. The whole batch reuses one render context (`device` overrides `LUMORA_DEVICE`, default auto) | — |
+| ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule; `upright` as above | same |
+| ai | `set_geometry` | the user straightens, corrects perspective or crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg`, `perspective_v`, `perspective_h`, `crop`) until `unlock` | — |
+| ai | `prepare_review` | the final check before export: the camera's picture beside the result, enlarged looks at likely damage, metrics and checks | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
+| ai | `submit_review` | submit a review: the verdict (`good`, `fix`, `worse_than_start`) is kept with the state, a repair plan becomes a new state through the usual guards and locks, with its own metrics | — |
+| ai | `auto_review` | check and repair in one step by a built-in provider or the rule | same |
+| ai | `prepare_defringe` | prepare a decision on colour fringes: the measurement and enlarged looks at the worst edges | how much purple/green to remove, optionally only in a mask / `defringe`, fallback: amounts from the measured strength, none when invisible |
+| ai | `submit_defringe` | submit a defringe plan; recorded as a state | — |
+| ai | `auto_defringe` | defringe in one step from a given plan, a built-in provider or the rule | same |
+| export | `edit_render` | render a state (default HEAD) as a full-size 16-bit TIFF or JPG/PNG. Options of the file, never of the edit: `color_space` (srgb, display-p3, adobe-rgb, rec2020; matching ICC profile, gamut mapped), `max_side`, `upscale` 2/4 (Lanczos held within its neighbours, marked in the file), `sharpen` for screen / glossy / matte, `hdr` (JPEG with an Ultra HDR / ISO 21496-1 gain map; the normal picture is unchanged), `strip_gps`. The position is kept unless the words of the photo name a nest, a den, an endangered species, ... or it lies in a private area of the config; `notes` says so | — |
+| export | `edit_export_many` | export the current edit of many photos into a folder (`<name>.<format>`); one failure does not stop the rest. Same options as `edit_render`; `recipes` writes several versions at once (`<name>_<recipe>`): built-in `web`, `wide`, `print`, or `[export.recipes.*]` in `config.toml`. The whole batch reuses one render context (`device` overrides `LUMORA_DEVICE`, default auto) | — |
+| export | `edit_export_layers` | a state as a layered 16-bit PSD for Photoshop: the photo before the edit, the global edit, each local adjustment with its mask (group "Local adjustments"), and `regions` (sky, foreground, any named mask) as cut-outs of the finished picture. Left as it is, the stack shows the finished picture. Needs the `psd` extra; `composite_meteors` writes one with `layers_path`, every meteor on its own layer | — |
 | export | `export_look_lut` | bake the colour part into a .cube LUT | — |
+| export | `prepare_caption` / `submit_caption` | suggest a title, caption and keywords from the preview; the suggestion is kept, not written | the words / `caption`, fallback: no suggestion |
+| export | `set_caption` | the words the user gave or agreed to; every later export carries them (XMP), with the author, copyright and contact of `[export]` in `config.toml` | — |
+| export | `soft_proof` | colours of an edit a printer cannot reproduce (its ICC profile): share of the picture and a marked image; needs the `proof` extra | — |
+| multi | `run_pipeline` | the technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`, `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`; writes a linear TIFF ready for `prepare_edit`. Reports per step who decided, confidence and checks; an image only when something fired. `plans` gives your plan for single steps | each step's own task and rule |
 | multi | `prepare_hdr` | prepare an HDR decision: per-frame thumbnails + motion map, exposure, clipped/crushed and motion fractions | merge mode, reference, deghosting, frames to drop / `hdr_merge` |
 | multi | `merge_hdr` | merge a bracket per plan (radiance merge or exposure fusion, deghosting), linear TIFF or preview | plan as above, or rule: radiance merge when EXIF is present, middle exposure as reference (one stop darker if badly clipped), deghost when there is motion |
 | multi | `prepare_focus` | prepare a focus-stack decision: thumbnails + focus map (which frame each pixel comes from), coverage, sharpness, magnification (breathing), alignment quality; optional `areas` (see below) stored in the request and reused; a frame that supplies a whole area cannot be dropped | reference, frames to drop, align or not / `focus_stack` |
@@ -239,6 +253,9 @@ and why; `cull_undo` steps back.
   are black, blown or without any focus. The AI may keep a softer frame for its moment.
 - With faces, exposure and focus are judged on the faces, so a backlit portrait with a blown
   sky is not marked down (#183). Eyes are measured only when a face is large enough.
+- With a bird (detector downloaded), its eye, head and body are measured at full resolution:
+  `eye`, `body`, `sharp_part` (share of the bird that is sharp), blown feathers. The sheet shows
+  the heads. By rule a sharp eye on a blurred body never wins a burst (#119).
 - Photos the person decided are never changed; a model answer that contradicts one is
   refused with the frame named.
 - `lumora cull FOLDER` runs the same steps by rule (or `--provider`) and prints one line per
@@ -267,6 +284,24 @@ changes it), the same file the last `submit_edit` returned, so it is not sent ag
 starting point is the image from the first look. `edit_preview` takes `crop` (x, y, w, h in
 0..1) to look at one region only; a crop outside the frame is rejected.
 
+## Lens, perspective and fringes (#131, #127)
+
+**Profile.** The edit of a RAW file starts with the lens's profile when the `lens` extra is
+installed and the lens is in the lensfun database; cameras correct their own JPEGs, so other
+files get one only through `lens_profile`. The search is strict: focal range, aperture and
+generation of the name must match, otherwise nothing is applied and `note` says why. The
+numbers are stored in the edit (`lens.profile`), so it renders the same on a computer without
+the database. The AI cannot change lens corrections.
+
+**Perspective.** `geometry.perspective_v` / `perspective_h` (-1..1, after rotation, before the
+crop) undo converging lines; the frame is zoomed so no empty corners appear. Leaning trees look
+like converging verticals to a measurement, so the rule corrects perspective only when asked.
+
+**Fringes.** `lens.defringe_purple` / `defringe_green` (0..1) take the colour out of thin
+purple or green bands beside strong edges, lightness kept. Anything wider than a fringe (a
+flower, a leaf) and anything away from an edge is spared; `purple_hue` / `green_hue` set the
+hue ranges and `defringe_mask` limits it to a named mask.
+
 ## Framing people (#139)
 
 When a photo has faces, `prepare_framing` lists `people`: head box, which way the face is
@@ -275,6 +310,21 @@ turned, and where neck, elbows, wrists, knees and ankles would be for an upright
 is refused. `submit_framing`, `auto_framing` and `set_geometry` return `checks` for too little
 or too much space above the head, a lower edge at a joint, and a turned face with little room
 in front; these are advice, not errors. A crop set by hand stays locked as before.
+
+## Birds (#118-#121)
+
+Once the object detector is there (`detect_objects` with `models: true`), a photo with a bird
+has the local targets `bird`, `bird_head`, `bird_eye` and `background`. The eye is found without
+a model; when no spot is convincing there is no head or eye mask, and `segment_object` with the
+name `bird_eye` sets it by hand.
+
+- `protect.feathers` (1 on photos with a bird) keeps feather hues within 10 degrees of their own,
+  white feathers untinted and highlights below clipping; a plan may set it to 0 for a look.
+- `deblur.amount` takes a slight, even movement (3-25 px) out of the bird. Length and direction
+  are measured on the photo; a longer or unclear one is refused in `warnings`.
+- Sharpening in a local adjustment never overshoots an edge by more than 7 % of its height.
+- `prepare_framing` lists the bird's box, eye and gaze; `checks` tell when it has too little room
+  in front. The rule crops only when the eye can go on a third with the whole bird in the frame.
 
 ## Metrics and checks (#73)
 
@@ -285,7 +335,11 @@ highlight/shadow clipping %, mean saturation; `submit_edit` adds `delta` vs the 
 state), `geometry` (residual horizon tilt, % of frame lost to rotation + crop), `stars`
 (`stack_astro`: count, FWHM, elongation, FWHM growth vs reference), `merge` (% frames
 rejected), `regions` and `mask` (`process_milky_way`: sky/ground L, a*, b*, noise, sky
-clipping; mask coverage, edge ratio, confidence, uncertain band). All thresholds live in
+clipping; mask coverage, edge ratio, confidence, uncertain band), `camera` (`submit_edit`:
+contrast and colourfulness lost and middle tone darkened compared with the camera's own
+rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06), `artifacts` (`submit_edit`, against the start of the edit: `halo`
+rims along edges in display levels, `banding_pct`, `noise_gain`, `cast` of neutral tones in
+CIELAB; ordinary tone, colour and moderate clarity edits score 0-2 for `halo`, limit 5). All thresholds live in
 one table, `THRESHOLDS` in `lumora/ai/checks.py`: e.g. highlight clipping > 1 %, star
 elongation > 1.3, alignment residual > 1 px, horizon tilt > 1°, crop loss > 30 %, mask
 uncertainty > 5 %. `alignment_residual` is the phase-correlation residual after alignment,
@@ -299,9 +353,16 @@ is `auto` plus a `review: {task, tool, reason}` on low-confidence steps naming t
 `prepare_*` tool to let the AI decide; `ai` hands every decision point to the AI as before.
 Executing tools decided by rule (no plan, no provider) return `confidence` (0..1); below 0.6
 they continue with the rule result and add a warning naming the task and confidence. Tasks
-with a confidence today: `hdr_merge` (0.9 when EXIF exposures are known and distinct, else
-0.4–0.5) and `astro_stack` (0.9 when ≤ 25 % frames are rejected and kept frames' FWHM
-differ ≤ 1.3×, else 0.5).
+with a confidence: `hdr_merge` (0.9 when EXIF exposures are known and distinct, else
+0.4–0.5), `astro_stack` (0.9 when ≤ 25 % frames are rejected and kept frames' FWHM
+differ ≤ 1.3×, else 0.5), `panorama_plan` (weakest link between frames; 0.4 with an
+unconnected frame), `focus_stack` (0.4 when a kept frame is misaligned), `background_plan` and
+`milky_way_plan` (0.4 without a sky, 0.5 close to the trigger) and `framing` (from the line
+measurement).
+
+`run_pipeline` chains these steps. In `review` mode an unsure step returns `status: "paused"`
+with a prepared request for that step; the same call with the answer in `plans` goes on from
+there without repeating finished steps (kept in `<output>.steps/` until the run completes).
 
 ## Planned
 

@@ -6,3 +6,10 @@ includes = ["landscape/general"]
 composes_with = ["landscape/hdr-bracket", "landscape/panorama"]
 grading = "Balance the blue sky against warm artificial lights; keep verticals straight; control clipped street lights locally."
 pitfalls = ["mixed light sources: avoid one global white balance fix"]
+
+[[steps]]
+id = "upright"
+need = "should"
+stage = 12
+tools = ["auto_framing"]
+why = "buildings that lean in: upright true, a little less than the full correction on tall towers"

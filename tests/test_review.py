@@ -1,0 +1,167 @@
+"""Damage measurements and the final check of an edit (#32)."""
+
+import cv2
+import numpy as np
+import pytest
+
+from lumora.ai.artifacts import artifact_metrics
+from lumora.ai.checks import THRESHOLDS, run_checks
+from lumora.core.io import to_display, write_linear_tiff
+from lumora.core.params import (
+    ColorParams,
+    DetailParams,
+    EditParams,
+    LocalAdjustment,
+    PresenceParams,
+    ToneParams,
+)
+from lumora.single.render import render
+
+H, W = 480, 720
+
+
+def ridge(noise=0.004):
+    """Dark hills with some texture under a smooth sky."""
+    rng = np.random.default_rng(3)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    sky = 0.25 + 0.3 * yy / H
+    img = np.stack([0.75 * sky, 0.9 * sky, 1.15 * sky], -1)
+    line = 280 + 40 * np.sin(xx / 70)
+    texture = cv2.GaussianBlur(rng.normal(0, 1, (H, W)).astype(np.float32), (0, 0), 3)
+    land = 0.035 + 0.05 * np.clip(texture, -0.3, 0.5)
+    t = np.clip(yy - line, 0, 1)[..., None]
+    img = img * (1 - t) + np.stack([land, 1.1 * land, 0.8 * land], -1) * t
+    img = img * (1 + noise * rng.normal(0, 1, (H, W, 1)))
+    return np.clip(img, 0.001, None).astype(np.float32), (yy < line).astype(np.float32)
+
+
+def measured(params, masks=None, img=None):
+    img = ridge()[0] if img is None else img
+    return artifact_metrics(to_display(img), to_display(render(img, params, masks=masks)))
+
+
+@pytest.mark.parametrize("params", [
+    EditParams(), EditParams(tone=ToneParams(exposure_ev=0.7, contrast=0.4)),
+    EditParams(tone=ToneParams(highlights=-0.6, shadows=0.6)),
+    EditParams(presence=PresenceParams(clarity=0.3), color=ColorParams(saturation=0.3))])
+def test_ordinary_edits_are_not_damage(params):
+    assert run_checks(measured(params)) == []
+
+
+@pytest.mark.parametrize("params", [
+    EditParams(presence=PresenceParams(texture=1.0)),
+    EditParams(presence=PresenceParams(clarity=1.0, dehaze=0.9))])
+def test_pushed_detail_shows_as_rims(params):
+    assert measured(params)["halo"] > THRESHOLDS["halo"][0]
+
+
+def test_a_good_sky_mask_is_clean_and_one_that_misses_the_skyline_is_not():
+    img, sky = ridge()
+    p = EditParams(local=[LocalAdjustment(mask="sky", tone=ToneParams(exposure_ev=-0.9))])
+    assert measured(p, {"sky": sky})["halo"] < THRESHOLDS["halo"][0]
+    late = np.roll(sky, -9, axis=0)  # the sky just above the hills stays bright
+    assert measured(p, {"sky": late})["halo"] > THRESHOLDS["halo"][0]
+
+
+def test_grain_from_sharpening_is_counted():
+    m = measured(EditParams(detail=DetailParams(sharpen_amount=1.5, sharpen_radius=2.5)),
+                 img=ridge(noise=0.012)[0])
+    assert m["noise_gain"] > THRESHOLDS["noise_gain"][0]
+
+
+def test_steps_in_a_smooth_sky_are_counted():
+    img, _ = ridge(noise=0)
+    before = to_display(img)
+    after = np.where(np.arange(H)[:, None, None] < 230, np.round(before * 40) / 40, before)
+    m = artifact_metrics(before, after.astype(np.float32))
+    assert m["banding_pct"] > THRESHOLDS["banding_pct"][0]
+    assert artifact_metrics(before, before)["banding_pct"] == 0
+
+
+def test_cast_reports_where_neutrals_went():
+    img = np.full((H, W, 3), 0.3, np.float32)
+    warm = render(img, EditParams(color=ColorParams(temperature_shift=0.5)))
+    a, b = artifact_metrics(to_display(img), to_display(warm))["cast"]
+    assert b > 3 and abs(a) < b
+
+
+# ---- the decision --------------------------------------------------------------------------
+
+@pytest.fixture
+def photo(tmp_path):
+    path = tmp_path / "hills.tif"
+    write_linear_tiff(ridge()[0], path)
+    return path
+
+
+def session(path):
+    from lumora.ai.session import EditSession
+
+    return EditSession.open(path)
+
+
+def test_every_edit_reports_damage(photo):
+    s = session(photo)
+    s.tweak({"presence.texture": 1.0})
+    got = s.measure()
+    assert got["metrics"]["artifacts"]["halo"] > 5
+    assert any("rims" in c for c in got["checks"])
+
+
+def test_rule_repairs_damage_and_reports_the_result(photo):
+    from lumora.agent.tools import run_tool
+
+    s = session(photo)
+    s.tweak({"presence.clarity": 1.0, "presence.dehaze": 0.9}, lock=False)
+    bad = s.node().id
+    res = run_tool("auto_review", {"input_path": str(photo)})
+    assert res["verdict"] == "fix" and res["decided_by"] == "rule"
+    assert any(i["kind"] == "halo" for i in res["issues"])
+    s = session(photo)
+    assert s.current().presence.dehaze < 0.6 and s.node().parent == bad
+    assert res["metrics"]["artifacts"]["halo"] < s.measure(bad)["metrics"]["artifacts"]["halo"]
+    assert s.node(bad).extra["review"]["verdict"] == "fix"
+
+
+def test_rule_leaves_taste_and_locked_fields_alone(photo):
+    from lumora.agent.tools import run_tool
+
+    s = session(photo)
+    s.tweak({"tone.contrast": -0.8})  # flat on purpose
+    res = run_tool("auto_review", {"input_path": str(photo)})
+    assert res["verdict"] == "good" and any(i["kind"] == "flat" for i in res["issues"])
+    assert session(photo).current().tone.contrast == -0.8
+    s = session(photo)
+    s.tweak({"presence.texture": 1.0})  # by hand: locked
+    run_tool("auto_review", {"input_path": str(photo)})
+    assert session(photo).current().presence.texture == 1.0
+
+
+def test_an_ai_reviews_and_repairs(photo):
+    from lumora.agent.tools import run_tool
+
+    s = session(photo)
+    s.tweak({"color.saturation": -0.7}, lock=False)
+    before = s.state.head
+    req = run_tool("prepare_review", {"input_path": str(photo)})
+    refused = run_tool("submit_review", {"request": req["request"], "plan": {
+        "verdict": "worse_than_start", "issues": [{"kind": "grey"}]}})
+    assert refused["rejected"] and "plan" in refused["reason"]
+    res = run_tool("submit_review", {"request": req["request"], "plan": {
+        "verdict": "worse_than_start", "message": "The sky went grey.",
+        "issues": [{"kind": "grey", "detail": "sky lost its blue", "at": [0.5, 0.2]}],
+        "plan": {"intent": "bring the blue back", "deltas": {"color": {"saturation": 0.6}}}}})
+    s = session(photo)
+    assert s.current().color.saturation == pytest.approx(-0.1, abs=0.01)
+    assert res["head"] == s.state.head != before and "metrics" in res
+
+
+def test_good_adds_no_state(photo):
+    from lumora.agent.tools import run_tool
+
+    s = session(photo)
+    s.tweak({"tone.exposure_ev": 0.1})
+    head = s.state.head
+    req = run_tool("prepare_review", {"input_path": str(photo)})
+    res = run_tool("submit_review", {"request": req["request"], "plan": {"verdict": "good"}})
+    assert res["verdict"] == "good" and session(photo).state.head == head

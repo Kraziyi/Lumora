@@ -34,11 +34,24 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "ghost_area_pct": (10., "motion covers {v:.1f} % (> {t:g} %): inspect moving subjects"),
     "seam_cost": (.05, "seam difference {v:.3f} (> {t:g}): inspect the join"),
     "rejected_pct": (50.0, "{v:.0f} % of the frames rejected (> {t:g} %)"),
+    "feathers_clipped_pct": (1.0, "feathers without detail {v:.1f} % of the bird (> {t:g} %): "
+                                  "lower highlights or exposure on 'bird'"),
+    "halo": (5.0, "rims along edges {v:.0f} levels (> {t:g}): look at the skyline and the "
+                  "subject's outline"),
+    "banding_pct": (0.25, "visible steps in {v:.1f} % of the smooth areas (> {t:g} %): look at "
+                          "the sky"),
+    "noise_gain": (1.8, "smooth areas {v:.1f}x grainier than before (> {t:g}x)"),
     "tilt_deg": (1.0, "horizon tilted {v:.1f} deg (> {t:g} deg)"),
     "frame_lost_pct": (30.0, "{v:.0f} % of the frame lost to rotate/crop (> {t:g} %)"),
     "mask_uncertain_pct": (5.0, "mask uncertain on {v:.1f} % of the image (> {t:g} %): "
                                 "look at its edge"),
     "mask_coverage_pct": (1.0, "mask covers only {v:.1f} % of the image (< {t:g} %)"),
+    "contrast_loss_pct": (8.0, "flatter than the camera JPEG: contrast -{v:.0f} % (> {t:g} %): "
+                               "look at both"),
+    "colour_loss_pct": (10.0, "less colourful than the camera JPEG: -{v:.0f} % (> {t:g} %): "
+                              "look at sky and skin"),
+    "darker_by": (0.06, "darker than the camera JPEG: middle tone -{v:.2f} (> {t:g}): "
+                        "look at both"),
 }
 LOWER_LIMITS = {"mask_coverage_pct"}
 
@@ -105,6 +118,26 @@ def region_metrics(display: np.ndarray, sky: np.ndarray) -> dict[str, Any]:
     return out
 
 
+def bird_checks(display: np.ndarray, masks: dict[str, np.ndarray], geometry) -> dict[str, Any]:
+    """Blown feathers of a rendered state: % of the bird. masks belong to the source frame."""
+    import cv2
+
+    from lumora.core.params import GeometryParams
+    from lumora.single.lens import apply_geometry
+
+    if "bird" not in masks:
+        return {}
+    m = _small(masks["bird"], 1024)
+    if geometry != GeometryParams():
+        rgb = np.repeat(np.ascontiguousarray(m)[..., None], 3, axis=2)
+        m = np.ascontiguousarray(apply_geometry(rgb, geometry)[..., 0])
+    d = _small(np.clip(display, 0, 1))
+    on = cv2.resize(m, (d.shape[1], d.shape[0]), interpolation=cv2.INTER_AREA) > 0.5
+    if on.sum() < 50:
+        return {}
+    return {"feathers_clipped_pct": _r(100 * np.mean(d.max(axis=-1)[on] >= 0.995), 2)}
+
+
 def star_metrics(img: np.ndarray, frames_ref: np.ndarray | None = None,
                  mask: np.ndarray | None = None) -> dict[str, Any]:
     """Star FWHM and elongation of a (stacked) night image; with `frames_ref` (e.g. the
@@ -153,10 +186,11 @@ def alignment_residual(ref: np.ndarray, frames: list[np.ndarray]) -> float:
 
 def geometry_metrics(display: np.ndarray, rotate_deg: float = 0.0,
                      crop: tuple[float, float, float, float] | None = None,
-                     size: tuple[int, int] | None = None) -> dict[str, Any]:
+                     size: tuple[int, int] | None = None,
+                     perspective: tuple[float, float] = (0.0, 0.0)) -> dict[str, Any]:
     """Remaining horizon tilt of a (rotated, cropped) result, when a horizon is found with
-    some confidence, and the share of the source frame lost to rotate + crop. size: (h, w)
-    of the source before geometry (default: the display's)."""
+    some confidence, and the share of the source frame lost to rotate + perspective + crop.
+    size: (h, w) of the source before geometry (default: the display's)."""
 
     from lumora.single.level import estimate_level
 
@@ -168,10 +202,18 @@ def geometry_metrics(display: np.ndarray, rotate_deg: float = 0.0,
         m["tilt_deg"] = _r(abs(lv["rotate_deg"]), 2)
     h, w = size or display.shape[:2]
     keep = 1.0
-    if rotate_deg:
-        t = np.radians(abs(rotate_deg))
-        zoom = np.cos(t) + max(w / h, h / w) * np.sin(t)
-        keep /= zoom * zoom
+    if rotate_deg or any(perspective):
+        import cv2
+
+        from lumora.core.params import GeometryParams
+        from lumora.single.lens import geometry_matrix, map_points
+
+        geo = GeometryParams(rotate_deg=rotate_deg, perspective_v=perspective[0],
+                             perspective_h=perspective[1])
+        frame = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float64)
+        shown = map_points(np.linalg.inv(geometry_matrix(geo, w, h)), frame)
+        keep *= min(1.0, float(cv2.contourArea(shown.astype(np.float32)))
+                    / max((w - 1) * (h - 1), 1))
     if crop is not None:
         keep *= max(0.0, min(1.0, crop[2])) * max(0.0, min(1.0, crop[3]))
     if keep < 1.0:
@@ -194,6 +236,33 @@ def mask_metrics(mask: np.ndarray) -> dict[str, Any]:
             "mask_uncertain_pct": _r(100 * np.mean((m > 0.2) & (m < 0.8)), 1)}
 
 
+def _colourfulness(d: np.ndarray) -> float:
+    """Hasler and Suesstrunk colourfulness of an sRGB display image."""
+    rg = d[..., 0] - d[..., 1]
+    yb = 0.5 * (d[..., 0] + d[..., 1]) - d[..., 2]
+    return float(np.hypot(rg.std(), yb.std()) + 0.3 * np.hypot(rg.mean(), yb.mean()))
+
+
+def camera_metrics(display: np.ndarray, camera: np.ndarray) -> dict[str, Any]:
+    """How an edit compares with the camera's own rendering (both sRGB display, 0..1, any
+    size): contrast (spread of display luminance) and colourfulness lost, in %, and how
+    much darker the middle tone got. Positive = worse than the camera.
+
+    Real-photo review (2026-12-21): four of five portrait edits ended flatter, greyer or
+    darker than the camera JPEG without any check noticing. A deliberate moody look may
+    trip these; they only ask the AI to look at both."""
+    def stats(img: np.ndarray) -> tuple[float, float, float]:
+        d = _small(np.clip(img, 0, 1), 256)
+        y = 0.2126 * d[..., 0] + 0.7152 * d[..., 1] + 0.0722 * d[..., 2]
+        return float(y.std()), _colourfulness(d), float(np.median(y))
+
+    c, k, m = stats(display)
+    c0, k0, m0 = stats(camera)
+    return {"contrast_loss_pct": _r(100 * (1 - c / max(c0, 1e-6)), 1),
+            "colour_loss_pct": _r(100 * (1 - k / max(k0, 1e-6)), 1),
+            "darker_by": _r(m0 - m)}
+
+
 def _walk(metrics: dict[str, Any]):
     for k, v in metrics.items():
         if isinstance(v, dict) and k != "delta":
@@ -202,17 +271,20 @@ def _walk(metrics: dict[str, Any]):
             yield k, float(v)
 
 
+def run_check(name: str, value: float) -> str | None:
+    """The warning for one metric, or None when it is within its limit."""
+    if name not in THRESHOLDS:
+        return None
+    limit, msg = THRESHOLDS[name]
+    past = value < limit if name in LOWER_LIMITS else value > limit
+    return msg.format(v=value, t=limit) if past else None
+
+
 def run_checks(metrics: dict[str, Any]) -> list[str]:
     """One-line warnings for every metric past its threshold (in THRESHOLDS order)."""
     seen = dict(_walk(metrics))
-    out = []
-    for name, (limit, msg) in THRESHOLDS.items():
-        if name not in seen:
-            continue
-        v = seen[name]
-        if (v < limit) if name in LOWER_LIMITS else (v > limit):
-            out.append(msg.format(v=v, t=limit))
-    return out
+    found = (run_check(name, seen[name]) for name in THRESHOLDS if name in seen)
+    return [f for f in found if f]
 
 
 def measure(**parts: dict[str, Any]) -> dict[str, Any]:

@@ -150,6 +150,13 @@ class MilkyWayTask(AITask[MilkyWayRequest, MilkyWayPlan]):
                                    f"{'>' if glow else '<='} {GLOW_PCT_TRIGGER:.0f}%, "
                                    f"{req.stars_per_mp:.0f} stars/MP")
 
+    def confidence(self, req: MilkyWayRequest, out: MilkyWayPlan) -> float:
+        if req.sky_source == "none":
+            return 0.4
+        # near the trigger the gradient is weak: either choice looks nearly the same, so it is
+        # less sure but not worth stopping for
+        return 0.65 if 0.8 < req.gradient_pct / GRADIENT_PCT_TRIGGER < 1.25 else 0.9
+
     def dump(self, req: MilkyWayRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
 
