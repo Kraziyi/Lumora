@@ -85,7 +85,7 @@ The model writes only the fields it changes; everything else keeps its current v
   (except through `framing`) and LUT file paths are never model-controlled.
 - `local[]` uses either a semantic `target` (sky, foreground, water, vegetation, subject, …,
   resolved from `compute_masks`; without a model the sky/ground split is a gradient at
-  `horizon_y`) or a parametric `mask` (`MaskSpec`: gradients, radial, luminance/colour
+  `horizon_y`), the name of a mask the AI cut out with `segment_object`, or a parametric `mask` (`MaskSpec`: gradients, radial, luminance/colour
   range, brush, combined).
 - `stages` splits a plan into ordered steps, each a node with its own preview.
 - Field docs (ranges, meaning) are generated from the `EditParams` pydantic models.
