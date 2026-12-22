@@ -9,8 +9,10 @@ guided upsample) and handed to `render(..., masks=...)` as named masks, so tiled
 renders sample exactly the same values. Without the `[masks]` extra or downloaded weights
 the rule fallback gives "sky" (lumora.masks.sky), "foreground" (1 - sky) and "depth" (sky
 farthest, otherwise higher in the frame is farther). A photo without sky has neither "sky"
-nor "foreground". "subject" is the main object a detector finds (lumora.masks.objects); any
-other area is cut out by pointing at it (lumora.masks.segment).
+nor "foreground". A photo with a bird has "bird", "background" and, when its eye was found,
+"bird_head" and "bird_eye" (lumora.masks.bird). "subject" is the main object a detector
+finds (lumora.masks.objects); any other area is cut out by pointing at it
+(lumora.masks.segment).
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import numpy as np
 
 from lumora.core.color import luminance
 from lumora.core.image import linear_to_srgb
+from lumora.masks.bird import BIRD_NAMES, Bird, bird_masks, detect_birds
 from lumora.masks.portrait import PORTRAIT_NAMES, Face
 from lumora.masks.sky import sky_model, sky_rule
 
@@ -32,7 +35,7 @@ from lumora.masks.sky import sky_model, sky_rule
 # `DepthRangeMask`. "subject" needs the object detector's weights.
 # Portrait names (lumora.masks.portrait) exist only when the photo has a face.
 MASK_NAMES = ("sky", "water", "vegetation", "mountain", "foreground", "subject", "depth",
-              *PORTRAIT_NAMES)
+              *BIRD_NAMES, *PORTRAIT_NAMES)
 RULE_NAMES = ("sky", "foreground", "depth")
 
 Backend = Literal["auto", "rule", "model"]
@@ -43,6 +46,7 @@ class MaskSet:
     masks: dict[str, np.ndarray] = field(default_factory=dict)
     decided_by: dict[str, str] = field(default_factory=dict)
     faces: list[Face] = field(default_factory=list)
+    birds: list[Bird] = field(default_factory=list)
     face_detection: dict | None = None  # {"ran", "by", "found", "reason"} when asked
 
     @property
@@ -137,8 +141,21 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
         else:
             small["sky"] = sky_rule(img)
             out.decided_by["sky"] = "rule"
-    if "subject" in want and "subject" not in small:
-        cut = _subject(img, backend)
+    objects: tuple[list, str] = ([], "none")
+    need_subject = "subject" in want and "subject" not in small
+    if need_subject or want & set(BIRD_NAMES):
+        from lumora.masks.objects import detect_objects
+
+        objects = detect_objects(img, backend)
+    if want & set(BIRD_NAMES):
+        birds, by = detect_birds(img, backend, found=objects)
+        if birds and by == "model":  # a guess is no reason to offer a mask called "bird"
+            out.birds = birds
+            for k, v in bird_masks(img, birds[0]).items():
+                if k in want:
+                    out.masks[k], out.decided_by[k] = v, "model"
+    if need_subject:
+        cut = _subject(img, backend, objects[0], out.birds)
         if cut is not None:
             out.masks["subject"] = cut
             out.decided_by["subject"] = "model"
@@ -172,12 +189,17 @@ def _models(download: bool) -> list:
         return models.available()
 
 
-def _subject(img: np.ndarray, backend: Backend) -> np.ndarray | None:
-    from lumora.masks.objects import detect_objects, main_subject, object_mask
+def _subject(img: np.ndarray, backend: Backend, objs: list, birds: list[Bird]
+             ) -> np.ndarray | None:
+    from lumora.masks.objects import main_subject, object_mask
 
-    objs, _ = detect_objects(img, backend)
     best = main_subject([o for o in objs if o.score >= 0.5 and o.area >= 0.01])
-    return None if best is None else object_mask(img, best.box, backend)
+    if best is None:
+        return None
+    for b in birds:
+        if b.box == best.box and b.mask is not None:
+            return b.mask.copy()
+    return object_mask(img, best.box, backend)
 
 
 def face_detection_info(by: str, found: int) -> dict:

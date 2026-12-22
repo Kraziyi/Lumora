@@ -236,6 +236,7 @@ class EditSession:
         self._camera: np.ndarray | None | bool = False  # False: not looked up yet
         self._masks: dict[str, np.ndarray] | None = None
         self._faces: list | None = None
+        self._birds: list = []
         self._blemish_cache: dict[tuple, Any] = {}
         self._depth = 0
 
@@ -431,7 +432,14 @@ class EditSession:
 
             ms = compute_masks(self.frame().data, faces=self._faces)
             self._masks, self._faces = {**ms.masks, **self._own_masks()}, list(ms.faces or [])
+            self._birds = ms.birds
         return self._masks
+
+    def birds(self) -> list:
+        """Birds found on the photo, the main one first (empty without the detector's
+        weights)."""
+        self.masks()
+        return list(self._birds)
 
     def _own_masks(self) -> dict[str, np.ndarray]:
         """Masks cut out for this photo with `add_mask`; they win over computed ones."""

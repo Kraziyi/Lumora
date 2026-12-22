@@ -9,6 +9,7 @@ Everything is deterministic and measured on a copy of at most MEASURE_SIDE pixel
 - `exposure`: clipped, crushed, median; with a face, how far the skin is from a normal
   portrait exposure, so a backlit portrait is judged on the face, not on the sky.
 - `faces`: per face sharpness, eyes open (0..1) and smile (mouth width / eye distance).
+- `bird` (when one is found): sharpness of its eye, head and body, see lumora.cull.bird.
 - `astro` (night exposures): star count, FWHM, elongation and stars per tile (clouds are
   found by comparing the tiles across the frames of a group).
 
@@ -206,9 +207,10 @@ def is_night(exif: dict[str, Any]) -> bool:
 
 # ---- the whole photo -----------------------------------------------------------------------
 
-def measure(frame: Frame, faces: list | None = None, night: bool | None = None
-            ) -> dict[str, Any]:
-    """All measurements of one photo. faces: detected faces ([] or None = none)."""
+def measure(frame: Frame, faces: list | None = None, night: bool | None = None,
+            bird: dict[str, Any] | None = None) -> dict[str, Any]:
+    """All measurements of one photo. faces: detected faces ([] or None = none); bird: what
+    lumora.cull.bird measured on the main bird."""
     from lumora.ai.frames import downscale
 
     img = downscale(frame.data, MEASURE_SIDE)
@@ -225,6 +227,8 @@ def measure(frame: Frame, faces: list | None = None, night: bool | None = None
         out["faces"] = [_face_metrics(lin, y, f) for f in faces[:12]]
     if night if night is not None else is_night(frame.exif):
         out["astro"] = _astro_metrics(img)
+    if bird:
+        out["bird"] = bird
     out["score"] = round(score(out), 3)
     return out
 
@@ -258,6 +262,7 @@ def score(m: dict[str, Any]) -> float:
         s = min(quality(b["eye_sharpness"]), quality(b["body_sharpness"]))
         s *= 0.5 + 0.5 * b["subject_sharp_frac"]
         s *= 1.0 if b["eye_visible"] else 0.4
+        s *= 1.0 - 0.6 * float(np.clip(b.get("white_clip_pct", 0) / 20.0, 0, 1))
     return float(np.clip(s, 0.0, 1.0))
 
 
