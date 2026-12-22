@@ -67,9 +67,10 @@ class EditHistory(BaseModel):
 
 
 def prepare_edit(image: Path | str, prompt: str | None = None,
-                 genre_hint: str | None = None) -> Path:
+                 genre_hint: str | None = None, finish: str | None = None) -> Path:
     """Write an edit request (from the current state) for an external AI."""
-    return EditSession.open(image).prepare(prompt=prompt, genre_hint=genre_hint)
+    return EditSession.open(image).prepare(prompt=prompt, genre_hint=genre_hint,
+                                            finish=finish)
 
 
 def _image_of(request_dir: Path | str) -> Path:
@@ -91,10 +92,12 @@ def submit_edit(request_dir: Path | str, answer: str | dict, decided_by: str = "
 
 def edit_with_providers(image: Path | str, prompt: str | None = None, providers=None,
                         out: Path | str | None = None, strength: float = 1.0,
-                        allow_remote: bool | None = None) -> dict[str, Any]:
+                        allow_remote: bool | None = None,
+                        finish: str | None = None) -> dict[str, Any]:
     """Headless: ask the configured provider chain (rules as fallback) and record the turn."""
     s = EditSession.open(image)
-    res = s.run(prompt, providers=providers, allow_remote=allow_remote, strength=strength)
+    res = s.run(prompt, providers=providers, allow_remote=allow_remote, strength=strength,
+                finish=finish)
     return _result(s, res, out)
 
 

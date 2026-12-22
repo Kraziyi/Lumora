@@ -143,7 +143,7 @@ not done yet.
 | single | `lens_profile` | correct distortion, corner darkening and lateral colour with the lens's measured profile (lensfun, `lens` extra), found by camera, lens, focal length and aperture; `lens` names it when EXIF does not, `remove` takes it off; `note` says what was done or why nothing was | never the AI: a profile or the user |
 | single | `measure_fringing` | purple and green fringes along high-contrast edges: share of edges, chroma, worst places; measures only | — |
 | ai | `portrait_looks` | editorial portrait recipes (high-key beauty, low-key dramatic, matte editorial, clean commercial, B&W editorial): partial plan adjustments plus target ranges for `measure_portrait_tone`; starting points, never renderer defaults | the AI picks one; rule fallback only heals shine when skin clips > 0.5 % |
-| ai | `prepare_edit` | prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback), previews of the current state and the base, answer schema; `from_node` branches from an older state, `kind: variants` asks for directions | how to edit the photo / `edit` (answer envelope `lumora.answer/2`), fallback: rule grade |
+| ai | `prepare_edit` | prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback), previews of the current state and the base, answer schema; `from_node` branches from an older state, `kind: variants` asks for directions; `finish: natural / crafted` chooses how far to go (see Two finishes) | how to edit the photo / `edit` (answer envelope `lumora.answer/2`), fallback: rule grade |
 | ai | `submit_edit` | submit an answer: validate (including locks), one node per stage or variant, previews and before/after. Saturation guard (#63): if the plan raised saturation and clipping per channel > 0.1 % or gamut-edge pixels > 1 % got worse, raised saturation fields are scaled back into range, reported in `clamped` with a warning; locked fields are untouched. HSL hue shifts (global + local) total at most 20° per band (or the largest single source, up to ±30°) | rule: those thresholds |
 | ai | `auto_edit` | grade with the built-in provider chain | same, decided by a built-in provider |
 | ai | `edit_history` | each state from root to HEAD: who, prompt, intent, changed fields | — |
@@ -327,6 +327,34 @@ name `bird_eye` sets it by hand.
 - Sharpening in a local adjustment never overshoots an edge by more than 7 % of its height.
 - `prepare_framing` lists the bird's box, eye and gaze; `checks` tell when it has too little room
   in front. The rule crops only when the eye can go on a third with the whole bird in the frame.
+
+## Two finishes: natural and crafted (part of #125)
+
+The person says how far an edit goes; nothing guesses it from the photo.
+
+- `finish: natural` (default): the photo keeps its own look and light. Few and small changes;
+  every comparison with the camera's picture is checked.
+- `finish: crafted` (`lumora ai prepare --finish crafted`, guide fragment `landscape/crafted`):
+  a heavy, elaborate finish. The plan must start from a `light_design` (`light`, `first_look`,
+  `quiet`, `depth`, `colour`) and may shape light. Differences from the camera that a look makes
+  on purpose (darker, less or more colour, blacks) stay in `metrics` but raise no check; flat
+  contrast, clipping, halos, banding, noise, colour casts and tilt still do.
+
+The finish is stored with the state and inherited by later turns of that branch, so one photo
+can carry both: prepare the second one with `from_node` at the root. The final review is told
+which finish it judges, and the light design.
+
+Light shaping (`EditParams.light`, `single/light.py`), all off by default:
+
+| Parameter | What it does |
+| --- | --- |
+| `sculpt` 0..1 | dodge and burn along the light that is there, up to 1 stop; compared with surroundings of similar brightness, so no rim appears along a skyline; hue kept, lifting fades out near white |
+| `rays` (up to 4) | beams from the bright openings of the picture, spreading away from a source at `x`, `y` (may lie outside); `aim_deg`, `spread_deg` and `mask` limit them; they take the colour of the lit haze. No opening, no beam |
+| `glow` 0..1 | bloom around bright areas (Orton effect) |
+
+A natural plan that sends `light` has it dropped with a warning; by hand (`edit_tweak`) it works
+in either finish. States with any of it are listed with `relit: true`, because some
+competitions restrict added light.
 
 ## Metrics and checks (#73)
 

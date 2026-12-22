@@ -16,7 +16,8 @@ linear light until the display-space steps):
   7. tone curve                point curves in display space
   8. colour                    temperature/tint nudge, saturation, vibrance
   9. HSL, colour grading
- 10. local adjustments         parametric or named masks
+ 10. local adjustments         parametric or named masks, then light shaping (sculpt,
+                              rays, glow)
  11. film look / LUT
  12. sharpening
  13. geometry                  straighten, crop, flip
@@ -61,6 +62,7 @@ from lumora.single.feathers import protect_feathers
 from lumora.single.features import brighten_eyes, soften_under_eyes, whiten_teeth
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
+from lumora.single.light import apply_light, light_fields
 from lumora.single.skin_colour import (
     apply_calibration,
     apply_selective_color,
@@ -242,7 +244,7 @@ def _needs_analysis(p: EditParams) -> bool:
     return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
             or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0
             or p.retouch.under_eye > 0
-            or p.backdrop.amount > 0)
+            or p.backdrop.amount > 0 or not p.light.is_identity())
 
 
 def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.ndarray:
@@ -341,6 +343,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = whiten_teeth(out, masks, p.retouch.teeth_whitening)
     out = brighten_eyes(out, masks, p.retouch.eye_brighten)
     out = even_backdrop(out, p.backdrop, masks)
+    out = apply_light(out, p.light, masks)
     if stars is not None:
         out = out + stars
 
@@ -418,6 +421,7 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
         wanted |= {"backdrop"}
     if p.retouch.under_eye > 0 and masks and {"under_eyes", "skin", "face"} <= set(masks):
         wanted |= {"under_eye"}
+    wanted |= light_fields(p.light)
     reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted),
                  white=white_level(img))
     try:
