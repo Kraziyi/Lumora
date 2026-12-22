@@ -80,6 +80,10 @@ class VisionLanguageProvider(GradingProvider):
 
     def run(self, task: AITask, req: Any) -> Any:
         text, images = task.message(req)
+        if self.remote:
+            from lumora.ai.privacy import outgoing
+
+            images = outgoing(images)  # faces, as the person's privacy setting says
         messages = [{"role": "user", "text": text, "images": list(images)}]
         last_error = ""
         for _ in range(self.repair_rounds + 1):

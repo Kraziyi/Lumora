@@ -25,6 +25,9 @@ or `config.toml` in the platform's config folder (`%APPDATA%\\lumora` on Windows
     model = "opus"               # aliases haiku / sonnet / opus / fable for "claude" specs
     # chain = ["claude"]         # or a whole chain of its own
 
+    [privacy]                    # user file only, or $LUMORA_FACES (lumora.ai.privacy)
+    faces = "blur"               # send | blur | local-only
+
 API keys are never stored here: providers read them from environment variables.
 """
 
@@ -68,6 +71,10 @@ mode = "auto"
 # model = "haiku"
 # [ai.tasks.edit]
 # model = "opus"
+
+# Faces in previews an AI gets: send, blur, or local-only (never to a model elsewhere).
+# [privacy]
+# faces = "blur"
 
 # Written into every export; recipes are named sets of export options.
 # [export]

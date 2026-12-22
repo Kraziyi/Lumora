@@ -212,6 +212,26 @@ def test_every_task_has_an_example():
     assert sorted(EXAMPLES) == sorted(list_tasks())
 
 
+def test_blurred_faces_keep_the_preview_rules(monkeypatch, tmp_path):
+    """With faces = "blur" (#137), what goes out is still small JPEGs without metadata."""
+    import cv2
+
+    from lumora.ai.privacy import outgoing
+    from lumora.masks import portrait
+
+    monkeypatch.setenv("LUMORA_FACES", "blur")
+    monkeypatch.setattr(portrait, "yunet_path", lambda: tmp_path)
+    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path, min_score=0.7: [
+        portrait.Face((0.3, 0.3, 0.3, 0.3), {})])
+    req = EXAMPLES["edit"]()
+    _, images = get_task("edit").message(req)
+    sent = outgoing(images)
+    assert sent and all(a != b for a, b in zip(sent, images, strict=True))
+    for im in sent:
+        assert im[:2] == b"\xff\xd8" and b"Exif" not in im
+        assert max(cv2.imdecode(np.frombuffer(im, np.uint8), 1).shape) <= 1024
+
+
 @pytest.fixture(scope="module", params=sorted(EXAMPLES))
 def example(request):
     return get_task(request.param), EXAMPLES[request.param]()

@@ -58,7 +58,11 @@ def prepare(task: AITask | str, req: Any, root: Path,
             context: dict[str, Any] | None = None) -> Path:
     """Write a request folder under `root` and return its path."""
     task = get_task(task) if isinstance(task, str) else task
+    from lumora.ai.privacy import note_once, outgoing
+
     data, images = task.dump(req)
+    images = outgoing(images)  # whoever answers may be anywhere
+    note = note_once(images)
     d = Path(root) / _new_id(task.name)
     d.mkdir(parents=True)
     names = []
@@ -81,6 +85,7 @@ def prepare(task: AITask | str, req: Any, root: Path,
     (d / "request.json").write_text(json.dumps({
         "task": task.name, "created": datetime.now().isoformat(timespec="seconds"),
         "images": names, "request": data, "context": context or {},
+        **({"privacy_note": note} if note else {}),
     }, indent=2, default=str), encoding="utf-8")
     return d
 
@@ -140,6 +145,8 @@ def describe(request_dir: Path, include_spec: bool = True) -> dict[str, Any]:
         "spec_id": sid, "message": message,
         "images": [str(d / n) for n in meta["images"]],
     }
+    if meta.get("privacy_note"):
+        out["privacy_note"] = meta["privacy_note"]
     if include_spec:
         out["instructions"], out["schema"] = instructions, schema
     return out
