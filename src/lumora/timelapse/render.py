@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 PRESETS = {
     "h265-4k": ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-crf", "18", "-tag:v", "hvc1",
@@ -28,3 +30,25 @@ def encode(pattern: str, out: Path, fps: float = 25, preset: str = "h265-4k") ->
         raise RuntimeError("ffmpeg not found; install with `brew install ffmpeg`")
     subprocess.run(ffmpeg_cmd(pattern, out, fps, preset), check=True)
     return Path(out)
+
+
+def parse_probe(text: str) -> dict[str, Any] | None:
+    """Size, frame rate, length, codec and pixel format from what `ffmpeg -i` prints."""
+    video = re.search(r"Video: (\w+).*?, (\w+)(?:\(.*?\))?, (\d+)x(\d+).*?([\d.]+) fps", text)
+    if not video:
+        return None
+    codec, pixels, w, h, fps = video.groups()
+    out = {"width": int(w), "height": int(h), "fps": float(fps), "codec": codec,
+           "pixel_format": pixels}
+    length = re.search(r"Duration: (\d+):(\d+):([\d.]+)", text)
+    if length:
+        hours, minutes, seconds = length.groups()
+        out["seconds"] = round(int(hours) * 3600 + int(minutes) * 60 + float(seconds), 2)
+    return out
+
+
+def probe(path: Path) -> dict[str, Any] | None:
+    """What a finished video file really is, read from the file with ffmpeg."""
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path)], capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    return parse_probe(r.stderr)
