@@ -736,3 +736,19 @@ def test_a_heal_beside_a_bright_edge_does_not_lighten_the_shadow():
     spot = (d2 <= 6 ** 2) & ~lit
     shade = luminance(img)[spot].mean()
     assert luminance(out)[spot].mean() < 1.06 * shade
+
+
+def test_the_heals_view_shows_every_spot(portrait_session):
+    """Round 7: the sheet showed only 24 of 28 spots, so the AI could not review the rest.
+    Every spot is shown, on as many sheets as it takes."""
+    from lumora.agent.tools import run_tool
+    from lumora.core.params import HealSpot
+
+    s, _ = portrait_session
+    spots = [HealSpot(points=[(0.3 + 0.012 * (i % 10), 0.3 + 0.05 * (i // 10))],
+                     radius=0.004, by="ai") for i in range(30)]
+    s.tweak({"heal": [sp.model_dump() for sp in spots]})
+    out = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals",
+                                          "max_side": 384})
+    assert [sp["n"] for sp in out["spots"]] == list(range(1, 31))
+    assert len(out["images"]) == 2

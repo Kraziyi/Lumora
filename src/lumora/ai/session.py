@@ -869,13 +869,13 @@ class EditSession:
         return out
 
     def heal_closeups(self, node_id: str | None = None, tile: int = 320,
-                      limit: int = 24) -> tuple[Path | None, list[dict[str, Any]]]:
-        """One sheet of every heal spot of a state, enlarged: before and after side by side,
+                      per_sheet: int = 24) -> tuple[list[Path], list[dict[str, Any]]]:
+        """Sheets of every heal spot of a state, enlarged: before and after side by side,
         numbered, each about 5 heal radii across, rendered with the state's own retouching.
 
         yi (2026-12-22): a heal read as a flat skin-coloured disc that the whole-face view
-        hid; every change is to be looked at closely. Returns the sheet (None without
-        spots) and the numbered spots (x, y, by) so a bad one can go into
+        hid; every change is to be looked at closely. Returns the sheets (`per_sheet` spots
+        each; none without spots) and the numbered spots (x, y, by) so a bad one can go into
         retouch.heal_skip or be dropped from heal."""
         import cv2
 
@@ -887,14 +887,15 @@ class EditSession:
 
         self._ensure_root()
         n = self.node(node_id)
-        spots = list(n.params.heal)[:limit]
+        spots = list(n.params.heal)
         if not spots:
-            return None, []
-        p = self.dir_for(self.image) / "nodes" / n.id / f"heals_{tile}.jpg"
+            return [], []
+        pages = [self.dir_for(self.image) / "nodes" / n.id / f"heals_{tile}_{k + 1}.jpg"
+                 for k in range(-(-len(spots) // per_sheet))]
         listed = [{"n": i + 1, "x": round(hs.points[0][0], 4), "y": round(hs.points[0][1], 4),
                    "by": hs.by} for i, hs in enumerate(spots)]
-        if p.exists():
-            return p, listed
+        if all(p.exists() for p in pages):
+            return pages, listed
         fr = self.frame()
         src = np.asarray(fr.data, np.float32)
         h, w = src.shape[:2]
@@ -933,10 +934,12 @@ class EditSession:
             tiles.append(t8.astype(np.float32) / 255)
         cols = 3
         blank = np.zeros_like(tiles[0])
-        rows = [np.concatenate((tiles[k:k + cols] + [blank] * cols)[:cols], 1)
-                for k in range(0, len(tiles), cols)]
-        self._write(np.concatenate(rows, 0), p)
-        return p, listed
+        for k, p in enumerate(pages):
+            part = tiles[k * per_sheet:(k + 1) * per_sheet]
+            rows = [np.concatenate((part[j:j + cols] + [blank] * cols)[:cols], 1)
+                    for j in range(0, len(part), cols)]
+            self._write(np.concatenate(rows, 0), p)
+        return pages, listed
 
     def contact_sheet(self, node_ids: list[str], max_side: int = 512) -> Path:
         p = self.dir_for(self.image) / "compare" / ("sheet_" + "_".join(node_ids) + ".jpg")
