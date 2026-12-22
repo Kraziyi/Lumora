@@ -172,3 +172,41 @@ def test_tilt_left_is_what_framing_measured_minus_the_rotation():
     flat = np.full((100, 150, 3), 0.4, np.float32)
     assert geometry_metrics(flat, level=level)["tilt_deg"] == 1.5
     assert geometry_metrics(flat, 1.4, level=level)["tilt_deg"] == 0.1
+
+
+# ---- clipping the camera already had is the photo's style (real-photo round 2) ----------
+
+def _white_sky_camera():
+    cam = _camera().copy()
+    cam[: cam.shape[0] * 3 // 10] = 1.0  # a burnt-out white sky, as the camera rendered it
+    return cam
+
+
+def test_clipping_the_camera_already_had_is_no_warning():
+    from lumora.ai.checks import camera_metrics
+
+    cam = _white_sky_camera()
+    out = measure(tone=tone_metrics(cam), camera=camera_metrics(cam, cam))
+    assert out["checks"] == []
+    more = cam.copy()
+    more[-cam.shape[0] // 10:] = 1.0  # clipping the edit adds
+    assert _fires(measure(tone=tone_metrics(more), camera=camera_metrics(more, cam))["checks"],
+                  "more than the camera")
+
+
+def test_recovering_a_white_sky_is_not_called_flatter():
+    """Pulling the camera's white sky down to grey lowered the spread of the whole frame, so
+    "flatter than the camera" fired once the AI followed the clipping check (9393, 9411).
+    Like is compared with like: only what the camera did not clip."""
+    from lumora.ai.checks import camera_metrics
+
+    cam = _white_sky_camera()
+    grey = cam.copy()
+    grey[: cam.shape[0] * 3 // 10] = 0.8
+    checks = measure(tone=tone_metrics(grey), camera=camera_metrics(grey, cam))["checks"]
+    assert not _fires(checks, "flatter")
+    assert not _fires(checks, "darker")
+    # but a JPEG's burnt-out white has no detail to recover: pulled down it is flat grey
+    assert _fires(checks, "white the camera clipped")
+    raw = measure(camera=camera_metrics(grey, cam, raw=True))["checks"]
+    assert not _fires(raw, "white the camera clipped")  # a RAW keeps detail up there

@@ -859,7 +859,8 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     return np.clip(img, 0, None).astype(np.float32), {
         "skin": skin_t, "face": face, "eyes": eyes, "brows": brows, "lips": lips & ~teeth,
         "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks,
-        "shine": shine, "hair": hair, "blemishes": spots, "freckles": freckle_at, "mole": mole_at, "wrinkle": crease,
+        "shine": shine, "hair": hair, "blemishes": spots, "freckles": freckle_at,
+        "mole": mole_at, "wrinkle": crease,
         "under_eye": circles > 0.3, "hairs": strands}
 
 

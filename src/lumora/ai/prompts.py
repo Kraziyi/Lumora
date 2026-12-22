@@ -87,6 +87,21 @@ def portrait_guide() -> str:
                  "point at (stray hairs as a stroke of several points, lint, a missed "
                  "spot); it replaces your earlier heal list. retouch.stray_hair_removal "
                  "heals flyaways over a plain backdrop and strands across the skin.")
+    lines.append("Beat the camera, do not copy it: name the style, then aim at its numbers "
+                 "in stats.portrait and check them after the turn. Golden hour / warm light: "
+                 "skin_zone 5.5-6.2, separation_ev 0.3-0.6 (local background exposure "
+                 "-0.2..-0.4, a touch cooler), skin warm but not orange. Backlit / airy "
+                 "high-key: skin_zone 6.0-6.8, lift the face locally (person or skin "
+                 "+0.2..+0.5 EV), leave white the camera clipped white, low contrast is the "
+                 "style. Window light / moody: skin_zone 5.0-5.8, background 0.5-1.0 EV "
+                 "below the face, keep the fall-off. Men / editorial: more contrast, skin "
+                 "texture kept, skin_zone 5.0-5.8.")
+    lines.append("Skin leaning green (skin_colour.lean): move color.tint_shift toward "
+                 "magenta (+0.1..+0.3) until lean is null; give the wall back its cast with "
+                 "local background if wanted. Leaning magenta: the reverse.")
+    lines.append("After blemish_removal, stray_hair_removal or heal, always look at "
+                 "edit_face_closeups {mark: true} before the review: a bad heal is worse than "
+                 "the spot; remove it from heal or lower blemish_removal.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")

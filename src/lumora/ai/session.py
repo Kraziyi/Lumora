@@ -1204,6 +1204,7 @@ class EditSession:
             measure,
             tone_metrics,
         )
+        from lumora.core.raw import is_raw
 
         n = self.node(node_id)
         ref = against or n.parent
@@ -1219,7 +1220,8 @@ class EditSession:
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
                                                  (g.perspective_v, g.perspective_h),
                                                  self._photo_level()),
-                       camera=camera_metrics(disp, cam) if cam is not None else {},
+                       camera=camera_metrics(disp, cam, raw=is_raw(self.image))
+                       if cam is not None else {},
                        artifacts=damage, bird=bird)
 
     def _photo_level(self) -> dict[str, Any]:

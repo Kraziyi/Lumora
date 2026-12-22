@@ -264,7 +264,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         hh, ww = y.shape
         yy_, xx_ = np.mgrid[0:hh, 0:ww].astype(np.float32)
         dropped = 0
-        for i, (cx, cy), diam, d_iod, kind, pk in cands:
+        for _i, (cx, cy), diam, d_iod, kind, pk in cands:
             fx, fy = (x0 + (cx + 0.5) / sx) / w, (y0 + (cy + 0.5) / sy) / h
             b = Blemish(x=float(fx), y=float(fy), diameter_iod=float(d_iod), kind=kind,
                         score=pk, face=fi)
