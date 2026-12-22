@@ -275,7 +275,8 @@ answering look for rims, grey haze, coloured blacks, bands."""
 
 HABIT_ORDER = (" Set light and contrast first: they deepen colours by themselves. Warmer, cooler, "
                "greener and more magenta mean a cast beyond that; where none is given, do not "
-               "touch the white balance for it.")
+               "touch the white balance for it. A cast of only the light or dark areas belongs in "
+               "grading.highlights or grading.shadows.")
 
 
 def habits_text(rows: list[dict[str, Any]]) -> str:

@@ -33,7 +33,7 @@ import numpy as np
 
 Kind = Literal["landscape", "portrait"]
 FILE = "habits.json"
-VERSION = "lumora.habits/3"
+VERSION = "lumora.habits/4"
 SIDE = 768
 MIN_VOTES = 5  # occasions it takes to call something a general habit
 PAUSE_S = 600  # a longer pause between two photos starts a new occasion
@@ -52,6 +52,11 @@ ASPECTS: dict[str, tuple[float, tuple[str, str], str]] = {
     "colour": (8.0, ("less colour", "more colour"), "{:.0f} %"),
     "warmth": (0.1, ("cooler", "warmer"), "{:.2f} stops of red against blue"),
     "tint": (0.1, ("greener", "more magenta"), "{:.2f} stops of green"),
+    # beyond the cast of the whole picture
+    **{f"{part}_{name}": (0.1, tuple(f"{part[:-1]} areas {w} than the rest" for w in words), fmt)
+       for part in ("lights", "darks") for name, words, fmt in (
+           ("warmth", ("cooler", "warmer"), "{:.2f} stops of red against blue"),
+           ("tint", ("greener", "more magenta"), "{:.2f} stops of green"))},
 }
 
 
@@ -76,15 +81,15 @@ def _luma(d: np.ndarray) -> np.ndarray:
     return d @ np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
-def _cast(a: np.ndarray, b: np.ndarray) -> dict[str, float]:
+def _cast(a: np.ndarray, b: np.ndarray) -> dict[str, float] | None:
     """Where the greys went, in stops. Darkening, contrast and colour strength move the
     colours a photo already has away from grey; that is one factor for all of them. Only what
     is left over is a cast. In a photo of a single colour the two cannot be told apart, and
-    the factor is believed."""
+    the factor is believed. None when too few pixels can tell."""
     # a channel at black or white says nothing about the others
     whole = (np.minimum(a, b).min(1) > 0.004) & (np.maximum(a, b).max(1) < 0.95)
     if whole.sum() < max(500, 0.02 * whole.size):
-        return {"warmth": 0.0, "tint": 0.0}
+        return None
     u, v = (np.log2(x[whole].astype(np.float64)) for x in (a, b))
     u, v = u - u.mean(1, keepdims=True), v - v.mean(1, keepdims=True)
     mu, mv = u.mean(0), v.mean(0)
@@ -94,6 +99,18 @@ def _cast(a: np.ndarray, b: np.ndarray) -> dict[str, float]:
                                                        1e-9)
     c = mv - k * mu
     return {"warmth": c[0] - c[2], "tint": (c[0] + c[2]) / 2 - c[1]}
+
+
+def _casts(a: np.ndarray, b: np.ndarray) -> dict[str, float]:
+    """The cast of the whole, and how far the lightest and darkest thirds are from it."""
+    none = {"warmth": 0.0, "tint": 0.0}
+    out = _cast(a, b) or none
+    y = _luma(a)
+    low, high = np.percentile(y, [33, 67])
+    for part, where in (("lights", y >= high), ("darks", y <= low)):
+        own = _cast(a[where], b[where]) or out
+        out |= {f"{part}_{k}": own[k] - out[k] for k in none}
+    return out
 
 
 def difference(before: np.ndarray, after: np.ndarray, valid: np.ndarray | None = None
@@ -125,7 +142,7 @@ def difference(before: np.ndarray, after: np.ndarray, valid: np.ndarray | None =
         "highlights": np.percentile(db, 95) - np.percentile(da, 95),
         "contrast": 100 * (spread(yb) / max(spread(ya), 0.2) - 1),
         "colour": 100 * (colour(lb) / max(colour(la), 0.03) - 1),
-        **_cast(la[mid], lb[mid]),
+        **_casts(la[mid], lb[mid]),
     }
     return {k: round(float(v), 3) for k, v in out.items()}
 

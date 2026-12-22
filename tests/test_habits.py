@@ -118,6 +118,37 @@ def test_a_real_cast_has_a_direction():
     assert teal["tint"] < -0.1 and teal["warmth"] > -0.08  # not "cooler"
 
 
+def peak(seed):
+    """Pale snow and a pale sky above dark woods."""
+    rng = np.random.default_rng(seed)
+    yy = np.linspace(0, 1, 360, dtype=np.float32)[:, None, None]
+    img = np.where(yy < 0.4, 0.72 + 0.1 * yy, 0.18 + 0.15 * yy) * np.float32([0.95, 0.97, 1.0])
+    img = np.broadcast_to(img, (360, 540, 3)).copy()
+    return np.clip(img + cv2.GaussianBlur(rng.normal(0, 1, img.shape), (0, 0), 6) * 0.5, 0, 1)
+
+
+def test_a_cast_that_is_only_in_the_lights_is_found_there():
+    """Pink snow above neutral woods: over the whole frame it nearly averages out."""
+    img = peak(1).astype(np.float32)
+    light = np.clip((img.mean(2, keepdims=True) - 0.4) / 0.2, 0, 1)
+    pink = np.clip(img * (1 + light * np.float32([0.05, -0.09, 0.05])), 0, 1)
+    d = habits.difference(img, pink)
+    assert d["lights_tint"] - d["darks_tint"] > 0.2 and d["lights_tint"] > 0.1
+    assert d["darks_tint"] < -0.05
+    text = habits.describe([habits.Habit("lights_tint", d["lights_tint"], 0.1, 0.3, 4)])
+    assert "light areas more magenta than the rest" in text
+
+
+def test_one_cast_for_all_is_not_split():
+    for img in (picture(1), picture(4), peak(2), blue_hour(1)):
+        deep = np.clip(0.3 + 1.25 * (graded(img, ev=-1.0) - 0.3), 0, 1)
+        for after in (graded(img, warm=0.3), graded(img, ev=-1.0), deep,
+                      graded(img, grey=-0.3)):
+            d = habits.difference(img, after)
+            assert all(abs(d[k]) < 0.1 for k in habits.ASPECTS if k.startswith(
+                ("lights_", "darks_"))), d
+
+
 def test_what_varies_or_is_rare_is_no_habit(shoot):
     a, b = shoot(8, change=lambda i, img: graded(img, ev=-0.5 if i % 2 else 0.4))
     assert habits.learn(a, b)["habits"] == [] and habits.load("landscape") == []
