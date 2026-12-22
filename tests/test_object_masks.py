@@ -272,3 +272,27 @@ def test_a_wrong_download_is_refused(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="sha256"):
         segment.fetch("https://example.com/m.onnx", "0" * 64, tmp_path / "m.onnx")
     assert not list(tmp_path.iterdir())
+
+
+def test_hesitant_grid_output_becomes_a_clean_sky(monkeypatch):
+    """On clouds the model flips from cell to cell, and a weak bridge leads into a lake."""
+    img, truth = tower_scene("blue")
+
+    def candidates(small, coords, labels):
+        h, w = small.shape[:2]
+        t = cv2.resize(truth.astype(np.float32), (w, h)) > 0.5
+        out = np.where(t, 6.0, -6.0)
+        yy, xx = np.mgrid[0:h, 0:w]
+        cloud = t & (yy < h // 4) & (yy > h // 12) & (xx > w // 10) & (xx < w // 3)
+        out[cloud & (xx % 8 < 2) & (yy % 8 < 4)] = -1.0
+        out[cloud & (xx % 8 >= 2)] = 1.0
+        out[int(0.85 * h):] = 1.0  # the lake
+        out[:, 2:4] = 1.0  # the bridge
+        return out[None], np.array([0.9])
+
+    monkeypatch.setattr(segment, "_candidates", candidates)
+    m = sky.sky_model(img) > 0.5
+    h, w = truth.shape
+    assert iou(m, truth) > 0.95
+    assert m[h // 11:h // 4, w // 9:w // 3][truth[h // 11:h // 4, w // 9:w // 3]].mean() > 0.99
+    assert not m[int(0.87 * h):, w // 10:].any()

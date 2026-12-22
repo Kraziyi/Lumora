@@ -162,7 +162,7 @@ def load(path: Path, half_size: bool = False, **kw) -> Frame:
 
 def embedded_preview(path: Path) -> np.ndarray | None:
     """The camera's own JPEG preview inside a RAW file, as sRGB display values (0..1,
-    H x W x 3), or None when the file has none or it cannot be read."""
+    H x W x 3), upright like `load`; None when the file has none or it cannot be read."""
     try:
         import io
 
@@ -171,9 +171,16 @@ def embedded_preview(path: Path) -> np.ndarray | None:
 
         with rawpy.imread(str(path)) as raw:
             thumb = raw.extract_thumb()
+            flip = raw.sizes.flip
         if thumb.format != rawpy.ThumbFormat.JPEG:
             return None
-        img = Image.open(io.BytesIO(thumb.data)).convert("RGB")
-        return np.asarray(img, np.float32) / 255.0
+        from lumora.core.metadata import apply_orientation
+
+        img = Image.open(io.BytesIO(thumb.data))
+        turn = int(img.getexif().get(0x0112, 1) or 1)
+        if turn == 1:  # most previews are stored as the sensor sees them, without a tag
+            turn = {3: 3, 5: 8, 6: 6}.get(flip, 1)
+        out = np.asarray(img.convert("RGB"), np.float32) / 255.0
+        return np.ascontiguousarray(apply_orientation(out, turn))
     except Exception:  # noqa: BLE001 - no usable preview is a normal case
         return None

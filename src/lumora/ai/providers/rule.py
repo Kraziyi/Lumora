@@ -60,6 +60,12 @@ class RuleBasedProvider(GradingProvider):
             cur = request.current.color
             adjustments["color"] = {"temperature_shift": round(cur.temperature_shift + temp, 3),
                                     "tint_shift": round(cur.tint_shift + tint, 3)}
+        # The start keeps the photographer's exposure; lift it only when the brightest parts
+        # say that the photo is underexposed rather than dark on purpose.
+        top = request.stats["luma_percentiles"]["p99"]
+        if genre != "night" and y_med < 0.3 and top < 0.7 \
+                and not request.current.tone.exposure_ev:
+            adjustments["tone"] = {"exposure_ev": round(min(0.7, 2.2 * np.log2(0.8 / top)), 2)}
         # A touch of vibrance and clarity, the usual landscape starting point.
         adjustments.setdefault("color", {})["vibrance"] = 0.1
         adjustments["presence"] = {"clarity": 0.1}
@@ -74,7 +80,7 @@ class RuleBasedProvider(GradingProvider):
             scene=SceneAnalysis(genre=genre, description="rule-based: no scene understanding"),
             intent="neutral base grade from image statistics",
             adjustments=adjustments, local=local,
-            rationale="auto exposure from the histogram, mild cast correction",
+            rationale="exposure from the histogram when too dark, mild cast correction",
             confidence=0.3)
 
     def _prompt(self, request: GradingRequest) -> EditPlan:

@@ -30,6 +30,7 @@ class Region:
     wanted: frozenset[str] = frozenset()  # analysis: the fields to compute, then stop
     # Reference sampling rectangle for accelerated subtiles (top, bottom, left, right).
     sampling: tuple[int, int, int, int] | None = None
+    white: float = 1.0  # luminance of the whitest thing in the picture at this step
 
 
 class AnalysisDone(Exception):  # noqa: N818 - control flow, not an error

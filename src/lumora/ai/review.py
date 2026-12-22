@@ -58,7 +58,8 @@ class ReviewResult(BaseModel):
 
 SYSTEM = """You check a finished photo edit before it is exported. Be a strict picture editor.
 Image 0: left the photo as the camera rendered it, right the edited result. Images 2 and up,
-if any (image 1 is the result alone): enlarged looks at the places most likely damaged.
+if any (image 1 is the result alone): enlarged looks at the light source, when it is in the
+frame, and at the places most likely damaged.
 measured: numbers of the result; checks: those past their limit. halo is the brightness of
 rims along edges (0..255), noise_gain how many times grainier smooth areas became, cast how
 far neutral tones moved in CIELAB a, b. intent: what the edits were meant to do.
@@ -66,7 +67,8 @@ Judge twice: as an ordinary viewer (would I pick the right one over the left? is
 and pleasant?) and as a photographer (light, depth, colour harmony, attention on the subject).
 Look for: bright or dark rims at the skyline and around the subject, bands in the sky, crunchy
 or plastic texture, grey sky or skin, green or orange skin, a visible seam between sky and
-land, lost highlights, a flat or dull result. A look that was asked for is not a fault.
+land, a sun or moon gone grey or ringed, lost highlights,
+a flat or dull result. A look that was asked for is not a fault.
 verdict: "good" = export it; "fix" = better than the start but something needs repair;
 "worse_than_start" = an ordinary viewer would prefer the left one.
 issues: kind is one of """ + ", ".join(KINDS) + """; at = where, 0..1 of the result.
@@ -181,6 +183,21 @@ _RULE_FIELDS = ("presence.clarity", "presence.dehaze", "presence.texture",
 
 # ---- edit session ---------------------------------------------------------------------------
 
+def _light_source(start: np.ndarray) -> tuple[float, float] | None:
+    """The middle of the largest burnt-out patch (the sun, the moon, a lamp), which an edit
+    easily turns grey or ringed. Scattered glints do not count."""
+    import cv2
+
+    h, w = start.shape[:2]
+    white = (start.min(axis=2) > 0.97).astype(np.float32)
+    r = max(3, round(0.02 * max(h, w)) | 1)
+    amount = cv2.blur(white, (r, r), borderType=cv2.BORDER_CONSTANT)
+    if amount.max() < 0.5 or white.mean() > 0.2:
+        return None
+    y, x = np.unravel_index(int(np.argmax(amount)), amount.shape)
+    return round(float(x + 0.5) / w, 3), round(float(y + 0.5) / h, 3)
+
+
 def _worst_places(before: np.ndarray, after: np.ndarray, n: int = 3) -> list[tuple[float, float]]:
     """Centres of the areas with the strongest rims, apart from each other."""
     import cv2
@@ -228,7 +245,8 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
     cam = session.camera_view(PAIR)
     left = cam if cam is not None else downscale(start, PAIR)
     got = session.measure(n.id)
-    spots = _worst_places(start, after)
+    light = _light_source(start)
+    spots = ([light] if light else []) + _worst_places(start, after, 2 if light else 3)
     now = flatten(n.params.model_dump(mode="json"))
     return ReviewRequest(
         measured=got["metrics"], checks=got["checks"],

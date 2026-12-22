@@ -136,8 +136,9 @@ def test_answer_for_an_old_state_becomes_a_branch_not_an_error(photo):
 def test_manual_tweak_is_relative_locked_and_described_to_the_ai(photo):
     s = EditSession.open(photo)
     n = s.tweak({"tone.exposure_ev": "+0.3", "color.vibrance": 0.2})
-    start = s.node(n.parent).params.tone.exposure_ev  # the auto-exposed starting state
-    assert start != 0 and np.isclose(n.params.tone.exposure_ev, start + 0.3)
+    start = s.node(n.parent).params.tone.exposure_ev
+    assert start == 0  # a finished picture starts as it is
+    assert np.isclose(n.params.tone.exposure_ev, start + 0.3)
     assert n.kind == "user" and set(n.changed) == {"tone.exposure_ev", "color.vibrance"}
     assert s.state.locks == ["tone.exposure_ev", "color.vibrance"]
     d = external.describe(s.prepare("moodier"))

@@ -38,8 +38,10 @@ LUMA = RGB_TO_XYZ[1].astype(np.float32)  # relative luminance weights of the wor
 
 # Reference point for relative temperature/tint nudges: the Planckian white closest to D65.
 _REF_K = 6504.0
-# Lightroom-like tint units -> Duv. +tint is magenta, which lies below the Planckian locus.
-_TINT_TO_DUV = -1.0 / 3000.0
+# Lightroom-like tint units -> Duv of the light. As in Lightroom, a higher tint makes the
+# picture more magenta, because it says that the light was greener (above the Planckian
+# locus), just as a higher temperature says the light was bluer and warms the picture.
+_TINT_TO_DUV = 1.0 / 3000.0
 
 
 def luminance(img: np.ndarray) -> np.ndarray:
@@ -138,7 +140,8 @@ def _locus_normal(k: float) -> tuple[float, float]:
 
 
 def white_xy(k: float, tint: float = 0.0) -> tuple[float, float]:
-    """xy of a white given colour temperature and Lightroom-like tint (+ magenta)."""
+    """xy of the light with this colour temperature and Lightroom-like tint (+: greener
+    light, so the balanced picture turns magenta)."""
     u, v = xy_to_uv(*kelvin_to_xy(k))
     nu, nv = _locus_normal(k)
     duv = tint * _TINT_TO_DUV
@@ -193,7 +196,7 @@ def relative_shift_matrix(temperature_shift: float, tint_shift: float) -> np.nda
         return np.eye(3)
     ref = white_xy(_REF_K)
     dst_k = 1e6 / (1e6 / _REF_K + 100.0 * temperature_shift)
-    dst = white_xy(dst_k, 60.0 * tint_shift)
+    dst = white_xy(dst_k, -60.0 * tint_shift)  # greys take the colour of `dst`
     return bradford_rgb(ref, dst)
 
 
