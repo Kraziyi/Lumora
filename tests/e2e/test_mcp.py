@@ -94,6 +94,11 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         cu = _text(await s.call_tool("edit_face_closeups", {"input_path": str(photo)}))
         assert cu["images"] == [] and cu["notes"]
         print("J2: portrait tools")
+        scan = _text(await s.call_tool("cull_scan", {"folder": str(photo.parent)}))
+        assert scan["photos"] >= 1
+        sheet = await s.call_tool("prepare_cull_group", {"folder": str(photo.parent)})
+        assert any(c.type == "image" for c in sheet.content)
+        print("J2: culling")
         exp = _text(await s.call_tool("edit_render", {"input_path": str(photo),
                                                       "output_path": str(out)}))
         assert exp["output"] == str(out)

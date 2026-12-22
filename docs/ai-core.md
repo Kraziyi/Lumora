@@ -34,7 +34,8 @@ implement `propose()` for the tasks they support.
 | `milky_way_plan`, `background_plan`, `emission_nebulae` | sky-only gradient and dome removal, star reduction, H-alpha strength, next grading prompt | thresholds on measured gradient, dome and SNR |
 | `meteor_review`, `meteor_composite_plan` | meteor vs plane / satellite / noise, shower membership, which meteors to composite | frame count, blinking, taper, radiant angle |
 | `timelapse_plan` | keyframes, per-segment prompts, day-to-night ramp, deflicker, stabilisation | 3–9 even keyframes |
-| planned | `cull_judgement` (#5, #50), `grouping_review` (#4), `qa_review` (#32) | technical scores |
+| `grouping_review`, `cull_group`, `cull_shortlist` | what an unsure group is; keep / rating / reason per frame; the best N of a shoot | time, exposure and overlap; technical scores |
+| planned | `qa_review` (#32) | metrics and checks |
 
 `tests/test_task_conformance.py` requires an example request for every task and checks
 any-VLM answering with repair, the external round trip, a valid fallback and that only
@@ -84,7 +85,7 @@ The model writes only the fields it changes; everything else keeps its current v
   (except through `framing`) and LUT file paths are never model-controlled.
 - `local[]` uses either a semantic `target` (sky, foreground, water, vegetation, subject, …,
   resolved from `compute_masks`; without a model the sky/ground split is a gradient at
-  `horizon_y`) or a parametric `mask` (`MaskSpec`: gradients, radial, luminance/colour
+  `horizon_y`), the name of a mask the AI cut out with `segment_object`, or a parametric `mask` (`MaskSpec`: gradients, radial, luminance/colour
   range, brush, combined).
 - `stages` splits a plan into ordered steps, each a node with its own preview.
 - Field docs (ranges, meaning) are generated from the `EditParams` pydantic models.

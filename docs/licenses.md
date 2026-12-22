@@ -34,6 +34,8 @@ processes.
 | Depth Anything V2 Base/Large | depth | CC BY-NC 4.0 | **no** |
 | MetDetPy | meteors | MPL-2.0 | yes; modified files must stay open |
 | MediaPipe | faces / people | Apache-2.0 | yes |
+| YOLOX-s (Megvii `yolox_s.onnx`, release 0.1.1rc0, COCO classes) | objects, birds, main subject (`lumora.masks.objects`, run by OpenCV's DNN module, downloaded to `~/.cache/lumora` when asked, sha256 checked) | Apache-2.0 | yes |
+| EfficientSAM-Ti (ONNX export by labelme, release `onnx-models-20231225`) | cut out what is pointed at, sky, subject (`lumora.masks.segment`, same delivery) | Apache-2.0 | yes |
 | YuNet face detector (OpenCV Zoo `face_detection_yunet_2023mar.onnx`) | face boxes and five landmarks for portrait masks (`lumora.masks.portrait`, run by OpenCV's `FaceDetectorYN`, downloaded to `~/.cache/lumora` on first use, sha256 checked) | MIT | yes |
 | SpeciesNet (cameratrapai) | species | Apache-2.0 | yes |
 | focus-stack | focus stacking | MIT | yes |

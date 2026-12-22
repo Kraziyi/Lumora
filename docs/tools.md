@@ -119,9 +119,21 @@ not done yet.
 | meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (read once per conversation, refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the original full schema, as does `lumora ai prepare --full`. Request folders retain both compact `schema.json` and `schema.full.json` | — |
 | meta | `list_film_stocks` | film simulation ids | — |
 | meta | `ai_config` | built-in model chain in order, whether previews may leave the machine, which config files apply; calls no model | — |
+| cull | `cull_scan` | group a folder (burst, near duplicate, bracket, focus stack, panorama, astro stack, timelapse, single) from time, exposure, how the view moves and whether focus travels; measure every photo (sharpness where it matters, motion blur, exposure, eyes open and smile per face, stars and clouds at night). Incremental; `use_ratings` takes existing XMP ratings as the person's locked choices | what an unsure group is / `grouping_review`, fallback: the rule's own guess |
+| cull | `prepare_grouping_review`, `review_grouping` | one small sheet per unsure group (or the `groups` you name); the answer sets each group's kind and survives a rescan | same |
+| cull | `prepare_cull_group` | contact sheet of the next undecided groups (≤ 24 frames), faces close up on a second sheet, measurements per frame, taste notes, the person's choices so far; file names are not sent | which frames to keep, rating, reason / `cull_group` |
+| cull | `cull_group` | submit that answer, or decide every undecided group with a provider or the rules. `people` reports for each group photo the frames where all eyes are open and each person's best frame | same, fallback: best technical score per burst, merge sets kept whole, only spoiled frames rejected |
+| cull | `prepare_cull_picks`, `cull_picks` | choose the best `target` photos among the kept ones (5 stars) | shortlist / `cull_shortlist`, fallback: highest technical score |
+| cull | `cull_set` | the person keeps, rates or labels photos by hand; locked until `unlock` | person decides |
+| cull | `cull_undo` | take back the last culling change | — |
+| cull | `cull_status` | groups, decisions with who and why, what is left | — |
+| cull | `cull_write` | write ratings, labels and group keywords to XMP sidecars; existing ratings stay unless `overwrite_ratings` | — |
+| cull | `cull_plan` | ready-to-run jobs for the kept photos: `prepare_edit`, `prepare_hdr`, `prepare_focus`, `prepare_panorama`, `prepare_astro_stack`, `prepare_timelapse` with their arguments | — |
 | single | `render_image` | render edit parameters onto an image and write a new file | — |
 | single | `auto_tone` | exposure, highlights and shadows from the histogram | is itself the rule fallback |
-| single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without the `masks` extra, rules give sky, foreground and depth. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead, and person / background / hair / clothes from a face-seeded GrabCut split, `lumora.masks.person`) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
+| single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without downloaded models, rules give sky, foreground and depth; a photo without sky has neither sky nor foreground. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead, and person / background / hair / clothes from a face-seeded GrabCut split, `lumora.masks.person`) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
+| single | `segment_object` | cut out whatever the AI points at (a lake, a ridge, one building) as a named mask of this photo, then usable as a local target. `points` are joined, `exclude` points left out, or a `box`; coordinates are those of the picture `prepare_edit` shows, also after straightening and cropping. Returns the photo with the rest darkened. EfficientSAM, 41 MB, downloaded with `models: true` | the AI points |
+| single | `detect_objects` | people, birds, animals, vehicles and everyday objects with label, score, box and the main subject. YOLOX-s, 36 MB, downloaded with `models: true` | — |
 | single | `detect_sensor_dust` | sensor dust: dark spots fixed in position across a batch (smooth areas such as sky only); returns `EditParams.heal` entries (`by: detect`) to confirm and apply to the batch | — |
 | single | `measure_portrait_tone` | portrait tone numbers: skin zone p5/p50/p95, lighting ratio and key side, shine (clipped %, largest hotspot), skin unevenness vs. texture (scaled to the face), subject/background separation, skin colour (CIELAB hue, chroma, green/magenta lean), warnings; `null` without a face, with `reason`. The same block goes into AI requests as `stats.portrait` when the photo has portrait masks | — |
 | single | `detect_blemishes` | blemishes (acne, red marks, small dark spots) on each face's skin and the body skin away from the faces, found at the face's scale (round, 2-12 % of the eye distance, darker or redder than the skin around); moles listed apart and kept. Returns the spots and their heal entries | which to remove: a plan's `retouch.blemish_removal` (strength, `keep_moles`) or its `heal` list; nothing is removed otherwise |
@@ -215,6 +227,23 @@ The result adds `alignment` (per frame `residual_px` median check error, `agree_
 same; without `align`, whole-frame correlation below 0.8). `align: false` skips alignment
 and the check.
 
+## Culling a shoot (#50)
+
+`cull_scan` → (`prepare_grouping_review` → `review_grouping`) → `prepare_cull_group` →
+`cull_group`, repeated until `remaining` is 0 → `prepare_cull_picks` → `cull_picks` →
+`cull_plan` / `cull_write`. The state is one file, `cull/catalog.json` in the folder's state
+directory, so any AI or the person can stop and continue. Every decision records who made it
+and why; `cull_undo` steps back.
+
+- Technical scores are evidence, not the verdict: the rule fallback rejects only frames that
+  are black, blown or without any focus. The AI may keep a softer frame for its moment.
+- With faces, exposure and focus are judged on the faces, so a backlit portrait with a blown
+  sky is not marked down (#183). Eyes are measured only when a face is large enough.
+- Photos the person decided are never changed; a model answer that contradicts one is
+  refused with the frame named.
+- `lumora cull FOLDER` runs the same steps by rule (or `--provider`) and prints one line per
+  photo; `--write-xmp`, `--picks N` and `--plan` cover the rest.
+
 ## Previews and state records
 
 Executing tools (`merge_hdr`, `stack_focus`, `stitch_panorama`, `stack_astro`,
@@ -237,6 +266,15 @@ process are not inlined again; `edit_checkout` / `edit_select` / `undo_edit` sen
 changes it), the same file the last `submit_edit` returned, so it is not sent again; the
 starting point is the image from the first look. `edit_preview` takes `crop` (x, y, w, h in
 0..1) to look at one region only; a crop outside the frame is rejected.
+
+## Framing people (#139)
+
+When a photo has faces, `prepare_framing` lists `people`: head box, which way the face is
+turned, and where neck, elbows, wrists, knees and ankles would be for an upright adult
+(estimated from the head size, there is no body model). A crop that goes through a whole face
+is refused. `submit_framing`, `auto_framing` and `set_geometry` return `checks` for too little
+or too much space above the head, a lower edge at a joint, and a turned face with little room
+in front; these are advice, not errors. A crop set by hand stays locked as before.
 
 ## Metrics and checks (#73)
 
@@ -269,5 +307,4 @@ differ ≤ 1.3×, else 0.5).
 
 | Category | Tool | AI decision point |
 | --- | --- | --- |
-| ingest | folder scan and grouping (brackets, focus, astro, panorama, timelapse) as a tool, first step of the culling workflow (#50, #4) | `grouping_review` |
 | multi | HDR comparison with enfuse (#9) | — |

@@ -1,0 +1,39 @@
+id = "workflow/cull"
+title = "Cull a shoot (choose the best photos)"
+zh = "选片、挑片"
+aliases = ["cull", "culling", "pick the best", "choose the best", "select photos", "选片", "挑片", "筛选", "挑出", "废片"]
+notes = "The photographer's own choices are locked. Judge sharpness where it matters (eyes, subject), then expression or gesture, then light and composition; keep a slightly soft frame when its moment is clearly better, and say so."
+pitfalls = ["brackets, focus stacks, panoramas and night sequences stay together: they are one photo", "do not reject frames only because they are dark or unusual; reject only spoiled ones"]
+
+[[steps]]
+id = "scan"
+need = "must"
+stage = 5
+tools = ["cull_scan"]
+
+[[steps]]
+id = "check-groups"
+need = "optional"
+stage = 8
+tools = ["prepare_grouping_review", "review_grouping"]
+why = "only when cull_scan lists unsure groups"
+
+[[steps]]
+id = "pick"
+need = "must"
+stage = 10
+tools = ["prepare_cull_group", "cull_group"]
+why = "repeat until nothing remains"
+
+[[steps]]
+id = "shortlist"
+need = "should"
+stage = 12
+tools = ["prepare_cull_picks", "cull_picks"]
+
+[[steps]]
+id = "results"
+need = "optional"
+stage = 14
+tools = ["cull_plan", "cull_write"]
+why = "jobs to edit or merge; ratings for Lightroom"

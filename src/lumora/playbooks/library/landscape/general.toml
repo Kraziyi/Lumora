@@ -17,5 +17,5 @@ why = "a tilted horizon is the most visible flaw in a landscape"
 id = "masks"
 need = "should"
 stage = 60
-tools = ["compute_masks"]
-why = "sky, water, vegetation, mountain and depth masks for local adjustments"
+tools = ["compute_masks", "segment_object"]
+why = "sky, foreground and depth; point at anything else to grade it apart (lake, ridge, building)"

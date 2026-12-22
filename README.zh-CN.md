@@ -76,7 +76,8 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | `background_plan` | 叠加图、全景、合成图的背景提取：能跟住角落光罩的平滑曲面、除掉暗角、银河核心不参与取样；只改天空 | 已实现 |
 | `timelapse_plan` | 关键帧与分段意图、昼夜亮度过渡、去闪烁、稳定 | 已实现 |
 | `panorama_plan` | 投影方式、剔除哪些帧、波形校正、融合方式、曝光补偿、裁切 | 已实现 |
-| `cull_judgement`、`grouping_review`、`qa_review` | 审美与连拍择优、模糊分组裁决、成片自检 | 计划（#50、#4、#32） |
+| `grouping_review`、`cull_group`、`cull_shortlist` | 判断不确定的分组是什么、连拍里留哪几张及理由、整组照片里最好的 N 张；你自己的选择会锁定 | 已实现 |
+| `qa_review` | 成片自检 | 计划（#32） |
 
 ## 模块
 
@@ -85,9 +86,9 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | **AI 接口** | AI 任务与规则兜底、外部 AI 的准备/提交流程、编辑计划与校验、每张图的编辑历史、可选的内置 provider | `lumora/ai` |
 | Agent / MCP | 所有能力都是工具，经 MCP 和命令行提供 | `lumora/agent` |
 | 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、蒙版内局部细节、修复与传感器灰尘去除、星点层控制、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
-| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；语义蒙版（天空、水、植被、山体、前景、主体）和深度：装 `masks` 扩展时用 ONNX 模型，否则用规则给出天空、前景和深度 | `lumora/masks` |
+| 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；AI 指着照片里的任何东西（湖、山脊、某栋房子）就能得到干净的蒙版；自动找出天空和主体；装 `masks` 扩展后用 ONNX 模型估计深度；没下载模型时用规则给出天空、前景和深度 | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
-| 选片 | 技术打分、星点质量、AI 判断（规划中）、写回 XMP 星级 | `lumora/cull` |
+| 选片 | 关键位置的清晰度、曝光、是否睁眼、星点与云；每组由 AI 或规则挑选；可撤销、可锁定、精选、写回 XMP 星级、直接给出合成和调色任务 | `lumora/cull` |
 | 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨 | `lumora/multi` |
 | 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
@@ -112,6 +113,7 @@ uv run pytest                            # 单测 + 端到端旅程，全部用�
 source .venv/bin/activate                # 或者在命令前加 `uv run`
 lumora doctor                            # 查看加速器与外部工具是否可用
 lumora cull ~/Pictures/某晚 --write-xmp       # 合并进 LR 已有的侧车文件，不覆盖你已打的星级
+lumora cull ~/Pictures/某次旅行 --picks 20 --plan   # 选出最好的 20 张，并输出调色和合成任务（JSON）
 lumora hdr a.ARW b.ARW c.ARW --out hdr.tif
 ```
 
@@ -152,7 +154,7 @@ lumora bake-lut look.json --out look.cube              # 把色彩部分导出�
 src/lumora/
   core/       Frame、EditParams、色彩、RAW/EXIF/ICC/TIFF/HEIF 读写、状态目录
   ingest/     拍摄分组
-  cull/       打分与 XMP
+  cull/       测量、选片记录与 XMP
   multi/      对齐、HDR、景深、星空叠加、全景、星轨
   ai/         AI 任务、外部 AI 准备/提交、编辑计划、编辑会话、检查、可选 provider
   single/     渲染器、规则自动调色、梯度去除、降噪、胶片

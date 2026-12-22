@@ -23,7 +23,7 @@ AI interface   lumora/ai: AITask contract (instructions, inputs, answer schema, 
                can answer; EditPlan -> apply_plan (whitelist, clamping, masks) -> EditParams;
                EditSession: per-image state tree with HEAD, locks, ratings, taste notes
      │
-Judgement      ingest/ grouping, cull/ technical scores + XMP, masks/ semantic masks + depth,
+Judgement      ingest/ grouping, cull/ measurements, catalog + XMP, masks/ semantic masks + depth,
 helpers        ai/checks.py metrics and thresholds
      │
 Execution      single/ parametric renderer (EditParams, deterministic, tiled);

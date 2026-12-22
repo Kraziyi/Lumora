@@ -157,21 +157,13 @@ def geometry_metrics(display: np.ndarray, rotate_deg: float = 0.0,
     """Remaining horizon tilt of a (rotated, cropped) result, when a horizon is found with
     some confidence, and the share of the source frame lost to rotate + crop. size: (h, w)
     of the source before geometry (default: the display's)."""
-    import cv2
 
     from lumora.single.level import estimate_level
 
     m: dict[str, Any] = {}
     d = np.asarray(display, np.float32)
     dh, dw = d.shape[:2]
-    s = min(1.0, ANALYSIS_SIDE / max(dh, dw))
-    # estimate_level needs H * W divisible by 3 (it colour-converts a grey array); give it
-    # a copy of that size, which it then uses as is
-    nw = max(3, int(round(dw * s)) // 3 * 3)
-    nh = max(1, int(round(dh * s)))
-    if (nh, nw) != (dh, dw):
-        d = cv2.resize(d, (nw, nh), interpolation=cv2.INTER_AREA)
-    lv = estimate_level(d, max_side=max(nh, nw))
+    lv = estimate_level(d, max_side=min(ANALYSIS_SIDE, max(dh, dw)))
     if lv["source"] is not None and lv["confidence"] >= 0.3:
         m["tilt_deg"] = _r(abs(lv["rotate_deg"]), 2)
     h, w = size or display.shape[:2]

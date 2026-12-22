@@ -81,10 +81,23 @@ def test_milky_way_and_meteors_compose_without_duplicates():
 
 
 def test_planned_tools_are_not_offered():
-    out = run_tool("guide", {"ids": ["portrait/group"]})
-    assert all("cull_group" not in s["tools"] for s in out["steps"])
+    out = run_tool("guide", {"ids": ["bird/in-flight"]})
+    assert all("cull_burst" not in s["tools"] for s in out["steps"])
     assert any(p.startswith("pick") for p in out["planned"])
     assert out["grading"] and out["pitfalls"]
+
+
+def test_group_photo_starts_with_the_frame_where_everyone_looks_good():
+    out = run_tool("guide", {"ids": ["portrait/group"]})
+    assert any("cull_group" in s["tools"] for s in out["steps"]) and not out.get("planned")
+
+
+@pytest.mark.parametrize("words", ["帮我从这些照片里选片", "cull this shoot"])
+def test_culling_has_its_own_guide(words):
+    ids = run_tool("guide", {"query": words})["ids"]
+    assert ids[0] == "workflow/cull"
+    tools = {t for s in run_tool("guide", {"ids": ids})["steps"] for t in s["tools"]}
+    assert {"cull_scan", "prepare_cull_group", "cull_group", "cull_picks"} <= tools
 
 
 def test_close_up_offers_blemish_healing():
@@ -129,3 +142,12 @@ def test_no_genre_logic_in_code():
     code = re.sub(r'""".*?"""', "", code, flags=re.S)  # docstrings may give examples
     for word in ("portrait", "astro", "landscape", "bird", "meteor", "milky", "人像"):
         assert word not in code.lower(), word
+
+
+def test_index_says_what_each_tool_does():
+    from lumora.agent.disclosure import index
+
+    rows = {r["name"]: r["summary"] for r in index()}
+    assert rows["prepare_hdr"] == "AI decision before merge_hdr"
+    assert rows["merge_hdr"].startswith("Merge a bracketed")
+    assert not any(s.startswith("Inspect the image") for s in rows.values())

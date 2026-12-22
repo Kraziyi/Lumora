@@ -127,12 +127,51 @@ def _framing():
     return build_framing_request(tilt(seascape(), 2.0))
 
 
+def _cull_catalog():
+    import tempfile
+    from pathlib import Path
+
+    from lumora.cull.catalog import Catalog
+    from tests.synthetic import detail_scene, landscape_scene
+    from tests.test_cull_workflow import blur, write
+
+    d = Path(tempfile.mkdtemp())
+    for i, sigma in enumerate((0.5, 2.0, 1.0)):
+        write(d / f"b{i}.jpg", blur(detail_scene(300, 400), sigma), i)
+    write(d / "z.jpg", landscape_scene(300, 400)[0], 900)
+    cat = Catalog(d)
+    cat.scan()
+    return cat
+
+
+def _grouping():
+    from lumora.ai.cull import build_grouping_request
+
+    return build_grouping_request(_cull_catalog(), ["g1", "g2"])
+
+
+def _cull_group():
+    from lumora.ai.cull import build_group_request
+
+    return build_group_request(_cull_catalog(), ["g1", "g2"], "one per scene")
+
+
+def _cull_shortlist():
+    from lumora.agent.tools import run_tool
+    from lumora.ai.cull import build_shortlist_request
+
+    cat = _cull_catalog()
+    run_tool("cull_group", {"folder": str(cat.folder)})
+    return build_shortlist_request(type(cat)(cat.folder), 1)
+
+
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
     "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "focus_stack": _focus,
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
+    "grouping_review": _grouping, "cull_group": _cull_group, "cull_shortlist": _cull_shortlist,
 }
 
 
