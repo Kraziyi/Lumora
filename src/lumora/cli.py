@@ -59,7 +59,6 @@ def doctor() -> None:
     from lumora.accel.onnx import available_providers
     from lumora.engines.base import status
     from lumora.engines.platesolve import SOLVERS
-
     from lumora.masks import objects, portrait, segment
     from lumora.masks.models import DepthAnythingV2Small
 
