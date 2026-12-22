@@ -2641,15 +2641,18 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
             update={"exposure_ev": p.tone.exposure_ev + float(gains[i])})})
         rendered = render(img, p, meta=fr.exif, device=ctx_render, shift=shift)
         write_output(rendered, out_dir / f"{i:05d}.{inp.format}", linear=False, source=f)
-        looks.append(downscale(rendered, 512))
-        shown = to_display(looks[-1])
+        look = downscale(rendered, 512)
+        looks.append(downscale(look, 256))  # long sequences: keep little per frame
+        shown = to_display(look)
         burnt[i], black[i] = ex.burnt_share(shown, 0.996), ex.black_share(shown)
         if inp.preview is not None and i in keys:
             key_views.append(downscale(rendered, inp.preview.max_side))
     result: dict[str, Any] = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
                               "device": ctx_render.device if ctx_render.backend else "cpu",
                               "plan": json.loads(plan.model_dump_json())}
-    before, after = ex.steady_brightness(small, area), ex.steady_brightness(looks, area)
+    before = ex.steady_brightness(small, area)
+    after = ex.steady_brightness(looks, None if area is None else ex.reference_mask(
+        looks[0].shape[:2], plan.reference_area))
     check = ex.exposure_check(before, after, np.array([ex.burnt_share(s) for s in small]),
                               burnt, black)
     chart, data = out_dir / "exposure_check.jpg", out_dir / "exposure_check.json"

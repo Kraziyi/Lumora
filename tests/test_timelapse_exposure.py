@@ -302,3 +302,21 @@ def test_video_facts_come_from_the_file():
               "(apch / 0x68637061), yuv422p10le(progressive), 1920x1080, 23.98 fps, 24k tbn")
     assert parse_probe(prores)["fps"] == 23.98
     assert parse_probe("no such file") is None
+
+
+def test_render_measures_the_reference_area(tmp_path):
+    from lumora.agent.tools import run_tool
+    from lumora.core.io import write_linear_tiff
+
+    files = []
+    for i in range(6):
+        f = np.full((400, 600, 3), 0.1, np.float32)
+        f[200:] *= 1 + 0.3 * i
+        files.append(str(write_linear_tiff(f, tmp_path / f"a{i}.tif")))
+    res = run_tool("render_timelapse", {
+        "files": files, "output_dir": str(tmp_path / "r"), "preview": None,
+        "plan": {"keyframes": [0], "ignore_passing_lights": True, "deflicker_window": 3,
+                 "reference_area": [0, 0, 1, 0.45]}})
+    data = json.loads(open(res["exposure"]["data_path"], encoding="utf-8").read())
+    assert max(np.abs(data["gain_ev"])) < 1e-3
+    assert res["exposure"]["largest_jump_ev"]["after"] < 0.01
