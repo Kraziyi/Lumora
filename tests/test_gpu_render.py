@@ -28,7 +28,7 @@ def test_render_operation(op):
     assert np.all(_bytes(cpu) == _bytes(got), axis=-1).mean() >= 0.999
 
 
-CAMERA = {"base": {"profile": "camera", "per_channel": 0.7,
+CAMERA = {"base": {"profile": "camera", "per_channel": 0.7, "calm": 0.1,
                    "shift": [(0.1 * i - 0.4, 0.05 * i - 0.2, 0.3 - 0.07 * i) for i in range(9)],
                    "curve": [(0, 0), (0.1, 0.06), (0.5, 0.6), (1, 1)],
                    "color": [(1.2, -0.1, -0.1), (-0.05, 1.1, -0.05), (0, -0.2, 1.2)]}}

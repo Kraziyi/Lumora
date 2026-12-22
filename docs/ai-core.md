@@ -106,7 +106,9 @@ EditSession (one photo, or one merge output)
 The starting look keeps what the photographer saw and the exposure they chose:
 
 - RAW: tone curve and colour matrix fitted to the camera's own JPEG inside the file
-  (`single/camera_look.py`, stored in `base` as profile `camera`), all sliders at 0. Without
+  (`single/camera_look.py`, stored in `base` as profile `camera`), all sliders at 0. When
+  that look would make colour grain stronger than in the camera's JPEG, fine colour is
+  smoothed before it (`base.calm`, measured; lightness stays sharp). Without
   a JPEG, or when it does not look like the RAW: a general camera curve and half the
   automatic exposure.
 - JPEG, HEIC, PNG: the picture as it is.

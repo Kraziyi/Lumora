@@ -53,7 +53,7 @@ def light_fields(p: LightParams) -> set[str]:
     return out | ({"light:glow"} if p.glow else set())
 
 
-def _small(img: np.ndarray) -> np.ndarray:
+def shrink(img: np.ndarray) -> np.ndarray:
     h, w = img.shape[:2]
     s = FIELD_SIDE / max(h, w)
     x = np.maximum(img, 0).astype(np.float32)
@@ -63,13 +63,13 @@ def _small(img: np.ndarray) -> np.ndarray:
                       interpolation=cv2.INTER_AREA)
 
 
-def _field(name: str, img: np.ndarray, make, whole: bool = False) -> np.ndarray:
+def whole_field(name: str, img: np.ndarray, make, whole: bool = False) -> np.ndarray:
     """The named whole-image field: from the analysis pass, or made from a small
     copy of IMG now (`whole`: MAKE has what it needs already)."""
     reg = _REGION.get()
     if reg is not None and name in reg.fields:
         return reg.fields[name]
-    f = make(None if whole else _small(img)).astype(np.float32)
+    f = make(None if whole else shrink(img)).astype(np.float32)
     if reg is not None and reg.analysis:
         reg.fields[name] = f
         if reg.wanted <= reg.fields.keys():
@@ -114,8 +114,8 @@ def _wide_field(near: np.ndarray) -> np.ndarray:
 
 def _sculpt(img: np.ndarray, amount: float) -> np.ndarray:
     h, w = img.shape[:2]
-    f = _field("light:near", img, _near_field)
-    wide = _field("light:wide", img, lambda _: _wide_field(f[..., 0] * f[..., 2] + f[..., 1]),
+    f = whole_field("light:near", img, _near_field)
+    wide = whole_field("light:wide", img, lambda _: _wide_field(f[..., 0] * f[..., 2] + f[..., 1]),
                   whole=True)
     c = sample_resized(f[..., :2], h, w)
     near = c[..., 0] * _stops(img) + c[..., 1]
@@ -220,7 +220,7 @@ def apply_light(img: np.ndarray, p: LightParams,
         img = _sculpt(img, p.sculpt)
     for i, r in enumerate(p.rays):
         if r.strength:
-            f = _field(f"light:rays{i}", img, lambda s, r=r: _ray_field(s, r))
+            f = whole_field(f"light:rays{i}", img, lambda s, r=r: _ray_field(s, r))
             add = RAY_GAIN * r.strength * sample_resized(f, h, w)
             if r.mask is not None:
                 try:
@@ -230,6 +230,6 @@ def apply_light(img: np.ndarray, p: LightParams,
                     continue
             img = _screen(img, add)
     if p.glow:
-        f = _field("light:glow", img, lambda s: _glow_field(s, p))
+        f = whole_field("light:glow", img, lambda s: _glow_field(s, p))
         img = _screen(img, p.glow * sample_resized(f, h, w))
     return img.astype(np.float32, copy=False)

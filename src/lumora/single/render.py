@@ -42,7 +42,7 @@ from lumora.accel.render_context import RenderContext, context
 from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import grow_px, rasterize
-from lumora.single.base import apply_base, resolve_profile
+from lumora.single.base import CALM_FIELD, apply_base, resolve_profile
 from lumora.single.blend import (
     REGRAIN_HALO,
     apply_gradient_map,
@@ -135,7 +135,9 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_calibration(out, params.calibration)
     white, ev = white_level(img) if img.ndim == 3 else 1.0, params.tone.exposure_ev
     out = expose(out, ev, white)
-    out = apply_base(out, params.base, meta, exposed_white(white, ev))
+    # colours of a LUT have no neighbours to be calmed by
+    out = apply_base(out, params.base.model_copy(update={"calm": 0.0}), meta,
+                     exposed_white(white, ev))
     out = apply_tone(out, params.tone.model_copy(update={"exposure_ev": 0.0}),
                      late_white(params, meta, white))
     out = apply_curve(out, params.curve)
@@ -240,11 +242,15 @@ def _late_halo(p: EditParams, h: int, w: int,
     return _ceil(px)
 
 
+def _calms(p: EditParams) -> bool:
+    return p.base.profile == "camera" and p.base.calm > 0
+
+
 def _needs_analysis(p: EditParams) -> bool:
     return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
             or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0
             or p.retouch.under_eye > 0
-            or p.backdrop.amount > 0 or not p.light.is_identity())
+            or p.backdrop.amount > 0 or not p.light.is_identity() or _calms(p))
 
 
 def _early(img: np.ndarray, p: EditParams, meta: dict[str, Any] | None) -> np.ndarray:
@@ -422,6 +428,8 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
     if p.retouch.under_eye > 0 and masks and {"under_eyes", "skin", "face"} <= set(masks):
         wanted |= {"under_eye"}
     wanted |= light_fields(p.light)
+    if _calms(p):
+        wanted |= {CALM_FIELD}
     reg = Region(*small.shape[:2], analysis=True, wanted=frozenset(wanted),
                  white=white_level(img))
     try:

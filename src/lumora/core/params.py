@@ -41,6 +41,10 @@ class BaseParams(BaseModel):
         default_factory=list, description="profile 'camera': 9 x 3 weights of the colour "
                                           "change after the curve (lumora.single.base."
                                           "colour_terms), greys unchanged; empty = none")
+    calm: float = Field(
+        0.0, ge=0, le=1, description="profile 'camera': fine colour differences up to about this "
+                                     "size (share of the lightness) are smoothed before the "
+                                     "look makes them stronger; lightness stays sharp")
     baseline_exposure_ev: float | None = Field(
         None, ge=-3, le=3, description="Override the file's BaselineExposure (DNG)")
 
