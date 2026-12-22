@@ -31,7 +31,8 @@ MIN_LIKE = 0.8  # correlation of the coarse picture with the camera's
 MAX_OFF = 0.08  # mean difference of the coarse lightness
 RIDGE = 0.01  # how much evidence it takes to change colours
 MAX_MIX = 0.35
-SHIFT_CARE = 0.001  # price of moving colours the photo does not contain
+SHIFT_CARE = (0.03, 0.01, 0.003, 0.001, 0.0003, 0.0001, 0.00003)  # price of moving colours
+SHIFT_REACH = 0.15  # how far any colour may move for it (encoded, root mean square)
 MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
 GENERAL_MIX = 0.7
 
@@ -147,13 +148,19 @@ def _shift(img: np.ndarray, cam: np.ndarray) -> list[tuple[float, ...]]:
 
     What the fit pays for is how far it moves colours in general, not the size of its
     weights: that kept strange colours calm too, but left the pink snow of a pale evening
-    half way, as all terms are small in pale pictures."""
+    half way, as all terms are small in pale pictures. It moves them as far as SHIFT_REACH
+    allows: how much care that takes differs from photo to photo."""
     a, b = _patches(img), _patches(cam)
     w = _attention(b) * len(b)
     s, t = np.sqrt(a), np.sqrt(b)
     f = colour_terms(s).astype(np.float64)
     fw = f * w[:, None]
-    k = np.linalg.solve(fw.T @ f + SHIFT_CARE * len(f) * _any_colour(), fw.T @ (t - s))
+    general, k = _any_colour(), None
+    for care in SHIFT_CARE:
+        bolder = np.linalg.solve(fw.T @ f + care * len(f) * general, fw.T @ (t - s))
+        if k is not None and np.trace(bolder.T @ general @ bolder) / 3 > SHIFT_REACH ** 2:
+            break
+        k = bolder
     return [tuple(round(float(v), 4) for v in row) for row in k]
 
 
