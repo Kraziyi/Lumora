@@ -314,3 +314,15 @@ def test_a_warm_glow_runs_into_white_without_green(light):
     out = linear_to_srgb(np.clip(work_to_srgb(render(img.astype(np.float32),
                                                      EditParams(base=base), meta=RAW)), 0, 1))
     assert (out[..., 1] - out[..., 0]).max() < 0.012
+
+
+def test_a_glow_lifted_to_nearly_white_has_no_mint():
+    """The curve lifts a middle tone to pale: still not green."""
+    lifted = HARSH.model_copy(update={"shift": [], "curve": [(0, 0), (0.5, 0.8), (0.7, 0.95),
+                                                              (1, 1)]})
+    glow = np.array([[[0.9, 0.9, 0.45], [0.95, 0.95, 0.5], [0.85, 0.8, 0.45]]], np.float32)
+    out = render(glow, EditParams(base=lifted), meta=RAW)[0]
+    assert (out[:, 1] - np.maximum(out[:, 0], out[:, 2])).max() < 0.02
+    green = np.array([[[0.1, 0.6, 0.1]]], np.float32)  # an aurora stays one
+    shown = render(green, EditParams(base=lifted), meta=RAW)[0, 0]
+    assert shown[1] > 2 * max(shown[0], shown[2])

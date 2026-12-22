@@ -273,6 +273,45 @@ denoise 'background' (noise_luminance 0.5-0.9), hardly the bird (<= 0.2: barbs a
 - deblur.amount only when edges of the bird are doubled along one direction."""
 
 
+NATURAL_GUIDE = """Finish: natural. Keep the photo's own look and light: it should pass for a \
+better exposure of the same moment. Repair, balance, a few local touches."""
+
+CRAFTED_GUIDE = """Finish: crafted. The photographer wants an elaborate, authored picture and \
+the light rebuilt. This replaces the advice above about few and small changes; being darker or \
+of another colour than the camera is fine here, damage is not.
+1. Decide `light_design` first and put it in the plan: {"light": where the light in the photo \
+comes from and what it touches, "first_look": the one place the eye goes first, "quiet": what \
+steps back, "depth": how near, middle and far separate, "colour": light against shade}.
+2. Build it in stages (base, light, colour, finish), so each can be judged:
+- base: hold the whole frame down first (often -0.3 to -0.8 EV) so that light has room.
+- light: 4-8 local edits do most of the work. Open the first look by 0.4-1 EV with soft radial \
+masks along what is already lit; burn corners, empty sky and bright distractions by 0.3-0.8 EV. \
+light.sculpt 0.3-0.6 gives slopes, clouds and walls volume. light.rays only where beams are \
+already hinted at: [{x, y: the source, may lie outside 0..1; strength 0.2-0.5, length, \
+threshold, warmth, aim_deg: 0 right, 90 down; spread_deg, mask}]; light.glow 0.15-0.35 around \
+the source.
+- colour: warm the light, cool the shade, two or three families in all. Finished work of this \
+kind is less saturated than it seems: mute what is not the subject instead of raising vibrance.
+- finish: local clarity and sharpening on the first look, softness elsewhere.
+What such pictures measure: median luma 0.23-0.4, darkest 5 % at 0.06-0.1 (deep, not empty \
+black), brightest 5 % at 0.65-0.85, the brightest small area about 2.3 times the mean.
+Follow the light that is there; never light a side it cannot reach. A radial mask across a \
+skyline lights the sky behind too: intersect it with the object's mask (segment_object), a \
+luminance or a colour range; when a cut-out object is opened up, subtract 'sky' from its mask, \
+or the sky's noise lights up as a rim. Keep rays off what stands nearer than the beam (mask). \
+Lifted night foregrounds: take the colour out of the blacks (saturation -0.8 there). Before \
+answering look for rims, grey haze, coloured blacks, bands."""
+
+
+def finish_text(req: GradingRequest) -> str:
+    if req.finish != "crafted":
+        return NATURAL_GUIDE
+    if req.light_design:
+        return (CRAFTED_GUIDE + "\nThe light_design this edit follows (keep it unless asked): "
+                + json.dumps(req.light_design, ensure_ascii=False))
+    return CRAFTED_GUIDE
+
+
 def user_text(req: GradingRequest) -> str:
     cur = req.current.model_dump(exclude_defaults=True, exclude={"local", "version", "base"})
     lens = cur.get("lens", {})
@@ -294,6 +333,7 @@ def user_text(req: GradingRequest) -> str:
         parts.append("Plan being checked: " + json.dumps(req.previous_plan, ensure_ascii=False))
         if req.prompt:
             parts.append(f"Photographer's request: {req.prompt}")
+    parts.append(finish_text(req))
     if req.genre_hint:
         parts.append(f"Genre hint from the photographer: {req.genre_hint}")
     if req.guidance:
@@ -307,6 +347,10 @@ def user_text(req: GradingRequest) -> str:
     parts.append("Current parameters (non-default only): " + json.dumps(cur, default=str))
     parts.append("Current local adjustments: " + json.dumps(
         [_local_summary(i, la) for i, la in enumerate(req.current.local)], default=str))
+    if req.current.local:
+        parts.append("Your `local` is added to these. To change one, put its index in "
+                     "remove_local and send the whole new version, or it applies twice. Values "
+                     "are totals, not steps from the current ones.")
     parts.append("available_masks: " + json.dumps(req.available_masks))
     if "face" in req.available_masks:
         parts.append("Portrait controls:\n" + portrait_guide())

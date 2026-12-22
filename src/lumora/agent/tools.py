@@ -215,25 +215,24 @@ class PrepareEditInput(BaseModel):
     prompt: str | None = None
     genre_hint: str | None = None
     from_node: str | None = Field(None, description="Continue from this state, not HEAD")
+    finish: Literal["natural", "crafted"] | None = Field(None, description=(
+        "natural (default) or crafted: heavy finish, light rebuilt"))
     kind: Literal["edit", "variants"] = "edit"
     n_variants: int = Field(3, ge=2, le=4)
     include_spec: bool = Field(False, description="Also return instructions + schema")
-    guide: list[str] | None = Field(None, description="Guide fragment ids for this photo "
-                                    "(see the guide tool); remembered for later turns")
+    guide: list[str] | None = Field(None, description="Guide fragment ids (guide tool); "
+                                    "remembered for later turns")
     image_side: int | None = Field(None, ge=256, le=2048, description=(
-        "Preview size in pixels; default 1024 for the first look at a photo, then 512 (the "
-        "size submit_edit returns, so an image already shown is not sent again)"))
+        "Preview pixels; default 1024 for the first look, then 512 (as submit_edit returns)"))
 
 
 @tool("prepare_edit", "Start one turn of an AI edit of a photo. Returns the spec_id of the "
-      "task's instructions + answer schema (call get_task_spec once per task per "
-      "conversation; refetch only when spec_id changes), the edit path so far (including the "
-      "photographer's own changes and locked fields) and previews (current state, starting "
-      "point). Look, decide (scene, "
-      "issues, look; follow the prompt), then call submit_edit with a lumora.answer/2 "
-      "envelope (a plan, optionally in stages; 2-4 variants; or one clarifying question) or "
-      "a bare plan. Without a prompt on a fresh photo this asks for a base grade. from_node "
-      "branches from an earlier state.", PrepareEditInput,
+      "task's instructions + answer schema (call get_task_spec once per spec_id), the edit "
+      "path so far (with the photographer's own changes and locked fields) and previews "
+      "(current state, starting point). Look, decide (scene, issues, look; follow the "
+      "prompt), then call submit_edit with a lumora.answer/2 envelope (a plan, optionally in "
+      "stages; 2-4 variants; or one clarifying question) or a bare plan. Without a prompt a "
+      "fresh photo gets a base grade.", PrepareEditInput,
       category="ai",
       decision=Decision("How to edit this photo (scene, issues, look, prompt).", "grading",
                         "rule-based grade"))
@@ -245,11 +244,13 @@ def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
     if inp.guide is not None:
         EditSession.open(inp.input_path).set_guide(inp.guide)
     if inp.from_node is None and inp.kind == "edit" and inp.image_side is None:
-        return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint),
+        return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint,
+                                              inp.finish),
                                  inp.include_spec)
     s = EditSession.open(inp.input_path)
     return external.describe(s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants,
-                                       inp.genre_hint, inp.image_side), inp.include_spec)
+                                       inp.genre_hint, inp.image_side, inp.finish),
+                             inp.include_spec)
 
 
 class SubmitEditInput(BaseModel):
@@ -288,6 +289,7 @@ class AutoEditInput(BaseModel):
     output_path: str | None = None
     strength: float = 1.0
     guide: list[str] | None = None  # guide fragment ids, remembered for later turns
+    finish: Literal["natural", "crafted"] | None = None  # as in prepare_edit
 
 
 @tool("auto_edit", "Let Lumora's built-in model provider chain (rule-based grade as fallback) "
@@ -302,7 +304,7 @@ def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
     if inp.guide is not None:
         EditSession.open(inp.input_path).set_guide(inp.guide)
     return edit_with_providers(inp.input_path, inp.prompt, inp.provider, inp.output_path,
-                               inp.strength)
+                               inp.strength, finish=inp.finish)
 
 
 class ImageInput(BaseModel):

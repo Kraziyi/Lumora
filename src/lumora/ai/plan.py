@@ -40,6 +40,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "retouch": None,
     "mono": None,
     "backdrop": None,
+    "light": None,
     "protect": None,
     "stars": None,
     "detail": None,
@@ -89,6 +90,22 @@ class SceneAnalysis(BaseModel):
     description: str = ""
 
 
+Finish = Literal["natural", "crafted"]
+
+
+class LightDesign(BaseModel):
+    """What a crafted finish is built on, decided before any parameter."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    light: str = Field(min_length=3, description=(
+        "Where the light in the photo comes from and what it touches"))
+    first_look: str = Field(min_length=3, description="The one place the eye goes first")
+    quiet: str = Field(min_length=3, description="What gets darker, softer, less colourful")
+    depth: str = Field("", description="How near, middle and far separate")
+    colour: str = Field("", description="Colour of light against colour of shade")
+
+
 class LocalEdit(BaseModel):
     """A local adjustment: either a semantic `target` or a parametric `mask`."""
 
@@ -134,6 +151,7 @@ class EditPlan(BaseModel):
     version: str = PLAN_VERSION
     scene: SceneAnalysis = SceneAnalysis()
     intent: str = Field("", description="The look being aimed for, one sentence")
+    light_design: LightDesign | None = Field(None, description="Finish crafted only")
     adjustments: dict[str, Any] = Field(
         default_factory=dict, description="Partial EditParams; only the fields to change")
     deltas: dict[str, Any] = Field(
@@ -479,9 +497,17 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
     _cap_hue(base, merged, warnings)
 
     try:
-        return EditParams.model_validate(merged), warnings
+        out = EditParams.model_validate(merged)
     except ValidationError as e:
         raise PlanError(str(e)) from e
+    if "light" in patch:
+        for i, r in enumerate(out.light.rays):
+            missing = sorted(named_in(r.mask) - available_masks) if r.mask is not None else []
+            if missing:
+                raise PlanError(f"light.rays[{i}]: unknown mask {', '.join(missing)}; "
+                                "available masks: " + (", ".join(sorted(available_masks))
+                                                       or "none"))
+    return out, warnings
 
 
 # ---- hue cap --------------------------------------------------------------------------
@@ -578,6 +604,21 @@ def drop_locked(plan: EditPlan, locks: list[str] | set[str]) -> EditPlan:
 
     stages = [st.model_copy(update=stage(st)) for st in plan.stages]
     return plan.model_copy(update={**stage(plan), "stages": stages})
+
+
+def drop_light(plan: EditPlan) -> tuple[EditPlan, list[str]]:
+    """`plan` without light shaping, which only a crafted finish may use."""
+    def without(d: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in d.items() if k != "light"}
+
+    parts = [plan, *plan.stages]
+    if not any("light" in p.adjustments or "light" in p.deltas for p in parts):
+        return plan, []
+    stages = [st.model_copy(update={"adjustments": without(st.adjustments),
+                                    "deltas": without(st.deltas)}) for st in plan.stages]
+    return plan.model_copy(update={
+        "adjustments": without(plan.adjustments), "deltas": without(plan.deltas),
+        "stages": stages}), ["light: sculpt, rays and glow need finish 'crafted'; ignored"]
 
 
 def parse_plan(text: str) -> EditPlan:

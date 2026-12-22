@@ -29,7 +29,8 @@ def scene():
 
 @pytest.fixture(autouse=True)
 def _isolated_ai_config(tmp_path_factory, monkeypatch):
-    """Tests never read the developer's own Lumora configuration or model chain."""
+    """Tests never read the developer's own Lumora configuration, model chain or weights."""
+    monkeypatch.setenv("LUMORA_CACHE", str(tmp_path_factory.getbasetemp() / "no-weights"))
     monkeypatch.setenv("LUMORA_CONFIG", str(tmp_path_factory.getbasetemp() / "no-config.toml"))
     monkeypatch.delenv("LUMORA_GRADER", raising=False)
     monkeypatch.delenv("LUMORA_HOME", raising=False)

@@ -191,7 +191,10 @@ class TorchRender:
             terms = terms * (1 - _smooth(e.amin(-1, keepdim=True), 0.8, 0.97))
             d = (terms @ self.tensor(p.shift)).clamp(-MAX_SHIFT, MAX_SHIFT)
             out = (e + d).clamp(0, 1) ** 2
-        return out
+        r, g, b = out.unbind(-1)
+        pale = 1 - _smooth((g - torch.minimum(r, b)) / g.clamp_min(1e-6), 0.35, 0.6)
+        g = g - _smooth(g, 0.5, 0.75) * pale * (g - torch.maximum(r, b)).clamp_min(0)
+        return torch.stack([r, g, b], -1)
 
     def dehaze(self, x, amount, key):
         field = current_region(*x.shape[:2]).fields.get(f"dehaze:{key}")

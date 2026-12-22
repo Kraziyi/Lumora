@@ -35,6 +35,7 @@ lumora ai prepare photo.ARW          # 基础调色请求（加 --prompt "..." �
 lumora ai submit <请求> answer.json --by claude --out photo.jpg
 lumora ai log photo.ARW              # 编辑树：每个状态、谁做的、HEAD 在哪
 lumora ai checkout photo.ARW n2      # 从旧状态继续（还有 undo、redo）
+lumora ai prepare photo.ARW --finish crafted   # 重度精修、重塑光影；默认 natural，保留原味
 lumora ai prepare photo.ARW --prompt "给三个方向" --kind variants; lumora ai select photo.ARW n7
 lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # 手动修改，之后的 AI 轮次不能改
 lumora ai compare photo.ARW n5       # 前后对比图（还有 preview、strength、rate、lock）

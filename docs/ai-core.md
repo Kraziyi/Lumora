@@ -122,6 +122,10 @@ White without detail (the sun, the moon) stays white when exposure or highlights
 | Lock | fields the person set by hand (auto-locked) or locked explicitly; the AI cannot change them, the rule fallback removes them first |
 | Rating | good/bad + note on a node; also appended to the folder's `.lumora/taste.md`, which every later turn sees |
 
+How far an edit goes is the person's choice per turn: finish `natural` (default) or `crafted`,
+which rebuilds the light from a written `light_design`. It is stored on the node and inherited
+along the branch; see "Two finishes" in docs/tools.md.
+
 What the AI sees each turn: the HEAD preview, the base preview, optionally a comparison
 node, the path from root to HEAD (who changed what, including manual changes), locks,
 feedback on earlier nodes and unchosen variants, taste notes, and the request kind
