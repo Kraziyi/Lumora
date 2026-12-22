@@ -54,6 +54,7 @@ RIM_COLOUR = 0.12  # max log R/G difference of the rim from the face's skin
 INNER_CORNER = 0.27  # inner eye corner, as a share of the way from one eye to the other
 EYE_CLEAR = 0.15  # IOD kept clear round each inner eye corner
 FACE_ONLY = 0.25  # face spots lie inside the face mask (above this value)
+FACE_GROW = 0.15  # ... grown by this much (IOD)
 MAX_SPOTS_SURE = 60  # more candidates than this on one face: keep the strongest
 MAX_SPOTS_PER_FACE = 300
 CLUSTER_NEAR = 0.15  # a bump with two others this close (IOD) is part of a patch of acne
@@ -64,7 +65,7 @@ BUMP_REACH = 0.035  # a bump's highlight and shadow lie this close together (IOD
 BUMP_SEEN = 0.03  # and both are at least this strong (log luminance)
 BUMP_GAIN = 1.0  # weight of a bump against the pores' own light/shade pairs
 BUMP_SCALE = 0.01  # blur (IOD) before looking for bumps
-EDGE_RAMP = 0.15  # max log-luminance fall across a spot's rim (a shadow edge beyond)
+EDGE_STEP = 0.08  # max departure (log luminance) of the rim from a smooth fall-off of light
 BG_MEDIAN = 0.2  # window of the edge-keeping skin-level estimate, in IOD
 FEATURES = ("eyes", "brows", "lips", "teeth")
 
@@ -195,7 +196,12 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             skin = skin * (1.0 - np.clip(sub(masks["hair"]), 0, 1))
         if face is not None and "face" in masks:
             # spots of a face lie on that face, not on hair, ears, straps or jewellery
-            skin = skin * (sub(masks["face"]) > FACE_ONLY)
+            # (grown a little: on a turned head the near temple lies past the face
+            # ellipse, 9369's acne among it)
+            fg = max(3, int(round(2 * FACE_GROW * iod)) | 1)
+            skin = skin * (cv2.dilate((sub(masks["face"]) > FACE_ONLY).astype(np.uint8),
+                                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
+                                                                (fg, fg))) > 0)
         feat = np.zeros_like(skin)
         for k in FEATURES:
             if k in masks:
@@ -420,11 +426,13 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                 # light falling off across the rim: the spot sits on a shadow's edge (side
                 # of the nose, eye corner, nostril rim), where a heal leaves a pale disc
                 # (on the whole ring: a piece split off a spot has only one side as rim)
-                rw = ring & valid
+                rw = (rr > r_h) & (rr <= max(2.2 * r_h, 0.1 * iod)) & valid
                 ax_, ay_ = xx_[rw] - cx, yy_[rw] - cy
                 a = np.stack([ax_, ay_, np.ones_like(ax_)], 1)
-                gx, gy, _ = np.linalg.lstsq(a, low_y[rw], rcond=None)[0]
-                sure = float(np.hypot(gx, gy)) * 4.4 * max(r_h, 0.04 * iod) <= EDGE_RAMP
+                coef = np.linalg.lstsq(a, low_y[rw], rcond=None)[0]
+                # a smooth fall-off of light is fine (the heal follows it); a step is not
+                step_ = np.abs(low_y[rw] - a @ coef)
+                sure = float(np.percentile(step_, 90)) <= EDGE_STEP
             if sure:
                 ty, trg = float(low_y[rim].mean()), float(low_rg[rim].mean())
                 best = np.inf
