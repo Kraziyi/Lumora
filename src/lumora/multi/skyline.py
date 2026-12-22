@@ -92,7 +92,8 @@ def blend_sky_and_ground(sky_stack: np.ndarray, as_shot: np.ndarray, mask: np.nd
     """Composite (H x W x 3) and a report: horizon_step_px, band_px, occluder_pct (share of
     the sky taken from the as-shot stack because something stands there) and
     seam_contrast_pct (median background difference between the two stacks where the
-    blend ramps: near 0 means no visible seam)."""
+    blend ramps: near 0 means no visible seam); `matte` is the share of the sky stack in
+    every pixel (H x W, 0..1), for steps that must only touch the sky."""
     import cv2
 
     h, w = mask.shape
@@ -111,5 +112,5 @@ def blend_sky_and_ground(sky_stack: np.ndarray, as_shot: np.ndarray, mask: np.nd
         seam = float(np.median(np.abs(ys[ramp] - yg[ramp])) / lvl * 100)
     report = {"horizon_step_px": horizon_step_px(mask), "band_px": band,
               "occluder_pct": round(float(occ.mean() * 100), 3),
-              "seam_contrast_pct": round(seam, 2)}
+              "seam_contrast_pct": round(seam, 2), "matte": wgt}
     return out, report

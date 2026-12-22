@@ -105,3 +105,16 @@ def test_blend_weight_ramps_above_the_band(band):
     assert (col[40:] == 0).all() and col[40 - int(band) + 1] == 0
     assert col[40 - int(2 * band) - 2] == pytest.approx(1.0, abs=1e-3)
     assert np.all(np.diff(col[:40]) <= 1e-6)  # falls monotonically towards the ground
+
+
+def test_the_matte_says_where_the_sky_stack_was_used():
+    from lumora.multi.skyline import blend_sky_and_ground
+
+    sky = np.full((80, 120, 3), 0.2, np.float32)
+    ground = np.full((80, 120, 3), 0.1, np.float32)
+    mask = np.zeros((80, 120), np.float32)
+    mask[:50] = 1
+    out, report = blend_sky_and_ground(sky, ground, mask)
+    m = report["matte"]
+    assert m.shape == mask.shape and m[0].min() == 1 and m[50:].max() == 0
+    np.testing.assert_allclose(out, ground + (sky - ground) * m[..., None], atol=1e-6)

@@ -19,4 +19,4 @@ id = "retouch"
 need = "should"
 stage = 70
 tools = ["detect_blemishes", "detect_stray_hairs", "edit_face_closeups"]
-why = "blemishes are healed, not smoothed: retouch.blemish_removal (about 0.5) plus heal spots for what it misses; check on the face close-up (mark: true), stray hairs with retouch.stray_hair_removal; then even skin colour, micro dodge & burn, under_eye, teeth and eyes"
+why = "blemishes are healed, not smoothed: retouch.blemish_removal (about 0.5) plus heal spots for what it misses; check on the face close-up (mark: true), stray hairs with retouch.stray_hair_removal; then even skin colour; its view: uneven shows the patches to even out with micro dodge & burn, under_eye, teeth and eyes"

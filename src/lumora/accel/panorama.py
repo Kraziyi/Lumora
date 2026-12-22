@@ -46,12 +46,17 @@ def _fill(image, valid):
     return torch.where(valid[..., None] > 0, image, filled)
 
 
-def stitch(frames, model, projection, exposure, seams, scale, device):
+def stitch(frames, model, projection, exposure, seams, scale, device, skies=None):
     fs = [frames[i] for i in model.kept]
     corners, imgs, masks = pano._warp_all(fs, model, projection, scale, device=device)
-    gains = (pano.estimate_gains(corners, imgs, masks) if exposure and len(imgs) > 1
-             else np.ones(len(imgs), np.float32))
-    blend = (pano._seam_masks(fs, model, projection, masks, corners)
+    sk = [skies[i] for i in model.kept] if skies is not None else None
+    gains, ground = np.ones(len(imgs), np.float32), None
+    if exposure and len(imgs) > 1:
+        gains, ground, maps = pano.frame_gains(fs, model, projection, scale, corners, imgs,
+                                               masks, sk)
+        if ground is not None:
+            imgs = [im * g for im, g in zip(imgs, maps, strict=True)]
+    blend = (pano._seam_masks(fs, model, projection, masks, corners, skies=sk)
              if seams and len(imgs) > 1 else masks)
     x0, y0, w, h = pano._canvas(corners, imgs)
     levels = int(np.clip(np.ceil(np.log2(max(1., np.sqrt(w * h) * .05))) - 1, 1, 10))
@@ -68,7 +73,8 @@ def stitch(frames, model, projection, exposure, seams, scale, device):
         x, y = cx - x0, cy - y0
         valid = place(masks[i] > 0, x, y)
         torch.maximum(cover, valid, out=cover)
-        rgb = _fill(place(imgs[i], x, y).mul_(float(gains[i])), valid)
+        rgb = _fill(place(imgs[i], x, y).mul_(
+            1.0 if ground is not None else float(gains[i])), valid)
         weight = place(blend[i] > 0, x, y)
         for k in range(levels + 1):
             if k < levels:
@@ -90,4 +96,5 @@ def stitch(frames, model, projection, exposure, seams, scale, device):
         band /= den.pop().clamp_min_(1e-6)[..., None]
         out = band if out is None else _expand(out, band) + band
     out.clamp_min_(0).mul_(cover[..., None])
-    return {"panorama": out.cpu().numpy(), "mask": cover.cpu().numpy(), "gains": gains}
+    return {"panorama": out.cpu().numpy(), "mask": cover.cpu().numpy(), "gains": gains,
+            "ground_gains": ground}

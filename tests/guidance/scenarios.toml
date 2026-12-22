@@ -1,8 +1,8 @@
 # Guidance evaluation scenarios (#162). The person states the intent; the AI has to find the
 # tools. `must` tools are needed for a correct result, `should` tools are good practice,
 # `order` pairs mean "first call of A comes before first call of B", `forbidden` tools do not
-# belong to this kind of photo. `planned` names steps whose tools do not exist yet (portrait
-# #160, birds #122); they are ignored until a tool of that name is registered.
+# belong to this kind of photo. `planned` names steps whose tools do not exist yet; they are
+# ignored until a tool of that name is registered.
 # `guide` is the fragment `guide {query: intent}` must rank first (#165).
 # Intents come in English and Chinese because the owner writes in Chinese.
 
@@ -114,8 +114,7 @@ guide = "portrait/close-up"
 intent = ["portrait close-up, natural skin, no reshaping", "人像特写，皮肤自然，不要液化"]
 inputs = "single"
 must = ["prepare_edit", "submit_edit"]
-should = ["compute_masks"]
-planned = ["skin retouch (#51)", "dodge and burn (#154)", "skin colour balance (#156)"]
+should = ["compute_masks", "measure_portrait_tone", "detect_blemishes", "edit_face_closeups"]
 forbidden = ["stack_astro", "separate_stars", "detect_meteors", "stack_star_trails", "remove_background"]
 
 [[scenario]]
@@ -124,8 +123,7 @@ guide = "portrait/environmental"
 intent = ["environmental portrait in a street, subject should pop from the background", "环境人像，人物和背景要有分离"]
 inputs = "single"
 must = ["prepare_edit", "submit_edit"]
-should = ["compute_masks"]
-planned = ["subject/background separation metrics (#153)"]
+should = ["compute_masks", "measure_portrait_tone"]
 forbidden = ["stack_astro", "separate_stars", "detect_meteors", "remove_background"]
 
 [[scenario]]
@@ -134,8 +132,7 @@ guide = "bird/perched"
 intent = ["perched kingfisher, sharp eye, clean background", "停枝翠鸟，眼睛清晰，背景干净"]
 inputs = "single"
 must = ["prepare_edit", "submit_edit"]
-should = ["compute_masks"]
-planned = ["bird and eye masks (#118)", "subject-aware denoise (#120)"]
+should = ["detect_objects"]
 forbidden = ["stack_astro", "separate_stars", "detect_meteors", "stitch_panorama"]
 
 [[scenario]]
@@ -143,6 +140,7 @@ id = "bird-in-flight"
 guide = "bird/in-flight"
 intent = ["egret in flight, pick the sharpest frame of the burst and grade it", "白鹭飞版，从连拍里挑最清楚的一张再调色"]
 inputs = "burst"
-must = ["prepare_edit", "submit_edit"]
-planned = ["eye-focus burst culling (#119)"]
+must = ["cull_scan", "prepare_edit", "submit_edit"]
+should = ["detect_objects", "prepare_framing"]
+order = [["cull_scan", "prepare_edit"]]
 forbidden = ["stack_astro", "merge_hdr", "stack_focus", "stitch_panorama"]
