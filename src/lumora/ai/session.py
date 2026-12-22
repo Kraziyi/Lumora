@@ -416,8 +416,78 @@ class EditSession:
             from lumora.masks.semantic import compute_masks
 
             ms = compute_masks(self.frame().data, faces=self._faces)
-            self._masks, self._faces = ms.masks, list(ms.faces or [])
+            self._masks, self._faces = {**ms.masks, **self._own_masks()}, list(ms.faces or [])
         return self._masks
+
+    def _own_masks(self) -> dict[str, np.ndarray]:
+        """Masks cut out for this photo with `add_mask`; they win over computed ones."""
+        import cv2
+
+        h, w = self.frame().data.shape[:2]
+        out = {}
+        for p in sorted((self.dir_for(self.image) / "masks").glob("*.png")):
+            m = cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_UNCHANGED)
+            if m is not None:
+                m = m.astype(np.float32) / 65535
+                out[p.stem] = m if m.shape == (h, w) else cv2.resize(m, (w, h))
+        return out
+
+    def add_mask(self, name: str, points=(), exclude=(), box=None, remove: bool = False,
+                 download: bool = False) -> dict[str, Any]:
+        """Cut out what lies under `points` (or in `box`) and keep it as named mask `name`.
+
+        Coordinates are 0..1 of the photo as the current state shows it (straightened and
+        cropped); the mask itself belongs to the untouched photo."""
+        import re
+
+        import cv2
+
+        from lumora.ai.frames import thumbnail_jpeg
+        from lumora.masks import segment
+        from lumora.single.lens import source_points
+
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name):
+            raise ValueError(f"mask name {name!r}: use a-z, 0-9 and _, starting with a letter")
+        path = self.dir_for(self.image) / "masks" / f"{name}.png"
+        if remove:
+            if not path.exists():
+                raise ValueError(f"no mask {name!r} was cut out for this photo")
+            path.unlink()
+            self._masks = None
+            return {"removed": name}
+        if len(points) + len(exclude) > 32:
+            raise ValueError("at most 32 points")
+        if any(not 0 <= v <= 1 for p in [*points, *exclude, *([box] if box else [])] for v in p):
+            raise ValueError("coordinates are 0..1 of the photo")
+        if download:
+            segment.download()
+        if not segment.ready():
+            raise ValueError("the segmentation model is not downloaded; call segment_object "
+                             "once with models: true to fetch it (41 MB)")
+        img = self.frame().data
+        h, w = img.shape[:2]
+        head = self.node() if self.state.head else None
+        geo = head.params.geometry if head else None
+
+        def back(pts):
+            return [tuple(np.clip(p, 0, 1).tolist())
+                    for p in source_points(np.array(pts, float).reshape(-1, 2), geo, w, h)]
+
+        if box is not None:
+            x, y, bw, bh = box
+            c = np.array(back([(x, y), (x + bw, y), (x, y + bh), (x + bw, y + bh)]))
+            box = (*c.min(0).tolist(), *(c.max(0) - c.min(0)).tolist())
+        m = segment.segment(img, back(points), back(exclude), box)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ok, buf = cv2.imencode(".png", (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
+        path.write_bytes(buf.tobytes())
+        if self._masks is not None:
+            self._masks[name] = m
+        look = self.dir_for(self.image) / "previews" / f"mask_{name}.jpg"
+        look.parent.mkdir(parents=True, exist_ok=True)
+        look.write_bytes(thumbnail_jpeg(img * (0.12 + 0.88 * m[..., None]), 768))
+        return {"name": name, "coverage_pct": round(float(m.mean() * 100), 1),
+                "use": f"local target '{name}'", "images": [str(look)]}
 
     def faces(self) -> list:
         """Faces found on the photo (empty without the face detector's weights)."""

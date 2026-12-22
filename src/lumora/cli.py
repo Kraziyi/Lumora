@@ -60,7 +60,13 @@ def doctor() -> None:
     from lumora.engines.base import status
     from lumora.engines.platesolve import SOLVERS
 
+    from lumora.masks import objects, portrait, segment
+    from lumora.masks.models import DepthAnythingV2Small
+
+    models = {"faces": portrait.yunet_path().exists(), "objects": objects.model_path().exists(),
+              "cut-out": segment.ready(), "depth": DepthAnythingV2Small().ready()}
     typer.echo(json.dumps({"device": describe(), "onnx_providers": available_providers(),
+                           "mask_models_downloaded": models,
                            "tools": status(), "plate_solvers": {
         k: s.available() for k, s in SOLVERS.items()}}, indent=2))
 

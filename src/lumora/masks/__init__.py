@@ -1,8 +1,8 @@
 """Masks: sky, ground, subject, people, depth, luminance/color ranges.
 
 Model choices and licences (see docs/licenses.md):
-- BiRefNet (MIT) for high-quality foreground/sky matting
-- SAM 2 (Apache-2.0) for click-to-refine and video tracking (timelapse)
+- EfficientSAM-Ti (Apache-2.0) cuts out what is pointed at, the sky and the subject
+- YOLOX-s (Apache-2.0) finds the subject: people, birds, animals, vehicles, objects
 - Depth Anything V2 Small (Apache-2.0) only; Base/Large are non-commercial
-- MediaPipe (Apache-2.0) for faces/people
+- YuNet (MIT) for faces
 """
