@@ -218,3 +218,47 @@ def test_session_heals_stray_hairs_and_blemishes_independently(tmp_path, monkeyp
     assert not [h for h in n3.params.heal if h.by == "hair"]
     assert [h for h in n3.params.heal if h.by == "blemish"] == [
         h for h in n2.params.heal if h.by == "blemish"]
+
+
+# ---- nasolabial folds (yi 2026-12-22: folds, acne marks, texture matter most) ----------
+
+def test_smile_lines_fade_but_stay():
+    """The fold's shadow is lifted toward the cheek beside it, never erased (an erased fold
+    looks fake and changes the expression); the crease line and pores keep their detail;
+    the rest of the face does not move. Natural (0.4) fades less than commercial (0.9)."""
+    import cv2
+
+    img, truth, _f, masks = _scene(smile_lines=0.35, pores=0.03)
+    assert "smile_lines" in masks
+    fold = truth["smile_lines"]
+    near = cv2.dilate(fold.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+    cheek = truth["skin"] & near & ~(cv2.dilate(fold.astype(np.uint8),
+                                                np.ones((11, 11), np.uint8)) > 0)
+    base = render(img, EditParams(), masks=masks)
+
+    def gap(x):
+        y = np.log(luminance(x) + 1e-6)
+        return float(np.median(y[cheek]) - np.median(y[fold]))
+
+    def fine(x):
+        y = np.log(luminance(x) + 1e-6).astype(np.float32)
+        return float(np.std((y - cv2.GaussianBlur(y, (0, 0), 1.5))[fold]))
+
+    g0 = gap(base)
+    assert g0 > 0.15
+    natural = render(img, _p(smile_lines=0.4), masks=masks)
+    commercial = render(img, _p(smile_lines=0.9), masks=masks)
+    assert g0 > gap(natural) > gap(commercial) > 0.15 * g0
+    assert gap(natural) < 0.8 * g0 and gap(commercial) < 0.5 * g0
+    for out in (natural, commercial):
+        assert fine(out) == pytest.approx(fine(base), rel=0.2)
+    far = truth["background"] | (truth["skin"] & ~(np.asarray(masks["smile_lines"]) > 0.01))
+    assert np.abs(commercial[far] - base[far]).max() < 1e-3
+
+
+def test_smile_lines_tiled_matches_whole():
+    img, _t, _f, masks = _scene(smile_lines=0.35)
+    p = _p(smile_lines=0.9)
+    a = render(img, p, masks=masks, tile=0)
+    b = render(img, p, masks=masks, tile=160)
+    assert np.abs(a - b).max() < 2e-3

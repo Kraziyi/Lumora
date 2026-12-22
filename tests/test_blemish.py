@@ -477,3 +477,26 @@ def test_portrait_guide_names_only_real_retouch_fields():
 
     named = set(re.findall(r"retouch\.(\w+)", portrait_guide()))
     assert {"heal_skip", "blemish_body"} <= named <= set(RetouchParams.model_fields)
+
+
+def test_freckles_fade_by_the_asked_amount():
+    """yi 2026-12-22: freckles are part of a person; compare a natural fade with a
+    commercial one. retouch.freckles sets how far they fade (0 keeps them)."""
+    from lumora.single.heal import heal
+
+    img, truth, faces, masks = _scene(freckles=12)
+    pts = [(int(fy * SIDE), int(fx * SIDE)) for fx, fy in truth["freckles"]]
+
+    def depth(out):
+        yo = luminance(out)
+        return float(np.mean([yo[r - 8:r + 9, c - 8:c + 9].mean() - yo[r, c] for r, c in pts]))
+
+    d0 = depth(img)
+    res0 = detect_blemishes(img, masks, faces, 0.5, freckles=0.0)
+    assert not [s for s in res0.spots if s.strength < 1]  # freckles not healed at all
+    out = {}
+    for f in (0.4, 0.9):
+        res = detect_blemishes(img, masks, faces, 0.5, freckles=f)
+        assert {s.strength for s in res.spots} >= {f}
+        out[f] = depth(heal(img, res.spots))
+    assert d0 > out[0.4] > out[0.9] and out[0.4] > 0.25 * d0

@@ -593,16 +593,19 @@ class EditSession:
             self._faces = list(detect_faces(self.frame().data)[0])
         return list(self._faces)
 
-    def blemishes(self, sensitivity: float, keep_moles: bool = True, body: bool = False):
+    def blemishes(self, sensitivity: float, keep_moles: bool = True, body: bool = False,
+                  freckles: float = 1.0):
         """Blemishes on the faces (and, with body, the other skin) of the source frame
         (lumora.single.blemish), cached."""
         from lumora.single import blemish
 
-        key = (round(float(sensitivity), 4), bool(keep_moles), bool(body))
+        key = (round(float(sensitivity), 4), bool(keep_moles), bool(body),
+               round(float(freckles), 4))
         if key not in self._blemish_cache:
             self._blemish_cache[key] = blemish.detect_blemishes(
                 self.frame().data, self.masks(), self.faces(), sensitivity,
-                include_moles=not keep_moles, include_body=bool(body))
+                include_moles=not keep_moles, include_body=bool(body),
+                freckles=float(freckles))
         return self._blemish_cache[key]
 
     def stray_hairs(self, sensitivity: float):
@@ -636,13 +639,14 @@ class EditSession:
             if parent is not None and have:
                 pr, cr = parent.params.retouch, p.retouch
                 same = (getattr(pr, field) == want and pr.heal_skip == cr.heal_skip
-                        and (by != "blemish" or (pr.keep_moles, pr.blemish_body)
-                             == (cr.keep_moles, cr.blemish_body)))
+                        and (by != "blemish"
+                             or (pr.keep_moles, pr.blemish_body, pr.freckles)
+                             == (cr.keep_moles, cr.blemish_body, cr.freckles)))
                 if same and have == [hs for hs in parent.params.heal if hs.by == by]:
                     continue
             if by == "blemish":
                 found = self.blemishes(want, p.retouch.keep_moles,
-                                       p.retouch.blemish_body).spots
+                                       p.retouch.blemish_body, p.retouch.freckles).spots
             else:
                 found = self.stray_hairs(want).strokes
             found = _skip_spots(found, p.retouch.heal_skip, self.frame().data.shape)

@@ -781,6 +781,7 @@ class BlemishInput(BaseModel):
     sensitivity: float = Field(0.5, ge=0, le=1, description="Higher finds fainter spots")
     keep_moles: bool = True
     body: bool = Field(False, description="Also the skin away from the faces")
+    freckles: float = Field(0.4, ge=0, le=1, description="How far freckles fade (0 keeps)")
     models: bool = Field(False, description="Download the face detector on first use")
 
 
@@ -803,7 +804,7 @@ def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
         from lumora.masks.portrait import detect_faces
 
         s._faces = list(detect_faces(s.frame().data, backend="model")[0])
-    r = s.blemishes(inp.sensitivity, inp.keep_moles, inp.body)
+    r = s.blemishes(inp.sensitivity, inp.keep_moles, inp.body, inp.freckles)
     out = {"faces": len(s.faces()), **r.to_json()}
     if not s.faces():
         out["notes"] = ["no face found (the face detector's model is downloaded with "

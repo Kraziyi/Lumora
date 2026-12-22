@@ -108,6 +108,12 @@ def portrait_guide() -> str:
                  "value plus your change, or use deltas); local adjustments add up over "
                  "turns, so replace one with remove_local + a new one rather than stacking. "
                  "Stop lifting a face once metrics.camera.added_clipped_pct passes 1.")
+    lines.append("Face cleanup comes first, it matters more than eyes or colour: heal acne "
+                 "and spots (blemish_removal), even red/brown marks (skin_color_evening), "
+                 "fade folds (retouch.smile_lines) and uneven light (micro_dodge_burn), "
+                 "keep pores. Freckles, moles and folds belong to the person: fade, never "
+                 "erase. Levels: portrait_looks cleanup_natural / cleanup_commercial; when "
+                 "unsure, natural.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")

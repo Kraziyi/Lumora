@@ -116,7 +116,7 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
         healed = np.maximum(src + fill, 0)
         alpha = np.maximum(cv2.GaussianBlur(sel.astype(np.float32), (0, 0), max(1.0, r / 4)),
                            cv2.erode(m, np.ones((3, 3), np.uint8)) > 0)[..., None]
-        tgt[:] = tgt + (healed - tgt) * alpha
+        tgt[:] = tgt + (healed - tgt) * (alpha * np.float32(s.strength))
     return out
 
 

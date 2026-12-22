@@ -53,11 +53,13 @@ ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail", "selecti
 # directly; "sky"/"foreground" fall back to a gradient at the model's horizon estimate.
 SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountain", "vegetation",
                     "people", "background", "face", "skin", "eyes", "brows", "under_eyes",
-                    "nose", "lips", "teeth", "cheekbones", "jaw", "forehead", "person", "hair",
+                    "smile_lines", "nose", "lips", "teeth", "cheekbones", "jaw", "forehead",
+                    "person", "hair",
                     "clothes", "bird", "bird_head", "bird_eye")
 TARGET_ALIASES = {"mountains": "mountain", "trees": "vegetation", "ground": "foreground",
                   "eye": "eyes", "eyebrows": "brows", "brow": "brows", "lip": "lips",
                   "mouth": "lips", "under_eye": "under_eyes", "dark_circles": "under_eyes",
+                  "nasolabial": "smile_lines", "laugh_lines": "smile_lines",
                   "cheeks": "cheekbones", "cheekbone": "cheekbones", "chin": "jaw",
                   "jawline": "jaw", "tooth": "teeth", "people": "person", "model": "person",
                   "body": "person", "subject": "person", "backdrop": "background",

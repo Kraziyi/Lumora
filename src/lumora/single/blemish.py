@@ -13,7 +13,7 @@ than `threshold` robust standard deviations of the skin's own texture makes a ca
 A candidate is kept when it is round (creases and hairs are long), between about 2 % and
 12 % of the IOD across, and surrounded by skin. Moles (much darker, not red, larger than a
 freckle, or alone) are kept on the photo unless asked, as they are part of a person's
-identity; freckles (small dark marks, usually many) are healed like spots.
+identity; freckles (small dark marks, usually many) fade by `freckles` (partly healed).
 
 Only skin on the person is searched (skin x person x (1 - hair) when those masks exist), and
 every spot gets its source here: a nearby disk of clean skin (no feature, hair or other
@@ -111,7 +111,7 @@ def _face_iod(face) -> tuple[np.ndarray, np.ndarray, float]:
 
 def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Sequence,
                      sensitivity: float = 0.5, include_moles: bool = False,
-                     include_body: bool = False) -> BlemishResult:
+                     include_body: bool = False, freckles: float = 1.0) -> BlemishResult:
     """Blemishes on the skin of each face in linear working-space `img`.
 
     masks: needs "skin" (from `compute_masks`); "eyes", "brows", "lips", "teeth" are kept
@@ -120,6 +120,8 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
     include_body: also the skin away from the faces (neck, shoulders, arms), at the scale
            of the largest face; reported with face = -1. Off by default: there skin-coloured
            fabric and hair pass for skin too easily (real-photo round 3).
+    freckles: how far freckles fade (HealSpot.strength); 0 leaves them out of the spots
+           (they stay in `found`).
     """
     img = np.asarray(img, np.float32)
     h, w = img.shape[:2]
@@ -331,10 +333,13 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                 dropped += 1
                 continue
             res.found.append(b)
+            fade = freckles if b.kind == "freckle" else 1.0
+            if fade <= 0:
+                continue
             res.spots.append(HealSpot(points=[(b.x, b.y)],
                                       radius=float(min(max(r_px, 1.5) / w, 0.25)),
                                       source=(float(src[0] / sx / w), float(src[1] / sy / h)),
-                                      by="blemish"))
+                                      strength=float(min(fade, 1.0)), by="blemish"))
         if dropped:
             who = f"face {fi}" if fi >= 0 else "body"
             res.notes.append(f"{who}: {dropped} doubtful spot(s) left alone (rim not plain "

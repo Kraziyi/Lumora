@@ -675,8 +675,8 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
                    hotspot: bool = False, blemishes: int = 0, mole: bool = False,
                    wrinkle: bool = False, pores: float = 0.0, under_eye: float = 0.0,
                    stray_hairs: int = 0, freckles: int = 0, long_hair: bool = False,
-                   backdrop: tuple[float, float, float] | None = None
-                   ) -> tuple[np.ndarray, dict]:
+                   backdrop: tuple[float, float, float] | None = None,
+                   smile_lines: float = 0.0) -> tuple[np.ndarray, dict]:
     """A head-and-shoulders "portrait": grey-blue wall, dark hair, skin-coloured face and neck,
     darker shirt, eyes (white sclera, dark iris), brows, red lips and, with `open_mouth`,
     white teeth. The face may be rolled by `roll_deg` (clockwise in the image).
@@ -692,6 +692,8 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     across the nose and upper cheeks (as dark as a mole's edge, but small and many).
     `long_hair`: hair also falls beside the neck over the shoulders; `backdrop`: the wall's
     sRGB colour instead of grey-blue (e.g. a bright warm sky behind a backlit head).
+    `smile_lines`: depth of the nasolabial folds, a soft shadow from each nose wing to
+    beyond the mouth corner with a darker crease line in it (truth "smile_lines").
 
     Returns the linear working-space image and a truth dict: boolean masks "skin", "face",
     "eyes", "brows", "lips", "teeth" and "background", and "landmarks" (normalised (x, y) of
@@ -804,6 +806,19 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     if wrinkle:
         crease = (np.abs(ly + 0.62) < 0.75 / iod) & (np.abs(lx) < 0.35)
         img[crease] = img[crease] * 0.8
+    folds = np.zeros((h, w), np.float32)
+    if smile_lines:
+        for sg in (-1, 1):
+            # segment from the nose wing (0.3, 0.68) to past the mouth corner (0.5, 1.2)
+            ax_, ay_, bx_, by_ = sg * 0.3, 0.68, sg * 0.5, 1.2
+            vx_, vy_ = bx_ - ax_, by_ - ay_
+            t = np.clip(((lx - ax_) * vx_ + (ly - ay_) * vy_) / (vx_ * vx_ + vy_ * vy_), 0, 1)
+            dist = np.hypot(lx - (ax_ + t * vx_), ly - (ay_ + t * vy_))
+            band = np.exp(-(dist / 0.05) ** 2) * np.sin(np.pi * np.clip(t * 1.1, 0, 1))
+            line = np.exp(-(dist / 0.012) ** 2) * (t < 0.9)
+            folds = np.maximum(folds, np.clip(0.7 * band + 0.3 * line, 0, 1))
+        folds *= skin
+        img = img * (1 - smile_lines * folds)[..., None].astype(np.float32)
     circles = np.zeros((h, w), np.float32)
     if under_eye:
         for sx_ in (-0.5, 0.5):
@@ -861,7 +876,7 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
         "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks,
         "shine": shine, "hair": hair, "blemishes": spots, "freckles": freckle_at,
         "mole": mole_at, "wrinkle": crease,
-        "under_eye": circles > 0.3, "hairs": strands}
+        "under_eye": circles > 0.3, "hairs": strands, "smile_lines": folds > 0.3}
 
 
 def bird_scene(h: int = 480, w: int = 720, seed: int = 0, eye: bool = True, right: bool = True,
