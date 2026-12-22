@@ -259,8 +259,9 @@ masks along what is already lit; burn corners, empty sky and bright distractions
 light.sculpt 0.3-0.6 gives slopes, clouds and walls volume. light.rays only where beams are \
 already hinted at: [{x, y: the source, may lie outside 0..1; strength 0.2-0.5, length, \
 threshold, warmth, aim_deg: 0 right, 90 down; spread_deg, mask}]; light.glow 0.15-0.35 around \
-the source; light.haze 0.2-0.5 parts ridges near \
-and far (not with a tall near thing against the sky: distance is guessed from height).
+the source; light.haze 0.2-0.4 parts near from \
+far, by day only (at night it is fog over black); call compute_masks with models first, or \
+distance is guessed from height and a tall near tower fogs too.
 - colour: warm the light, cool the shade, two or three families in all. Finished work of this \
 kind is less saturated than it seems: mute what is not the subject instead of raising vibrance.
 - finish: local clarity and sharpening on the first look, softness elsewhere.

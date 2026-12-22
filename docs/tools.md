@@ -349,7 +349,7 @@ Light shaping (`EditParams.light`, `single/light.py`), all off by default:
 | Parameter | What it does |
 | --- | --- |
 | `sculpt` 0..1 | dodge and burn along the light that is there, up to 1 stop; compared with surroundings of similar brightness, so no rim appears along a skyline; hue kept, lifting fades out near white |
-| `haze` 0..1 | air between near and far: distant land takes the colour of the sky at the skyline, near land stays clear; uses the masks `sky` and `depth` (a downloaded depth model gives real distances, the rule only height in the frame) |
+| `haze` 0..1 | air between near and far: distant land takes the colour of the sky at the skyline, near land stays clear; uses the masks `sky` and `depth` (`compute_masks` with `models: true` gives real distances, the rule only height in the frame) |
 | `rays` (up to 4) | beams from the bright openings of the picture, spreading away from a source at `x`, `y` (may lie outside); `aim_deg`, `spread_deg` and `mask` limit them; they take the colour of the lit haze. No opening, no beam |
 | `glow` 0..1 | bloom around bright areas (Orton effect); deep shade keeps its depth and colour |
 

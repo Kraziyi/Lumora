@@ -12,8 +12,8 @@ notes = "Contests differ: some forbid added light or composites, some want the e
 id = "parts"
 need = "must"
 stage = 61
-tools = ["segment_object"]
-why = "cut out the first look (peak, tower, tree) and what must stay quiet, so light lands on them and not on the sky behind"
+tools = ["segment_object", "compute_masks"]
+why = "compute_masks with models gives the real distances haze needs; cut out the first look (peak, tower, tree) and what must stay quiet, so light lands on them and not on the sky behind"
 
 [[steps]]
 id = "directions"
