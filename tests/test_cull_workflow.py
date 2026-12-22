@@ -384,3 +384,36 @@ def test_state_can_live_outside_the_photo_folder(shoot, tmp_path, monkeypatch):
     monkeypatch.setenv("LUMORA_HOME", str(tmp_path / "home"))
     run_tool("cull_scan", {"folder": str(shoot)})
     assert not (shoot / ".lumora").exists()
+
+
+@pytest.mark.parametrize("flare", [0.15, 0.3])
+def test_eyes_in_flare_are_judged_by_their_own_contrast(flare):
+    img, t = portrait_scene(512, 512)
+
+    def seen(x):  # backlight adds a veil and the exposure is raised
+        return linear_to_srgb(np.clip(x.mean(2) * 0.9 + flare, 0, 1))
+
+    assert min(M.eyes_open(seen(img), _face(t))) >= M.EYE_OPEN
+    assert max(M.eyes_open(seen(close_eyes(img, t)), _face(t))) < M.EYE_OPEN
+
+
+def test_people_in_a_burst_are_not_a_focus_stack():
+    from datetime import datetime, timedelta
+
+    from lumora.ingest.grouping import ShotInfo, grey_thumb, refine, sharp_energy
+
+    y = linear_to_srgb(detail_scene(300, 400).mean(2))
+    soft = cv2.GaussianBlur(y, (0, 0), 3)
+    frames = []
+    for i in range(3):  # another third is sharp in each frame
+        f = soft.copy()
+        f[:, 133 * i:133 * (i + 1)] = y[:, 133 * i:133 * (i + 1)]
+        frames.append(f)
+    t0 = datetime(2026, 1, 1)
+
+    def kind(faces):
+        shots = [ShotInfo(f"{i}.jpg", t0 + timedelta(seconds=i), faces=faces) for i in range(3)]
+        return [g.kind for g in refine(shots, [grey_thumb(f) for f in frames],
+                                       [sharp_energy(f) for f in frames])]
+
+    assert kind(0) == ["focus_stack"] and kind(1) == ["burst"]

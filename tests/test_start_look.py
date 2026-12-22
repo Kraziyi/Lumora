@@ -206,3 +206,14 @@ def test_embedded_preview_is_upright(monkeypatch, tmp_path, flip, tag):
     got = embedded_preview(tmp_path / "a.dng")
     assert got.shape == upright.shape
     assert got[:18, :18].mean() > 0.9 and got[-18:, -18:].mean() < 0.1
+
+
+def test_a_dark_face_does_not_burn_out_the_picture():
+    skin = np.zeros((60, 60), np.float32)
+    skin[20:40, 20:40] = 1
+    img = np.full((60, 60, 3), 0.7, np.float32)  # a bright, not yet white sky
+    img[20:40, 20:40] = 0.05
+    ev = face_exposure(img, skin)
+    assert 0 < ev < 0.55 and (img * 2 ** ev).max() <= 1.0
+    img[:20] = 1.0  # already white: does not hold the rest back
+    assert face_exposure(img, skin) == pytest.approx(ev, abs=0.02)

@@ -6,6 +6,7 @@ import pytest
 
 from lumora.ai.artifacts import artifact_metrics
 from lumora.ai.checks import THRESHOLDS, run_checks
+from lumora.ai.session import EditSession
 from lumora.core.io import to_display, write_linear_tiff
 from lumora.core.params import (
     ColorParams,
@@ -184,3 +185,25 @@ def test_after_an_edit_the_next_steps_are_named(photo):
     done = submit_edit(prepare_edit(photo), {"adjustments": {"tone": {"contrast": 0.2}}})
     assert [n.split(":")[0].split()[0] for n in done["next"]] == ["prepare_framing",
                                                                  "prepare_review"]
+
+
+def test_faces_are_looked_at_with_healed_spots_marked(photo, monkeypatch):
+    from lumora.ai.review import build_review_request
+
+    s = EditSession.open(photo)
+    s._ensure_root()
+    plain = build_review_request(s)
+    assert plain.face_looks == 0
+    asked = []
+
+    def closeups(self, node, side, mark=False, view="color"):
+        asked.append(mark)
+        p = photo.parent / "face.jpg"
+        p.write_bytes(plain.thumbnails[0])
+        return [p, p, p]
+
+    monkeypatch.setattr(EditSession, "closeups", closeups)
+    n = s.tweak({"heal": [{"points": [[0.5, 0.5]], "radius": 0.01}]})
+    req = build_review_request(s, n.id)
+    assert asked == [True] and (req.face_looks, req.healed) == (2, 1)
+    assert len(req.thumbnails) == 2 + len(req.close_looks) + 2

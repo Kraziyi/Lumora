@@ -258,6 +258,15 @@ def estimate_level(img: np.ndarray, max_side: int = 1000) -> dict:
     return out
 
 
+def for_portrait(level: dict) -> dict:
+    """`level` of a photo with a face. Railings, roofs and stairs behind a person run at any
+    angle, and nobody holds a portrait 7 degrees off by accident, so a steep "horizon" is
+    reported but not trusted."""
+    if abs(level["rotate_deg"]) <= STEEP_DEG:
+        return level
+    return {**level, "confidence": min(level["confidence"], UNTRUSTED)}
+
+
 UPRIGHT_SHORTEST = 1 / 16  # of the width: window frames count
 UPRIGHT_LINES = 5  # agreeing lines for full confidence: a tapering tower has only two
 UPRIGHT_MIN_SPREAD = 0.25  # lines this far apart (of the width) show whether they converge

@@ -269,12 +269,14 @@ def build_framing_request(img: np.ndarray, current: GeometryParams | None = None
                           full_size: tuple[int, int] | None = None,
                           faces: list | None = None, upright: bool = False,
                           bird=None) -> FramingRequest:
-    from lumora.single.level import estimate_level, estimate_upright
+    from lumora.single.level import estimate_level, estimate_upright, for_portrait
 
     bad = [f for f in (locked or []) if f not in LOCKABLE]
     if bad:
         raise ValueError(f"unknown lockable fields {bad}; use {LOCKABLE}")
     lv, up = estimate_level(img), estimate_upright(img)
+    if faces:
+        lv = for_portrait(lv)
     h, w = full_size or img.shape[:2]
     return FramingRequest(width=w, height=h, level=lv, upright=up,
                           correct_perspective=upright, current=current or GeometryParams(),

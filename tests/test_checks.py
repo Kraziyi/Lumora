@@ -172,3 +172,13 @@ def test_tilt_left_is_what_framing_measured_minus_the_rotation():
     flat = np.full((100, 150, 3), 0.4, np.float32)
     assert geometry_metrics(flat, level=level)["tilt_deg"] == 1.5
     assert geometry_metrics(flat, 1.4, level=level)["tilt_deg"] == 0.1
+
+
+def test_railings_behind_a_person_are_not_a_tilt():
+    from lumora.single.level import for_portrait
+
+    flat = np.full((100, 150, 3), 0.4, np.float32)
+    level = {"source": "horizon", "confidence": 0.9, "rotate_deg": 9.0}
+    assert "tilt_deg" not in geometry_metrics(flat, level=for_portrait(level))
+    level["rotate_deg"] = 2.0
+    assert geometry_metrics(flat, level=for_portrait(level))["tilt_deg"] == 2.0
