@@ -170,7 +170,7 @@ def portrait_session(tmp_path, monkeypatch):
     weights = tmp_path / "y.onnx"
     weights.write_bytes(b"x")
     monkeypatch.setattr(portrait, "yunet_path", lambda: weights)
-    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path: [
+    monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path, *_: [
         Face.from_landmarks(truth["landmarks"], source="model")])
     return EditSession.open(src), truth
 
