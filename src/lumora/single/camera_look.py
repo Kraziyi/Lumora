@@ -14,6 +14,7 @@ JPEG (another crop, a picture style with local tone mapping, black and white) is
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 
 import cv2
@@ -30,7 +31,7 @@ MIN_LIKE = 0.8  # correlation of the coarse picture with the camera's
 MAX_OFF = 0.08  # mean difference of the coarse lightness
 RIDGE = 0.01  # how much evidence it takes to change colours
 MAX_MIX = 0.35
-SHIFT_RIDGE = 0.0003
+SHIFT_CARE = 0.001  # price of moving colours the photo does not contain
 MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
 GENERAL_MIX = 0.7
 
@@ -132,15 +133,27 @@ def _color_error(img: np.ndarray, cam: np.ndarray) -> float:
     return float((off * _attention(b)).sum())
 
 
+@lru_cache(maxsize=1)
+def _any_colour() -> np.ndarray:
+    """9 x 9: how much `colour_terms` weights move colours in general, squared."""
+    v = np.linspace(0.02, 0.95, 12, dtype=np.float32)
+    f = colour_terms(np.stack(np.meshgrid(v, v, v, indexing="ij"), -1).reshape(-1, 3))
+    return (f.T.astype(np.float64) @ f) / len(f)
+
+
 def _shift(img: np.ndarray, cam: np.ndarray) -> list[tuple[float, ...]]:
     """Weights of `colour_terms` that take the colours of `img` to the camera's. One matrix
-    cannot: a camera turns the glow of one sunset yellow and that of another one pink."""
+    cannot: a camera turns the glow of one sunset yellow and that of another one pink.
+
+    What the fit pays for is how far it moves colours in general, not the size of its
+    weights: that kept strange colours calm too, but left the pink snow of a pale evening
+    half way, as all terms are small in pale pictures."""
     a, b = _patches(img), _patches(cam)
     w = _attention(b) * len(b)
     s, t = np.sqrt(a), np.sqrt(b)
     f = colour_terms(s).astype(np.float64)
     fw = f * w[:, None]
-    k = np.linalg.solve(fw.T @ f + SHIFT_RIDGE * len(f) * np.eye(f.shape[1]), fw.T @ (t - s))
+    k = np.linalg.solve(fw.T @ f + SHIFT_CARE * len(f) * _any_colour(), fw.T @ (t - s))
     return [tuple(round(float(v), 4) for v in row) for row in k]
 
 

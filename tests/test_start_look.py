@@ -17,6 +17,7 @@ from lumora.core.params import (
     ToneParams,
     WhiteBalanceParams,
 )
+from lumora.single.base import colour_terms
 from lumora.single.camera_look import fit_camera_look, start_look
 from lumora.single.grading import FACE_EV_MAX, face_exposure
 from lumora.single.render import render
@@ -260,6 +261,46 @@ def test_a_narrow_glow_keeps_the_colour_the_camera_gave_it(pink):
     got = linear_to_srgb(np.clip(work_to_srgb(render(img, EditParams(base=base), meta=RAW)), 0, 1))
     for y, x0 in ((80, 40), (80, 280), (30, 100)):  # the band twice, the blue clouds
         assert np.abs(got[y, x0] - cam[y, x0]).max() < 0.05, (y, x0, got[y, x0], cam[y, x0])
+
+
+def _alpenglow():
+    """A few lit slopes of pink snow under a large pale sky: (RAW, camera JPEG, lit snow)."""
+    yy, xx = np.mgrid[0:300, 0:450].astype(np.float32)
+    rng = np.random.default_rng(0)
+    t = np.clip(yy / 200, 0, 1)[..., None]
+    sky = (1 - t) * np.float32([0.16, 0.24, 0.42]) + t * np.float32([0.36, 0.33, 0.42])
+    grain = cv2.GaussianBlur(rng.normal(0, 1, yy.shape).astype(np.float32), (0, 0), 2)
+    lit = np.clip(0.5 + 1.5 * grain, 0, 1)[..., None]
+    snow = lit * np.float32([0.62, 0.36, 0.36]) + (1 - lit) * np.float32([0.13, 0.16, 0.27])
+    peak = (yy > 130 + np.abs(xx - 240) * 0.55) & (yy < 210)
+    img = np.where(peak[..., None], snow, sky)
+    img = np.where((yy >= 210)[..., None], np.float32([0.02, 0.025, 0.03]), img)
+    y = (img @ np.float32([0.2126, 0.7152, 0.0722]))[..., None]
+    x = np.maximum(y + 1.35 * (img - y), 0)  # the camera: more colour, reds towards pink
+    red = np.clip((x[..., :1] - x[..., 1:2]) / np.maximum(x[..., :1], 1e-3), 0, 1)
+    x = x * np.concatenate([1 + 0 * red, 1 - 0.25 * red, 1 + 0.1 * red], axis=-1)
+    cam = linear_to_srgb(1 - np.exp(-1.7 * x)).astype(np.float32)
+    return (np.clip(srgb_to_work((img * 0.6).astype(np.float32)), 0, 1), cam,
+            peak & (lit[..., 0] > 0.55))
+
+
+def test_pink_snow_in_a_pale_evening_stays_as_pink_as_in_the_camera():
+    img, cam, lit = _alpenglow()
+    base, info = fit_camera_look(img, cam)
+    assert base is not None, info
+    got = rgb_to_lab(render(img, EditParams(base=base), meta=RAW))[lit].mean(axis=0)
+    want = rgb_to_lab(srgb_to_work(srgb_to_linear(cam).astype(np.float32)))[lit].mean(axis=0)
+    assert want[1] > 17 and abs(got[1] - want[1]) < 3, (got, want)  # was 4 short
+
+
+def test_colours_the_photo_does_not_contain_hardly_move():
+    """A flower too small to be seen by the fit must not change its colour."""
+    img, cam, _ = _alpenglow()
+    base, _ = fit_camera_look(img, cam)
+    v = np.linspace(0.05, 0.95, 8, dtype=np.float32)
+    e = np.stack(np.meshgrid(v, v, v, indexing="ij"), -1).reshape(-1, 3)
+    d = colour_terms(e) @ np.asarray(base.shift, np.float32)
+    assert np.sqrt((d ** 2).mean()) < 0.12
 
 
 def test_the_colour_change_leaves_greys_alone():
