@@ -116,6 +116,12 @@ class BackgroundTask(AITask[BackgroundRequest, BackgroundPlan]):
                               f"{'>' if remove else '<='} {RESIDUAL_PCT_TRIGGER:.0f}%; "
                               "no vignetting division without a model's look")
 
+    def confidence(self, req: BackgroundRequest, out: BackgroundPlan) -> float:
+        """Low without a sky, or when the residual is too close to the trigger to call."""
+        if req.sky_source == "none":
+            return 0.4
+        return 0.5 if 0.8 < req.residual_pct / RESIDUAL_PCT_TRIGGER < 1.25 else 0.9
+
     def dump(self, req: BackgroundRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
 

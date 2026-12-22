@@ -172,6 +172,17 @@ class FramingTask(AITask[FramingRequest, FramingPlan]):
                                       f"({deg:+.2f} deg, confidence {lv['confidence']:.2f})")
         return FramingPlan(reason="rule: no confident tilt measurement; keep as is")
 
+    def confidence(self, req: FramingRequest, out: FramingPlan) -> float:
+        """How sure the measurement is; a small or missing tilt is safe to leave."""
+        if out.perspective_v is not None:
+            return min(0.9, float(req.upright["confidence"]))
+        tilt = abs(float(req.level.get("rotate_deg") or 0.0))
+        if tilt < 0.2 or req.level.get("confidence", 0.0) < 0.2:
+            return 0.9
+        if tilt > RULE_MAX_ROTATE:
+            return 0.4
+        return round(min(0.9, 0.3 + 0.6 * float(req.level["confidence"])), 2)
+
     def dump(self, req: FramingRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
 
@@ -382,7 +393,10 @@ def auto_framing(image, prompt: str | None = None, locked: list[str] | None = No
         p, by = res.output, res.provider
     else:
         p, by = FRAMING_TASK.fallback(req), "rule"
-    return _result(s, _record(s, head.id, p, by, prompt, lk), out)
+    res = _result(s, _record(s, head.id, p, by, prompt, lk), out)
+    if by == "rule":
+        res["confidence"] = FRAMING_TASK.confidence(req, p)
+    return res
 
 
 def set_geometry(image, rotate_deg: float | None = None,

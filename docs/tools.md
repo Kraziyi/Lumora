@@ -174,6 +174,7 @@ not done yet.
 | export | `edit_render` | render a state (default HEAD) as a full-size 16-bit TIFF or JPG/PNG | — |
 | export | `edit_export_many` | export the current edit of many photos into a folder (`<name>.<format>`); one failure does not stop the rest. The whole batch reuses one render context (`device` overrides `LUMORA_DEVICE`, default auto) | — |
 | export | `export_look_lut` | bake the colour part into a .cube LUT | — |
+| multi | `run_pipeline` | the technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`, `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`; writes a linear TIFF ready for `prepare_edit`. Reports per step who decided, confidence and checks; an image only when something fired. `plans` gives your plan for single steps | each step's own task and rule |
 | multi | `prepare_hdr` | prepare an HDR decision: per-frame thumbnails + motion map, exposure, clipped/crushed and motion fractions | merge mode, reference, deghosting, frames to drop / `hdr_merge` |
 | multi | `merge_hdr` | merge a bracket per plan (radiance merge or exposure fusion, deghosting), linear TIFF or preview | plan as above, or rule: radiance merge when EXIF is present, middle exposure as reference (one stop darker if badly clipped), deghost when there is motion |
 | multi | `prepare_focus` | prepare a focus-stack decision: thumbnails + focus map (which frame each pixel comes from), coverage, sharpness, magnification (breathing), alignment quality; optional `areas` (see below) stored in the request and reused; a frame that supplies a whole area cannot be dropped | reference, frames to drop, align or not / `focus_stack` |
@@ -330,9 +331,16 @@ is `auto` plus a `review: {task, tool, reason}` on low-confidence steps naming t
 `prepare_*` tool to let the AI decide; `ai` hands every decision point to the AI as before.
 Executing tools decided by rule (no plan, no provider) return `confidence` (0..1); below 0.6
 they continue with the rule result and add a warning naming the task and confidence. Tasks
-with a confidence today: `hdr_merge` (0.9 when EXIF exposures are known and distinct, else
-0.4–0.5) and `astro_stack` (0.9 when ≤ 25 % frames are rejected and kept frames' FWHM
-differ ≤ 1.3×, else 0.5).
+with a confidence: `hdr_merge` (0.9 when EXIF exposures are known and distinct, else
+0.4–0.5), `astro_stack` (0.9 when ≤ 25 % frames are rejected and kept frames' FWHM
+differ ≤ 1.3×, else 0.5), `panorama_plan` (weakest link between frames; 0.4 with an
+unconnected frame), `focus_stack` (0.4 when a kept frame is misaligned), `background_plan` and
+`milky_way_plan` (0.4 without a sky, 0.5 close to the trigger) and `framing` (from the line
+measurement).
+
+`run_pipeline` chains these steps. In `review` mode an unsure step returns `status: "paused"`
+with a prepared request for that step; the same call with the answer in `plans` goes on from
+there without repeating finished steps (kept in `<output>.steps/` until the run completes).
 
 ## Planned
 
