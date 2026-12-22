@@ -2631,7 +2631,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     keys = sorted(set(plan.keyframes))
     key_views: list = []
     looks: list = []
-    burnt, black = np.zeros(n), np.zeros(n)
+    burnt, black, brightest = np.zeros(n), np.zeros(n), np.zeros(n)
     for i, f in enumerate(files):
         fr = load(Path(f))
         img = downscale(fr.data, inp.max_side) if inp.max_side else fr.data
@@ -2645,6 +2645,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
         looks.append(downscale(look, 256))  # long sequences: keep little per frame
         shown = to_display(look)
         burnt[i], black[i] = ex.burnt_share(shown, 0.996), ex.black_share(shown)
+        brightest[i] = np.percentile(shown.max(axis=2), 99.9)
         if inp.preview is not None and i in keys:
             key_views.append(downscale(rendered, inp.preview.max_side))
     result: dict[str, Any] = {"frames": n, "output_dir": str(out_dir), "decided_by": by,
@@ -2654,7 +2655,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     after = ex.steady_brightness(looks, None if area is None else ex.reference_mask(
         looks[0].shape[:2], plan.reference_area))
     check = ex.exposure_check(before, after, np.array([ex.burnt_share(s) for s in small]),
-                              burnt, black)
+                              burnt, black, brightest)
     chart, data = out_dir / "exposure_check.jpg", out_dir / "exposure_check.json"
     chart.write_bytes(check_chart_jpeg(before, after))
     data.write_text(json.dumps({

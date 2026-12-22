@@ -226,7 +226,8 @@ exposure that puts it there, in linear light and before the grade.
   in between move gradually from one to the next. RAW files only (a JPEG does not say which
   white the camera used). An edit that sets `white_balance.temperature_k` is left alone.
 - **The check** measures the rendered frames. What is burnt out in the file stays burnt out;
-  the warning names the frames.
+  the warning names the frames. It also says when the whole result stays dark, as RAW files
+  without an edited keyframe do.
 
 Off unless the plan asks for them, except in the rule plan. **Size and speed**: `max_side`
 sets the size of the frames, `preset` the size of the video (`h265-4k` is 3840 wide,

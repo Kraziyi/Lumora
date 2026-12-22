@@ -320,3 +320,12 @@ def test_render_measures_the_reference_area(tmp_path):
     data = json.loads(open(res["exposure"]["data_path"], encoding="utf-8").read())
     assert max(np.abs(data["gain_ev"])) < 1e-3
     assert res["exposure"]["largest_jump_ev"]["after"] < 0.01
+
+
+def test_check_says_when_the_whole_result_is_dark():
+    z = np.zeros(5)
+    rep = exposure_check(z, z, z, z, z, brightest=np.full(5, 0.55))
+    assert any("underexposed" in w and "55%" in w for w in rep["warnings"])
+    assert rep["brightest"] == 0.55
+    fine = exposure_check(z, z, z, z, z, brightest=np.array([0.5, 0.6, 0.7, 0.8, 0.9]))
+    assert fine["warnings"] == []

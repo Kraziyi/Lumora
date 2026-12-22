@@ -29,6 +29,7 @@ MAX_LIFT_EV = 2.0  # a deeper lift shows more noise than picture
 WB_MIRED, WB_TINT = 1.0, 1.0  # smallest change of white between two frames that counts
 BURNT_SHARE = 0.001  # of the frame, worth a warning
 BLACK_SHARE = 0.05
+DARK = 0.7  # display value; a sequence whose brightest detail stays below looks underexposed
 
 
 # ---- capture exposure -------------------------------------------------------------------------
@@ -196,9 +197,11 @@ def flicker(path: np.ndarray) -> float:
 
 
 def exposure_check(before: np.ndarray, after: np.ndarray, burnt_before: np.ndarray,
-                   burnt_after: np.ndarray, black_after: np.ndarray) -> dict[str, Any]:
+                   burnt_after: np.ndarray, black_after: np.ndarray,
+                   brightest: np.ndarray | None = None) -> dict[str, Any]:
     """Compare a sequence with its render: brightness curves (log2, one value per frame) and
-    shares of burnt-out and black pixels. Frame numbers in `warnings` start at 0."""
+    shares of burnt-out and black pixels; brightest: display value (0..1) of the brightest
+    detail of each rendered frame. Frame numbers in `warnings` start at 0."""
     def jump(p):
         return round(float(np.abs(np.diff(p)).max()), 4) if len(p) > 1 else 0.0
 
@@ -216,7 +219,12 @@ def exposure_check(before: np.ndarray, after: np.ndarray, burnt_before: np.ndarr
     if len(black):
         warnings.append(f"frames {_ranges(black)}: up to {np.max(black_after):.0%} of the "
                         "frame is black; raise exposure or shadows at the nearest keyframes")
-    return {"largest_jump_ev": {"before": jump(before), "after": jump(after)},
+    peak = None if brightest is None else round(float(np.max(brightest)), 3)
+    if peak is not None and peak < DARK:
+        warnings.append(f"the whole result looks underexposed: nothing is brighter than "
+                        f"{peak:.0%} of white; grade a keyframe, or raise its exposure")
+    return {"brightest": peak,
+            "largest_jump_ev": {"before": jump(before), "after": jump(after)},
             "flicker_ev": {"before": round(flicker(before), 4), "after": round(flicker(after), 4)},
             "burnt_out_max": {"before": round(float(src.max()), 4),
                               "after": round(float(out.max()), 4)},
