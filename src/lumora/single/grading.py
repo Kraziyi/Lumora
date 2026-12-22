@@ -34,6 +34,7 @@ def _analysis_luminance(img: np.ndarray, flat: bool = True) -> np.ndarray:
 SKIN_ZONE_TARGET = 5.7  # lit skin: between zone V (18 % grey) and VI
 FACE_EV_OK = 0.5  # a face this close to right keeps the exposure of the picture
 FACE_EV_MAX = 1.0
+CLIP_ROOM = 0.005
 SKIN_WEIGHT = 0.8  # how much the skin, rather than the whole scene, sets exposure
 
 
@@ -87,7 +88,8 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
 
 def face_exposure(img: np.ndarray, skin: np.ndarray) -> float:
     """Stops that bring a face to where skin belongs, for a picture (linear, as shown) that is
-    already exposed: 0 when the face is about right, at most FACE_EV_MAX."""
+    already exposed: 0 when the face is about right, at most FACE_EV_MAX, and never so much
+    that more than CLIP_ROOM of the picture burns out on top of what already has."""
     import cv2
 
     from lumora.core.color import luminance
@@ -99,7 +101,14 @@ def face_exposure(img: np.ndarray, skin: np.ndarray) -> float:
         return 0.0
     want = 0.18 * 2 ** (SKIN_ZONE_TARGET - 5)
     ev = SKIN_WEIGHT * float(np.log2(want / max(float(np.median(y[m])), 1e-6)))
-    return 0.0 if abs(ev) < FACE_EV_OK else float(np.clip(ev, -FACE_EV_MAX, FACE_EV_MAX))
+    if abs(ev) < FACE_EV_OK:
+        return 0.0
+    if ev > 0:
+        top = np.asarray(img).max(axis=2)
+        left = 1 - float((top >= 0.99).mean()) - CLIP_ROOM
+        room = np.log2(0.99 / max(float(np.quantile(top, left)), 1e-6)) if left > 0 else 0.0
+        ev = min(ev, max(float(room), 0.0))
+    return float(np.clip(ev, -FACE_EV_MAX, FACE_EV_MAX))
 
 
 def auto_base(img: np.ndarray, target_mid: float = 0.18) -> EditParams:

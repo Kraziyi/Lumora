@@ -28,7 +28,9 @@ def test_render_operation(op):
     assert np.all(_bytes(cpu) == _bytes(got), axis=-1).mean() >= 0.999
 
 
-CAMERA = {"base": {"profile": "camera", "curve": [(0, 0), (0.1, 0.06), (0.5, 0.6), (1, 1)],
+CAMERA = {"base": {"profile": "camera", "per_channel": 0.7,
+                   "shift": [(0.1 * i - 0.4, 0.05 * i - 0.2, 0.3 - 0.07 * i) for i in range(9)],
+                   "curve": [(0, 0), (0.1, 0.06), (0.5, 0.6), (1, 1)],
                    "color": [(1.2, -0.1, -0.1), (-0.05, 1.1, -0.05), (0, -0.2, 1.2)]}}
 
 
@@ -38,6 +40,7 @@ CAMERA = {"base": {"profile": "camera", "curve": [(0, 0), (0.1, 0.06), (0.5, 0.6
 def test_camera_look_and_white(tone, tile):
     img = synthetic_frame(410, 305)
     img[:60, :80] = 1.0  # a burnt-out sun
+    img[60:80, :80] = (0.95, 0.9, 0.25)  # its glow
     p = EditParams.model_validate({**CAMERA, "tone": tone})
     cpu = render(img, p, meta={"raw": True}, device="cpu")
     got = render(img, p, meta={"raw": True}, tile=tile, device=DEVICE)

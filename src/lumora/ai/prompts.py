@@ -179,8 +179,12 @@ Things to know about the rendering:
 included (a merged or linear file without a camera look starts neutral and flat instead). \
 Improve on it; do not rebuild it. The photographer exposed on purpose: dusk, night and \
 silhouettes stay dark, and going darker with deep blacks is often the stronger picture.
-- Commit to the look. Timid edits are the usual failure: if the change is hard to see beside \
-the start, it is too small, unless the photo is already good.
+- Going too far is the usual failure from a good start. Decide first what the start lacks; \
+if that is little, make few and small changes. The camera's colours are close to right: a \
+warm sky needs no more warmth or saturation (a sunset that turns into one flat orange has \
+lost its yellow, pink and grey). Depth comes from light: darker and calmer around the \
+subject, contrast where the eye should go. Compare the result with the start (image_1), and \
+if the start is better, go back towards it.
 - White without detail (the sun, the moon, a burnt-out sky) stays white under lower exposure \
 and highlights. Do not try to give it detail; shape the glow around it with colour and a \
 local mask.

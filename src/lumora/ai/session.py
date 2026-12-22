@@ -1243,9 +1243,10 @@ class EditSession:
 
     def _photo_level(self) -> dict[str, Any]:
         if self._level is None:
-            from lumora.single.level import estimate_level
+            from lumora.single.level import estimate_level, for_portrait
 
-            self._level = estimate_level(self.frame().data)
+            level = estimate_level(self.frame().data)
+            self._level = for_portrait(level) if self.faces() else level
         return self._level
 
     def display(self, params: EditParams, max_side: int) -> np.ndarray:

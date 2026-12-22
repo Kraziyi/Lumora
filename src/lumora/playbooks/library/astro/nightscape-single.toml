@@ -5,4 +5,4 @@ aliases = ["astro", "astrophotography", "星野", "nightscape", "single frame", 
 includes = ["base/night"]
 composes_with = ["astro/meteor-shower"]
 grading = "Noise matters most: moderate exposure lift, luminance noise reduction, little clarity; keep the sky a natural dark blue-grey."
-pitfalls = ["no stack: do not push shadows as far as a stacked image"]
+pitfalls = ["a global darkening hides the Milky Way and turns the land black", "no stack: do not push shadows as far as a stacked image"]

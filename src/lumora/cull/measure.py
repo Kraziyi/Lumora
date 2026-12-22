@@ -31,6 +31,7 @@ from lumora.core.image import Frame, linear_to_srgb
 MEASURE_SIDE = 1600
 TILES = 12
 SKIN_TARGET = 0.22  # linear luminance of well exposed skin (about zone 5.5-6)
+EYE_CONTRAST = 0.2  # an eye this much darker than the skin can be judged
 BLURRED = 0.35  # focus_score of a photo blurred by 4 px or more
 EYE_OPEN = 0.5  # at or above: the eyes count as open
 
@@ -129,7 +130,9 @@ def eyes_open(y: np.ndarray, face) -> list[float]:
     """How open each eye of `face` (lumora.masks.portrait.Face) is, 0 closed .. 1 open.
 
     `y` is display luminance. An open eye shows a dark iris about a tenth of the eye
-    distance high; closed lids leave skin with at most a thin lash line."""
+    distance high; closed lids leave skin with at most a thin lash line. Flare and backlight
+    lift the iris towards the skin, so dark means nearer to the darkest part of the eye than
+    to the skin, as long as the eye stands out at all."""
     from lumora.masks.portrait import _frame
 
     h, w = y.shape
@@ -143,7 +146,11 @@ def eyes_open(y: np.ndarray, face) -> list[float]:
         patch = cv2.remap(y.astype(np.float32), px.astype(np.float32), py.astype(np.float32),
                           cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         skin = float(np.percentile(patch, 70))
-        dark = patch < 0.55 * skin
+        deep = float(np.percentile(patch, 2))
+        limit = 0.55 * skin
+        if deep < (1 - EYE_CONTRAST) * skin:
+            limit = max(limit, 0.5 * (skin + deep))
+        dark = patch < limit
         # tallest dark run over the columns, lashes across the whole eye do not add height
         run = np.zeros(n, int)
         best = np.zeros(n, int)

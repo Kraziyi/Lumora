@@ -9,6 +9,7 @@ from lumora.accel.stack import to_device, torch_name
 from lumora.core.color import LUMA, WORK_TO_SRGB, relative_shift_matrix, white_balance_matrix
 from lumora.core.image import _LUT_MIN_SIZE, _table
 from lumora.single.base import (
+    MAX_SHIFT,
     ROLL_KNEE,
     SHOULDER_KNEE,
     TOE_CONTRAST,
@@ -21,6 +22,7 @@ from lumora.single.filters import current_region, sample_resized
 from lumora.single.gamut import CEILING, KNEE
 from lumora.single.tone import (
     _CURVE_N,
+    GOLD,
     _linear_domain_table,
     exposed_white,
     pchip,
@@ -70,6 +72,19 @@ def _tone(x, p, white=1.0):
 def _soft_knee(r, start, end):
     span = (end - start).clamp_min(1e-6)
     return torch.where(r <= start, r, start + span * ((r - start) / span).tanh())
+
+
+def _keep_gold(before, after):
+    r, g, b = before.unbind(-1)
+    y0, y1 = _y(before).clamp_min(1e-6), _y(after).clamp_min(1e-6)
+    cut = (y0 / y1).log2().clamp(0, 1.5)
+    ratio = g / r.clamp_min(1e-6)
+    w = (_smooth((y0 / 0.18).log2(), 0.3, 1.5)
+         * _smooth((torch.minimum(r, g) - b) / torch.maximum(r, g).clamp_min(1e-6), 0.15, 0.6)
+         * _smooth(ratio, 0.45, 0.75) * (1 - _smooth(ratio, 1.1, 1.3)))
+    out = torch.stack([after[..., 0], after[..., 1] * (-GOLD * cut * w).exp2(), after[..., 2]],
+                      -1)
+    return out * (y1 / _y(out).clamp_min(1e-6))[..., None]
 
 
 class TorchRender:
@@ -144,8 +159,12 @@ class TorchRender:
 
     def camera(self, x, p, ev, white):
         x = x.clamp_min(0) * (2.0 ** ev)
+        near = _smooth(x.amin(-1, keepdim=True), 0.45, 0.85)
         if p.color:
-            x = (x @ self.tensor(p.color).T).clamp_min(0)
+            x = torch.lerp((x @ self.tensor(p.color).T).clamp_min(0), x, near)
+        r, g, b = x.unbind(-1)
+        g = g - near[..., 0] * (g - torch.maximum(r, b)).clamp_min(0)
+        x = torch.stack([r, g, b], -1)
         top = (white * 2.0 ** ev - ROLL_KNEE) / (1 - ROLL_KNEE)
         if top > 1 + 1e-6:
             s = (x - ROLL_KNEE).clamp_min(0) / (1 - ROLL_KNEE)
@@ -156,8 +175,23 @@ class TorchRender:
             self.tables[key] = self.tensor(camera_table(p))
         table = self.tables[key]
         lo, hi = x.amin(-1, keepdim=True), x.amax(-1, keepdim=True)
-        a, b = (table[(v.clamp(0, 1).sqrt() * (len(table) - 1) + 0.5).int()] for v in (lo, hi))
-        return a + (x - lo) / (hi - lo).clamp_min(1e-9) * (b - a)
+
+        def curve(v):
+            return table[(v.clamp(0, 1).sqrt() * (len(table) - 1) + 0.5).int()]
+
+        a, b = curve(lo), curve(hi)
+        out = a + (x - lo) / (hi - lo).clamp_min(1e-9) * (b - a)
+        if p.per_channel:
+            out = out + p.per_channel * (curve(x) - out)
+        if p.shift:
+            e = out.clamp(0, 1).sqrt()
+            y, u, v = _y(e), e[..., 0] - e[..., 1], e[..., 2] - e[..., 1]
+            terms = torch.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v],
+                                -1)
+            terms = terms * (1 - _smooth(e.amin(-1, keepdim=True), 0.8, 0.97))
+            d = (terms @ self.tensor(p.shift)).clamp(-MAX_SHIFT, MAX_SHIFT)
+            out = (e + d).clamp(0, 1) ** 2
+        return out
 
     def dehaze(self, x, amount, key):
         field = current_region(*x.shape[:2]).fields.get(f"dehaze:{key}")
@@ -258,16 +292,19 @@ class TorchRender:
         if (not moves and p.curve.is_identity() and p.color == type(p.color)()
                 and not (local and tone.exposure_ev and not self.auto)):
             if local and p.tone.exposure_ev:
-                from lumora.single.tone import expose
+                from lumora.single.tone import apply_tone
 
-                return expose(img, tone.exposure_ev, current_region(*img.shape[:2]).white)
+                return apply_tone(img, tone, current_region(*img.shape[:2]).white)
             return img
-        x = self.upload(img)
+        x = start = self.upload(img)
         white = current_region(*img.shape[:2]).white
         if local:
             x = _expose(x, tone.exposure_ev, white)
             white = exposed_white(white, tone.exposure_ev)
-        x = self.curve(_tone(x, tone, white), p.curve)
+        x = _tone(x, tone, white)
+        if moves or (local and tone.exposure_ev < 0):
+            x = _keep_gold(start, x)
+        x = self.curve(x, p.curve)
         return self.color(x, p.color).cpu().numpy()
 
     def denoise(self, x, d):

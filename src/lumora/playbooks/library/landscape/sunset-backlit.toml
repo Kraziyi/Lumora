@@ -4,5 +4,5 @@ zh = "日出日落、逆光"
 aliases = ["sunset", "sunrise", "backlit", "golden hour", "日落", "日出", "逆光", "黄金时刻", "晚霞", "朝霞"]
 includes = ["landscape/general"]
 composes_with = ["landscape/hdr-bracket"]
-grading = "Keep warmth in the light source and clouds but let shadows stay neutral or cool; protect the sun's halo from clipping; lift backlit foreground with a local mask, not global shadows."
-pitfalls = ["a global warm white balance turns everything orange", "lifting shadows globally makes backlit scenes flat and noisy"]
+grading = "The colour is already there: shape light, hardly touch saturation or warmth. Keep the steps from yellow at the sun over orange to pink and grey; let shadows stay neutral or cool; protect the sun's halo from clipping; lift backlit foreground with a local mask, not global shadows."
+pitfalls = ["more vibrance or warmth on a warm sky melts it into one orange; darken a little instead", "a global warm white balance turns everything orange", "lifting shadows globally makes backlit scenes flat and noisy"]

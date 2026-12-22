@@ -206,3 +206,111 @@ def test_embedded_preview_is_upright(monkeypatch, tmp_path, flip, tag):
     got = embedded_preview(tmp_path / "a.dng")
     assert got.shape == upright.shape
     assert got[:18, :18].mean() > 0.9 and got[-18:, -18:].mean() < 0.1
+
+
+def test_a_dark_face_does_not_burn_out_the_picture():
+    skin = np.zeros((60, 60), np.float32)
+    skin[20:40, 20:40] = 1
+    img = np.full((60, 60, 3), 0.7, np.float32)  # a bright, not yet white sky
+    img[20:40, 20:40] = 0.05
+    ev = face_exposure(img, skin)
+    assert 0 < ev < 0.55 and (img * 2 ** ev).max() <= 1.0
+    img[:20] = 1.0  # already white: does not hold the rest back
+    assert face_exposure(img, skin) == pytest.approx(ev, abs=0.02)
+
+
+def test_the_glow_of_a_low_sun_turns_yellow_like_in_the_camera():
+    """A hue-preserving curve keeps it orange up to a hard white disc (real sunset, 2026-12-22)."""
+    yy, xx = np.mgrid[0:200, 0:300].astype(np.float32)
+    r = np.hypot(xx - 180, yy - 80)
+    glow = 0.1 + 2.2 * np.exp(-r / 14) + 0.55 * np.exp(-r / 70)
+    img = glow[..., None] * np.array([1, 0.52, 0.16], np.float32) * (0.3 + 0.7 * np.exp(
+        -((yy - 80) / 45) ** 2))[..., None]
+    img = np.clip(srgb_to_work(img.astype(np.float32)), 0, 1)
+    x = np.clip(work_to_srgb(img) * 1.5, 0, None)
+    cam = linear_to_srgb(1 - np.exp(-1.25 * x)).astype(np.float32)  # each channel by itself
+    base, _ = fit_camera_look(img, cam)
+    assert base.per_channel > 0
+    got = linear_to_srgb(np.clip(work_to_srgb(render(img, EditParams(base=base), meta=RAW)), 0, 1))
+    for d in (15, 25, 40):  # green says yellow or orange
+        assert abs(got[80, 180 + d, 1] - cam[80, 180 + d, 1]) < 0.04, d
+
+
+def _low_sun(colour, scale=1.0):
+    yy, xx = np.mgrid[0:200, 0:300].astype(np.float32)
+    r = np.hypot(xx - 180, yy - 80)
+    glow = 0.06 + 1.2 * np.exp(-r / 14) + 0.5 * np.exp(-((yy - 80) / 9) ** 2)
+    img = glow[..., None] * np.array(colour, np.float32) + np.array([0.02, 0.035, 0.07])
+    img[yy > 100] = np.array([0.012, 0.016, 0.03])
+    return np.clip(srgb_to_work((img * scale).astype(np.float32)), 0, 1)
+
+
+@pytest.mark.parametrize("pink", [False, True])
+def test_a_narrow_glow_keeps_the_colour_the_camera_gave_it(pink):
+    """The same orange light: one camera picture shows it yellow, another one pink under blue
+    clouds (real sunsets, 2026-12-22: the fix for the first washed out the second)."""
+    img = _low_sun([1, 0.42, 0.2], 0.8)
+    x = np.clip(work_to_srgb(img), 0, None)
+    if pink:
+        red = np.clip((x[..., :1] - x[..., 2:]) / np.maximum(x[..., :1], 1e-3), 0, 1)
+        x = x * np.concatenate([1 + 0 * red, 1 - 0.3 * red, 1 + 1.4 * red], axis=-1)
+    cam = linear_to_srgb(1 - np.exp(-1.6 * x)).astype(np.float32)
+    base, info = fit_camera_look(img, cam)
+    assert base is not None, info
+    got = linear_to_srgb(np.clip(work_to_srgb(render(img, EditParams(base=base), meta=RAW)), 0, 1))
+    for y, x0 in ((80, 40), (80, 280), (30, 100)):  # the band twice, the blue clouds
+        assert np.abs(got[y, x0] - cam[y, x0]).max() < 0.05, (y, x0, got[y, x0], cam[y, x0])
+
+
+def test_the_colour_change_leaves_greys_alone():
+    base, _ = fit_camera_look(_low_sun([1, 0.42, 0.2]), _camera(_low_sun([1, 0.42, 0.2])))
+    base = base.model_copy(update={"shift": [(0.5, -0.4, 0.3)] * 9})
+    ramp = np.repeat(np.linspace(0, 1, 100, dtype=np.float32)[None, :, None], 3, axis=2)
+    assert np.ptp(render(ramp, EditParams(base=base), meta=RAW)[0], axis=1).max() < 2e-3
+
+
+@pytest.mark.parametrize("tone", [ToneParams(highlights=-0.6), ToneParams(exposure_ev=-0.7)])
+def test_a_darkened_yellow_glow_turns_gold_not_green(tone):
+    from lumora.single.tone import apply_tone
+
+    glow = srgb_to_work(srgb_to_linear(np.array([[[1.0, 0.98, 0.5]]], np.float32)))
+    out = apply_tone(glow, tone)
+    shown = work_to_srgb(out)[0, 0]
+    first = work_to_srgb(glow)[0, 0]
+    assert shown[1] / shown[0] < first[1] / first[0] - 0.05
+    assert luminance(out)[0, 0] < 0.95 * luminance(glow)[0, 0]
+    leaf = srgb_to_work(srgb_to_linear(np.array([[[0.6, 0.9, 0.3]]], np.float32)))
+    a, b = apply_tone(leaf, tone)[0, 0], leaf[0, 0]
+    assert np.allclose(a / a.sum(), b / b.sum(), atol=1e-4)  # other colours keep their hue
+
+
+# fitted to a real sunset behind clouds (2026-12-22); it made the burnt-out gap mint green
+HARSH = BaseParams(profile="camera", per_channel=0.35,
+                   color=[(1.3507, -0.6, 0.2493), (0.0, 1.0, 0.0), (0.0889, -0.6, 1.5111)],
+                   shift=[(-0.3, 0.2, -0.3)] * 9)
+
+
+def test_burnt_out_light_never_turns_green():
+    near = np.array([[[0.97, 1, 0.8], [0.93, 1, 0.85], [0.9, 1, 0.9], [1, 0.98, 0.9]]],
+                    np.float32)
+    out = render(near, EditParams(base=HARSH), meta=RAW)[0]
+    assert (out[:, 1] - np.maximum(out[:, 0], out[:, 2])).max() < 0.02
+
+
+@pytest.mark.parametrize("light", [(1, 0.8, 0.5), (1, 0.6, 0.35)])
+def test_a_warm_glow_runs_into_white_without_green(light):
+    """The sensor clips in its own colours, so the edge of white is not the light's colour."""
+    cam_to_work = np.array([[1.6, -0.5, -0.1], [-0.2, 1.5, -0.3], [0, -0.4, 1.4]], np.float32)
+    yy, xx = np.mgrid[0:200, 0:300].astype(np.float32)
+    gap = np.exp(-((yy - 90 - 8 * np.sin(xx / 25)) / 12) ** 2) * (0.6 + 0.4 * np.sin(xx / 40))
+    scene = (0.05 + 2.5 * gap)[..., None] * np.array(light, np.float32)
+    scene = scene + np.array([0.03, 0.04, 0.06]) * (1 + 0.3 * np.sin(xx / 17 + yy / 9))[..., None]
+    work = srgb_to_work(scene.astype(np.float32))
+    img = np.clip(work @ np.linalg.inv(cam_to_work).T, 0, 1) @ cam_to_work.T
+    shown = np.clip(work_to_srgb(work), 0, None) * 1.4
+    camera = linear_to_srgb(1 - np.exp(-1.5 * shown)).astype(np.float32)
+    base, info = fit_camera_look(np.maximum(img, 0).astype(np.float32), camera)
+    assert base is not None, info
+    out = linear_to_srgb(np.clip(work_to_srgb(render(img.astype(np.float32),
+                                                     EditParams(base=base), meta=RAW)), 0, 1))
+    assert (out[..., 1] - out[..., 0]).max() < 0.012
