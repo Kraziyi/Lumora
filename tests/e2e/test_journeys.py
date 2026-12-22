@@ -8,6 +8,7 @@ short; add a step to an existing journey before adding a new one.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -21,6 +22,31 @@ def _session(photo):
     from lumora.ai.session import EditSession
 
     return EditSession.open(photo)
+
+
+def test_two_finishes_side_by_side(cli, photo, answer):
+    """The same photo once with its own look and once with rebuilt light."""
+    light = {"light": {"sculpt": 0.5, "glow": 0.3}, "tone": {"exposure_ev": -0.4}}
+    req = cli("ai", "prepare", photo).json()
+    assert "Finish: natural" in req["message"]
+    res = cli("ai", "submit", req["request"], answer(light)).json()
+    assert any("crafted" in w for w in res["warnings"])
+    assert _session(photo).node("n1").params.light.is_identity()
+
+    req = cli("ai", "prepare", photo, "--finish", "crafted", "--from", "n0").json()
+    assert "light_design" in req["message"]
+    r = cli("ai", "submit", req["request"], answer(light), check=False)
+    assert r.code != 0 and "light_design" in r.out + r.err
+    plan = json.loads(Path(answer(light)).read_text())
+    plan["plan"]["light_design"] = {"light": "low sun at the left", "first_look": "the sun",
+                                    "quiet": "the upper sky"}
+    path = photo.with_name("crafted.json")
+    path.write_text(json.dumps(plan))
+    res = cli("ai", "submit", req["request"], path).json()
+    s = _session(photo)
+    assert s.finish("n1") == "natural" and s.finish(res["head"]) == "crafted"
+    assert s.node(res["head"]).parent == "n0" and s.node(res["head"]).params.light.sculpt == 0.5
+    assert cli("ai", "prepare", photo, "--finish", "wild", check=False).code != 0
 
 
 def test_j1_scenario1_cli(cli, photo, answer, tmp_path):

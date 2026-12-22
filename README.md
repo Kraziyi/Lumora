@@ -38,6 +38,7 @@ lumora ai prepare photo.ARW          # base grade request (or --prompt "..." to 
 lumora ai submit <request> answer.json --by claude --out photo.jpg
 lumora ai log photo.ARW              # the edit tree: every state, who made it, HEAD
 lumora ai checkout photo.ARW n2      # continue from an earlier state (also: undo, redo)
+lumora ai prepare photo.ARW --finish crafted   # heavy finish that rebuilds the light; default: natural
 lumora ai prepare photo.ARW --prompt "three directions" --kind variants; lumora ai select photo.ARW n7
 lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # by hand; locked for later AI turns
 lumora ai compare photo.ARW n5       # before | after image (also: preview, strength, rate, lock)

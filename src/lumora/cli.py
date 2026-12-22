@@ -226,6 +226,15 @@ def _fail(e: Exception) -> None:
     raise typer.Exit(1) from e
 
 
+FINISH_HELP = ("natural: keep the photo's own look, light finishing (default); crafted: heavy "
+               "finish that rebuilds the light. Later turns keep the choice")
+
+
+def _check_finish(finish: str | None) -> None:
+    if finish not in (None, "natural", "crafted"):
+        _fail(ValueError("--finish must be natural or crafted"))
+
+
 @ai_app.command("prepare")
 def ai_prepare(
     image: Path,
@@ -238,6 +247,7 @@ def ai_prepare(
     n: Annotated[int, typer.Option(help="Number of variants")] = 3,
     guide: Annotated[str | None, typer.Option(
         help="Guide ids for this kind of photo, comma separated (see `lumora guide`)")] = None,
+    finish: Annotated[str | None, typer.Option(help=FINISH_HELP)] = None,
     full: Annotated[bool, typer.Option("--full", help="Include the full spec")] = False,
 ) -> None:
     """Prepare an edit turn for an AI: previews, instructions, the edit path, answer schema.
@@ -251,10 +261,12 @@ def ai_prepare(
 
     if kind not in ("edit", "variants"):
         _fail(ValueError("--kind must be edit or variants"))
+    _check_finish(finish)
     try:
         if guide:
             _session(image).set_guide([g.strip() for g in guide.split(",") if g.strip()])
-        req = _session(image).prepare(prompt, kind, from_node, n, genre)  # type: ignore[arg-type]
+        req = _session(image).prepare(  # type: ignore[arg-type]
+            prompt, kind, from_node, n, genre, finish=finish)
     except KeyError as e:
         _fail(e)
     d = external.describe(req, include_spec=full)
@@ -302,11 +314,13 @@ def ai_auto(
     local_only: Annotated[bool, typer.Option(help="Never send the preview off this machine")]
     = False,
     strength: float = 1.0,
+    finish: Annotated[str | None, typer.Option(help=FINISH_HELP)] = None,
 ) -> None:
     """Headless: let a built-in model provider decide (rule-based grade as fallback). With
     several photos each gets its own turn; a photo that fails is reported and the rest go on."""
     from lumora.ai.edit import edit_with_providers
 
+    _check_finish(finish)
     if out and len(images) > 1:
         raise ValueError("--out takes one photo; use --out-dir for several")
     if format not in ("tif", "jpg", "png"):
@@ -316,7 +330,8 @@ def ai_auto(
         dst = out or (out_dir / f"{image.stem}.{format}" if out_dir else None)
         try:
             res = edit_with_providers(image, prompt, provider, dst, strength,
-                                      allow_remote=False if local_only else None)
+                                      allow_remote=False if local_only else None,
+                                      finish=finish)
         except Exception as e:  # noqa: BLE001
             if len(images) == 1:
                 raise

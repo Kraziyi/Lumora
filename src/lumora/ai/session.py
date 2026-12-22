@@ -39,8 +39,10 @@ from lumora.ai import external
 from lumora.ai.answer import EDIT, Answer
 from lumora.ai.plan import (
     EditPlan,
+    Finish,
     apply_stages,
     changed_paths,
+    drop_light,
     flatten,
     is_locked,
     lock_violations,
@@ -88,7 +90,10 @@ class Node(BaseModel):
                 "turn": self.turn, "prompt": self.prompt, "label": self.label,
                 "intent": self.plan.intent if self.plan else "", "message": self.message,
                 "changed": self.changed[:20], "warnings": self.warnings,
-                "rating": self.rating.model_dump() if self.rating else None}
+                "rating": self.rating.model_dump() if self.rating else None,
+                **({"finish": self.extra["finish"]} if "finish" in self.extra else {}),
+                # light added or moved: some competitions want to know
+                **({} if self.params.light.is_identity() else {"relit": True})}
 
 
 class SessionState(BaseModel):
@@ -917,7 +922,7 @@ class EditSession:
         return f"{head}{prompt}: {n.kind} {what}".rstrip(": ")
 
     def _request(self, node: Node, prompt: str | None, kind: str, n_variants: int,
-                 genre_hint: str | None, max_side: int):
+                 genre_hint: str | None, max_side: int, finish: str | None = None):
         path = [self._describe_step(n) for n in self.path(node.id)[1:]]
         feedback = list(self.state.feedback)
         pc = self.state.pending_clarify
@@ -937,7 +942,21 @@ class EditSession:
             genre_hint=genre_hint, guidance=self._guidance(genre_hint), max_side=max_side,
             base=root.params if node.id != root.id else None,
             request_kind=kind, n_variants=n_variants, locks=list(self.state.locks),
-            path=path, feedback=feedback)
+            path=path, feedback=feedback, finish=finish or self.finish(node.id),
+            light_design=self.light_design(node.id))
+
+    def finish(self, node_id: str | None = None) -> str:
+        """How this state is finished: "natural" keeps the photo's own look, "crafted"
+        rebuilds its light. Chosen per turn, inherited by later states of the branch."""
+        if not (node_id or self.state.head):
+            return "natural"
+        return next((n.extra["finish"] for n in reversed(self.path(node_id))
+                     if "finish" in n.extra), "natural")
+
+    def light_design(self, node_id: str | None = None) -> dict[str, Any] | None:
+        """The newest light design on the way to this state."""
+        return next((n.plan.light_design.model_dump() for n in reversed(self.path(node_id))
+                     if n.plan and n.plan.light_design), None)
 
     def _taste(self) -> str:
         return read_taste(self.image.parent)
@@ -968,9 +987,11 @@ class EditSession:
 
     def prepare(self, prompt: str | None = None, kind: Literal["edit", "variants"] = "edit",
                 from_node: str | None = None, n_variants: int = 3,
-                genre_hint: str | None = None, max_side: int | None = None) -> Path:
+                genre_hint: str | None = None, max_side: int | None = None,
+                finish: Finish | None = None) -> Path:
         """Write a request folder for an external AI, bound to `from_node` (default: head).
 
+        finish: "natural" or "crafted"; default: as the state it continues from.
         max_side: preview size; default PREVIEW_SIDE for the first look at a photo and
         CHECK_SIDE after that. The request's images are the state's cached previews, byte
         for byte, so a client that already showed one (e.g. after submit_edit) can skip it
@@ -978,7 +999,7 @@ class EditSession:
         root = self._ensure_root()
         node = self.node(from_node)
         side = max_side or (PREVIEW_SIDE if node.id == root.id else CHECK_SIDE)
-        req = self._request(node, prompt, kind, n_variants, genre_hint, side)
+        req = self._request(node, prompt, kind, n_variants, genre_hint, side, finish)
         d = external.prepare(EDIT, req, self.dir_for(self.image) / "requests", context={
             "image": str(self.image), "node": node.id, "head": self.state.head})
         # the starting point at full preview size: the same file as the first look
@@ -1014,7 +1035,7 @@ class EditSession:
         prompt = req.prompt if req.mode == "prompt" and req.prompt != IMPROVE_PROMPT else None
         stale = ctx.get("head") is not None and ctx["head"] != self.state.head
         res = self._apply_answer(ans, base, by, prompt, strength, extra={"request": name},
-                                 keep_head=stale)
+                                 keep_head=stale, finish=getattr(req, "finish", None))
         if stale and res["nodes"]:
             res["warnings"].insert(0, (
                 f"the edit changed after this request was prepared (HEAD is now "
@@ -1024,7 +1045,8 @@ class EditSession:
 
     def run(self, prompt: str | None = None, kind: Literal["edit", "variants"] = "edit",
             providers=None, allow_remote: bool | None = None, from_node: str | None = None,
-            strength: float = 1.0, previews: bool = True) -> dict[str, Any]:
+            strength: float = 1.0, previews: bool = True,
+            finish: Finish | None = None) -> dict[str, Any]:
         """Headless turn: ask the built-in provider chain (rules as fallback).
 
         providers=None uses the configured chain for this photo's folder (lumora.ai.config);
@@ -1034,12 +1056,13 @@ class EditSession:
 
         self._ensure_root()
         node = self.node(from_node)
-        req = self._request(node, prompt, kind, 3, None, 1024)
+        req = self._request(node, prompt, kind, 3, None, 1024, finish)
         r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent,
                                             task=EDIT.name))
         attempts = [a.__dict__ for a in r.attempts]
         res = self._apply_answer(r.output, node.id, r.provider, prompt, strength,
-                                 extra={"attempts": attempts}, skip_noop=r.provider == "rule")
+                                 extra={"attempts": attempts}, skip_noop=r.provider == "rule",
+                                 finish=req.finish)
         res["attempts"] = attempts
         res["warnings"] = [f"{a['provider']} failed ({a['error']}); used {r.provider}"
                            for a in attempts if not a["ok"]] + res.get("warnings", [])
@@ -1048,7 +1071,8 @@ class EditSession:
     @_mutation
     def _apply_answer(self, ans: Answer, base_id: str, by: str, prompt: str | None,
                       strength: float, extra: dict[str, Any] | None = None,
-                      keep_head: bool = False, skip_noop: bool = False) -> dict[str, Any]:
+                      keep_head: bool = False, skip_noop: bool = False,
+                      finish: str | None = None) -> dict[str, Any]:
         """Add an answer's states under `base_id`. Refuses changes to fields locked now
         (a request may predate a lock). keep_head leaves HEAD where it is (a stale request);
         skip_noop adds no state for an answer that changes nothing (the rule fallback)."""
@@ -1065,8 +1089,14 @@ class EditSession:
             res["clarify"] = ans.clarify.model_dump()
             res["head"] = self.state.head
             return res
-        planned = [(label, plan, apply_stages(base.params, plan, set(self.masks()), strength))
-                   for label, plan in ans.plans()]
+        finish = finish or self.finish(base.id)
+        mark = {"finish": finish} if finish != self.finish(base.id) else {}
+        planned = []
+        for label, plan in ans.plans():
+            plan, notes = drop_light(plan) if finish != "crafted" else (plan, [])
+            stages = apply_stages(base.params, plan, set(self.masks()), strength)
+            stages[-1][2].extend(notes)
+            planned.append((label, plan, stages))
         for _, _, stages in planned:
             bad = lock_violations(base.params, stages[-1][1], self.state.locks)
             if bad:
@@ -1079,7 +1109,7 @@ class EditSession:
         if clamped:
             res["clamped"] = clamped
         self.state.pending_clarify = None
-        if skip_noop and all(not changed_paths(base.params, st[-1][1])
+        if skip_noop and not mark and all(not changed_paths(base.params, st[-1][1])
                              for _, _, st in planned):
             res["head"] = self.state.head
             res["warnings"] = ["the answer changes nothing; no new state was added"] + [
@@ -1101,7 +1131,7 @@ class EditSession:
                     label=label if (label and last) else (name or label),
                     message=ans.message if last else "",
                     suggestions=ans.suggestions if last else [], warnings=warnings,
-                    extra=extra if last else {}))
+                    extra={**(extra if last else {}), **mark}))
                 new.append(node)
                 parent = node
         finals = [n for n in new if n.kind in ("ai", "variant")]
@@ -1198,6 +1228,7 @@ class EditSession:
         from lumora.ai.artifacts import SIDE, artifact_metrics
         from lumora.ai.checks import (
             ANALYSIS_SIDE,
+            LOOK_CHECKS,
             bird_checks,
             camera_metrics,
             geometry_metrics,
@@ -1215,7 +1246,8 @@ class EditSession:
         bird = bird_checks(disp, self.masks(), g) if self.birds() else {}
         damage = {} if n.parent is None else artifact_metrics(
             self.start_view(n.params, SIDE), self._display(n.params, SIDE))
-        return measure(tone=tone_metrics(disp, parent),
+        skip = LOOK_CHECKS if self.finish(n.id) == "crafted" else frozenset()
+        return measure(skip, tone=tone_metrics(disp, parent),
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
                                                  (g.perspective_v, g.perspective_h),
                                                  self._photo_level()),
@@ -1349,7 +1381,9 @@ class EditSession:
                               at=datetime.now(), params=params, turn=n.turn, plan=n.plan,
                               stage=n.stage, base=n.base, prompt=n.prompt,
                               label=f"{n.id} at strength {value:g}",
-                              extra={"of": n.id, "strength": value}))
+                              extra={"of": n.id, "strength": value,
+                                     **({"finish": n.extra["finish"]}
+                                        if "finish" in n.extra else {})}))
         self.state.head = node.id
         return node
 

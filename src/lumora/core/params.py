@@ -429,6 +429,48 @@ class FilmParams(BaseModel):
     lut_strength: float = Field(1.0, ge=0, le=1)
 
 
+class LightRays(BaseModel):
+    """Beams that leave the bright openings of the picture, away from the light source
+    (lumora.single.light). Without something bright near the line from the source there is
+    no beam: light is extended, never invented."""
+
+    x: float = Field(..., ge=-1, le=2, description=(
+        "Where the light comes from (the sun, also behind clouds or outside the frame), "
+        "0..1 of the width"))
+    y: float = Field(..., ge=-1, le=2, description="0..1 of the height from the top")
+    strength: float = Field(0.4, ge=0, le=1)
+    length: float = Field(0.5, ge=0.05, le=1.5, description="Fraction of the diagonal")
+    threshold: float = Field(0.7, ge=0.2, le=0.98, description=(
+        "Display brightness from which something counts as an opening"))
+    warmth: float = Field(0.0, ge=-1, le=1, description=(
+        "0 = the colour of the opening itself, + warmer, - cooler"))
+    aim_deg: float | None = Field(None, ge=0, le=360, description=(
+        "Only beams in this direction: 0 right, 90 down, 180 left; null = all around"))
+    spread_deg: float = Field(60.0, ge=5, le=360, description="Full angle around aim_deg")
+    mask: str | MaskSpec | None = Field(None, description=(
+        "Where beams may show, e.g. 'sky' or a far depth range; keeps near dark shapes "
+        "in front of the light"))
+
+
+class LightParams(BaseModel):
+    """Shape the light that is in the picture (issue #125), after the local adjustments and
+    in this order: sculpt, rays, glow. Everything 0 is identity."""
+
+    sculpt: float = Field(0.0, ge=0, le=1, description=(
+        "Dodge and burn along the light that is there: lit slopes, clouds and walls get "
+        "brighter, shaded ones darker, at most 1 stop; edges stay clean. 0.3-0.6 typical"))
+    rays: list[LightRays] = Field(default_factory=list, max_length=4)
+    glow: float = Field(0.0, ge=0, le=1, description=(
+        "Soft bloom around bright areas (Orton effect); 0.15-0.4 typical"))
+    glow_radius: float = Field(0.025, ge=0.003, le=0.1, description="Fraction of the diagonal")
+    glow_threshold: float = Field(0.6, ge=0, le=0.95, description=(
+        "Display brightness from which light starts to bloom"))
+    glow_warmth: float = Field(0.0, ge=-1, le=1)
+
+    def is_identity(self) -> bool:
+        return not (self.sculpt or self.glow or any(r.strength for r in self.rays))
+
+
 class HealSpot(BaseModel):
     """A spot or stroke to heal (lumora.single.heal)."""
 
@@ -491,6 +533,7 @@ class EditParams(BaseModel):
     detail: DetailParams = DetailParams()
     deblur: DeblurParams = DeblurParams()
     local: list[LocalAdjustment] = []
+    light: LightParams = LightParams()
     heal: list[HealSpot] = []
     film: FilmParams = FilmParams()
     geometry: GeometryParams = GeometryParams()
