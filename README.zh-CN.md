@@ -47,6 +47,8 @@ lumora ai layers photo.ARW photo.psd --region sky   # 带蒙版和分组的 16 �
 lumora ai config --init              # 一次性选好内置模型（模型链、选项、allow_remote）
 lumora --state-dir ~/lumora-state ai prepare photo.ARW   # 会话和笔记不写在照片文件夹里（或设 LUMORA_HOME）
 lumora ai taste photos/ --add "天空不要发紫"   # 口味笔记，这个文件夹里每轮 AI 都能看到
+lumora ai taste raw/ --learn-from finished/          # 从你修好的成片里学习和相机直出的差别
+lumora ai taste raw/ --scene "IMG_1=snow peak, blue hour"   # 给场景起名，不同场景分开学
 lumora tool list                     # 全部工具，按分类列出，附 AI 决策点
 lumora tool run render_image @args.json   # 用 JSON 参数调用任意工具
 lumora mcp                           # 同一批工具提供给 Claude Desktop / Claude Code

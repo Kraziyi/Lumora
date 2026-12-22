@@ -296,3 +296,89 @@ def test_hesitant_grid_output_becomes_a_clean_sky(monkeypatch):
     assert iou(m, truth) > 0.95
     assert m[h // 11:h // 4, w // 9:w // 3][truth[h // 11:h // 4, w // 9:w // 3]].mean() > 0.99
     assert not m[int(0.87 * h):, w // 10:].any()
+
+
+def cloudy_scene(kind, h=300, w=450):
+    """An overcast sky, dark but for a bright break, over a hazy ridge and rough ground."""
+    rng = np.random.default_rng(3)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = np.ones((h, w, 3), np.float32) * (0.24, 0.24, 0.26)
+    img += 0.02 * np.sin(yy / 9)[..., None]
+    truth = yy < 200 + 12 * np.sin(xx / 50)
+    img[~truth] = 0.13 * (1 + 0.5 * rng.normal(0, 1, (h, w, 1)))[~truth]
+    if kind == "break":
+        img[(yy > 90) & (yy < 110) & (xx < 380)] = (0.95, 0.85, 0.6)
+    return lin(np.clip(img, 0, 1)), truth
+
+
+def answers(monkeypatch, *shapes):
+    """The model gives these shapes for every point, with its ratings."""
+    def candidates(small, coords, labels):
+        size = small.shape[1::-1]
+        return (np.stack([cv2.resize(m.astype(np.float32), size) * 12 - 6 for m, _ in shapes]),
+                np.array([r for _, r in shapes]))
+
+    monkeypatch.setattr(segment, "_candidates", candidates)
+
+
+def test_a_dark_cloudy_sky_is_found_by_its_shape(monkeypatch):
+    img, truth = cloudy_scene("break")
+    gap = img[..., 0] > 0.5  # the bright break the model leaves out
+    strip = np.indices(truth.shape)[0] < 40
+    answers(monkeypatch, (truth & ~gap, 0.8), (np.ones_like(truth), 0.6), (strip, 0.5))
+    m = sky.sky_model(img) > 0.5
+    assert iou(m, truth) > 0.97
+
+
+def test_a_speck_below_the_ridge_draws_no_line(monkeypatch):
+    img, truth = cloudy_scene("plain")
+    img[205:260, 300:303] = lin(np.full((1, 1, 3), 0.4, np.float32))
+    shape = truth.copy()
+    shape[258:261, 300:303] = True
+    answers(monkeypatch, (shape, 0.8))
+    m = sky.sky_model(img)
+    assert m[225:].max() < 0.05 and iou(m > 0.5, truth) > 0.97
+
+
+def test_a_dark_thing_before_the_clouds_stays_out(monkeypatch):
+    img, truth = cloudy_scene("plain")
+    balloon = np.zeros(truth.shape, np.uint8)
+    cv2.circle(balloon, (110, 80), 40, 1, -1)
+    img[balloon > 0] = 0.005
+    answers(monkeypatch, (truth & (balloon == 0), 0.8))
+    m = sky.sky_model(img) > 0.5
+    assert m[balloon > 0].mean() < 0.05 and iou(m, truth & (balloon == 0)) > 0.96
+
+
+def test_shapes_that_are_no_sky_are_refused(monkeypatch):
+    img, truth = cloudy_scene("plain")
+    yy, xx = np.indices(truth.shape)
+    behind_a_person = (np.abs(xx - 225) > 90) | (yy < 40)
+    behind_a_person &= yy < 290
+    for shape in (behind_a_person, ~truth, np.ones_like(truth)):
+        answers(monkeypatch, (shape, 0.9))
+        assert sky.sky_model(img) is None
+    # the smooth part is below: a table under a rough wall
+    answers(monkeypatch, (truth, 0.9))
+    assert sky.sky_model(img[::-1].copy()) is None
+
+
+def night_scene(h=400, w=300):
+    """Stars over black hills and a lake, with a greenish airglow."""
+    rng = np.random.default_rng(5)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = (0.12 + 0.12 * yy / h)[..., None] * np.array([0.95, 1.05, 0.85], np.float32)
+    truth = yy < 240 + 25 * np.sin(xx / 45)
+    img[rng.random((h, w)) > 0.995] = 0.8
+    img[330:370, 60:240] = 0.1
+    land = 0.02 + 0.008 * rng.normal(0, 1, (h, w)).astype(np.float32)
+    keep = truth.copy()
+    keep[330:370, 60:240] = True
+    img[~keep] = land[~keep][:, None]
+    return lin(np.clip(img, 0, 1)), truth
+
+
+def test_a_starry_sky_is_found_by_its_shape(monkeypatch):
+    img, truth = night_scene()
+    answers(monkeypatch, (truth, 0.95), (np.ones_like(truth), 0.6))
+    assert iou(sky.sky_model(img) > 0.5, truth) > 0.97

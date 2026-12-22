@@ -278,6 +278,19 @@ the blacks (saturation -0.8 there). After each turn look closely (prepare_review
 wrong and repair it."""
 
 
+HABIT_ORDER = (" Set light and contrast first: they deepen colours by themselves. Warmer, cooler, "
+               "greener and more magenta mean a cast beyond that; where none is given, do not "
+               "touch the white balance for it. A cast of only the light or dark areas belongs in "
+               "grading.highlights or grading.shadows.")
+
+
+def habits_text(rows: list[dict[str, Any]]) -> str:
+    from lumora.ai.habits import Habit, describe
+
+    return describe([Habit(**{k: v for k, v in r.items() if k != "now"}) for r in rows],
+                    {r["name"]: r["now"] for r in rows})
+
+
 def finish_text(req: GradingRequest) -> str:
     if req.finish != "crafted":
         return NATURAL_GUIDE
@@ -319,6 +332,15 @@ def user_text(req: GradingRequest) -> str:
             f"- {t.prompt or '(auto)'} -> {t.intent}" for t in req.history[-8:]))
     if req.taste.strip():
         parts.append("Photographer's taste notes:\n" + req.taste.strip()[-2000:])
+    if req.habits:
+        parts.append(habits_text(req.habits) + "\nGo that way as far as this photo allows, "
+                     "mostly with global changes; stop where detail or mood would suffer, and "
+                     "leave it when this is another kind of photo. The request and the taste "
+                     "notes win." + HABIT_ORDER)
+    if req.scene_habits:
+        parts.append(req.scene_habits + "\nWhen this photo is clearly one of these kinds, put "
+                     "that name in scene.genre and go that way, before any general habit above, "
+                     "as far as the photo allows. When none fits, ignore the list." + HABIT_ORDER)
     parts.append("Current parameters (non-default only): " + json.dumps(cur, default=str))
     parts.append("Current local adjustments: " + json.dumps(
         [_local_summary(i, la) for i, la in enumerate(req.current.local)], default=str))
