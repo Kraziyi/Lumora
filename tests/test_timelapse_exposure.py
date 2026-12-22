@@ -329,3 +329,24 @@ def test_check_says_when_the_whole_result_is_dark():
     assert rep["brightest"] == 0.55
     fine = exposure_check(z, z, z, z, z, brightest=np.array([0.5, 0.6, 0.7, 0.8, 0.9]))
     assert fine["warnings"] == []
+
+
+@pytest.mark.parametrize("plan", [{}, {"ignore_passing_lights": True, "limit_corrections": True}])
+def test_render_opens_the_compute_device_once(tmp_path, monkeypatch, plan):
+    from lumora.accel.render_context import RenderContext
+    from lumora.agent.tools import run_tool
+    from lumora.core.io import write_linear_tiff
+
+    frames = _passing_light(n=4, at=[])
+    files = [str(write_linear_tiff(f, tmp_path / f"d{i}.tif")) for i, f in enumerate(frames)]
+    opened = []
+    init = RenderContext.__init__
+
+    def track(self, device=None):
+        init(self, device)
+        opened.append(self.device)
+
+    monkeypatch.setattr(RenderContext, "__init__", track)
+    run_tool("render_timelapse", {"files": files, "output_dir": str(tmp_path / "r"),
+                                  "device": "cpu", "plan": {"keyframes": [0], **plan}})
+    assert opened == ["cpu"]

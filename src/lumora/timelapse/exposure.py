@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 
 from lumora.core.color import luminance
-from lumora.timelapse.deflicker import frame_brightness, smooth_curve
+from lumora.timelapse.deflicker import smooth_curve
 from lumora.timelapse.holygrail import detect_steps
 
 WHITE = 0.98  # linear channel value from where a source pixel counts as burnt out
@@ -100,17 +100,18 @@ def reference_mask(shape: tuple[int, int], area: Sequence[float]) -> np.ndarray:
 
 def steady_brightness(frames: Sequence[np.ndarray], mask: np.ndarray | None = None) -> np.ndarray:
     """log2 brightness per frame as the summed median change of the pixels from one frame to
-    the next, on the level of the plain median brightness."""
-    path, prev = [0.0], None
+    the next, on the level of the frames' own median brightness. Cheap on downscaled frames,
+    so it needs no compute device."""
+    path, level, prev = [0.0], [], None
     keep = None if mask is None else mask > 0.5
     for f in frames:
         y = luminance(f)
         cur = np.log2(np.maximum(y if keep is None else y[keep], 1e-6))
+        level.append(float(np.median(cur)))
         if prev is not None:
             path.append(path[-1] + float(np.median(cur - prev)))
         prev = cur
     path = np.array(path)
-    level = frame_brightness(list(frames), mask, device="cpu")
     return path + float(np.mean(level) - np.mean(path))
 
 
