@@ -298,56 +298,59 @@ def test_hesitant_grid_output_becomes_a_clean_sky(monkeypatch):
     assert not m[int(0.87 * h):, w // 10:].any()
 
 
-def storm_scene(what, h=300, w=450, shade=(0.25, 0.25, 0.255)):
-    """The tower scene with something big and dark high in it, sky showing below it."""
-    img, truth = tower_scene("grey", h, w)
-    a = np.zeros((h, w), np.float32)
-    if what == "cloud":  # one from the top edge out of the side, one in the open sky
-        cv2.ellipse(a, (90, 20), (130, 60), 5, 0, 360, 1, -1)
-        cv2.ellipse(a, (345, 90), (75, 30), -8, 0, 360, 1, -1)
-        a = cv2.GaussianBlur(a, (0, 0), 9)
-    elif what == "roof":  # the eave the photographer stands under
-        cv2.fillPoly(a, [np.array([[0, 0], [260, 0], [0, 90]])], 1, cv2.LINE_AA)
-    elif what == "balloon":
-        cv2.circle(a, (110, 80), 45, 1, -1, cv2.LINE_AA)
-    a *= truth
-    shade = lin(np.full((1, 1, 3), shade, np.float32))
-    return img * (1 - a[..., None]) + shade * a[..., None], truth, a > 0.5
+def cloudy_scene(kind, h=300, w=450):
+    """An overcast sky, dark but for a bright break, over a hazy ridge and rough ground."""
+    rng = np.random.default_rng(3)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = np.ones((h, w, 3), np.float32) * (0.24, 0.24, 0.26)
+    img += 0.02 * np.sin(yy / 9)[..., None]
+    truth = yy < 200 + 12 * np.sin(xx / 50)
+    img[~truth] = 0.13 * (1 + 0.5 * rng.normal(0, 1, (h, w, 1)))[~truth]
+    if kind == "break":
+        img[(yy > 90) & (yy < 110) & (xx < 380)] = (0.95, 0.85, 0.6)
+    return lin(np.clip(img, 0, 1)), truth
 
 
-def _sky(img, truth, dark, model, monkeypatch):
-    if not model:
-        return cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
-
-    def candidates(small, coords, labels):  # the model leaves the dark part out
-        t = cv2.resize((truth & ~dark).astype(np.float32), small.shape[1::-1]) > 0.5
-        return t[None] * 2.0 - 1, np.array([0.9])
+def answers(monkeypatch, *shapes):
+    """The model gives these shapes for every point, with its ratings."""
+    def candidates(small, coords, labels):
+        size = small.shape[1::-1]
+        return (np.stack([cv2.resize(m.astype(np.float32), size) * 12 - 6 for m, _ in shapes]),
+                np.array([r for _, r in shapes]))
 
     monkeypatch.setattr(segment, "_candidates", candidates)
-    return sky.sky_model(img) > 0.5
 
 
-@pytest.mark.parametrize("model", [False, True])
-def test_dark_clouds_are_sky(model, monkeypatch):
-    img, truth, dark = storm_scene("cloud")
-    m = _sky(img, truth, dark, model, monkeypatch)
-    assert m[dark].mean() > 0.95 and iou(m, truth) > 0.88
-    assert not m[260:].any()
+def test_a_dark_cloudy_sky_is_found_by_its_shape(monkeypatch):
+    img, truth = cloudy_scene("break")
+    gap = img[..., 0] > 0.5  # the bright break the model leaves out
+    strip = np.indices(truth.shape)[0] < 40
+    answers(monkeypatch, (truth & ~gap, 0.8), (np.ones_like(truth), 0.6), (strip, 0.5))
+    m = sky.sky_model(img) > 0.5
+    assert iou(m, truth) > 0.97
 
 
-def test_blurred_fur_before_the_sky_is_no_cloud(monkeypatch):
-    """With the model only: above a clear skyline the rule cannot tell warm blur from a
-    cloud at sunset, and takes it."""
-    img, truth, fur = storm_scene("cloud", shade=(0.42, 0.3, 0.22))
-    assert _sky(img, truth, fur, True, monkeypatch)[fur].mean() < 0.15
+def test_a_dark_thing_before_the_clouds_stays_out(monkeypatch):
+    img, truth = cloudy_scene("plain")
+    balloon = np.zeros(truth.shape, np.uint8)
+    cv2.circle(balloon, (110, 80), 40, 1, -1)
+    img[balloon > 0] = 0.005
+    answers(monkeypatch, (truth & (balloon == 0), 0.8))
+    m = sky.sky_model(img) > 0.5
+    assert m[balloon > 0].mean() < 0.05 and iou(m, truth & (balloon == 0)) > 0.96
 
 
-@pytest.mark.parametrize("model", [False, True])
-@pytest.mark.parametrize("what", ["roof", "balloon"])
-def test_dark_things_in_front_of_the_sky_are_not_clouds(what, model, monkeypatch):
-    img, truth, dark = storm_scene(what)
-    m = _sky(img, truth, dark, model, monkeypatch)
-    assert m[dark].mean() < 0.1 and iou(m, truth & ~dark) > 0.85
+def test_shapes_that_are_no_sky_are_refused(monkeypatch):
+    img, truth = cloudy_scene("plain")
+    yy, xx = np.indices(truth.shape)
+    behind_a_person = (np.abs(xx - 225) > 90) | (yy < 40)
+    behind_a_person &= yy < 290
+    for shape in (behind_a_person, ~truth, np.ones_like(truth)):
+        answers(monkeypatch, (shape, 0.9))
+        assert sky.sky_model(img) is None
+    # the smooth part is below: a table under a rough wall
+    answers(monkeypatch, (truth, 0.9))
+    assert sky.sky_model(img[::-1].copy()) is None
 
 
 def night_scene(kind, h=400, w=300):
@@ -376,23 +379,7 @@ def test_the_night_sky_is_found_and_a_dim_room_has_none():
     assert not sky.sky_rule(night_scene("room")[0]).any()
 
 
-def test_a_dark_cloud_standing_on_the_horizon_is_sky():
-    """No sky shows below it; what tells it from the land is where the land begins."""
-    img, truth = tower_scene("blue")
-    a = np.zeros(truth.shape, np.float32)
-    cv2.ellipse(a, (360, 170), (80, 80), 0, 0, 360, 1, -1)
-    a = cv2.GaussianBlur(a, (0, 0), 3) * truth
-    img = img * (1 - a[..., None]) + lin(np.full((1, 1, 3), (0.33, 0.3, 0.33))) * a[..., None]
-    m = cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
-    assert m[(a > 0.5)].mean() > 0.93 and iou(m, truth) > 0.9 and not m[260:].any()
-
-
-def test_a_person_before_the_sky_gains_no_sky():
-    """Clothes and hair are neither blue nor bright, like a dark cloud, but have an outline."""
-    img, truth = tower_scene("grey")
-    body = np.zeros(truth.shape, np.uint8)
-    cv2.circle(body, (120, 90), 35, 1, -1)
-    cv2.fillPoly(body, [np.array([[60, 300], [75, 140], [165, 140], [185, 300]])], 1)
-    img[body > 0] = lin(np.full((1, 1, 3), (0.45, 0.33, 0.28)))
-    m = cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
-    assert m[body > 0].mean() < 0.05 and iou(m, truth & (body == 0)) > 0.85
+def test_a_starry_sky_is_found_by_its_shape(monkeypatch):
+    img, truth = night_scene("stars")
+    answers(monkeypatch, (truth, 0.95), (np.ones_like(truth), 0.6))
+    assert iou(sky.sky_model(img) > 0.5, truth) > 0.97
