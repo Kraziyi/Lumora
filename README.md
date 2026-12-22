@@ -55,7 +55,7 @@ lumora mcp                           # the same tools for Claude Desktop / Claud
 ### Use it from Claude Code or Claude Desktop
 
 ```bash
-uv sync --extra agent --extra raw            # in the cloned repo (add masks, heif, ml as needed)
+uv sync --extra agent --extra raw            # in the cloned repo (add masks, lens, heif, ml as needed)
 claude mcp add lumora -- /full/path/to/.venv/bin/lumora mcp
 ```
 
@@ -89,7 +89,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | --- | --- | --- |
 | **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
 | Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
-| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, healing and sensor-dust removal, star layer controls, lens corrections, crop/straighten, vignette, grain, film looks, LUTs) | `lumora/single` |
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, healing and sensor-dust removal, star layer controls, automatic lens profiles (`lens` extra), purple/green fringe removal, straighten, upright perspective, crop, vignette, grain, film looks, LUTs) | `lumora/single` |
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); the AI points at anything in the photo (a lake, a ridge, one building) and gets a clean mask of it; sky and main subject found automatically; depth from an ONNX model with the `masks` extra; rule-based sky/foreground/depth before any model is downloaded | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Sharpness where it matters, exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
@@ -112,7 +112,7 @@ For ONNX masks install one runtime in a clean environment. Use `pip install -e "
 ```bash
 # install uv and ffmpeg for your OS (macOS: brew, Windows: winget/scoop, Linux: apt/dnf)
 git clone https://github.com/Kraziyi/lumora && cd lumora
-uv sync --frozen --extra dev --extra raw --extra agent   # add astro, ml, psd, heif (HEIC), claude, openai as needed
+uv sync --frozen --extra dev --extra raw --extra agent   # add astro, lens, ml, psd, heif (HEIC), claude, openai as needed
 uv run pytest                            # unit tests + end-to-end journeys on synthetic data, no photos needed
 source .venv/bin/activate                # or prefix commands with `uv run`
 lumora doctor                            # check accelerators and external tools
@@ -149,9 +149,9 @@ lumora edit photo.ARW look.json --out photo.jpg --auto # per-image exposure/high
 lumora bake-lut look.json --out look.cube              # colour part as a 3D LUT for other apps
 ```
 
-Render order: lens corrections, white balance, exposure, RAW base look, noise reduction,
+Render order: lens corrections, defringe, white balance, exposure, RAW base look, noise reduction,
 dehaze/clarity/texture, tone, curves, colour, HSL, colour grading, local adjustments,
-film/LUT, sharpening, crop/straighten, vignette and grain. Pure NumPy + OpenCV, so results
+film/LUT, sharpening, straighten/perspective/crop, vignette and grain. Pure NumPy + OpenCV, so results
 match on every OS.
 
 Colour: RAW files are decoded without clipping into a linear Rec.2020 working space (default

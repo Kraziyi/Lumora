@@ -505,3 +505,29 @@ def test_j15_astro_stack_self_check_and_frame_mask(cli, tmp_path):
     assert res2["plan"]["exclude"] == [2, 4]
     lit = read_image(out).data[195:235, 70:110].mean()
     assert abs(read_image(tmp_path / "masked.tif").data[195:235, 70:110].mean() - lit) < 0.01
+
+
+def test_j16_straight_buildings_and_clean_edges(cli, tmp_path):
+    """Measure, make a leaning house upright, take the purple off its edges, export (#131, #127)."""
+    from lumora.core.io import write_output
+    from tests.test_upright import facade, looked_up
+
+    img = facade()
+    dark = img[..., 0] < 0.3
+    img[:, 1:][dark[:, :-1] & ~dark[:, 1:]] = (0.30, 0.08, 0.60)
+    photo = tmp_path / "house.tif"
+    write_output(looked_up(img, 0.4), photo)
+
+    def run(name, **args):
+        return cli("tool", "run", name, json.dumps({"input_path": str(photo), **args})).json()
+
+    assert "no lens correction" in run("lens_profile")["note"]  # no EXIF: says so, goes on
+    assert run("measure_level")["upright"]["perspective_v"] > 0.3
+    assert run("auto_framing", upright=True)["geometry"]["perspective_v"] > 0.3
+    assert run("measure_fringing")["purple"]["edge_pct"] > 1
+    assert run("auto_defringe")["purple"] > 0
+    out = tmp_path / "house.jpg"
+    cli("ai", "render", photo, out)
+    assert out.is_file()
+    params = _session(photo).current()
+    assert params.geometry.perspective_v > 0.3 and params.lens.defringe_purple > 0

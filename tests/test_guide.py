@@ -148,6 +148,6 @@ def test_index_says_what_each_tool_does():
     from lumora.agent.disclosure import index
 
     rows = {r["name"]: r["summary"] for r in index()}
-    assert rows["prepare_hdr"] == "AI decision before merge_hdr"
+    assert rows["prepare_hdr"] == "-> merge_hdr"
     assert rows["merge_hdr"].startswith("Merge a bracketed")
     assert not any(s.startswith("Inspect the image") for s in rows.values())

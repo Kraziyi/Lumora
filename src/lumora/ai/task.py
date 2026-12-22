@@ -128,6 +128,7 @@ def _load_builtin() -> None:
     import lumora.ai.emission  # noqa: F401
     import lumora.ai.focus  # noqa: F401
     import lumora.ai.framing  # noqa: F401
+    import lumora.ai.fringing  # noqa: F401
     import lumora.ai.grading  # noqa: F401
     import lumora.ai.hdr  # noqa: F401
     import lumora.ai.meteor  # noqa: F401

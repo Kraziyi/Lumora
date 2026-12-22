@@ -382,6 +382,7 @@ class EditSession:
     def _ensure_root(self) -> Node:
         if self.root is not None:
             return self.root
+        from lumora.core.raw import is_raw
         from lumora.single.grading import auto_tone, merge_auto_tone
 
         img = self.frame().data
@@ -391,11 +392,20 @@ class EditSession:
 
             skin = portrait_masks(img, self.faces(), ("skin",)).get("skin")
         params = merge_auto_tone(EditParams(), auto_tone(img, skin=skin))  # outside the lock
+        extra = {}
+        if is_raw(self.image):  # cameras correct the lens in their own JPEGs
+            from lumora.single import lens_profile
+
+            profile, note = lens_profile.lookup(self.frame().exif or {}, *img.shape[1::-1])
+            params = params.model_copy(update={
+                "lens": params.lens.model_copy(update={"profile": profile})})
+            extra["lens_profile"] = {"decided_by": "profile" if profile else "none",
+                                     "note": note}
         with self.transaction():
             if self.root is not None:
                 return self.root
             root = self._add(Node(id="", kind="root", by="rule", at=datetime.now(),
-                                  params=params,
+                                  params=params, extra=extra,
                                   label="neutral start with per-image auto exposure"
                                   + (" (exposed for the skin)" if skin is not None else "")))
             self.state.head = root.id
@@ -560,7 +570,7 @@ class EditSession:
         from lumora.masks.render import named_in
 
         if (any(named_in(la.mask) for la in params.local) or params.retouch != RetouchParams()
-                or params.protect.skin > 0):
+                or params.protect.skin > 0 or params.lens.defringe_mask):
             return self.masks()
         return None
 
@@ -596,6 +606,7 @@ class EditSession:
                 and x + w <= 1 + 1e-9 and y + h <= 1 + 1e-9):
             raise ValueError(f"crop {list(crop)} must lie within 0..1 (x, y, w, h)")
         from lumora.core.io import to_display
+        from lumora.single.lens import apply_lens, without_optics
         from lumora.single.render import render
 
         self._ensure_root()
@@ -604,13 +615,16 @@ class EditSession:
         p = self.dir_for(self.image) / "nodes" / n.id / f"crop_{key}_{max_side}.jpg"
         if not p.exists():
             fr = self.frame()
-            data = np.asarray(fr.data, np.float32)
+            data = apply_lens(np.asarray(fr.data, np.float32), n.params.lens)
             hh, ww = data.shape[:2]
             y0, x0 = int(round(y * hh)), int(round(x * ww))
             y1 = max(y0 + 1, int(round((y + h) * hh)))
             x1 = max(x0 + 1, int(round((x + w) * ww)))
             part = downscale(np.ascontiguousarray(data[y0:y1, x0:x1]), max_side)
-            params = n.params.model_copy(update={"geometry": type(n.params.geometry)()})
+            params = n.params.model_copy(update={
+                "geometry": type(n.params.geometry)(),
+                "lens": without_optics(n.params.lens).model_copy(update={
+                    "defringe_mask": None})})
             self._write(to_display(render(part, params, meta=fr.exif)).astype(np.float32), p)
         return p
 
@@ -638,6 +652,7 @@ class EditSession:
 
         from lumora.core.params import EffectsParams, GeometryParams
         from lumora.single.heal import heal
+        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
         from lumora.single.render import render
 
         self._ensure_root()
@@ -648,10 +663,14 @@ class EditSession:
         fr = self.frame()
         src = np.asarray(fr.data, np.float32)
         h, w = src.shape[:2]
-        healed = heal(src, n.params.heal)
+        lens = n.params.lens
+        healed = apply_lens(heal(src, n.params.heal), lens)
         params = n.params.model_copy(update={"geometry": GeometryParams(),
+                                             "lens": without_optics(lens),
                                              "effects": EffectsParams(), "heal": []})
         masks = self._masks_for(params)
+        if masks is not None:
+            masks = {k: warp_mask_for_lens(m, lens) for k, m in masks.items()}
         out = []
         for i, f in enumerate(faces):
             bx, by, bw, bh = f.box
@@ -1015,7 +1034,8 @@ class EditSession:
         g = n.params.geometry
         fr = self.frame().data
         return measure(tone=tone_metrics(disp, parent),
-                       geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2]))
+                       geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
+                                                 (g.perspective_v, g.perspective_h)))
 
     # ---- the person's actions ---------------------------------------------------------
 

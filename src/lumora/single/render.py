@@ -51,6 +51,7 @@ from lumora.single.blend import (
 )
 from lumora.single.cleanup import backdrop_halo, even_backdrop, whiten_sclera
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
+from lumora.single.defringe import defringe, defringe_halo
 from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
 from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
 from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
@@ -158,8 +159,8 @@ def _sharpen_px(d) -> float:
     return 3 * d.sharpen_radius + 2 + (6 if d.sharpen_masking else 0)
 
 
-def _noise_halo(p: EditParams) -> int:
-    return _ceil(_denoise_px(p.detail))
+def _noise_halo(p: EditParams, h: int, w: int) -> int:
+    return _ceil(_denoise_px(p.detail)) + defringe_halo(p.lens, h, w)
 
 
 def _late_halo(p: EditParams, h: int, w: int,
@@ -374,16 +375,18 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
 
 def _geometry_plan(p, h: int, w: int):
     """Output size and, per output pixel, where it comes from in the pre-geometry image:
-    (out_h, out_w, affine A with src = A @ [x, y, 1] or None, crop offset, flip)."""
+    (out_h, out_w, matrix A (2 x 3, or 3 x 3 with perspective) with
+    src = A @ [x, y, 1] or None, crop offset, flip)."""
     import cv2
+
+    from lumora.single.lens import geometry_matrix
 
     g = p.geometry
     m_inv = None
-    if g.rotate_deg:
-        t = np.radians(abs(g.rotate_deg))
-        zoom = np.cos(t) + max(w / h, h / w) * np.sin(t)
-        m = cv2.getRotationMatrix2D(((w - 1) / 2.0, (h - 1) / 2.0), g.rotate_deg, zoom)
-        m_inv = cv2.invertAffineTransform(m)
+    if g.perspective_v or g.perspective_h:
+        m_inv = np.linalg.inv(geometry_matrix(g, w, h))
+    elif g.rotate_deg:
+        m_inv = cv2.invertAffineTransform(geometry_matrix(g, w, h)[:2])
     cy0, cx0, ch, cw = 0, 0, h, w
     if g.crop is not None:
         x, y, cwf, chf = g.crop
@@ -409,6 +412,10 @@ def _geometry_rect(pre: np.ndarray, plan, y0: int, y1: int, x0: int, x1: int) ->
     bx = cx0 + (cw - 1 - x0 if flip else x0)
     t = np.array([[sx, 0.0, bx], [0.0, 1.0, cy0 + y0], [0.0, 0.0, 1.0]])
     a = m_inv @ t
+    if len(a) == 3:
+        return cv2.warpPerspective(pre, a, (x1 - x0, y1 - y0),
+                                   flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                   borderMode=cv2.BORDER_REFLECT)
     return cv2.warpAffine(pre, a, (x1 - x0, y1 - y0),
                           flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                           borderMode=cv2.BORDER_REFLECT)
@@ -459,7 +466,7 @@ def render(img: np.ndarray, params: EditParams,
     size = DEFAULT_TILE if tile is None else tile
     size = max(h, w) if size <= 0 else size
     fields = _analysis_fields(img, p, masks, meta, seed) if _needs_analysis(p) else {}
-    pad1 = _noise_halo(p)
+    pad1 = _noise_halo(p, h, w)
     late_pad = _late_halo(p, h, w, masks)
     pad2 = _ceil(_presence_halo(p.presence, float(np.hypot(h, w)))) + late_pad
     size = max(size, pad1, pad2)  # a tile at least as large as its halo
@@ -493,6 +500,7 @@ def render(img: np.ndarray, params: EditParams,
         sub = (shifted[y0:y1, x0:x1] if shifted is not None
                else lens_rect(src, p.lens, y0, y1, x0, x1))
         with region(Region(h, w, y0, x0, fields, sampling=sampling(_core, pad1))):
+            sub = defringe(sub, p.lens, masks)
             out = backend.early(sub, p, meta) if backend else None
             return (_early(sub, p, meta) if out is None else out), y0, x0
 
@@ -518,15 +526,16 @@ def render(img: np.ndarray, params: EditParams,
     _tiled(pre, pre, late, work_pad, size)
 
     g, e = p.geometry, p.effects
-    if not (g.rotate_deg or g.crop is not None or g.flip_h or e.vignette or e.grain):
+    turned = bool(g.rotate_deg or g.perspective_v or g.perspective_h)
+    if not (turned or g.crop is not None or g.flip_h or e.vignette or e.grain):
         return pre
     plan = _geometry_plan(p, h, w)
     oh, ow = plan[0], plan[1]
-    identity_geo = not (g.rotate_deg or g.crop is not None or g.flip_h)
+    identity_geo = not (turned or g.crop is not None or g.flip_h)
     out = pre if identity_geo else np.empty((oh, ow, 3), np.float32)
     # Re-basing OpenCV affine coordinates changes rounding at tile boundaries.
     # Use a fixed output grid for accelerated rotations regardless of processing tile size.
-    if backend and g.rotate_deg:
+    if (backend and turned) or g.perspective_v or g.perspective_h:
         size = DEFAULT_TILE
     for ty in range(0, oh, size):
         for tx in range(0, ow, size):

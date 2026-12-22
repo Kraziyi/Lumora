@@ -127,6 +127,13 @@ def _framing():
     return build_framing_request(tilt(seascape(), 2.0))
 
 
+def _defringe():
+    from lumora.ai.fringing import build_fringing_request
+    from tests.test_defringe import fringed
+
+    return build_fringing_request(fringed(), masks=["sky"])
+
+
 def _cull_catalog():
     import tempfile
     from pathlib import Path
@@ -171,6 +178,7 @@ EXAMPLES = {
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
+    "defringe": _defringe,
     "grouping_review": _grouping, "cull_group": _cull_group, "cull_shortlist": _cull_shortlist,
 }
 

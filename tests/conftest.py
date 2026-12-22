@@ -1,3 +1,5 @@
+import sys
+
 import numpy as np
 import pytest
 
@@ -40,6 +42,8 @@ def _isolated_ai_config(tmp_path_factory, monkeypatch):
 # that skips because an optional dependency is missing fails the run instead: a test that
 # never runs in CI protects nothing. Only the dependencies listed here may be missing.
 ALLOWED_MISSING = ("torch", "torchvision", "transformers", "onnxruntime", "mlx")
+if sys.version_info >= (3, 15):  # no wheels yet, see the `lens` extra in pyproject.toml
+    ALLOWED_MISSING += ("lensfunpy",)
 _strict_skips: list[str] = []
 
 

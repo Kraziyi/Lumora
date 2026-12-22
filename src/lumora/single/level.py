@@ -19,7 +19,7 @@ AGREE_DEG = 2.0  # horizon and verticals further apart than this contradict each
 UNTRUSTED = 0.25  # confidence cap below every auto-apply and warning threshold
 
 
-def _segments(img: np.ndarray, max_side: int
+def _segments(img: np.ndarray, max_side: int, shortest: float = 1 / 8
               ) -> tuple[np.ndarray, float, np.ndarray, np.ndarray]:
     from lumora.core.image import linear_to_srgb
 
@@ -33,7 +33,7 @@ def _segments(img: np.ndarray, max_side: int
     edges = cv2.Canny(y8, max(5.0, float(lo)), max(20.0, float(hi)))
     sh, sw = y8.shape
     segs = cv2.HoughLinesP(edges, 1, np.pi / 1440, threshold=max(20, sw // 20),
-                           minLineLength=max(20, sw // 8), maxLineGap=max(3, sw // 100))
+                           minLineLength=max(20, int(sw * shortest)), maxLineGap=max(3, sw // 100))
     segs = np.zeros((0, 4), np.float32) if segs is None else segs.reshape(-1, 4).astype(
         np.float32)
     if not len(segs):
@@ -255,4 +255,99 @@ def estimate_level(img: np.ndarray, max_side: int = 1000) -> dict:
         out["source"] = src
         out["rotate_deg"] = round(fams[src][0], 3)
         out["confidence"] = round(float(conf), 3)
+    return out
+
+
+UPRIGHT_SHORTEST = 1 / 16  # of the width: window frames count
+UPRIGHT_LINES = 5  # agreeing lines for full confidence: a tapering tower has only two
+UPRIGHT_MIN_SPREAD = 0.25  # lines this far apart (of the width) show whether they converge
+
+
+def estimate_upright(img: np.ndarray, max_side: int = 1000) -> dict:
+    """What makes vertical lines vertical and parallel (a camera tilted up or down).
+
+    Near-vertical lines meet in a vanishing point. Returns the rotation that puts it straight
+    above or below the centre and the `perspective_v` that moves it to infinity, for
+    `GeometryParams`: {'rotate_deg', 'perspective_v', 'confidence' 0..1, 'lines',
+    'convergence_deg' (angle between the outermost lines), 'spread' (their distance, share of
+    the width)}. Leaning trees or a tower that really leans fool it: a judgement decides."""
+    from lumora.core.params import GeometryParams
+    from lumora.single.lens import _PERSPECTIVE_K
+
+    out = {"rotate_deg": 0.0, "perspective_v": 0.0, "confidence": 0.0, "lines": 0,
+           "convergence_deg": 0.0, "spread": 0.0}
+    segs, s, y, _ = _segments(img, max_side, UPRIGHT_SHORTEST)
+    h, w = y.shape
+    if not len(segs):
+        return out
+    ang = np.degrees(np.arctan2(segs[:, 3] - segs[:, 1], segs[:, 2] - segs[:, 0])) % 180
+    segs = segs[np.abs(ang - 90) <= MAX_TILT]
+    half = np.hypot(w / 2.0, h / 2.0)
+    rows, mids, weight, tilts = [], [], [], []
+    for sg in segs:
+        n = float(np.hypot(sg[2] - sg[0], sg[3] - sg[1]))
+        c = _contrast(y, sg)
+        tilt = _refine(y, sg[None], True)
+        if c < 0.02 or tilt is None:
+            continue
+        mid = np.array([(sg[0] + sg[2] - w + 1) / 2, (sg[1] + sg[3] - h + 1) / 2]) / half
+        t = np.radians(tilt)
+        d = np.array([-np.sin(t), np.cos(t)])  # along the line, y down
+        rows.append([d[1], -d[0], -(d[1] * mid[0] - d[0] * mid[1])])
+        mids.append(mid[0] * half / w)
+        weight.append(n * n * min(c, 0.3))
+        tilts.append(tilt)
+    if len(rows) < 2:
+        return out
+    lines, wt = np.array(rows), np.array(weight)
+    mids, tilts = np.array(mids), np.array(tilts)
+
+    def vanishing(wts):
+        _, _, vt = np.linalg.svd(lines * np.sqrt(wts)[:, None])
+        return vt[-1]
+
+    def miss(vp):
+        """Angle between each line and the direction to the point, in degrees."""
+        # the point of each line at the height of the centre (none of them is near level)
+        pts = np.stack([-lines[:, 2] / lines[:, 0], np.zeros(len(lines))], 1)
+        to = vp[:2] - vp[2] * pts
+        d = np.stack([-lines[:, 1], lines[:, 0]], 1)
+        cross = np.abs(to[:, 0] * d[:, 1] - to[:, 1] * d[:, 0])
+        return np.degrees(np.arcsin(np.clip(cross / np.maximum(
+            np.hypot(to[:, 0], to[:, 1]), 1e-9), 0, 1)))
+
+    best, support = None, -1.0
+    strong = np.argsort(-wt, kind="stable")[:40]
+    for n, i in enumerate(strong):  # pairs of lines propose a point; the best is agreed on
+        for j in strong[n + 1:]:
+            vp = np.cross(lines[i], lines[j])
+            if np.linalg.norm(vp) < 1e-9 or abs(vp[0]) > np.tan(np.radians(MAX_TILT)) * abs(vp[1]):
+                continue
+            got = float(wt[miss(vp) < 0.5].sum())
+            if got > support:
+                best, support = vp, got
+    if best is None:
+        return out
+    agree = miss(best) < 0.5
+    vp = vanishing(np.where(agree, wt, 0))
+    if vp[1] < 0:
+        vp = -vp
+    roll = float(np.degrees(np.arctan2(vp[0], vp[1])))  # direction to the point vs straight down
+    v = float(-vp[2] / np.hypot(vp[0], vp[1]) / _PERSPECTIVE_K)
+    spread = float(np.ptp(mids[agree]))
+    if spread < UPRIGHT_MIN_SPREAD:
+        v = 0.0  # lines side by side show the tilt only
+        roll = float(-np.average(tilts[agree], weights=wt[agree]))
+    # pieces of one line cross the centre height at one place
+    at = np.sort(-lines[agree, 2] / lines[agree, 0] * half / w)
+    distinct = 1 + int((np.diff(at) > 0.01).sum())
+    lo, hi = np.argmin(mids[agree]), np.argmax(mids[agree])
+    limit = GeometryParams.model_fields["perspective_v"].metadata[1].le
+    out.update(rotate_deg=round(-roll, 3), perspective_v=round(float(np.clip(v, -limit, limit)), 3),
+               lines=distinct, spread=round(spread, 3),
+               convergence_deg=round(float(abs(tilts[agree][lo] - tilts[agree][hi])), 2))
+    seen = min(1.0, float(wt[agree].sum()) / (0.02 * h * h))
+    out["confidence"] = round(float(seen * float(wt[agree].sum() / wt.sum())
+                              * min(1.0, spread / UPRIGHT_MIN_SPREAD)
+                              * min(1.0, distinct / UPRIGHT_LINES)), 3)
     return out

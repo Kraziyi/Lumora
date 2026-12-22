@@ -21,7 +21,8 @@ every other tool in one line each, grouped by category. The agent calls `list_to
 validated either way and a misspelt name gets the closest match. `list_tools` with no
 arguments returns the short index. Set `LUMORA_MCP_TOOLS=all` for clients that need every
 tool listed up front. The core set lives in `lumora/agent/disclosure.py`; a new tool needs
-nothing extra, its index line is the first sentence of its description.
+nothing extra, its index line is the first sentence of its description (`prepare_x -> y` for a
+tool that only gathers what the AI needs before calling `y`).
 
 ## Guide (#165)
 
@@ -138,7 +139,9 @@ not done yet.
 | single | `measure_portrait_tone` | portrait tone numbers: skin zone p5/p50/p95, lighting ratio and key side, shine (clipped %, largest hotspot), skin unevenness vs. texture (scaled to the face), subject/background separation, skin colour (CIELAB hue, chroma, green/magenta lean), warnings; `null` without a face, with `reason`. The same block goes into AI requests as `stats.portrait` when the photo has portrait masks | — |
 | single | `detect_blemishes` | blemishes (acne, red marks, small dark spots) on each face's skin and the body skin away from the faces, found at the face's scale (round, 2-12 % of the eye distance, darker or redder than the skin around); moles listed apart and kept. Returns the spots and their heal entries | which to remove: a plan's `retouch.blemish_removal` (strength, `keep_moles`) or its `heal` list; nothing is removed otherwise |
 | single | `detect_stray_hairs` | stray hairs (flyaways): thin strands over a plain backdrop around each head and across the skin, found with a fine-scale ridge filter (thinner than creases, standing out from a median-filtered copy); hair masses, brows and lashes left alone. Returns strands and heal strokes | which to remove: a plan's `retouch.stray_hair_removal` or its `heal` strokes; nothing is removed otherwise |
-| single | `measure_level` | tilt from the horizon and verticals: straighten angle (`rotate_deg` convention), basis, confidence, horizon height; measures only | — |
+| single | `measure_level` | tilt from the horizon and verticals: straighten angle (`rotate_deg` convention), basis, confidence, horizon height; `upright`: the rotation and `perspective_v` that make converging verticals parallel, how many lines agree; measures only | — |
+| single | `lens_profile` | correct distortion, corner darkening and lateral colour with the lens's measured profile (lensfun, `lens` extra), found by camera, lens, focal length and aperture; `lens` names it when EXIF does not, `remove` takes it off; `note` says what was done or why nothing was | never the AI: a profile or the user |
+| single | `measure_fringing` | purple and green fringes along high-contrast edges: share of edges, chroma, worst places; measures only | — |
 | ai | `portrait_looks` | editorial portrait recipes (high-key beauty, low-key dramatic, matte editorial, clean commercial, B&W editorial): partial plan adjustments plus target ranges for `measure_portrait_tone`; starting points, never renderer defaults | the AI picks one; rule fallback only heals shine when skin clips > 0.5 % |
 | ai | `prepare_edit` | prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback), previews of the current state and the base, answer schema; `from_node` branches from an older state, `kind: variants` asks for directions | how to edit the photo / `edit` (answer envelope `lumora.answer/2`), fallback `auto_tone` + rule grade |
 | ai | `submit_edit` | submit an answer: validate (including locks), one node per stage or variant, previews and before/after. Saturation guard (#63): if the plan raised saturation and clipping per channel > 0.1 % or gamut-edge pixels > 1 % got worse, raised saturation fields are scaled back into range, reported in `clamped` with a warning; locked fields are untouched. HSL hue shifts (global + local) total at most 20° per band (or the largest single source, up to ±30°) | rule: those thresholds |
@@ -158,10 +161,13 @@ not done yet.
 | ai | `edit_preview` | preview of a state (default HEAD) | — |
 | ai | `edit_face_closeups` | close-up of each face of a state (default HEAD) at up to `max_side` px, to check skin, blemishes, eyes and teeth; `mark` circles every heal spot | — |
 | ai | `taste_notes` | read or add the folder's taste notes; ratings add to them automatically and every later turn sees them | person decides |
-| ai | `prepare_framing` | prepare a framing decision: measured tilt, current geometry, user-locked fields, the original with detected lines and a straightened version with thirds | straighten angle, crop (aspect and box) / `framing`, fallback: straighten if the measurement is confident and within 10°, no crop |
+| ai | `prepare_framing` | prepare a framing decision: measured tilt and converging verticals, current geometry, user-locked fields, the original with detected lines and a straightened version with thirds; `upright: true` when the person wants vertical buildings | straighten angle, perspective, crop (aspect and box) / `framing`, fallback: straighten if the measurement is confident and within 10°, perspective only with `upright`, no crop |
 | ai | `submit_framing` | submit a framing plan: check locks, crop inside the frame, aspect matches pixels; recorded as a state (a branch if the edit moved on) | — |
-| ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule | same |
-| ai | `set_geometry` | the user straightens/crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg` / `geometry.crop`) until `unlock` | — |
+| ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule; `upright` as above | same |
+| ai | `set_geometry` | the user straightens, corrects perspective or crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg`, `perspective_v`, `perspective_h`, `crop`) until `unlock` | — |
+| ai | `prepare_defringe` | prepare a decision on colour fringes: the measurement and enlarged looks at the worst edges | how much purple/green to remove, optionally only in a mask / `defringe`, fallback: amounts from the measured strength, none when invisible |
+| ai | `submit_defringe` | submit a defringe plan; recorded as a state | — |
+| ai | `auto_defringe` | defringe in one step from a given plan, a built-in provider or the rule | same |
 | export | `edit_render` | render a state (default HEAD) as a full-size 16-bit TIFF or JPG/PNG | — |
 | export | `edit_export_many` | export the current edit of many photos into a folder (`<name>.<format>`); one failure does not stop the rest. The whole batch reuses one render context (`device` overrides `LUMORA_DEVICE`, default auto) | — |
 | export | `export_look_lut` | bake the colour part into a .cube LUT | — |
@@ -266,6 +272,24 @@ process are not inlined again; `edit_checkout` / `edit_select` / `undo_edit` sen
 changes it), the same file the last `submit_edit` returned, so it is not sent again; the
 starting point is the image from the first look. `edit_preview` takes `crop` (x, y, w, h in
 0..1) to look at one region only; a crop outside the frame is rejected.
+
+## Lens, perspective and fringes (#131, #127)
+
+**Profile.** The edit of a RAW file starts with the lens's profile when the `lens` extra is
+installed and the lens is in the lensfun database; cameras correct their own JPEGs, so other
+files get one only through `lens_profile`. The search is strict: focal range, aperture and
+generation of the name must match, otherwise nothing is applied and `note` says why. The
+numbers are stored in the edit (`lens.profile`), so it renders the same on a computer without
+the database. The AI cannot change lens corrections.
+
+**Perspective.** `geometry.perspective_v` / `perspective_h` (-1..1, after rotation, before the
+crop) undo converging lines; the frame is zoomed so no empty corners appear. Leaning trees look
+like converging verticals to a measurement, so the rule corrects perspective only when asked.
+
+**Fringes.** `lens.defringe_purple` / `defringe_green` (0..1) take the colour out of thin
+purple or green bands beside strong edges, lightness kept. Anything wider than a fringe (a
+flower, a leaf) and anything away from an edge is spared; `purple_hue` / `green_hue` set the
+hue ranges and `defringe_mask` limits it to a named mask.
 
 ## Framing people (#139)
 

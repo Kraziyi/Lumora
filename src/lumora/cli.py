@@ -55,6 +55,8 @@ def _main(state_dir: Annotated[Path | None, typer.Option(
 @app.command()
 def doctor() -> None:
     """Show hardware acceleration and external tool availability."""
+    import importlib.util
+
     from lumora.accel.device import describe
     from lumora.accel.onnx import available_providers
     from lumora.engines.base import status
@@ -64,8 +66,9 @@ def doctor() -> None:
 
     models = {"faces": portrait.yunet_path().exists(), "objects": objects.model_path().exists(),
               "cut-out": segment.ready(), "depth": DepthAnythingV2Small().ready()}
+    lens_db = importlib.util.find_spec("lensfunpy") is not None
     typer.echo(json.dumps({"device": describe(), "onnx_providers": available_providers(),
-                           "mask_models_downloaded": models,
+                           "mask_models_downloaded": models, "lens_database": lens_db,
                            "tools": status(), "plate_solvers": {
         k: s.available() for k, s in SOLVERS.items()}}, indent=2))
 

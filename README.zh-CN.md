@@ -52,7 +52,7 @@ lumora mcp                           # 同一批工具提供给 Claude Desktop /
 ### 在 Claude Code 或 Claude Desktop 里使用
 
 ```bash
-uv sync --extra agent --extra raw            # 在克隆的 repo 里（按需加 masks、heif、ml）
+uv sync --extra agent --extra raw            # 在克隆的 repo 里（按需加 masks、lens、heif、ml）
 claude mcp add lumora -- /完整路径/.venv/bin/lumora mcp
 ```
 
@@ -70,7 +70,7 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | `meteor_review` | 流星、飞机、卫星还是噪点，是否属于该流星雨（偏离辐射点的角度来自可选的 ASTAP / astrometry.net 底片解算，或划痕延长线的交点） | 已实现 |
 | `hdr_merge`、`focus_stack` | 合成方式、参考帧、去鬼影、剔除哪些帧、是否对齐 | 已实现 |
 | `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
-| `framing` | 拉直角度（参考测得的地平线/竖线）、裁切框和比例；你手动设过的值锁住不改 | 已实现 |
+| `framing` | 拉直角度（参考测得的地平线/竖线）、透视校正、裁切框和比例；你手动设过的值锁住不改 | 已实现 |
 | `emission_nebulae` | 可选的 Hα 星云增强强度（0 = 不做）；只增强照片自己的红色信号，巡天图只指出位置 | 已实现 |
 | `milky_way_plan` | 只在天空去光污染（地平线光罩和梯度，地景不动）、星点缩小（所有星，或只缩小暗星）、下一步调色的 prompt | 已实现 |
 | `background_plan` | 叠加图、全景、合成图的背景提取：能跟住角落光罩的平滑曲面、除掉暗角、银河核心不参与取样；只改天空 | 已实现 |
@@ -85,7 +85,7 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | --- | --- | --- |
 | **AI 接口** | AI 任务与规则兜底、外部 AI 的准备/提交流程、编辑计划与校验、每张图的编辑历史、可选的内置 provider | `lumora/ai` |
 | Agent / MCP | 所有能力都是工具，经 MCP 和命令行提供 | `lumora/agent` |
-| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、蒙版内局部细节、修复与传感器灰尘去除、星点层控制、镜头校正、裁剪拉直、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
+| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、蒙版内局部细节、修复与传感器灰尘去除、星点层控制、自动镜头配置文件（`lens` extra）、去紫边/绿边、拉直、建筑透视校正、裁剪、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
 | 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；AI 指着照片里的任何东西（湖、山脊、某栋房子）就能得到干净的蒙版；自动找出天空和主体；装 `masks` 扩展后用 ONNX 模型估计深度；没下载模型时用规则给出天空、前景和深度 | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 关键位置的清晰度、曝光、是否睁眼、星点与云；每组由 AI 或规则挑选；可撤销、可锁定、精选、写回 XMP 星级、直接给出合成和调色任务 | `lumora/cull` |
@@ -108,7 +108,7 @@ ONNX 遮罩建议在独立环境中只安装一种运行时。CPU 或 macOS Core
 ```bash
 # 按系统安装 uv 和 ffmpeg（macOS 用 brew，Windows 用 winget/scoop，Linux 用 apt/dnf）
 git clone <this repo> && cd lumora
-uv sync --frozen --extra dev --extra raw --extra agent   # 按需再加 astro、ml、psd、heif（HEIC）、claude、openai
+uv sync --frozen --extra dev --extra raw --extra agent   # 按需再加 astro、lens、ml、psd、heif（HEIC）、claude、openai
 uv run pytest                            # 单测 + 端到端旅程，全部用合成数据，不需要照片
 source .venv/bin/activate                # 或者在命令前加 `uv run`
 lumora doctor                            # 查看加速器与外部工具是否可用
@@ -140,7 +140,7 @@ lumora edit photo.ARW look.json --out photo.jpg --auto # 每张图自动定曝�
 lumora bake-lut look.json --out look.cube              # 把色彩部分导出为 3D LUT，给其他软件用
 ```
 
-处理顺序：镜头校正、白平衡、曝光、RAW 基础影调、降噪、去朦胧/清晰度/纹理、影调、曲线、色彩、HSL、色彩分级、局部调整、胶片/LUT、锐化、裁剪拉直、暗角与颗粒。纯 NumPy + OpenCV 实现，各系统结果一致。
+处理顺序：镜头校正、去色边、白平衡、曝光、RAW 基础影调、降噪、去朦胧/清晰度/纹理、影调、曲线、色彩、HSL、色彩分级、局部调整、胶片/LUT、锐化、拉直/透视/裁剪、暗角与颗粒。纯 NumPy + OpenCV 实现，各系统结果一致。
 
 色彩：RAW 解码不截断，进入线性 Rec.2020 工作空间（按文件默认裁切，记录拍摄白平衡），并默认套用类似相机配置文件的基础影调曲线（`base.profile`，默认 `auto`）：中间灰保持不变，只柔化高光，不统一提亮。亮度由 `--auto` 或 `auto_tone` 工具按每张图的直方图单独决定曝光、高光和阴影。导出时转成 sRGB 并做色域映射，饱和度很高的天空也不会变色。导出的 JPEG/TIFF 带 sRGB ICC 配置文件和原片的 EXIF（相机、镜头、曝光、拍摄时间和 GPS；`--strip-gps` 去掉位置），TIFF 用 deflate 压缩。输入按 EXIF 方向转正；JPEG/TIFF/PNG 自带色彩配置文件（Adobe RGB、Display P3、ProPhoto、灰度）时按它转换，不再一律当 sRGB。HEIC/HEIF/HIF（手机、佳能 HIF）装上 `heif` 扩展即可读取：保留 10 位精度、配置文件或色彩信息、EXIF 和旋转（HDR 的 PQ/HLG 暂不支持）。发给 AI 的预览不带任何元数据。大图分块渲染和导出：2400 万像素照片的常规调色峰值内存不到 1 GB，1 亿像素文件也只需要自身大小的几倍。
 
