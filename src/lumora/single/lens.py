@@ -116,6 +116,26 @@ def lens_rect(src: np.ndarray, p: LensParams, y0: int, y1: int, x0: int,
     return out[0] if len(out) == 1 else np.dstack(out).astype(np.float32, copy=False)
 
 
+def source_points(pts: np.ndarray, p: GeometryParams | None, w: int, h: int) -> np.ndarray:
+    """Where points (N x 2, 0..1) of the picture after `apply_geometry` lie in the w x h
+    source, 0..1 as well."""
+    pts = np.asarray(pts, np.float64).copy()
+    if p is None or not len(pts):
+        return pts
+    if p.flip_h:
+        pts[:, 0] = 1 - pts[:, 0]
+    if p.crop is not None:
+        x, y, cw, ch = p.crop
+        pts = pts * (cw, ch) + (x, y)
+    if p.rotate_deg:
+        t = np.radians(abs(p.rotate_deg))
+        zoom = np.cos(t) + max(w / h, h / w) * np.sin(t)
+        m = cv2.getRotationMatrix2D(((w - 1) / 2.0, (h - 1) / 2.0), p.rotate_deg, zoom)
+        inv = cv2.invertAffineTransform(m)
+        pts = (pts * (w, h) @ inv[:, :2].T + inv[:, 2]) / (w, h)
+    return pts
+
+
 def apply_geometry(img: np.ndarray, p: GeometryParams) -> np.ndarray:
     out = img
     if p.rotate_deg:
