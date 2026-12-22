@@ -1027,6 +1027,7 @@ class EditSession:
         """{"metrics", "checks"} of a state (lumora.ai.checks): tone (with the change from
         `against`, default its parent), remaining horizon tilt and frame lost to geometry.
         Measured on a small render; look at the image only when `checks` is not empty."""
+        from lumora.ai.artifacts import SIDE, artifact_metrics
         from lumora.ai.checks import (
             ANALYSIS_SIDE,
             camera_metrics,
@@ -1042,10 +1043,38 @@ class EditSession:
         g = n.params.geometry
         fr = self.frame().data
         cam = self.camera_view(ANALYSIS_SIDE)
+        damage = {} if n.parent is None else artifact_metrics(
+            self.start_view(n.params, SIDE), self._display(n.params, SIDE))
         return measure(tone=tone_metrics(disp, parent),
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
                                                  (g.perspective_v, g.perspective_h)),
-                       camera=camera_metrics(disp, cam) if cam is not None else {})
+                       camera=camera_metrics(disp, cam) if cam is not None else {},
+                       artifacts=damage)
+
+    def display(self, params: EditParams, max_side: int) -> np.ndarray:
+        """sRGB display values of `params` on this photo."""
+        return self._display(params, max_side)
+
+    def start_view(self, params: EditParams, max_side: int) -> np.ndarray:
+        """Where the edit started (the root state), in the framing of `params`: what damage
+        is measured against."""
+        root = self._ensure_root().params
+        return self._display(root.model_copy(update={
+            "geometry": params.geometry, "lens": params.lens, "heal": params.heal}), max_side)
+
+    def apply_plan_answer(self, answer: Answer, node_id: str, by: str, prompt: str | None,
+                          extra: dict[str, Any]) -> dict[str, Any]:
+        """Add the states of a plan another task decided, with every guard and lock."""
+        stale = self.state.head != node_id
+        res = self._apply_answer(answer, node_id, by, prompt, 1.0, extra=extra, keep_head=stale,
+                                 skip_noop=True)
+        return self._with_previews(res, True)
+
+    @_mutation
+    def note_review(self, node_id: str, report: dict[str, Any]) -> None:
+        """Keep the final check's verdict with the state it judged."""
+        node = self.node(node_id)
+        node.extra = {**node.extra, "review": report}
 
     def camera_view(self, max_side: int) -> np.ndarray | None:
         """The camera's own rendering as sRGB display values: the photo itself for

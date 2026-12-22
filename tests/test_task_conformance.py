@@ -134,6 +134,22 @@ def _defringe():
     return build_fringing_request(fringed(), masks=["sky"])
 
 
+def _review():
+    import tempfile
+    from pathlib import Path
+
+    from lumora.ai.review import build_review_request
+    from lumora.ai.session import EditSession
+    from lumora.core.io import write_linear_tiff
+    from tests.test_review import ridge
+
+    path = Path(tempfile.mkdtemp()) / "hills.tif"
+    write_linear_tiff(ridge()[0], path)
+    s = EditSession.open(path)
+    s.tweak({"presence.texture": 1.0}, lock=False)
+    return build_review_request(s)
+
+
 def _cull_catalog():
     import tempfile
     from pathlib import Path
@@ -178,7 +194,7 @@ EXAMPLES = {
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
-    "defringe": _defringe,
+    "defringe": _defringe, "qa_review": _review,
     "grouping_review": _grouping, "cull_group": _cull_group, "cull_shortlist": _cull_shortlist,
 }
 

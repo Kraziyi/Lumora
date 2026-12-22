@@ -34,6 +34,11 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "ghost_area_pct": (10., "motion covers {v:.1f} % (> {t:g} %): inspect moving subjects"),
     "seam_cost": (.05, "seam difference {v:.3f} (> {t:g}): inspect the join"),
     "rejected_pct": (50.0, "{v:.0f} % of the frames rejected (> {t:g} %)"),
+    "halo": (5.0, "rims along edges {v:.0f} levels (> {t:g}): look at the skyline and the "
+                  "subject's outline"),
+    "banding_pct": (0.25, "visible steps in {v:.1f} % of the smooth areas (> {t:g} %): look at "
+                          "the sky"),
+    "noise_gain": (1.8, "smooth areas {v:.1f}x grainier than before (> {t:g}x)"),
     "tilt_deg": (1.0, "horizon tilted {v:.1f} deg (> {t:g} deg)"),
     "frame_lost_pct": (30.0, "{v:.0f} % of the frame lost to rotate/crop (> {t:g} %)"),
     "mask_uncertain_pct": (5.0, "mask uncertain on {v:.1f} % of the image (> {t:g} %): "
@@ -244,17 +249,20 @@ def _walk(metrics: dict[str, Any]):
             yield k, float(v)
 
 
+def run_check(name: str, value: float) -> str | None:
+    """The warning for one metric, or None when it is within its limit."""
+    if name not in THRESHOLDS:
+        return None
+    limit, msg = THRESHOLDS[name]
+    past = value < limit if name in LOWER_LIMITS else value > limit
+    return msg.format(v=value, t=limit) if past else None
+
+
 def run_checks(metrics: dict[str, Any]) -> list[str]:
     """One-line warnings for every metric past its threshold (in THRESHOLDS order)."""
     seen = dict(_walk(metrics))
-    out = []
-    for name, (limit, msg) in THRESHOLDS.items():
-        if name not in seen:
-            continue
-        v = seen[name]
-        if (v < limit) if name in LOWER_LIMITS else (v > limit):
-            out.append(msg.format(v=v, t=limit))
-    return out
+    found = (run_check(name, seen[name]) for name in THRESHOLDS if name in seen)
+    return [f for f in found if f]
 
 
 def measure(**parts: dict[str, Any]) -> dict[str, Any]:

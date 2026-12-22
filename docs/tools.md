@@ -165,6 +165,9 @@ not done yet.
 | ai | `submit_framing` | submit a framing plan: check locks, crop inside the frame, aspect matches pixels; recorded as a state (a branch if the edit moved on) | — |
 | ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule; `upright` as above | same |
 | ai | `set_geometry` | the user straightens, corrects perspective or crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg`, `perspective_v`, `perspective_h`, `crop`) until `unlock` | — |
+| ai | `prepare_review` | the final check before export: the camera's picture beside the result, enlarged looks at likely damage, metrics and checks | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
+| ai | `submit_review` | submit a review: the verdict (`good`, `fix`, `worse_than_start`) is kept with the state, a repair plan becomes a new state through the usual guards and locks, with its own metrics | — |
+| ai | `auto_review` | check and repair in one step by a built-in provider or the rule | same |
 | ai | `prepare_defringe` | prepare a decision on colour fringes: the measurement and enlarged looks at the worst edges | how much purple/green to remove, optionally only in a mask / `defringe`, fallback: amounts from the measured strength, none when invisible |
 | ai | `submit_defringe` | submit a defringe plan; recorded as a state | — |
 | ai | `auto_defringe` | defringe in one step from a given plan, a built-in provider or the rule | same |
@@ -311,7 +314,9 @@ state), `geometry` (residual horizon tilt, % of frame lost to rotation + crop), 
 rejected), `regions` and `mask` (`process_milky_way`: sky/ground L, a*, b*, noise, sky
 clipping; mask coverage, edge ratio, confidence, uncertain band), `camera` (`submit_edit`:
 contrast and colourfulness lost and middle tone darkened compared with the camera's own
-rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06). All thresholds live in
+rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06), `artifacts` (`submit_edit`, against the start of the edit: `halo`
+rims along edges in display levels, `banding_pct`, `noise_gain`, `cast` of neutral tones in
+CIELAB; ordinary tone, colour and moderate clarity edits score 0-2 for `halo`, limit 5). All thresholds live in
 one table, `THRESHOLDS` in `lumora/ai/checks.py`: e.g. highlight clipping > 1 %, star
 elongation > 1.3, alignment residual > 1 px, horizon tilt > 1°, crop loss > 30 %, mask
 uncertainty > 5 %. `alignment_residual` is the phase-correlation residual after alignment,

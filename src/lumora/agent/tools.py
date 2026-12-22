@@ -2595,4 +2595,4 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
 
 
 # ---- tools kept in their own modules ---------------------------------------------------------
-from lumora.agent import tools_cull, tools_lens, tools_masks  # noqa: E402, F401
+from lumora.agent import tools_cull, tools_lens, tools_masks, tools_review  # noqa: E402, F401
