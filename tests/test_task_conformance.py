@@ -54,6 +54,14 @@ def _meteor_composite():
     return _plan_req()[0]
 
 
+def _frame_blend():
+    from lumora.ai.frame_blend import build_frame_blend_request
+    from tests.synthetic import landscape_scene
+
+    img = landscape_scene()[0]
+    return build_frame_blend_request([img * g for g in (0.5, 1.0, 1.6)])
+
+
 def _hdr():
     from lumora.ai.hdr import build_hdr_request
     from tests.synthetic import bracket, hdr_scene
@@ -199,7 +207,8 @@ def _cull_shortlist():
 
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
-    "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "focus_stack": _focus,
+    "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "frame_blend": _frame_blend,
+    "focus_stack": _focus,
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,

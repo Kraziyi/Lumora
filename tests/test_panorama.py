@@ -3,6 +3,7 @@ valid crop, the panorama_plan decision and the tools."""
 
 import json
 
+import cv2
 import numpy as np
 import pytest
 
@@ -216,3 +217,100 @@ def test_prepare_then_stitch_panorama_with_an_ai_plan(pano_files, tmp_path):
         "plan": {"projection": "spherical", "blend": "feather", "crop": "none"},
         "output_path": str(tmp_path / "o.tif")})
     assert res["decided_by"] == "claude" and res["crop"] is None
+
+
+# ---- sky and ground (#66) -----------------------------------------------------------------------
+
+def _land(seed=0):
+    """An equirectangular world with a bumpy skyline: smooth sky, textured ground."""
+    w = pano_world(seed=seed)
+    h, n = w.shape[:2]
+    x = np.linspace(0, 2 * np.pi, n)
+    line = h * (0.5 + 0.02 * np.sin(9 * x) + 0.012 * np.sin(31 * x))
+    sky = np.arange(h)[:, None] < line[None]
+    clouds = cv2.GaussianBlur(np.random.default_rng(seed).normal(0, 1, (h, n)), (0, 0), 4)
+    blue = (0.45 + 0.6 * clouds)[..., None] * np.float32([0.8, 1.0, 1.3])
+    return np.where(sky[..., None], np.clip(blue, 0.2, 0.9), 0.5 * w).astype(np.float32), sky
+
+
+def _relit(world, sky, yaws, ground_gain):
+    """Frames whose ground has another gain than the sky, and their sky masks."""
+    frames, f = pano_frames(world, yaws)
+    skies = [np.clip(m[..., 0], 0, 1) for m in pano_frames(
+        np.repeat(sky[..., None], 3, 2).astype(np.float32), yaws)[0]]
+    out = [im * (g + (1 - g) * m[..., None]) for im, m, g in
+           zip(frames, skies, ground_gain, strict=True)]
+    return frames, [o.astype(np.float32) for o in out], skies, f
+
+
+def test_ground_exposure_is_matched_apart_from_the_sky():
+    world, sky = _land()
+    yaws = [-15.0, 15.0]
+    clean, lit, skies, f = _relit(world, sky, yaws, [2 ** 0.25, 2 ** -0.25])
+    m = true_model(lit, f, yaws)
+    ref = render_panorama(clean, m, exposure=False)
+    one, two = render_panorama(lit, m), render_panorama(lit, m, skies=skies)
+    cover = ref["mask"] > 0.5
+    where = render_panorama([np.repeat(s[..., None], 3, 2) for s in skies], m,
+                            exposure=False)["panorama"][..., 0]
+
+    def step(res, part):
+        ratio = (res["panorama"] / np.maximum(ref["panorama"], 1e-3)).mean(2)
+        half = ratio.shape[1] // 2
+        k = ratio.shape[1] // 6
+        left = np.median(ratio[:, half - 2 * k:half - k][part[:, half - 2 * k:half - k]])
+        right = np.median(ratio[:, half + k:half + 2 * k][part[:, half + k:half + 2 * k]])
+        return abs(left / right - 1)
+
+    ground, above = cover & (where < 0.02), cover & (where > 0.98)
+    assert step(one, ground) > 0.05 or step(one, above) > 0.05
+    assert step(two, ground) < 0.01 and step(two, above) < 0.01
+    assert two["ground_gains"][1] / two["ground_gains"][0] == pytest.approx(2 ** 0.5, rel=0.02)
+
+
+def test_one_exposure_stays_one_gain():
+    world, sky = _land()
+    yaws = [-15.0, 15.0]
+    _, lit, skies, f = _relit(world, sky, yaws, [1.0, 1.0])
+    lit[1] = lit[1] * 1.3
+    res = render_panorama(lit, true_model(lit, f, yaws), skies=skies)
+    assert res["ground_gains"] is None
+    assert res["gains"][0] / res["gains"][1] == pytest.approx(1.3, rel=0.01)
+
+
+def test_seams_cross_the_skyline_and_do_not_follow_it():
+    from lumora.multi import panorama as P
+
+    world, sky = _land()
+    yaws = [-12.0, 12.0]
+    clean, _, skies, f = _relit(world, sky, yaws, [1.0, 1.0])
+    # the ground of the second frame moved a little: following the skyline would be cheapest
+    second = np.where(skies[1][..., None] > 0.5, clean[1], np.roll(clean[1], 3, axis=1))
+    frames = [clean[0], second.astype(np.float32)]
+    m = true_model(frames, f, yaws)
+
+    def along(use):
+        corners, imgs, masks = P._warp_all(frames, m, "spherical", 1.0)
+        cut = P._seam_masks(frames, m, "spherical", masks, corners, skies=use)
+        warped = P.warp_skies(skies, frames, m, "spherical", 1.0)
+        both = cv2.dilate(cut[0], np.ones((5, 5))) & cv2.dilate(255 - cut[0], np.ones((5, 5)))
+        inner = cv2.erode(masks[0], np.ones((9, 9))) > 0
+        band = P._skyline_band(warped[0]) > 0
+        return int(((both > 0) & inner & band).sum())
+
+    assert along(skies) <= along(None)
+
+
+def test_skies_are_used_only_when_every_frame_shows_some(monkeypatch):
+    from lumora.ai.panorama import _skies
+
+    world, sky = _land()
+    frames, _ = pano_frames(world, [0.0, 20.0])
+    got = _skies(frames, [0, 1])
+    assert got is not None and len(got) == 2
+    from lumora.masks import semantic
+
+    found = iter([{"sky": got[0]}, {}])
+    monkeypatch.setattr(semantic, "compute_masks",
+                        lambda img, names: semantic.MaskSet(masks=next(found)))
+    assert _skies(frames, [0, 1]) is None

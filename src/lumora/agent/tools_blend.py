@@ -1,0 +1,103 @@
+"""Blending several frames of one view (#129)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from lumora.agent.tools import (
+    Decision,
+    PrepareFramesInput,
+    PreviewOpts,
+    _decide,
+    _from_request,
+    _with_preview,
+    tool,
+)
+
+_DECISION = ("Which frame or combination (mean, max, median) each area comes from.", "frame_blend")
+_RULE = ("same light: the mean of all frames; else land from the frame nearest middle grey, sky "
+         "from the brightest one that does not clip it")
+
+
+def _load(files: list[str], half_size: bool = False):
+    from lumora.ai.frames import load_frames
+
+    frames = load_frames(files, half_size=half_size)
+    times = [f.exif.get("captured_at") for f in frames]
+    seconds = [round((t - times[0]).total_seconds(), 1) for t in times] if all(times) else None
+    return frames, seconds, [f.exposure_seconds for f in frames]
+
+
+@tool("prepare_frame_blend", "Start an AI decision on blending frames of one tripod view: a sky "
+      "from another moment, flowing water, light trails, removing passers-by. Returns spec_id, "
+      "the numbered frames and their brightness. Decide, then call blend_frames.",
+      PrepareFramesInput, category="multi", decision=Decision(*_DECISION, _RULE))
+def prepare_frame_blend_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frame_blend import FRAME_BLEND_TASK, build_frame_blend_request
+    from lumora.ai.frames import requests_root
+
+    try:
+        frames, seconds, exposures = _load(inp.files, half_size=True)
+        req = build_frame_blend_request([f.data for f in frames], inp.prompt, seconds, exposures)
+    except ValueError as e:
+        return {"rejected": True, "reason": str(e)}
+    d = external.prepare(FRAME_BLEND_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files]})
+    return external.describe(d, include_spec=inp.include_spec)
+
+
+class BlendFramesInput(BaseModel):
+    files: list[str] | None = None
+    output_path: str
+    request: str | None = None
+    plan: dict[str, Any] | None = Field(None, description=(
+        '{"base": 0, "areas": [{"area": "sky" | "all" | polygon, "source": frame | "mean" | '
+        '"max" | "median"}]}'))
+    provider: str | None = None
+    decided_by: str = "external-agent"
+    linear: bool = True
+    preview: PreviewOpts | None = PreviewOpts()
+
+
+@tool("blend_frames", "Blend moments of one view: long-exposure water, trails, another sky. "
+      "Frames are aligned to the base; one that shows another view is refused. Plan from "
+      "prepare_frame_blend, given directly, from a built-in provider, or the rule.",
+      BlendFramesInput, category="multi", decision=Decision(*_DECISION, _RULE))
+def blend_frames_tool(inp: BlendFramesInput) -> dict[str, Any]:
+    from lumora.ai.frame_blend import (
+        FRAME_BLEND_TASK,
+        build_frame_blend_request,
+        execute_frame_blend,
+    )
+    from lumora.ai.session import EditSession
+    from lumora.ai.task import TaskError
+    from lumora.core.io import write_output
+
+    try:
+        if inp.request:
+            plan, by, ctx = _from_request(inp.request, inp.plan)
+            by = by or inp.decided_by
+            files = inp.files or ctx["files"]
+            frames, _, _ = _load(files)
+        else:
+            if not inp.files:
+                raise ValueError("give files or a prepared request")
+            files = inp.files
+            frames, seconds, exposures = _load(files)
+            req = build_frame_blend_request([f.data for f in frames], None, seconds, exposures)
+            plan, by = _decide(FRAME_BLEND_TASK, req, inp.plan, inp.provider, inp.decided_by)
+        # areas cut out by hand on the base photo (segment_object) win over computed ones
+        own = EditSession.open(files[plan.base])._own_masks()
+        res = execute_frame_blend([f.data for f in frames], plan, own)
+    except (TaskError, ValueError) as e:
+        return {"rejected": True, "reason": str(e)}
+    path = write_output(res["image"], Path(inp.output_path), linear=inp.linear,
+                        source=files[plan.base])
+    result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
+              "aligned": res["aligned"], "combined": res["combined"]}
+    return _with_preview(result, "blend_frames", res["image"], path, inp.preview,
+                         {"files": [str(f) for f in files]}, {})

@@ -188,6 +188,28 @@ def test_j6_merge_then_grade(cli, tmp_path):
     assert capture.get("camera") == "Synthetic"
 
 
+def test_j6_long_exposure_from_a_series_then_grade(cli, tmp_path):
+    """Short exposures of a still scene blended into one, then graded; another view refused."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import detail_scene
+
+    still = detail_scene(160, 240)
+    rng = np.random.default_rng(0)
+    files = [str(write_linear_tiff((still + rng.normal(0, 0.01, still.shape)).astype(np.float32),
+                                   tmp_path / f"w{i}.tif")) for i in range(4)]
+    out = tmp_path / "long.tif"
+    res = cli("tool", "run", "blend_frames", json.dumps(
+        {"files": files, "output_path": str(out)})).json()
+    assert res["decided_by"] == "rule" and res["combined"] == 4
+    assert np.std(read_image(out).data - still) < 0.007
+    assert cli("ai", "prepare", out).json()["request"]
+    other = write_linear_tiff(detail_scene(160, 240, seed=5), tmp_path / "other.tif")
+    res = cli("tool", "run", "blend_frames", json.dumps(
+        {"files": [files[0], str(other)], "output_path": str(tmp_path / "bad.tif"),
+         "plan": {"base": 0, "areas": [{"area": "all", "source": "mean"}]}}), check=False).json()
+    assert res["rejected"] and not (tmp_path / "bad.tif").exists()
+
+
 def test_j6_night_focus_stack_then_grade(cli, tmp_path):
     """A night pair (moved stars, a lamp and a person in one frame) focus-stacked with masks
     through a prepared request, refused when the frames do not line up, then graded."""

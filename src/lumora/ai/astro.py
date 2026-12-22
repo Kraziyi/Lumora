@@ -247,10 +247,11 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
                   frame_masks: dict[int, np.ndarray] | None = None,
                   device: str | None = None) -> dict[str, Any]:
     """Stack `frames` as `plan` says: {'sky', 'ground', 'composite'} layers, plus 'skyline'
-    (a report) when sky and ground are stacked separately: the composite follows the real
-    skyline (lumora.multi.skyline), taking trees and poles standing against the sky from the
-    as-shot stack. `frame_masks` ({frame index: H x W bool, True = leave out}) hide part of
-    single frames (lumora.multi.frame_checks.stack_with_frame_masks). `device`: see
+    (a report) and 'matte' (share of the sky stack per pixel) when sky and ground are stacked
+    separately: the composite follows the real skyline (lumora.multi.skyline), taking trees
+    and poles standing against the sky from the as-shot stack. `frame_masks` ({frame index:
+    H x W bool, True = leave out}) hide part of single frames
+    (lumora.multi.frame_checks.stack_with_frame_masks). `device`: see
     `lumora.accel.device.compute_device`."""
     from lumora.multi.astro_stack import sky_mask_from_motion, stack_sky_and_ground
     from lumora.multi.frame_checks import stack_with_frame_masks
@@ -268,12 +269,14 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
 
     split = mask is not None and bool((mask > 0.5).any()) and not bool((mask > 0.5).all())
     skylines: list[dict[str, Any]] = []
+    mattes: list[np.ndarray] = []
 
     def stack(sub: list[np.ndarray], ref: int) -> dict[str, np.ndarray]:
         # each (partial) stack follows its own skyline, so a frame mask stays region-exact
         out = dict(stack_sky_and_ground(sub, mask, ref, plan.method, plan.kappa, device=device))
         if split:
             out["composite"], report = blend_sky_and_ground(out["sky"], out["ground"], mask)
+            mattes.append(report.pop("matte"))
             skylines.append(report)
         return out
 
@@ -281,5 +284,5 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
     layers: dict[str, Any] = dict(stack_with_frame_masks(stack, fs, keep.index(plan.reference),
                                                          masks))
     if skylines:
-        layers["skyline"] = skylines[0]  # the full stack's
+        layers["skyline"], layers["matte"] = skylines[0], mattes[0]  # the full stack's
     return layers

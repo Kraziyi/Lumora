@@ -1411,7 +1411,8 @@ class StackAstroInput(BaseModel):
       "Plan from a prepare_astro_stack request, given directly, from a built-in provider, "
       "or the rule fallback (which also rejects exposure outliers, a moved tripod and car "
       "lights, with a reason per frame in plan.exclude_reasons). frame_masks leave parts of "
-      "single frames out. save_layers also writes <out>_sky and <out>_ground. Runs on the "
+      "single frames out. save_layers also writes <out>_sky, <out>_ground and <out>_matte.png "
+      "(soft sky mask for sky-only steps). Runs on the "
       "GPU when there is one (device: auto/cpu/cuda/mps, default LUMORA_DEVICE or auto).",
       StackAstroInput, category="astro",
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split and "
@@ -1419,7 +1420,7 @@ class StackAstroInput(BaseModel):
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.accel.device import compute_device
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
-    from lumora.ai.frames import load_compact
+    from lumora.ai.frames import load_compact, save_mask
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
     from lumora.multi.frame_checks import frame_masks
@@ -1457,6 +1458,9 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             p = out.with_name(f"{out.stem}_{name}{out.suffix}")
             result[f"{name}_path"] = str(write_output(layers[name], p, linear=inp.linear,
                                                       source=src))
+        if "matte" in layers:
+            result["matte_path"] = str(save_mask(layers["matte"], out.with_name(
+                f"{out.stem}_matte.png")))
     import numpy as np
 
     from lumora.ai.checks import star_metrics
@@ -1559,6 +1563,7 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
                                         source=files[0])),
         "decided_by": by, "plan": plan.model_dump(), "kept": res["kept"],
         "crop": res["crop"], "gains": res["gains"],
+        **({"ground_gains": res["ground_gains"]} if res["ground_gains"] else {}),
         "size": list(res["panorama"].shape[:2])}
     if inp.save_mask:
         result["mask_path"] = str(save_mask(res["mask"], out.with_name(f"{out.stem}_mask.png")))
@@ -2619,6 +2624,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
 
 # ---- tools kept in their own modules ---------------------------------------------------------
 from lumora.agent import (  # noqa: E402, F401
+    tools_blend,
     tools_cull,
     tools_export,
     tools_lens,
