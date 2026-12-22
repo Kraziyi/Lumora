@@ -202,9 +202,36 @@ not done yet.
 | astro | `review_meteors` | judge candidates with a built-in model (no request folder) | same |
 | astro | `prepare_meteor_composite` | validate the AI's review (or apply the rule), draw all numbered candidates on the base image, prepare the composite decision; each candidate has `snr`, `flux`, `radiant_offset_deg`, `direction_ok`. User `filters` are stored in the request and shown to the model as locked | which meteors, blend, brightness, filters / `meteor_composite_plan` |
 | astro | `composite_meteors` | register selected meteors onto the base (usually the `stack_astro` result) by stars and add only the meteor itself (the frame minus its neighbours' median, original pixels inside the measured streak; nothing drawn), not that frame's sky or stars. Each frame is scaled to the base exposure by sky brightness, keeping meteors' relative brightness; the plan sets one global brightness; per-meteor `meteor_gains` are user-only and unaffected by it. Returns per-meteor measured and output flux. Filters (#62): `filters: {shower_only, radiant_tolerance_deg (default 10), min_length_px, min_snr, max_count (brightest N by flux), exclude_labels}` filter the plan's selection; user values are locked (`locked_filters`); `include_ids` / `exclude_ids` force keep / drop. Every dropped meteor has a reason in `dropped` (`off_radiant`, `wrong_direction`, `too_short`, `too_faint`, `label`, `max_count`, `user_excluded`); with an unknown radiant `shower_only` does nothing and says so. Nothing is filtered by default | rule: every candidate reviewed as a meteor with confidence ≥ 0.5, lighten, brightness 1 |
-| timelapse | `prepare_timelapse` | prepare a timelapse decision: sampled contact sheet + brightness/exposure curves, exposure jumps, EV range, camera shake | keyframes and segment prompts, how much day-to-night change to keep, deflicker window, stabilise / `timelapse_plan` |
+| timelapse | `prepare_timelapse` | prepare a timelapse decision: sampled contact sheet + brightness/exposure curves, exposure jumps (`rounded_exposure_steps`: noted in EXIF but not in the pixels), jumps of the automatic white balance, EV range, camera shake | keyframes and segment prompts, how much day-to-night change to keep, deflicker window, `ignore_passing_lights`, `reference_area`, `limit_corrections`, `smooth_white_balance`, stabilise / `timelapse_plan` |
 | timelapse | `plan_timelapse` | validate and save the plan; return keyframe files and their grading prompts (grade them with `prepare_edit` / `submit_edit`) | — |
-| timelapse | `render_timelapse` | interpolate keyframe grades across frames + exposure smoothing (deflicker / holy grail) + stabilisation; numbered frames, optional ffmpeg encode. `device` selects the shared render and brightness backend. Auto uses OpenCV translations; an explicit GPU also moves stabilisation warps to that device | rule: 3–9 even keyframes, holy grail keeps half the brightness change, otherwise plain deflicker, stabilise if shaky |
+| timelapse | `render_timelapse` | interpolate keyframe grades across frames + exposure smoothing (deflicker / holy grail) + stabilisation; numbered frames, optional ffmpeg encode. Returns `exposure`: largest brightness jump and flicker before/after, burnt-out share, `warnings` with frame numbers, a chart and the curves (`exposure_check.jpg` / `.json` in the output folder); and `video`: size, fps, length and codec read from the finished file. See [Even light](#even-light-in-a-timelapse). `device` selects the shared render and brightness backend. Auto uses OpenCV translations; an explicit GPU also moves stabilisation warps to that device | rule: 3–9 even keyframes, holy grail keeps half the brightness change, otherwise plain deflicker, passing lights ignored, corrections limited, white balance smoothed if it jumps, stabilise if shaky |
+
+## Even light in a timelapse
+
+`render_timelapse` measures every frame, wants a smooth curve and gives each frame the
+exposure that puts it there, in linear light and before the grade.
+
+- **Exposure steps.** With known exposures the scene's own light is the measured brightness
+  plus the exposure; `keep_brightness_change` says how much of its change stays. A camera in
+  aperture priority changes its shutter without steps but writes thirds of a stop into the
+  EXIF. Each noted step is compared with the pixels: a real one is used as noted, a rounded
+  one becomes a gradual change. This check is always on.
+- **`ignore_passing_lights`** follows the change of the typical pixel instead of the median
+  of the frame, so headlamps or a cloud over part of the frame do not darken the rest.
+  `reference_area` (`[left, top, right, bottom]`, fractions) measures one part only.
+- **`limit_corrections`**: a correction does not push highlights over white and does not
+  lift by more than two stops. It never darkens below the captured level, and it does not
+  judge the grade; the check does.
+- **`smooth_white_balance`**: every keyframe keeps the white it was graded with, and frames
+  in between move gradually from one to the next. RAW files only (a JPEG does not say which
+  white the camera used). An edit that sets `white_balance.temperature_k` is left alone.
+- **The check** measures the rendered frames. What is burnt out in the file stays burnt out;
+  the warning names the frames.
+
+Off unless the plan asks for them, except in the rule plan. **Size and speed**: `max_side`
+sets the size of the frames, `preset` the size of the video (`h265-4k` is 3840 wide,
+`h264-1080` 1920 wide, the ProRes presets keep the frames' size; the height follows the
+photos, 3:2 stays 3:2), `fps` the speed (default 25). Length = frames / fps.
 
 ## Star trail acceleration
 
