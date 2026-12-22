@@ -86,6 +86,38 @@ def test_less_colour_is_not_mistaken_for_darkness(shoot):
     assert "colour" not in by_name()  # darker is not greyer
 
 
+def blue_hour(seed):
+    """All blue: nothing neutral to tell a cast from."""
+    img = picture(seed)
+    return 0.12 + 0.6 * (img @ np.float32([0.3, 0.6, 0.1]))[..., None] * np.float32(
+        [0.45, 0.7, 1.0]) + 0.05 * img
+
+
+def test_darkness_contrast_and_colour_are_not_taken_for_a_cast():
+    """A darker, more contrasty blue picture gets deeper blue on its own: told "cooler", an
+    editor would turn the temperature down on top of that."""
+    for img in (blue_hour(1), blue_hour(2), picture(3)):
+        deep = np.clip(0.3 + 1.25 * (graded(img, ev=-1.0) - 0.3), 0, 1)  # on every channel
+        for after in (deep, graded(img, ev=-1.5), graded(img, grey=-0.3)):
+            d = habits.difference(img, after)
+            assert abs(d["warmth"]) < 0.08 and abs(d["tint"]) < 0.08, d
+
+
+def test_a_real_cast_has_a_direction():
+    def shifted(img, stops):
+        lin = np.where(img <= 0.04045, img / 12.92, ((img + 0.055) / 1.055) ** 2.4)
+        lin = np.clip(lin * 2.0 ** np.float32(stops), 0, 1)
+        return np.where(lin <= 0.0031308, lin * 12.92, 1.055 * lin ** (1 / 2.4) - 0.055)
+
+    for img in (picture(1), picture(4)):
+        magenta = habits.difference(img, shifted(img, [0.1, -0.2, 0.1]))
+        assert magenta["tint"] == pytest.approx(0.3, abs=0.1) and abs(magenta["warmth"]) < 0.08
+        warm = habits.difference(img, shifted(img, [0.15, 0, -0.15]))
+        assert warm["warmth"] == pytest.approx(0.3, abs=0.1) and abs(warm["tint"]) < 0.08
+    teal = habits.difference(blue_hour(1), shifted(blue_hour(1), [-0.15, 0.3, -0.15]))
+    assert teal["tint"] < -0.1 and teal["warmth"] > -0.08  # not "cooler"
+
+
 def test_what_varies_or_is_rare_is_no_habit(shoot):
     a, b = shoot(8, change=lambda i, img: graded(img, ev=-0.5 if i % 2 else 0.4))
     assert habits.learn(a, b)["habits"] == [] and habits.load("landscape") == []
@@ -286,6 +318,8 @@ def test_unnamed_photos_are_listed_by_occasion_and_can_be_named_later(shoot):
     res = habits.learn(a, b)
     assert res["unnamed"] == [["IMG_0.jpg", "IMG_1.jpg", "IMG_2.jpg"],
                               ["IMG_3.jpg", "IMG_4.jpg", "IMG_5.jpg"]]
+    one = habits.name_scenes(a, {"IMG_1": "peak"})  # one of a group stands for all of it
+    assert one["named"] == 3 and habits.scene_list() == [{"scene": "peak", "photos": 3}]
     out = habits.name_scenes(a, {k.replace("png", "jpg"): v for k, v in NAMES.items()}
                              | {"IMG_77": "desert"})
     assert out["named"] == 6 and out["unknown"] == ["IMG_77"]
@@ -300,6 +334,7 @@ def test_the_editor_sees_the_scenes_and_names_the_one_that_fits(shoot, tmp_path)
     photo = save(picture(50), tmp_path / "new" / "x.jpg")
     req = run_tool("prepare_edit", {"input_path": str(photo)})
     msg = req["message"]
+    assert "white balance" in msg.split("Snow peak, blue hour")[1]
     assert "Snow peak, blue hour" in msg and "cherry street" in msg and "scene.genre" in msg
     crafted = run_tool("prepare_edit", {"input_path": str(photo), "finish": "crafted"})
     assert "cherry street" not in crafted["message"]

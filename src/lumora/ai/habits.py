@@ -4,8 +4,8 @@
     load("landscape")                     # [Habit("light", -0.35, ...), ...]
 
 Every finished photo is laid over the camera's picture of its original (crops and
-straightening are found first), and the same six things are measured on both: light, deep
-tones, highlights, contrast, colour, warmth. A difference that most photos share is a habit;
+straightening are found first), and the same things are measured on both: light, deep
+tones, highlights, contrast, colour, warmth, tint. A difference that most photos share is a habit;
 one that varies is the photographer's judgement of the scene and is left alone. Photos taken
 together (a burst, one evening's walk) have one vote.
 
@@ -33,11 +33,12 @@ import numpy as np
 
 Kind = Literal["landscape", "portrait"]
 FILE = "habits.json"
-VERSION = "lumora.habits/2"
+VERSION = "lumora.habits/3"
 SIDE = 768
 MIN_VOTES = 5  # occasions it takes to call something a general habit
 PAUSE_S = 600  # a longer pause between two photos starts a new occasion
 MAX_SCENES = 12
+CAST_PRICE = 0.1
 AGREE = 0.75  # share of the occasions that go the same way
 UNEDITED = 0.012  # mean difference of two sRGB pictures that only differ by compression
 FINISHED = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic"}
@@ -49,7 +50,8 @@ ASPECTS: dict[str, tuple[float, tuple[str, str], str]] = {
     "highlights": (0.03, ("lower highlights", "higher highlights"), "{:.2f} luma"),
     "contrast": (8.0, ("less contrast", "more contrast"), "{:.0f} %"),
     "colour": (8.0, ("less colour", "more colour"), "{:.0f} %"),
-    "warmth": (0.08, ("cooler", "warmer"), "{:.2f} stops of red against blue"),
+    "warmth": (0.1, ("cooler", "warmer"), "{:.2f} stops of red against blue"),
+    "tint": (0.1, ("greener", "more magenta"), "{:.2f} stops of green"),
 }
 
 
@@ -74,6 +76,26 @@ def _luma(d: np.ndarray) -> np.ndarray:
     return d @ np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
+def _cast(a: np.ndarray, b: np.ndarray) -> dict[str, float]:
+    """Where the greys went, in stops. Darkening, contrast and colour strength move the
+    colours a photo already has away from grey; that is one factor for all of them. Only what
+    is left over is a cast. In a photo of a single colour the two cannot be told apart, and
+    the factor is believed."""
+    # a channel at black or white says nothing about the others
+    whole = (np.minimum(a, b).min(1) > 0.004) & (np.maximum(a, b).max(1) < 0.95)
+    if whole.sum() < max(500, 0.02 * whole.size):
+        return {"warmth": 0.0, "tint": 0.0}
+    u, v = (np.log2(x[whole].astype(np.float64)) for x in (a, b))
+    u, v = u - u.mean(1, keepdims=True), v - v.mean(1, keepdims=True)
+    mu, mv = u.mean(0), v.mean(0)
+    # least squares of v = k u + c, with a small price on c
+    keep = 1 / (1 + CAST_PRICE)
+    k = ((u * v).sum(1).mean() - keep * mu @ mv) / max((u * u).sum(1).mean() - keep * mu @ mu,
+                                                       1e-9)
+    c = mv - k * mu
+    return {"warmth": c[0] - c[2], "tint": (c[0] + c[2]) / 2 - c[1]}
+
+
 def difference(before: np.ndarray, after: np.ndarray, valid: np.ndarray | None = None
                ) -> dict[str, float]:
     """How `after` differs from `before` (sRGB display, same place in every pixel)."""
@@ -87,8 +109,6 @@ def difference(before: np.ndarray, after: np.ndarray, valid: np.ndarray | None =
     if mid.sum() < 0.1 * mid.size:
         mid = np.ones_like(mid)
     stops = np.log2(np.maximum(yb[mid], 1e-4) / np.maximum(ya[mid], 1e-4))
-    warm = [np.log2(np.maximum(x[mid, 0], 1e-3) / np.maximum(x[mid, 2], 1e-3))
-            for x in (la, lb)]
     da, db = _luma(a), _luma(b)
 
     def spread(y: np.ndarray) -> float:  # in stops, so that a darker copy measures the same
@@ -105,7 +125,7 @@ def difference(before: np.ndarray, after: np.ndarray, valid: np.ndarray | None =
         "highlights": np.percentile(db, 95) - np.percentile(da, 95),
         "contrast": 100 * (spread(yb) / max(spread(ya), 0.2) - 1),
         "colour": 100 * (colour(lb) / max(colour(la), 0.03) - 1),
-        "warmth": np.median(warm[1] - warm[0]),
+        **_cast(la[mid], lb[mid]),
     }
     return {k: round(float(v), 3) for k, v in out.items()}
 
@@ -336,12 +356,26 @@ def name_scenes(originals: Path | str, names: dict[str, str]) -> dict[str, Any]:
     person or an AI that looked at them decides; an empty name takes it back."""
     keys, unknown = _named(Path(originals), names)
     photos = _read()
-    hit = [k for k in keys if k in photos]
-    for k in hit:
-        photos[k]["scene"] = keys[k]
-    if hit:
+    n = _put_names(photos, keys)
+    if n:
         _write(photos)
-    return {"named": len(hit), "unknown": unknown}
+    return {"named": n, "unknown": unknown}
+
+
+def _put_names(photos: dict[str, dict[str, Any]], names: dict[str, str]) -> int:
+    """Name these photos, and with them the unnamed ones of the same occasion (after the
+    nearest in time). Returns how many got a name."""
+    names = {k: n for k, n in names.items() if k in photos}
+    more = {}
+    for keys in _occasions({k: {**v, "scene": ""} for k, v in photos.items()}):
+        given = [k for k in keys if names.get(k)]
+        for k in keys if given else []:
+            if k not in names and not photos[k]["scene"]:
+                near = min(given, key=lambda g: abs(photos[g]["taken"] - photos[k]["taken"]))
+                more[k] = names[near]
+    for k, n in {**more, **names}.items():
+        photos[k]["scene"] = n
+    return len(names) + len(more)
 
 
 def learn(originals: Path | str, finished: Path | str, kind: Kind = "landscape",
@@ -363,9 +397,10 @@ def learn(originals: Path | str, finished: Path | str, kind: Kind = "landscape",
             continue
         key = _key(orig)
         photos[key] = {"kind": kind, "taken": _taken(orig), "values": values,
-                       "scene": names.get(key, photos.get(key, {}).get("scene", ""))}
+                       "scene": photos.get(key, {}).get("scene", "")}
         learned[key] = orig.name
     if learned:
+        _put_names(photos, names)
         _write(photos)
     found, mine = load(kind), {k: v for k, v in photos.items() if v["kind"] == kind}
     votes = len(_occasions(mine))
