@@ -3,6 +3,7 @@
 This is the only place tonal/colour parameters touch pixels. Pipeline order (scene-referred
 linear light until the display-space steps):
 
+  0. repairs                   healing, taking motion blur out of the subject
   1. lens corrections          distortion, lateral CA, lens vignetting
   2. white balance             absolute temperature/tint relative to as-shot
   3. exposure, base look       base look = camera-profile-like curve for RAW files
@@ -56,6 +57,7 @@ from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_no
 from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
 from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
+from lumora.single.feathers import protect_feathers
 from lumora.single.features import brighten_eyes, soften_under_eyes, whiten_teeth
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
@@ -124,6 +126,26 @@ def render_global_color(img: np.ndarray, params: EditParams,
 
         out = apply_film(out, params.film.model_copy(update={"grain": 0, "halation": 0}))
     return np.maximum(out, 0).astype(np.float32, copy=False)
+
+
+def repair_source(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None
+                  ) -> np.ndarray:
+    """What is done to the source frame as a whole, before any correction: healing, then
+    taking the movement out of the subject."""
+    if p.heal:
+        from lumora.single.heal import heal
+
+        img = heal(img, p.heal)
+    d = p.deblur
+    if d.amount and d.length:
+        from lumora.single.deblur import deblur
+
+        m = (masks or {}).get(d.mask)
+        if m is None:
+            warnings.warn(f"deblur skipped: no mask {d.mask!r}", stacklevel=3)
+        else:
+            img = deblur(img, m, d.length * max(img.shape[:2]), d.deg, d.amount)
+    return img
 
 
 DEFAULT_TILE = 1024
@@ -257,11 +279,14 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
             reg.sampling = sampling
     if stars is not None:
         stars = _star_tone(out, stars, p)
+    feathers = p.protect.feathers if masks and "bird" in masks else 0.0
     if backend:
+        own = backend.grade(out, p.model_copy(update={"color": type(p.color)()})) \
+            if feathers else out
         out = backend.grade(out, p)
     else:
         out = apply_tone(out, p.tone.model_copy(update={"exposure_ev": 0.0}))
-        out = apply_curve(out, p.curve)
+        out = own = apply_curve(out, p.curve)
         out = apply_color(out, p.color)
     looks_from = out
     out = (backend.hsl(out, p.hsl) if backend and not p.hsl.is_identity()
@@ -301,6 +326,8 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
 
         film = backend.film(out, p.film, seed) if backend else apply_film(out, p.film, seed=seed)
         out = protect_skin(out, film, masks, p.protect.skin)
+    if feathers:
+        out = protect_feathers(own, out, masks, feathers, hue=not p.mono.enabled)
     if backend and p.detail.sharpen_amount and min(out.shape[:2]) > 1:
         out = backend.sharpen(out, p.detail)
     elif p.detail.sharpen_amount:
@@ -444,7 +471,7 @@ def render(img: np.ndarray, params: EditParams,
     if shift is not None:
         from lumora.timelapse.stabilise import shift_cpu
 
-        if (backend and not p.heal and not _needs_analysis(p)
+        if (backend and not p.heal and not p.deblur.amount and not _needs_analysis(p)
                 and p.lens == type(p.lens)() and (not ctx.auto or p.tone.exposure_ev)):
             import torch
 
@@ -456,10 +483,7 @@ def render(img: np.ndarray, params: EditParams,
                 pass
         if shifted is None:
             img = shift_cpu(img, shift)
-    if p.heal:
-        from lumora.single.heal import heal
-
-        img = heal(img, p.heal)
+    img = repair_source(img, p, masks)
     if masks and p.lens != type(p.lens)():
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}
     h, w = img.shape[:2]

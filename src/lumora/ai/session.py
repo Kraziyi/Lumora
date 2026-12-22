@@ -236,7 +236,7 @@ class EditSession:
         self._camera: np.ndarray | None | bool = False  # False: not looked up yet
         self._masks: dict[str, np.ndarray] | None = None
         self._faces: list | None = None
-        self._birds: list = []
+        self._birds: list | None = None
         self._blemish_cache: dict[tuple, Any] = {}
         self._depth = 0
 
@@ -377,6 +377,8 @@ class EditSession:
         if r.blemish_removal > 0 or r.stray_hair_removal > 0 or any(
                 hs.by in ("blemish", "hair") for hs in node.params.heal):
             self._resolve_auto_heal(node)
+        if node.params.deblur.amount > 0:
+            self._resolve_deblur(node)
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
@@ -397,6 +399,9 @@ class EditSession:
 
             skin = portrait_masks(img, self.faces(), ("skin",)).get("skin")
         params = merge_auto_tone(EditParams(), auto_tone(img, skin=skin))  # outside the lock
+        if self.birds():  # a look must not recolour the bird (#121)
+            params = params.model_copy(update={
+                "protect": params.protect.model_copy(update={"feathers": 1.0})})
         extra = {}
         if is_raw(self.image):  # cameras correct the lens in their own JPEGs
             from lumora.single import lens_profile
@@ -430,15 +435,18 @@ class EditSession:
         if self._masks is None:
             from lumora.masks.semantic import compute_masks
 
-            ms = compute_masks(self.frame().data, faces=self._faces)
+            ms = compute_masks(self.frame().data, faces=self._faces, birds=self.birds())
             self._masks, self._faces = {**ms.masks, **self._own_masks()}, list(ms.faces or [])
-            self._birds = ms.birds
         return self._masks
 
     def birds(self) -> list:
         """Birds found on the photo, the main one first (empty without the detector's
         weights)."""
-        self.masks()
+        if self._birds is None:
+            from lumora.masks.bird import detect_birds
+
+            birds, by = detect_birds(self.frame().data)
+            self._birds = birds if by == "model" else []
         return list(self._birds)
 
     def _own_masks(self) -> dict[str, np.ndarray]:
@@ -578,11 +586,43 @@ class EditSession:
                 node.warnings = [*node.warnings, f"retouch.{field}: no {label} found at "
                                  "this strength"]
 
+    def _resolve_deblur(self, node: Node) -> None:
+        """Measure the movement deblur.amount is to undo, once per edit; a blur that is too
+        long or not a clear movement is refused."""
+        from lumora.core.color import luminance
+        from lumora.core.image import linear_to_srgb
+        from lumora.single.deblur import MAX_LENGTH, MIN_LENGTH, MIN_SURE, measure_motion
+
+        d = node.params.deblur
+        if d.length:
+            return
+        masks, img = self.masks(), self.frame().data
+        name = next((k for k in (d.mask, "bird", "subject") if k in masks), None)
+        why = ""
+        if name is None:
+            why = "no bird or main subject was found to work on (segment_object can cut one out)"
+        else:
+            y = linear_to_srgb(np.clip(luminance(img), 0, 1)).astype(np.float32)
+            m = measure_motion(y, masks[name])
+            if m.length_px > MAX_LENGTH:
+                why = f"moved {m.length_px:.0f} px, too far to recover"
+            elif m.sure < MIN_SURE or m.length_px < MIN_LENGTH:
+                why = "no clear, even movement was measured (missed focus cannot be undone)"
+        if why:
+            new = type(d)()
+            node.warnings = [*node.warnings, f"deblur.amount rejected: {why}"]
+        else:
+            new = d.model_copy(update={
+                "mask": name, "length": round(m.length_px / max(img.shape[:2]), 6),
+                "deg": round(m.deg, 1)})
+        node.params = node.params.model_copy(update={"deblur": new})
+
     def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
         from lumora.masks.render import named_in
 
         if (any(named_in(la.mask) for la in params.local) or params.retouch != RetouchParams()
-                or params.protect.skin > 0 or params.lens.defringe_mask):
+                or params.protect.skin > 0 or params.protect.feathers > 0
+                or params.deblur.amount > 0 or params.lens.defringe_mask):
             return self.masks()
         return None
 
@@ -625,8 +665,8 @@ class EditSession:
                 and x + w <= 1 + 1e-9 and y + h <= 1 + 1e-9):
             raise ValueError(f"crop {list(crop)} must lie within 0..1 (x, y, w, h)")
         from lumora.core.io import to_display
-        from lumora.single.lens import apply_lens, without_optics
-        from lumora.single.render import render
+        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
+        from lumora.single.render import render, repair_source
 
         self._ensure_root()
         n = self.node(node_id)
@@ -634,17 +674,23 @@ class EditSession:
         p = self.dir_for(self.image) / "nodes" / n.id / f"crop_{key}_{max_side}.jpg"
         if not p.exists():
             fr = self.frame()
-            data = apply_lens(np.asarray(fr.data, np.float32), n.params.lens)
+            masks = self._masks_for(n.params) or {}
+            data = apply_lens(repair_source(np.asarray(fr.data, np.float32), n.params, masks),
+                              n.params.lens)
             hh, ww = data.shape[:2]
             y0, x0 = int(round(y * hh)), int(round(x * ww))
             y1 = max(y0 + 1, int(round((y + h) * hh)))
             x1 = max(x0 + 1, int(round((x + w) * ww)))
             part = downscale(np.ascontiguousarray(data[y0:y1, x0:x1]), max_side)
+            masks = {k: np.ascontiguousarray(warp_mask_for_lens(v, n.params.lens)[y0:y1, x0:x1])
+                     for k, v in masks.items() if v.shape == (hh, ww)}
             params = n.params.model_copy(update={
+                "heal": [], "deblur": type(n.params.deblur)(),
                 "geometry": type(n.params.geometry)(),
                 "lens": without_optics(n.params.lens).model_copy(update={
                     "defringe_mask": None})})
-            self._write(to_display(render(part, params, meta=fr.exif)).astype(np.float32), p)
+            shown = to_display(render(part, params, masks=masks, meta=fr.exif))
+            self._write(shown.astype(np.float32), p)
         return p
 
     def compare(self, a: str, b: str | None = None, max_side: int = PREVIEW_SIDE) -> Path:
@@ -1077,6 +1123,7 @@ class EditSession:
         from lumora.ai.artifacts import SIDE, artifact_metrics
         from lumora.ai.checks import (
             ANALYSIS_SIDE,
+            bird_checks,
             camera_metrics,
             geometry_metrics,
             measure,
@@ -1090,13 +1137,14 @@ class EditSession:
         g = n.params.geometry
         fr = self.frame().data
         cam = self.camera_view(ANALYSIS_SIDE)
+        bird = bird_checks(disp, self.masks(), g) if self.birds() else {}
         damage = {} if n.parent is None else artifact_metrics(
             self.start_view(n.params, SIDE), self._display(n.params, SIDE))
         return measure(tone=tone_metrics(disp, parent),
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
                                                  (g.perspective_v, g.perspective_h)),
                        camera=camera_metrics(disp, cam) if cam is not None else {},
-                       artifacts=damage)
+                       artifacts=damage, bird=bird)
 
     def display(self, params: EditParams, max_side: int) -> np.ndarray:
         """sRGB display values of `params` on this photo."""

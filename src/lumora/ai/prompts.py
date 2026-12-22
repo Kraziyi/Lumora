@@ -213,6 +213,17 @@ def system_prompt() -> str:
     return SYSTEM_PROMPT.replace("{guide}", parameter_guide())
 
 
+BIRD_GUIDE = """This photo shows a bird; targets bird, bird_head, bird_eye, background are cut out.
+- Feathers keep their own colour (protect.feathers holds hues within 10 degrees). White birds: \
+lower highlights on 'bird' until the feathers show structure; black ones: lift shadows a \
+little, not to grey.
+- Sharpen the whole 'bird' (detail.sharpen_amount 0.4-0.8, radius 0.7-1.2), not only the eye; \
+denoise 'background' (noise_luminance 0.5-0.9), hardly the bird (<= 0.2: barbs are fine).
+- bird_eye: exposure_ev +0.2..0.4, keep the catchlight; more looks painted.
+- background: calmer (a little less saturation, contrast, clarity), never another hue.
+- deblur.amount only when edges of the bird are doubled along one direction."""
+
+
 def user_text(req: GradingRequest) -> str:
     cur = req.current.model_dump(exclude_defaults=True, exclude={"local", "version"})
     parts: list[str] = []
@@ -245,6 +256,8 @@ def user_text(req: GradingRequest) -> str:
     parts.append("Current local adjustments: " + json.dumps(
         [_local_summary(i, la) for i, la in enumerate(req.current.local)], default=str))
     parts.append("available_masks: " + json.dumps(req.available_masks))
+    if "bird" in req.available_masks:
+        parts.append(BIRD_GUIDE)
     if req.exif:
         parts.append("Capture: " + json.dumps(req.exif, default=str))
     parts.append("Statistics of the preview: " + json.dumps(req.stats))

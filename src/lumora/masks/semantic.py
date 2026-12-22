@@ -98,13 +98,14 @@ def depth_rule(sky: np.ndarray) -> np.ndarray:
 # ---- entry point -----------------------------------------------------------------------
 
 def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
-                  backend: Backend = "auto", faces: list[Face] | None = None) -> MaskSet:
+                  backend: Backend = "auto", faces: list[Face] | None = None,
+                  birds: list[Bird] | None = None) -> MaskSet:
     """Named masks for linear working-space `img`, at its resolution.
 
     backend: "rule" never loads a model; "model" downloads weights on first use (needs
     `lumora[masks]`); "auto" uses models whose weights are already cached, else rules.
     names: limit to these (default: everything the backends can give).
-    faces: use these faces instead of detecting them (portrait masks).
+    faces: use these faces instead of detecting them (portrait masks); birds: the same.
     """
     from lumora.masks import segment
 
@@ -143,13 +144,15 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
             out.decided_by["sky"] = "rule"
     objects: tuple[list, str] = ([], "none")
     need_subject = "subject" in want and "subject" not in small
-    if need_subject or want & set(BIRD_NAMES):
+    if need_subject or (want & set(BIRD_NAMES) and birds is None):
         from lumora.masks.objects import detect_objects
 
         objects = detect_objects(img, backend)
     if want & set(BIRD_NAMES):
-        birds, by = detect_birds(img, backend, found=objects)
-        if birds and by == "model":  # a guess is no reason to offer a mask called "bird"
+        if birds is None:
+            birds, by = detect_birds(img, backend, found=objects)
+            birds = birds if by == "model" else []  # a guess is no reason to offer "bird"
+        if birds:
             out.birds = birds
             for k, v in bird_masks(img, birds[0]).items():
                 if k in want:

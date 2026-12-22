@@ -23,7 +23,8 @@ from lumora.core.color import luminance
 MIN_LENGTH = 3.0  # px: shorter is indistinguishable from an ordinary soft lens
 MAX_LENGTH = 25.0  # px: nothing is left to recover beyond
 MIN_SURE = 0.12  # depth of the dip in the autocorrelation; 0.5 is a perfect one
-ITERATIONS = 24
+ITERATIONS = 40
+RINGING = (0.015, 0.045)  # overshoot from which the strength falls, and reaches zero
 SIDE = 1024  # measured on a central part of the subject of at most this size
 
 
@@ -117,6 +118,11 @@ def deblur(img: np.ndarray, mask: np.ndarray, length_px: float, deg: float,
     # what overshoots the surroundings is ringing, not detail
     k = np.ones((2 * int(np.ceil(length_px / 2)) + 3,) * 2, np.uint8)
     lo, hi = cv2.erode(y, k), cv2.dilate(y, k)
+    on = mask[at] > 0.5
+    if on.any():
+        over = np.maximum(sharp - hi, 0) + np.maximum(lo - sharp, 0)
+        ringing = float(over[on].mean() / max(float((hi - lo)[on].mean()), 1e-9))
+        amount *= float(np.clip((RINGING[1] - ringing) / (RINGING[1] - RINGING[0]), 0, 1))
     room = 0.5 * (hi - lo)
     sharp = np.clip(sharp, np.maximum(lo - room, 0.3 * lo), hi + room)
     gain = 1 + (np.clip(sharp / y, 0.2, 5.0) - 1) * (amount * mask[at])
@@ -125,7 +131,7 @@ def deblur(img: np.ndarray, mask: np.ndarray, length_px: float, deg: float,
     return out.astype(np.float32, copy=False)
 
 
-def _richardson_lucy(y: np.ndarray, k: np.ndarray, tv: float = 0.004) -> np.ndarray:
+def _richardson_lucy(y: np.ndarray, k: np.ndarray, tv: float = 0.002) -> np.ndarray:
     """Richardson-Lucy deconvolution with total variation (Dey et al. 2006)."""
     back = k[::-1, ::-1].copy()
 

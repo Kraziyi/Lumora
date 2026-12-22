@@ -67,10 +67,13 @@ class RuleBasedProvider(GradingProvider):
         portrait = request.stats.get("portrait") or {}
         if portrait.get("skin_clipped_pct", 0) > 0.5:
             adjustments["retouch"] = {"shine_reduction": 0.5}
+        # Birds (#121): a slight lift of the eye, nothing to the background by rule.
+        local = [{"target": "bird_eye", "adjustments": {"tone": {"exposure_ev": 0.25}}}] \
+            if "bird_eye" in request.available_masks else []
         return EditPlan(
             scene=SceneAnalysis(genre=genre, description="rule-based: no scene understanding"),
             intent="neutral base grade from image statistics",
-            adjustments=adjustments,
+            adjustments=adjustments, local=local,
             rationale="auto exposure from the histogram, mild cast correction",
             confidence=0.3)
 

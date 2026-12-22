@@ -321,6 +321,22 @@ class ProtectParams(BaseModel):
         "Take this share of the HSL, colour grading, gradient map, selective colour and "
         "film look changes back off the skin ('skin' mask, or skin-like hues without it); "
         "exposure and tone still apply"))
+    feathers: float = Field(0.0, ge=0, le=1, description=(
+        "Inside the 'bird' mask, colour looks turn feather hues by at most 10 degrees and do "
+        "not tint white ones, and highlights roll off before they clip. Set to 1 when a bird "
+        "is found; 0 lets a look recolour the bird"))
+
+
+class DeblurParams(BaseModel):
+    """Undo a slight movement of the subject (lumora.single.deblur, issue #120)."""
+
+    amount: float = Field(0.0, ge=0, le=1, description=(
+        "Take a slight motion blur (3-25 px) out of the bird or main subject; its length and "
+        "direction are measured. 0.5-0.8 is natural; does nothing for missed focus"))
+    mask: str = Field("bird", description="Named mask; 'subject' when there is no 'bird'")
+    length: float = Field(0.0, ge=0, le=0.05, description=(
+        "Measured movement, fraction of the longer side"))
+    deg: float = Field(0.0, ge=0, le=180, description="Measured direction, counter-clockwise")
 
 
 class BackdropParams(BaseModel):
@@ -431,6 +447,7 @@ class EditParams(BaseModel):
     protect: ProtectParams = ProtectParams()
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
+    deblur: DeblurParams = DeblurParams()
     local: list[LocalAdjustment] = []
     heal: list[HealSpot] = []
     film: FilmParams = FilmParams()

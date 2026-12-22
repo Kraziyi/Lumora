@@ -34,6 +34,8 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "ghost_area_pct": (10., "motion covers {v:.1f} % (> {t:g} %): inspect moving subjects"),
     "seam_cost": (.05, "seam difference {v:.3f} (> {t:g}): inspect the join"),
     "rejected_pct": (50.0, "{v:.0f} % of the frames rejected (> {t:g} %)"),
+    "feathers_clipped_pct": (1.0, "feathers without detail {v:.1f} % of the bird (> {t:g} %): "
+                                  "lower highlights or exposure on 'bird'"),
     "halo": (5.0, "rims along edges {v:.0f} levels (> {t:g}): look at the skyline and the "
                   "subject's outline"),
     "banding_pct": (0.25, "visible steps in {v:.1f} % of the smooth areas (> {t:g} %): look at "
@@ -114,6 +116,26 @@ def region_metrics(display: np.ndarray, sky: np.ndarray) -> dict[str, Any]:
         if name == "sky":
             out["sky_highlights_clipped_pct"] = _r(100 * np.mean(hi >= 0.999), 2)
     return out
+
+
+def bird_checks(display: np.ndarray, masks: dict[str, np.ndarray], geometry) -> dict[str, Any]:
+    """Blown feathers of a rendered state: % of the bird. masks belong to the source frame."""
+    import cv2
+
+    from lumora.core.params import GeometryParams
+    from lumora.single.lens import apply_geometry
+
+    if "bird" not in masks:
+        return {}
+    m = _small(masks["bird"], 1024)
+    if geometry != GeometryParams():
+        rgb = np.repeat(np.ascontiguousarray(m)[..., None], 3, axis=2)
+        m = np.ascontiguousarray(apply_geometry(rgb, geometry)[..., 0])
+    d = _small(np.clip(display, 0, 1))
+    on = cv2.resize(m, (d.shape[1], d.shape[0]), interpolation=cv2.INTER_AREA) > 0.5
+    if on.sum() < 50:
+        return {}
+    return {"feathers_clipped_pct": _r(100 * np.mean(d.max(axis=-1)[on] >= 0.995), 2)}
 
 
 def star_metrics(img: np.ndarray, frames_ref: np.ndarray | None = None,

@@ -21,6 +21,7 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
+from lumora.ai.bird_framing import bird_advice, locate_bird, suggest
 from lumora.ai.people_framing import advice, cut_faces, locate
 from lumora.ai.task import AITask, TaskError, register_task
 from lumora.core.params import EditParams, GeometryParams
@@ -44,6 +45,8 @@ class FramingRequest(BaseModel):
     locked: list[str] = Field([], description="Geometry fields the user set by hand")
     faces: list[dict[str, tuple[float, float]]] = Field(
         [], description="Landmarks of each face, 0..1 of the photo as shot")
+    bird: dict[str, Any] | None = Field(
+        None, description="The main bird: box, eye and gaze, 0..1 of the photo as shot")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -113,11 +116,18 @@ class FramingTask(AITask[FramingRequest, FramingPlan]):
         return SYSTEM
 
     def message(self, req: FramingRequest) -> tuple[str, list[bytes]]:
-        data = req.model_dump(mode="json", exclude={"thumbnails", "prompt", "faces"})
+        data = req.model_dump(mode="json", exclude={"thumbnails", "prompt", "faces", "bird"})
         if req.faces:
             shown = _shown(req.level, req.upright, req.correct_perspective)
             data["people"] = [p.row() for p in locate(req.faces, req.width, req.height, shown)]
+        if req.bird:
+            shown = _shown(req.level, req.upright, req.correct_perspective)
+            data["bird"] = locate_bird(req.bird, req.width, req.height, shown)
         lines = [json.dumps(data)]
+        if req.bird:
+            lines.append(
+                "bird (0..1 of image 1): keep it whole or go in close on purpose; the eye near "
+                "a third, more room in the direction it looks or flies than behind it.")
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         return "\n".join(lines), list(req.thumbnails)
@@ -166,11 +176,18 @@ class FramingTask(AITask[FramingRequest, FramingPlan]):
         deg = float(lv.get("rotate_deg") or 0.0)
         ok = (lv.get("confidence", 0.0) >= RULE_MIN_CONFIDENCE and 0.2 <= abs(deg)
               <= RULE_MAX_ROTATE and "rotate_deg" not in req.locked)
-        if ok:
-            return FramingPlan(rotate_deg=round(deg, 2),
-                               reason=f"rule: level by the {lv.get('source')} "
-                                      f"({deg:+.2f} deg, confidence {lv['confidence']:.2f})")
-        return FramingPlan(reason="rule: no confident tilt measurement; keep as is")
+        plan = FramingPlan(
+            rotate_deg=round(deg, 2),
+            reason=f"rule: level by the {lv.get('source')} "
+                   f"({deg:+.2f} deg, confidence {lv['confidence']:.2f})") if ok else \
+            FramingPlan(reason="rule: no confident tilt measurement; keep as is")
+        if req.bird and "crop" not in req.locked and req.current.crop is None:
+            geo = _straightened(req.current, plan)
+            crop = suggest(locate_bird(req.bird, req.width, req.height, geo))
+            if crop:
+                plan.crop = CropBox(**dict(zip("xywh", crop, strict=True)))
+                plan.reason += "; crop: the bird's eye on a third, room where it looks"
+        return plan
 
     def confidence(self, req: FramingRequest, out: FramingPlan) -> float:
         """How sure the measurement is; a small or missing tilt is safe to leave."""
@@ -250,7 +267,8 @@ def _levelled_jpeg(img: np.ndarray, geometry: GeometryParams, max_side: int = 10
 def build_framing_request(img: np.ndarray, current: GeometryParams | None = None,
                           locked: list[str] | None = None, prompt: str | None = None,
                           full_size: tuple[int, int] | None = None,
-                          faces: list | None = None, upright: bool = False) -> FramingRequest:
+                          faces: list | None = None, upright: bool = False,
+                          bird=None) -> FramingRequest:
     from lumora.single.level import estimate_level, estimate_upright
 
     bad = [f for f in (locked or []) if f not in LOCKABLE]
@@ -262,6 +280,7 @@ def build_framing_request(img: np.ndarray, current: GeometryParams | None = None
                           correct_perspective=upright, current=current or GeometryParams(),
                           locked=sorted(set(locked or [])), prompt=prompt,
                           faces=[f.landmarks for f in faces or []],
+                          bird=bird.to_json() if bird is not None else None,
                           thumbnails=[_lines_jpeg(img),
                                       _levelled_jpeg(img, _shown(lv, up, upright))])
 
@@ -310,6 +329,10 @@ def _result(session, node, out, branched: bool = False) -> dict[str, Any]:
         h, w = session.frame().data.shape[:2]
         g = node.params.geometry
         res["checks"] = advice(locate([f.landmarks for f in session.faces()], w, h, g), g.crop)
+    elif session.birds():
+        h, w = session.frame().data.shape[:2]
+        g = node.params.geometry
+        res["checks"] = bird_advice(locate_bird(session.birds()[0].to_json(), w, h, g), g.crop)
     if "plan" in node.extra:
         res["plan"] = node.extra["plan"]
     if out:
@@ -329,7 +352,8 @@ def _build(session, head, locked: list[str], prompt: str | None, upright: bool
 
     img = apply_lens(session.frame().data, head.params.lens)  # bent lines are not level lines
     return build_framing_request(img, head.params.geometry, locked, prompt,
-                                 faces=session.faces(), upright=upright)
+                                 faces=session.faces(), upright=upright,
+                                 bird=next(iter(session.birds()), None))
 
 
 def _locks(session, locked: list[str] | None) -> list[str]:

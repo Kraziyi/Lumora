@@ -217,3 +217,11 @@ def rgb_to_lab(img: np.ndarray) -> np.ndarray:
     lab[..., 1] = 500 * (f[..., 0] - f[..., 1])
     lab[..., 2] = 200 * (f[..., 1] - f[..., 2])
     return lab
+
+
+def lab_to_rgb(lab: np.ndarray) -> np.ndarray:
+    """CIELAB (D65) -> linear working space; colours outside of it get negative values."""
+    fy = (lab[..., 0] + 16) / 116
+    f = np.stack([fy + lab[..., 1] / 500, fy, fy - lab[..., 2] / 200], axis=-1)
+    xyz = np.where(f > 6 / 29, f ** 3, (116 * f - 16) / (24389 / 27))
+    return apply_matrix(xyz * xy_to_xyz(*D65_XY).astype(np.float32), XYZ_TO_RGB)

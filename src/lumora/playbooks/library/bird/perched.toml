@@ -3,12 +3,19 @@ title = "Perched bird"
 zh = "停枝鸟"
 aliases = ["perched", "bird", "birds", "kingfisher", "鸟", "停枝", "翠鸟", "鸟类"]
 includes = ["base/every-photo"]
-grading = "Eye sharp with a catchlight; feather detail without crunchy sharpening; background smooth and darker or calmer than the bird."
-pitfalls = ["sharpening the background brings out noise", "over-saturated plumage loses detail"]
+grading = "Eye and body sharp, catchlight kept: sharpen target bird, denoise target background, lift bird_eye 0.2-0.4 EV; background calmer than the bird, same hue."
+pitfalls = ["sharpening the background brings out noise", "over-saturated plumage loses detail", "a sharp eye on a blurred body is not a keeper"]
+
+[[steps]]
+id = "pick"
+need = "should"
+stage = 15
+tools = ["cull_scan"]
+why = "of a burst: sharp eye and sharp body first, then pose and gaze"
 
 [[steps]]
 id = "masks"
 need = "should"
 stage = 60
-tools = ["compute_masks"]
-why = "subject mask; bird and eye masks come with #118"
+tools = ["detect_objects"]
+why = "models: true once fetches the detector; then targets bird, bird_head, bird_eye, background work"

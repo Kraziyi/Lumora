@@ -107,12 +107,15 @@ def dehaze(img: np.ndarray, amount: float, key: str = "global") -> np.ndarray:
     return (srgb_to_linear(np.clip(out, 0, 1)) + excess).astype(np.float32, copy=False)
 
 
+HALO_LIMIT = 0.07  # local sharpening never draws a visible rim (#120)
+
+
 def apply_detail(img: np.ndarray, p: DetailParams) -> np.ndarray:
     out = img
     if p.noise_luminance or p.noise_color:
         out = reduce_noise(out, p.noise_luminance, p.noise_color)
     if p.sharpen_amount:
-        out = sharpen(out, p.sharpen_amount, p.sharpen_radius, p.sharpen_masking)
+        out = sharpen(out, p.sharpen_amount, p.sharpen_radius, p.sharpen_masking, HALO_LIMIT)
     return out
 
 
@@ -171,8 +174,9 @@ def reduce_noise(img: np.ndarray, luma: float, chroma: float) -> np.ndarray:
 
 
 def sharpen(img: np.ndarray, amount: float, radius: float = 1.0,
-            masking: float = 0.0) -> np.ndarray:
-    """Unsharp mask on display luminance; `masking` restricts it to edges."""
+            masking: float = 0.0, halo_limit: float | None = None) -> np.ndarray:
+    """Unsharp mask on display luminance; `masking` restricts it to edges. halo_limit: how
+    far an edge may overshoot its surroundings, as a share of the edge's own height."""
     y = np.maximum(luminance(img), 1e-6)
     yd = linear_to_srgb(np.minimum(y, 1.0)).astype(np.float32, copy=False)
     detail = yd - gaussian(yd, radius)
@@ -182,6 +186,12 @@ def sharpen(img: np.ndarray, amount: float, radius: float = 1.0,
         gy = cv2.Sobel(smooth, cv2.CV_32F, 0, 1, ksize=3)
         lo = 0.2 * masking
         detail = detail * smoothstep(np.hypot(gx, gy), lo * 0.5, lo + 1e-3)
-    ny = srgb_to_linear(np.clip(yd + amount * detail, 0, 1))
+    new = yd + amount * detail
+    if halo_limit is not None:
+        k = np.ones((2 * int(np.ceil(1.5 * radius)) + 1,) * 2, np.uint8)
+        lo, hi = cv2.erode(yd, k), cv2.dilate(yd, k)
+        room = halo_limit * (hi - lo)
+        new = np.clip(new, lo - room, hi + room)
+    ny = srgb_to_linear(np.clip(new, 0, 1))
     ratio = np.where(y < 1.0, ny / y, 1.0)
     return (img * ratio[..., None]).astype(np.float32, copy=False)
