@@ -236,6 +236,14 @@ def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
 
 # ---- masks ---------------------------------------------------------------------------------
 
+def _fill_holes(m: np.ndarray) -> np.ndarray:
+    """`m` (uint8 0/1) with every region not connected to the image border filled."""
+    pad = np.pad(m, 1).astype(np.uint8)
+    flood = pad.copy()
+    cv2.floodFill(flood, np.zeros((pad.shape[0] + 2, pad.shape[1] + 2), np.uint8), (0, 0), 1)
+    return (pad | (1 - flood))[1:-1, 1:-1].astype(np.uint8)
+
+
 def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
     """Likelihood that each pixel has the sampled skin's colour.
 
@@ -243,13 +251,21 @@ def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
     with shading, so the shadow side of a strongly lit face stays skin; only pixels more than
     about four stops darker than the sampled skin (hair, deep shadow) are left out.
     """
+    x = np.maximum(np.asarray(img, np.float32), 0)
+    # Skin is red-dominant in any light a portrait is taken in; a sample reaching past the
+    # face (a profile whose hidden eye sits in the sky) must not teach the sky's colour
+    # (real-photo round 6).
+    sample = sample & (x[..., 0] > x[..., 1]) & (x[..., 0] > x[..., 2])
     if int(sample.sum()) < 20:
         return None
-    x = np.maximum(np.asarray(img, np.float32), 0)
     tot = x.sum(axis=2)
     rg = x[..., :2] / np.maximum(tot, 1e-6)[..., None]
     px = rg[sample]
     mu = np.median(px, axis=0)
+    # spread from the bulk of the sample (lips, stubble or a strand of hair at its edge
+    # would widen it to anything)
+    d0 = np.hypot(*(px - mu).T)
+    px = px[d0 <= max(3.0 * 1.4826 * float(np.median(d0)), 0.01)]
     cov = np.cov((px - mu).T) + np.eye(2) * 0.012 ** 2
     inv = np.linalg.inv(cov).astype(np.float32)
     d = (rg - mu.astype(np.float32)).reshape(-1, 2)
@@ -306,15 +322,17 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     # size closed and a thin margin.
     if skin_c.any():
         iod = max(_frame(fc.landmarks, sw, sh).iod for fc in faces)
-        head = ((skin_c > 0.35) | (feature > 0.3)).astype(np.uint8)
+        # Features count only where skin surrounds them: on a profile the hidden eye's
+        # landmark sits in the sky in front of the nose bridge (real-photo round 6).
         k = max(3, int(round(0.45 * iod)) | 1)
-        head = cv2.morphologyEx(head, cv2.MORPH_CLOSE,
+        head = cv2.morphologyEx((skin_c > 0.35).astype(np.uint8), cv2.MORPH_CLOSE,
                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        head = _fill_holes(head)
         g = max(3, int(round(0.04 * iod)) | 1)
         head = cv2.dilate(head, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (g, g)))
         support = cv2.GaussianBlur(head.astype(np.float32), (0, 0), max(0.6, 0.02 * iod))
         for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes",
-                   "smile_lines"):
+                   "smile_lines", "eyes", "brows", "lips", "teeth"):
             acc[k_] = acc[k_] * support
     guide = cv2.cvtColor(to_display(np.asarray(img, np.float32)), cv2.COLOR_RGB2GRAY) \
         if s < 1 else None

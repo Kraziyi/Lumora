@@ -704,9 +704,13 @@ def test_every_heal_spot_can_be_looked_at_enlarged(portrait_session):
     out = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals"})
     assert len(out["images"]) == 1 and len(out["spots"]) == count >= 5
     assert [sp["n"] for sp in out["spots"]] == list(range(1, count + 1))
-    with Image.open(out["images"][0]) as im:
+    with Image.open(out["images"][0]) as im:  # tiles big enough to judge pores (round 6)
+        assert im.size[0] == 3 * (2 * 320 + 2)
+        assert im.size[1] == 320 * -(-count // 3)
+    small = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals",
+                                            "max_side": 384})
+    with Image.open(small["images"][0]) as im:  # max_side sets the tile size
         assert im.size[0] == 3 * (2 * 160 + 2)
-        assert im.size[1] == 160 * -(-count // 3)
     s.tweak({"retouch.blemish_removal": 0})
     none = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals"})
     assert none["images"] == [] and none["spots"] == []

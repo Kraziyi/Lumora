@@ -854,7 +854,13 @@ class CloseupInput(BaseModel):
         "light = lightness only, to judge where the light falls; uneven = blotches and hard "
         "shadow edges exaggerated 4x, to see what to dodge and burn (even skin and "
         "everything but skin is flat grey); heals = every heal spot enlarged, before | "
-        "after, numbered as in `spots`: look for discs, rims, smears, hair cut through"))
+        "after, numbered as in `spots`, tiles about 0.4 x max_side: look for discs, rims, "
+        "smears, hair cut through"))
+
+
+def heal_tile(max_side: int) -> int:
+    """Side of one before/after tile of the heals sheet: 320 px at the default 768."""
+    return max(128, min(512, round(max_side * 5 / 12)))
 
 
 @tool("edit_face_closeups", "Close-up of each face in a state of a photo's edit (default "
@@ -867,7 +873,7 @@ def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
     s = EditSession.open(inp.input_path)
     if inp.view == "heals":
         try:
-            sheet, spots = s.heal_closeups(inp.node)
+            sheet, spots = s.heal_closeups(inp.node, tile=heal_tile(inp.max_side))
         except KeyError as e:
             return {"rejected": True, "reason": str(e)}
         return {"node": inp.node or s.state.head, "images": [str(sheet)] if sheet else [],

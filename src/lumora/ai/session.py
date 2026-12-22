@@ -867,7 +867,7 @@ class EditSession:
             out.append(p)
         return out
 
-    def heal_closeups(self, node_id: str | None = None, tile: int = 160,
+    def heal_closeups(self, node_id: str | None = None, tile: int = 320,
                       limit: int = 24) -> tuple[Path | None, list[dict[str, Any]]]:
         """One sheet of every heal spot of a state, enlarged: before and after side by side,
         numbered, each about 5 heal radii across, rendered with the state's own retouching.
