@@ -94,6 +94,19 @@ def _calm_white(x: np.ndarray, raw: np.ndarray) -> np.ndarray:
     return out
 
 
+def _no_mint(out: np.ndarray) -> np.ndarray:
+    """Pale light in the finished look is not greener than both red and blue either: the
+    curve can lift a glow to nearly white that `_calm_white` still took for a colour. Strong
+    greens (aurora, sunlit leaves) are left alone."""
+    r, g, b = (out[..., i] for i in range(3))
+    top = np.maximum(r, b)
+    pale = 1 - _ramp((g - np.minimum(r, b)) / np.maximum(g, 1e-6), 0.35, 0.6)
+    w = _ramp(g, 0.5, 0.75) * pale
+    fixed = out.copy()
+    fixed[..., 1] = g - w * np.maximum(g - top, 0)
+    return fixed
+
+
 def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarray:
     x = np.maximum(img, 0) * np.float32(2.0 ** ev)
     if p.color:
@@ -122,6 +135,7 @@ def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarr
         e = np.sqrt(np.clip(out, 0, 1))
         d = colour_terms(e) @ np.asarray(p.shift, np.float32)
         out = np.clip(e + np.clip(d, -MAX_SHIFT, MAX_SHIFT), 0, 1) ** 2
+    out = _no_mint(out)
     return out.astype(np.float32, copy=False)
 
 
