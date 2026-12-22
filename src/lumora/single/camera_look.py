@@ -28,8 +28,8 @@ SIDE = 512
 GRID = (0.03, 0.06, 0.1, 0.15, 0.2, 0.28, 0.36, 0.45, 0.55, 0.65, 0.75, 0.85, 0.93)
 MIN_LIKE = 0.8  # correlation of the coarse picture with the camera's
 MAX_OFF = 0.08  # mean difference of the coarse lightness
-RIDGE = 0.002  # how much evidence it takes to change colours
-MAX_MIX = 0.6
+RIDGE = 0.01  # how much evidence it takes to change colours
+MAX_MIX = 0.35
 SHIFT_RIDGE = 0.0003
 MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
 GENERAL_MIX = 0.7
@@ -136,11 +136,8 @@ def _shift(img: np.ndarray, cam: np.ndarray) -> list[tuple[float, ...]]:
     """Weights of `colour_terms` that take the colours of `img` to the camera's. One matrix
     cannot: a camera turns the glow of one sunset yellow and that of another one pink."""
     a, b = _patches(img), _patches(cam)
-    use = b.max(axis=1) < 0.97
-    if use.sum() < 100:
-        return []
-    w = _attention(b)[use] * use.sum()
-    s, t = np.sqrt(a[use]), np.sqrt(b[use])
+    w = _attention(b) * len(b)
+    s, t = np.sqrt(a), np.sqrt(b)
     f = colour_terms(s).astype(np.float64)
     fw = f * w[:, None]
     k = np.linalg.solve(fw.T @ f + SHIFT_RIDGE * len(f) * np.eye(f.shape[1]), fw.T @ (t - s))

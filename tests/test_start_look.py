@@ -282,3 +282,35 @@ def test_a_darkened_yellow_glow_turns_gold_not_green(tone):
     leaf = srgb_to_work(srgb_to_linear(np.array([[[0.6, 0.9, 0.3]]], np.float32)))
     a, b = apply_tone(leaf, tone)[0, 0], leaf[0, 0]
     assert np.allclose(a / a.sum(), b / b.sum(), atol=1e-4)  # other colours keep their hue
+
+
+# fitted to a real sunset behind clouds (2026-12-22); it made the burnt-out gap mint green
+HARSH = BaseParams(profile="camera", per_channel=0.35,
+                   color=[(1.3507, -0.6, 0.2493), (0.0, 1.0, 0.0), (0.0889, -0.6, 1.5111)],
+                   shift=[(-0.3, 0.2, -0.3)] * 9)
+
+
+def test_burnt_out_light_never_turns_green():
+    near = np.array([[[0.97, 1, 0.8], [0.93, 1, 0.85], [0.9, 1, 0.9], [1, 0.98, 0.9]]],
+                    np.float32)
+    out = render(near, EditParams(base=HARSH), meta=RAW)[0]
+    assert (out[:, 1] - np.maximum(out[:, 0], out[:, 2])).max() < 0.02
+
+
+@pytest.mark.parametrize("light", [(1, 0.8, 0.5), (1, 0.6, 0.35)])
+def test_a_warm_glow_runs_into_white_without_green(light):
+    """The sensor clips in its own colours, so the edge of white is not the light's colour."""
+    cam_to_work = np.array([[1.6, -0.5, -0.1], [-0.2, 1.5, -0.3], [0, -0.4, 1.4]], np.float32)
+    yy, xx = np.mgrid[0:200, 0:300].astype(np.float32)
+    gap = np.exp(-((yy - 90 - 8 * np.sin(xx / 25)) / 12) ** 2) * (0.6 + 0.4 * np.sin(xx / 40))
+    scene = (0.05 + 2.5 * gap)[..., None] * np.array(light, np.float32)
+    scene = scene + np.array([0.03, 0.04, 0.06]) * (1 + 0.3 * np.sin(xx / 17 + yy / 9))[..., None]
+    work = srgb_to_work(scene.astype(np.float32))
+    img = np.clip(work @ np.linalg.inv(cam_to_work).T, 0, 1) @ cam_to_work.T
+    shown = np.clip(work_to_srgb(work), 0, None) * 1.4
+    camera = linear_to_srgb(1 - np.exp(-1.5 * shown)).astype(np.float32)
+    base, info = fit_camera_look(np.maximum(img, 0).astype(np.float32), camera)
+    assert base is not None, info
+    out = linear_to_srgb(np.clip(work_to_srgb(render(img.astype(np.float32),
+                                                     EditParams(base=base), meta=RAW)), 0, 1))
+    assert (out[..., 1] - out[..., 0]).max() < 0.012

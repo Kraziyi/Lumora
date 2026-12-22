@@ -68,10 +68,30 @@ def camera_baseline(p: BaseParams, meta: dict[str, Any] | None) -> float:
 def colour_terms(e: np.ndarray) -> np.ndarray:
     """What the camera's colour change (`BaseParams.shift`) is made of, for a picture encoded
     by square root: colour differences, alone, by lightness and by each other. All are 0 for
-    grey, so greys and white never change; H x W x 9."""
+    grey, so greys never change, and they fade out towards white: what is burnt out, or nearly,
+    has no colour of its own to change. H x W x 9."""
     y = e @ _LUMA
     u, v = e[..., 0] - e[..., 1], e[..., 2] - e[..., 1]
-    return np.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v], axis=-1)
+    t = np.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v], axis=-1)
+    return t * (1 - _ramp(e.min(axis=-1, keepdims=True), 0.8, 0.97))
+
+
+def _ramp(x: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    t = np.clip((x - lo) / (hi - lo), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _calm_white(x: np.ndarray, raw: np.ndarray) -> np.ndarray:
+    """`x`, the scene `raw` in the camera's colours, brought back to `raw` near white.
+
+    A sensor clips green first. In a glow that runs into white the channels then no longer
+    say what colour the light had, and a matrix makes mint green of it. No light is greener
+    than both red and blue there."""
+    near = _ramp(raw.min(axis=-1, keepdims=True), 0.45, 0.85)
+    out = x + near * (raw - x)
+    g = out[..., 1]
+    out[..., 1] = g - near[..., 0] * np.maximum(g - np.maximum(out[..., 0], out[..., 2]), 0)
+    return out
 
 
 def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarray:
@@ -79,7 +99,9 @@ def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarr
     if p.color:
         from lumora.core.color import apply_matrix
 
-        x = np.maximum(apply_matrix(x, np.asarray(p.color)), 0)
+        x = _calm_white(np.maximum(apply_matrix(x, np.asarray(p.color)), 0), x)
+    else:
+        x = _calm_white(x, x)
     top = (white * 2.0 ** ev - ROLL_KNEE) / (1 - ROLL_KNEE)
     if top > 1 + 1e-6:  # raised exposure: up to `white` fits below 1, softly
         s = np.maximum(x - ROLL_KNEE, 0) / (1 - ROLL_KNEE)

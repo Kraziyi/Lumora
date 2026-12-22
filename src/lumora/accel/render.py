@@ -159,8 +159,12 @@ class TorchRender:
 
     def camera(self, x, p, ev, white):
         x = x.clamp_min(0) * (2.0 ** ev)
+        near = _smooth(x.amin(-1, keepdim=True), 0.45, 0.85)
         if p.color:
-            x = (x @ self.tensor(p.color).T).clamp_min(0)
+            x = torch.lerp((x @ self.tensor(p.color).T).clamp_min(0), x, near)
+        r, g, b = x.unbind(-1)
+        g = g - near[..., 0] * (g - torch.maximum(r, b)).clamp_min(0)
+        x = torch.stack([r, g, b], -1)
         top = (white * 2.0 ** ev - ROLL_KNEE) / (1 - ROLL_KNEE)
         if top > 1 + 1e-6:
             s = (x - ROLL_KNEE).clamp_min(0) / (1 - ROLL_KNEE)
@@ -184,6 +188,7 @@ class TorchRender:
             y, u, v = _y(e), e[..., 0] - e[..., 1], e[..., 2] - e[..., 1]
             terms = torch.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v],
                                 -1)
+            terms = terms * (1 - _smooth(e.amin(-1, keepdim=True), 0.8, 0.97))
             d = (terms @ self.tensor(p.shift)).clamp(-MAX_SHIFT, MAX_SHIFT)
             out = (e + d).clamp(0, 1) ** 2
         return out
