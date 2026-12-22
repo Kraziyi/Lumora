@@ -296,3 +296,103 @@ def test_hesitant_grid_output_becomes_a_clean_sky(monkeypatch):
     assert iou(m, truth) > 0.95
     assert m[h // 11:h // 4, w // 9:w // 3][truth[h // 11:h // 4, w // 9:w // 3]].mean() > 0.99
     assert not m[int(0.87 * h):, w // 10:].any()
+
+
+def storm_scene(what, h=300, w=450, shade=(0.25, 0.25, 0.255)):
+    """The tower scene with something big and dark high in it, sky showing below it."""
+    img, truth = tower_scene("grey", h, w)
+    a = np.zeros((h, w), np.float32)
+    if what == "cloud":  # one from the top edge out of the side, one in the open sky
+        cv2.ellipse(a, (90, 20), (130, 60), 5, 0, 360, 1, -1)
+        cv2.ellipse(a, (345, 90), (75, 30), -8, 0, 360, 1, -1)
+        a = cv2.GaussianBlur(a, (0, 0), 9)
+    elif what == "roof":  # the eave the photographer stands under
+        cv2.fillPoly(a, [np.array([[0, 0], [260, 0], [0, 90]])], 1, cv2.LINE_AA)
+    elif what == "balloon":
+        cv2.circle(a, (110, 80), 45, 1, -1, cv2.LINE_AA)
+    a *= truth
+    shade = lin(np.full((1, 1, 3), shade, np.float32))
+    return img * (1 - a[..., None]) + shade * a[..., None], truth, a > 0.5
+
+
+def _sky(img, truth, dark, model, monkeypatch):
+    if not model:
+        return cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
+
+    def candidates(small, coords, labels):  # the model leaves the dark part out
+        t = cv2.resize((truth & ~dark).astype(np.float32), small.shape[1::-1]) > 0.5
+        return t[None] * 2.0 - 1, np.array([0.9])
+
+    monkeypatch.setattr(segment, "_candidates", candidates)
+    return sky.sky_model(img) > 0.5
+
+
+@pytest.mark.parametrize("model", [False, True])
+def test_dark_clouds_are_sky(model, monkeypatch):
+    img, truth, dark = storm_scene("cloud")
+    m = _sky(img, truth, dark, model, monkeypatch)
+    assert m[dark].mean() > 0.95 and iou(m, truth) > 0.88
+    assert not m[260:].any()
+
+
+def test_blurred_fur_before_the_sky_is_no_cloud(monkeypatch):
+    """With the model only: above a clear skyline the rule cannot tell warm blur from a
+    cloud at sunset, and takes it."""
+    img, truth, fur = storm_scene("cloud", shade=(0.42, 0.3, 0.22))
+    assert _sky(img, truth, fur, True, monkeypatch)[fur].mean() < 0.15
+
+
+@pytest.mark.parametrize("model", [False, True])
+@pytest.mark.parametrize("what", ["roof", "balloon"])
+def test_dark_things_in_front_of_the_sky_are_not_clouds(what, model, monkeypatch):
+    img, truth, dark = storm_scene(what)
+    m = _sky(img, truth, dark, model, monkeypatch)
+    assert m[dark].mean() < 0.1 and iou(m, truth & ~dark) > 0.85
+
+
+def night_scene(kind, h=400, w=300):
+    """Stars over black hills with a greenish airglow, or a dim room with a lamp-lit wall."""
+    rng = np.random.default_rng(5)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = (0.12 + 0.12 * yy / h)[..., None] * np.array([0.95, 1.05, 0.85], np.float32)
+    truth = yy < 240 + 25 * np.sin(xx / 45)
+    if kind == "stars":
+        img[rng.random((h, w)) > 0.995] = 0.8
+        img[330:370, 60:240] = 0.1  # a lake
+    else:
+        for x, y, bw, bh in ((20, 40, 70, 90), (120, 20, 60, 120), (210, 60, 70, 80)):
+            img[y:y + bh, x:x + bw] = rng.uniform(0.03, 0.45, 3)  # pictures on the wall
+    land = 0.02 + 0.008 * rng.normal(0, 1, (h, w)).astype(np.float32)
+    keep = truth.copy()
+    keep[330:370, 60:240] |= kind == "stars"
+    img[~keep] = land[~keep][:, None]
+    return lin(np.clip(img, 0, 1)), truth
+
+
+def test_the_night_sky_is_found_and_a_dim_room_has_none():
+    img, truth = night_scene("stars")
+    m = cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
+    assert iou(m, truth) > 0.95 and not m[320:].any()
+    assert not sky.sky_rule(night_scene("room")[0]).any()
+
+
+def test_a_dark_cloud_standing_on_the_horizon_is_sky():
+    """No sky shows below it; what tells it from the land is where the land begins."""
+    img, truth = tower_scene("blue")
+    a = np.zeros(truth.shape, np.float32)
+    cv2.ellipse(a, (360, 170), (80, 80), 0, 0, 360, 1, -1)
+    a = cv2.GaussianBlur(a, (0, 0), 3) * truth
+    img = img * (1 - a[..., None]) + lin(np.full((1, 1, 3), (0.33, 0.3, 0.33))) * a[..., None]
+    m = cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
+    assert m[(a > 0.5)].mean() > 0.93 and iou(m, truth) > 0.9 and not m[260:].any()
+
+
+def test_a_person_before_the_sky_gains_no_sky():
+    """Clothes and hair are neither blue nor bright, like a dark cloud, but have an outline."""
+    img, truth = tower_scene("grey")
+    body = np.zeros(truth.shape, np.uint8)
+    cv2.circle(body, (120, 90), 35, 1, -1)
+    cv2.fillPoly(body, [np.array([[60, 300], [75, 140], [165, 140], [185, 300]])], 1)
+    img[body > 0] = lin(np.full((1, 1, 3), (0.45, 0.33, 0.28)))
+    m = cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
+    assert m[body > 0].mean() < 0.05 and iou(m, truth & (body == 0)) > 0.85
