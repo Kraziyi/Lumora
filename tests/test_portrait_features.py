@@ -213,7 +213,14 @@ def test_session_heals_stray_hairs_and_blemishes_independently(tmp_path, monkeyp
     assert len(hairs) >= 3 and not [h for h in n1.params.heal if h.by == "blemish"]
     n2 = s.tweak({"retouch.blemish_removal": 0.5})
     assert [h for h in n2.params.heal if h.by == "hair"] == hairs
-    assert len([h for h in n2.params.heal if h.by == "blemish"]) >= 5
+    # a spot with a strand across its rim is left alone (round 4, 9393); the rest heal
+    import cv2
+
+    clear = cv2.distanceTransform(1 - _strand_mask(truth, 0).astype(np.uint8),
+                                  cv2.DIST_L2, 5)
+    far = [b for b in truth["blemishes"] if clear[int(b[1] * SIDE), int(b[0] * SIDE)]
+           > 0.15 * 0.2 * SIDE]
+    assert len([h for h in n2.params.heal if h.by == "blemish"]) >= len(far) - 1 >= 3
     n3 = s.tweak({"retouch.stray_hair_removal": 0})
     assert not [h for h in n3.params.heal if h.by == "hair"]
     assert [h for h in n3.params.heal if h.by == "blemish"] == [

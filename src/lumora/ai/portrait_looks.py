@@ -61,16 +61,18 @@ RECIPES: dict[str, Recipe] = {
         {"skin_zone.p50": (5.0, 7.3)}),
     # Cleanup levels: retouching only, laid over any look above, so two versions of one
     # edit differ only in how far the face is cleaned (yi 2026-12-22: compare both).
+    # Round 4: folds at 0.4 did not show; evening and micro D&B at 0.6 left soft-lit cheeks
+    # flat and grey.
     "cleanup_natural": Recipe(
         "natural cleanup: acne and marks healed, freckles and folds only faded, pores kept",
-        {"retouch": {"blemish_removal": 0.5, "freckles": 0.3, "smile_lines": 0.4,
+        {"retouch": {"blemish_removal": 0.5, "freckles": 0.3, "smile_lines": 0.6,
                      "micro_dodge_burn": 0.3, "skin_color_evening": 0.3,
                      "under_eye": 0.4}}),
     "cleanup_commercial": Recipe(
         "commercial beauty cleanup: fainter marks too, freckles and folds clearly lighter, "
         "evener skin; texture still kept, nothing reshaped",
         {"retouch": {"blemish_removal": 0.8, "freckles": 0.85, "smile_lines": 0.9,
-                     "micro_dodge_burn": 0.6, "skin_color_evening": 0.6,
+                     "micro_dodge_burn": 0.45, "skin_color_evening": 0.45,
                      "under_eye": 0.7}}),
 }
 

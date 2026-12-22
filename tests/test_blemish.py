@@ -500,3 +500,94 @@ def test_freckles_fade_by_the_asked_amount():
         assert {s.strength for s in res.spots} >= {f}
         out[f] = depth(heal(img, res.spots))
     assert d0 > out[0.4] > out[0.9] and out[0.4] > 0.25 * d0
+
+
+# ---- real-photo round 4 (2026-12-22): raised acne, shadow edges, hair over the cheek ----
+
+def _bumps(img, centres, iod, light=(-1.0, -1.0), depth=0.18):
+    """Raised skin-coloured bumps (closed comedones): no darker or redder than the skin,
+    a highlight on the side toward the light and a shadow on the other."""
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
+    lx, ly = np.array(light) / np.hypot(*light)
+    sig = 0.018 * iod
+    shade = np.zeros((SIDE, SIDE), np.float32)
+    for x, y in centres:
+        g = np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sig * sig))
+        # the slope of the bump toward the light: d/dx of a gaussian bump, lit at an angle
+        shade += -((xx - x) * lx + (yy - y) * ly) / sig * g
+    out = img * np.exp(depth * shade)[..., None]
+    return out.astype(np.float32)
+
+
+def test_raised_skin_coloured_acne_is_found():
+    """9369: about 20 raised bumps on the temple, not darker or redder than the skin, none
+    found even at 0.8. A bump shows as a highlight beside a shadow."""
+    img, truth, faces, masks = _scene(pores=0.03)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    rng = np.random.default_rng(1)
+    centres = []
+    cx, cy = lm["eye_left"][0] * SIDE + 0.15 * iod, lm["eye_left"][1] * SIDE - 0.66 * iod
+    while len(centres) < 10:
+        p = (cx + rng.uniform(-0.35, 0.35) * iod, cy + rng.uniform(-0.08, 0.08) * iod)
+        if truth["skin"][int(p[1]), int(p[0])] and all(
+                np.hypot(p[0] - q[0], p[1] - q[1]) > 0.09 * iod for q in centres):
+            centres.append(p)
+    img = _bumps(img, centres, iod)
+    res = detect_blemishes(img, masks, faces, 0.6)
+    hit = sum(any(np.hypot(b.x * SIDE - x, b.y * SIDE - y) < 0.05 * iod for b in res.found)
+              for x, y in centres)
+    assert hit >= 7, f"found {hit} of 10 bumps"
+    out = heal(img, res.spots)
+    y0, y1 = np.log(luminance(img) + 1e-6), np.log(luminance(out) + 1e-6)
+    r = int(0.04 * iod)
+    # the bumps' light and shade are taken out
+    left = [y1[int(y) - r:int(y) + r, int(x) - r:int(x) + r].std() for x, y in centres]
+    was = [y0[int(y) - r:int(y) + r, int(x) - r:int(x) + r].std() for x, y in centres]
+    assert np.median(left) < 0.6 * np.median(was)
+
+
+def test_spots_on_a_shadow_edge_are_left_alone():
+    """9390, 9362, 9393: spots on the edge of the nose's or the eye corner's shadow were
+    healed with lighter skin and left a pale disc. Spots on flat skin are still found."""
+    img, truth, faces, masks = _scene(blemishes=12, pores=0.03)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
+    ex = lm["nose"][0] * SIDE - 0.3 * iod  # a soft vertical shadow edge down the cheek
+    step = 1 / (1 + np.exp(-(xx - ex) / 1.5))
+    img = img * (1 - 0.35 * step * truth["skin"])[..., None]
+    img = img.astype(np.float32)
+    on_edge = [(ex, lm["eye_left"][1] * SIDE + f * iod) for f in (0.35, 0.5, 0.65)]
+    sig = 0.02 * iod
+    for x, y in on_edge:
+        img *= (1 - 0.25 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sig * sig)))[
+            ..., None]
+    res = detect_blemishes(img, masks, faces, 0.6)
+    assert not [b for b in res.found if any(np.hypot(b.x * SIDE - x, b.y * SIDE - y)
+                                            < 0.06 * iod for x, y in on_edge)]
+    off = [s for s in truth["blemishes"] if abs(s[0] * SIDE - ex) > 0.15 * iod]
+    hit = sum(any(np.hypot(b.x - s[0], b.y - s[1]) * SIDE < 2.5 * s[2] + 2 for b in res.found)
+              for s in off)
+    assert hit >= len(off) - 2
+
+
+def test_no_heal_under_hair_strands():
+    """9393: a spot on the cheek under a few hair strands was healed and left a light blob
+    cutting the strands."""
+    img, truth, faces, masks = _scene(blemishes=12, pores=0.03)
+    iod = _iod_px(truth)
+    img = img.copy()
+    under = []
+    for s in truth["blemishes"][:4]:
+        x, y = s[0] * SIDE, s[1] * SIDE
+        under.append((x, y))
+        for k in (-2, 0, 2):  # three thin dark strands across the spot
+            p0 = (int(x - 0.25 * iod), int(y + k * 3 - 0.1 * iod))
+            p1 = (int(x + 0.25 * iod), int(y + k * 3 + 0.1 * iod))
+            m = np.zeros((SIDE, SIDE), np.uint8)
+            cv2.line(m, p0, p1, 1, 1)
+            img[m > 0] *= 0.45
+    res = detect_blemishes(img, masks, faces, 0.6)
+    assert not [b for b in res.found if any(np.hypot(b.x * SIDE - x, b.y * SIDE - y)
+                                            < 0.05 * iod for x, y in under)]
