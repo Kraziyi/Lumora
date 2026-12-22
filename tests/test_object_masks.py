@@ -330,6 +330,16 @@ def test_a_dark_cloudy_sky_is_found_by_its_shape(monkeypatch):
     assert iou(m, truth) > 0.97
 
 
+def test_a_speck_below_the_ridge_draws_no_line(monkeypatch):
+    img, truth = cloudy_scene("plain")
+    img[205:260, 300:303] = lin(np.full((1, 1, 3), 0.4, np.float32))
+    shape = truth.copy()
+    shape[258:261, 300:303] = True
+    answers(monkeypatch, (shape, 0.8))
+    m = sky.sky_model(img)
+    assert m[225:].max() < 0.05 and iou(m > 0.5, truth) > 0.97
+
+
 def test_a_dark_thing_before_the_clouds_stays_out(monkeypatch):
     img, truth = cloudy_scene("plain")
     balloon = np.zeros(truth.shape, np.uint8)
@@ -353,33 +363,22 @@ def test_shapes_that_are_no_sky_are_refused(monkeypatch):
     assert sky.sky_model(img[::-1].copy()) is None
 
 
-def night_scene(kind, h=400, w=300):
-    """Stars over black hills with a greenish airglow, or a dim room with a lamp-lit wall."""
+def night_scene(h=400, w=300):
+    """Stars over black hills and a lake, with a greenish airglow."""
     rng = np.random.default_rng(5)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     img = (0.12 + 0.12 * yy / h)[..., None] * np.array([0.95, 1.05, 0.85], np.float32)
     truth = yy < 240 + 25 * np.sin(xx / 45)
-    if kind == "stars":
-        img[rng.random((h, w)) > 0.995] = 0.8
-        img[330:370, 60:240] = 0.1  # a lake
-    else:
-        for x, y, bw, bh in ((20, 40, 70, 90), (120, 20, 60, 120), (210, 60, 70, 80)):
-            img[y:y + bh, x:x + bw] = rng.uniform(0.03, 0.45, 3)  # pictures on the wall
+    img[rng.random((h, w)) > 0.995] = 0.8
+    img[330:370, 60:240] = 0.1
     land = 0.02 + 0.008 * rng.normal(0, 1, (h, w)).astype(np.float32)
     keep = truth.copy()
-    keep[330:370, 60:240] |= kind == "stars"
+    keep[330:370, 60:240] = True
     img[~keep] = land[~keep][:, None]
     return lin(np.clip(img, 0, 1)), truth
 
 
-def test_the_night_sky_is_found_and_a_dim_room_has_none():
-    img, truth = night_scene("stars")
-    m = cv2.resize(sky.sky_rule(img), truth.shape[::-1]) > 0.5
-    assert iou(m, truth) > 0.95 and not m[320:].any()
-    assert not sky.sky_rule(night_scene("room")[0]).any()
-
-
 def test_a_starry_sky_is_found_by_its_shape(monkeypatch):
-    img, truth = night_scene("stars")
+    img, truth = night_scene()
     answers(monkeypatch, (truth, 0.95), (np.ones_like(truth), 0.6))
     assert iou(sky.sky_model(img) > 0.5, truth) > 0.97

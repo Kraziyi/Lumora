@@ -7,8 +7,8 @@ rest of the photo; not green; without fine texture. Two ways to turn that into a
   the photo are cut out one by one. The pieces that look like sky are joined; if several
   guesses agree on one shape that spans the top and is smoother than the rest, that is the
   sky whatever its colour (storm clouds, sunset, stars);
-- otherwise GrabCut, seeded by the likeness, keeps what is connected to the top edge. A
-  night sky is neither blue nor bright: there `skyline` looks for where the land begins.
+- otherwise GrabCut, seeded by the likeness, keeps what is connected to the top edge. Dark
+  clouds and night skies are neither blue nor bright and are not found this way.
 
 A mask found by its colour must be believable (`_plausible`): reach the top edge, not be green or
 dull, and hold most of the sky-like pixels. A bird before leaves or a wall has no sky.
@@ -83,137 +83,12 @@ def _from_top(mask: np.ndarray) -> np.ndarray:
     return np.isin(lab, ids[ids > 0])
 
 
-def _range(y: np.ndarray, side: int) -> np.ndarray:
-    k = np.ones((side, side), np.uint8)
-    return cv2.dilate(y, k) - cv2.erode(y, k)
-
-
-def _features(d: np.ndarray) -> np.ndarray:
-    """Brightness, two colour ratios and fine texture per pixel, on comparable scales."""
-    y = d @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-    r, g, b = (cv2.GaussianBlur(d[..., i], (0, 0), 1.0) for i in range(3))
-    mean = cv2.blur(y, (5, 5))
-    std = np.sqrt(np.maximum(cv2.blur(y * y, (5, 5)) - mean * mean, 0))
-    texture = cv2.GaussianBlur(std / np.maximum(mean, 0.04), (0, 0), 1.5)
-    light = np.log(np.maximum(cv2.GaussianBlur(y, (0, 0), 1.0), 0.02))
-    c = np.maximum(g, 0.03)
-    return np.stack([light, (r - b) / c, 2 * (g - (r + b) / 2) / c,
-                     0.8 * np.log(texture + 0.02)], -1).astype(np.float32)
-
-
-def _mixture(x: np.ndarray, k: int) -> list[tuple[float, np.ndarray, np.ndarray]]:
-    if len(x) > 4000:
-        x = x[np.random.default_rng(0).choice(len(x), 4000, replace=False)]
-    cv2.setRNGSeed(0)
-    _, lab, _ = cv2.kmeans(x, k, None, (3, 20, 0.01), 2, cv2.KMEANS_PP_CENTERS)
-    parts = [x[lab[:, 0] == i] for i in range(k)]
-    return [(len(q) / len(x), q.mean(0), q.var(0) + 0.01) for q in parts if len(q) > 10]
-
-
-def _loglik(f: np.ndarray, mix: list) -> np.ndarray:
-    each = [np.log(w) - 0.5 * ((f - m) ** 2 / v + np.log(v)).sum(-1) for w, m, v in mix]
-    return np.logaddexp.reduce(np.stack(each), axis=0)
-
-
-def _fit_skyline(f: np.ndarray, light: np.ndarray, start: float) -> np.ndarray:
-    """First land row per column: what is above looks like the rest above, what is below like
-    the rest below, neighbouring columns agree except at towers. Models and line in turns."""
-    h, w = light.shape
-    yy = np.arange(h)[:, None]
-    step = np.zeros((h + 1, w), np.float32)
-    step[1:h] = np.abs(np.diff(cv2.blur(light, (1, 5)), axis=0))
-    edge = 6 * np.minimum(step / 0.3, 1)
-    at = np.arange(h + 1)
-    jump = np.minimum(0.6 * np.abs(at[:, None] - at[None]), 25)
-    row = np.full(w, round(start * h))
-    for _ in range(6):
-        above, below = yy < (row - 3)[None], yy > (row + 3)[None]
-        if above.sum() < 100 or below.sum() < 100:
-            break
-        land = np.clip(_loglik(f, _mixture(f[below], 4)) - _loglik(f, _mixture(f[above], 5)),
-                       -4, 4)
-        cost = np.vstack([np.zeros((1, w)), np.cumsum(land, axis=0)]) - edge
-        best, back = cost[:, 0], np.zeros((h + 1, w), int)
-        for x in range(1, w):
-            t = best[None] + jump
-            back[:, x] = t.argmin(1)
-            best = cost[:, x] + t.min(1)
-        new = np.zeros(w, int)
-        new[-1] = best.argmin()
-        for x in range(w - 1, 0, -1):
-            new[x - 1] = back[new[x], x]
-        done = np.abs(new - row).mean() < 0.3
-        row = new
-        if done:
-            break
-    return row
-
-
-def skyline(d: np.ndarray) -> tuple[np.ndarray, float, float]:
-    """(first land row per column, how strongly the light changes across that line as a
-    natural log, how many times rougher the land is). `d` is the small sRGB copy."""
-    f = _features(d)
-    light, texture = f[..., 0], np.exp(f[..., 3] / 0.8)
-    h, w = light.shape
-    found = []
-    for start in (0.7, 0.5):
-        row = _snap(_fit_skyline(f, light, start), light)
-        cols = np.where((row > 4) & (row < h - 4))[0]
-        if len(cols) < 0.7 * w:
-            continue
-        up = np.stack([light[row[cols] - k, cols] for k in (2, 3, 4)]).mean(0)
-        down = np.stack([light[row[cols] + k, cols] for k in (1, 2, 3)]).mean(0)
-        change = float(np.median(np.abs(up - down)))
-        above = np.arange(h)[:, None] < row[None]
-        # clouds against clouds look alike in texture, land is rougher than any sky
-        rougher = np.median(texture[~above]) / np.median(texture[above])
-        found.append((change * float(np.clip(rougher, 1, 2)), row, change, float(rougher)))
-    if not found:
-        return np.zeros(w, int), 0.0, 0.0
-    top = max(c[0] for c in found)
-    # as good as equal: the higher line, which keeps a pale peak out of the sky
-    return min((c for c in found if c[0] > 0.8 * top), key=lambda c: c[1].mean())[1:]
-
-
-def _snap(row: np.ndarray, light: np.ndarray, reach: int = 5) -> np.ndarray:
-    """Each column's line moved to the strongest change of light close to it."""
-    h, w = light.shape
-    step = np.zeros((h + 1, w), np.float32)
-    step[1:h] = np.abs(np.diff(light, axis=0))
-    offs = np.arange(-reach, reach + 1)
-    at = np.clip(row[None] + offs[:, None], 0, h)
-    pull = step[at, np.arange(w)[None]] - 0.01 * np.abs(offs)[:, None]
-    new = at[pull.argmax(0), np.arange(w)]
-    return cv2.medianBlur(new.astype(np.float32)[None], 3)[0].astype(int)
-
-
-def _night_sky(d: np.ndarray) -> np.ndarray | None:
-    """The sky of a dark photo: brighter than the land under it, even apart from the stars."""
-    y = d @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-    if np.median(y) > 0.3:
-        return None
-    row, change, _ = skyline(d)
-    above = np.arange(y.shape[0])[:, None] < row[None]
-    if change < 0.4 or not 0.1 < above.mean() < 0.95:
-        return None
-    # without the stars nothing in it has an edge; a room or a street does
-    calm = cv2.medianBlur((np.clip(y, 0, 1) * 255).astype(np.uint8), 7).astype(np.float32) / 255
-    inner = cv2.erode(above.astype(np.uint8), np.ones((9, 9), np.uint8),
-                      borderType=cv2.BORDER_REPLICATE) > 0
-    if not inner.any() or np.median(calm[inner]) < 1.5 * np.median(calm[~above]):
-        return None
-    edges = _range(calm, 5)[inner] / np.maximum(calm[inner], 0.05)
-    return above if np.percentile(edges, 97) < 0.35 else None
-
-
 def sky_rule(img: np.ndarray, side: int = SIDE) -> np.ndarray:
     """Sky mask without a model, at most `side` px (0..1; all 0 when there is none)."""
     d = _display(np.asarray(img, np.float32), side)
     like = likeness(d)
     h, w = like.shape
     mask = _by_likeness(d, like)
-    if mask is None:
-        mask = _night_sky(d)
     if mask is None:
         return np.zeros((h, w), np.float32)
     return cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 0.7)
@@ -328,13 +203,20 @@ def _small(mask: np.ndarray, w: int, h: int) -> np.ndarray:
     return cv2.resize(mask.astype(np.float32), (w, h), interpolation=cv2.INTER_AREA) > 0.5
 
 
+def _texture(y: np.ndarray) -> np.ndarray:
+    """Fine contrast relative to the brightness around it."""
+    mean = cv2.blur(y, (5, 5))
+    std = np.sqrt(np.maximum(cv2.blur(y * y, (5, 5)) - mean * mean, 0))
+    return cv2.GaussianBlur(std / np.maximum(mean, 0.04), (0, 0), 1.5)
+
+
 def _by_shape(guesses: list, d: np.ndarray) -> np.ndarray | None:
     """The sky as the shape most guesses agree on, whatever its colour: storm clouds, sunset,
     stars. It spans the top edge, reaches down without gaps, stops above the lower edge and
     is smoother than the rest, or far brighter (stars)."""
     h, w = d.shape[:2]
-    texture = np.exp(_features(d)[..., 3] / 0.8) - 0.02
     y = d @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    texture = _texture(y)
     fit = []
     for m, rating in guesses:
         low = _small(m, w, h)
@@ -360,12 +242,20 @@ def _by_shape(guesses: list, d: np.ndarray) -> np.ndarray | None:
         return None
     total = sum(c[2] for c in friends)
     vote = sum(c[0].astype(np.float32) * c[2] for c in friends) / total
-    shape = _fill_gaps(vote > 0.5, d)
+    shape = _from_top(_without_specks(_fill_gaps(_without_specks(vote > 0.5), d)))
     # it ends at a horizon; the wall behind a person runs down past them
     cols = shape.any(axis=0)
     ends = 1 - shape[::-1, cols].argmax(axis=0) / shape.shape[0]
     first, last = np.percentile(ends, [5, 95])
     return shape if last < 0.93 and last - first < 0.5 else None
+
+
+def _without_specks(mask: np.ndarray) -> np.ndarray:
+    """`mask` without single pixels and thin lines that stand apart from its solid parts."""
+    k = np.ones((5, 5), np.uint8)
+    core = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, k,
+                            borderType=cv2.BORDER_REPLICATE)
+    return mask & (cv2.dilate(core, k) > 0)
 
 
 def _fill_gaps(mask: np.ndarray, d: np.ndarray) -> np.ndarray:
