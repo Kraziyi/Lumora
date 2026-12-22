@@ -36,6 +36,7 @@ class ShotInfo:
     iso: float | None = None
     camera: str | None = None
     focal_length: float | None = None
+    faces: int = 0
 
 
 @dataclass
@@ -176,7 +177,8 @@ def refine(burst: list[ShotInfo], thumbs: Sequence[np.ndarray],
     moves = [view_shift(a, b) for a, b in zip(thumbs[:-1], thumbs[1:], strict=True)]
     parts, cur = [], [0]
     for i, (_, _, sim) in enumerate(moves, 1):
-        if sim < 0.3:
+        people = burst[i - 1].faces and burst[i - 1].faces == burst[i].faces
+        if sim < (0.1 if people else 0.3):  # a person moves and the photographer follows
             parts.append(cur)
             cur = []
         cur.append(i)
@@ -201,7 +203,10 @@ def refine(burst: list[ShotInfo], thumbs: Sequence[np.ndarray],
                                  f"the view moves {step:.0%} of the frame per photo"))
             continue
         travel = _focus_travels([sharp[i] for i in p]) if step < 0.05 else 0.0
-        if travel >= 0.35:
+        if travel >= 0.35 and any(s.faces for s in shots):
+            # people move between frames, which trades sharpness just like a focus stack
+            out.append(ShotGroup("burst", shots, 0.7, "same people, same exposure"))
+        elif travel >= 0.35:
             out.append(ShotGroup("focus_stack", shots, 0.9 if travel >= 0.5 else 0.55,
                                  f"still view, focus moves over {travel:.0%} of it"))
         else:

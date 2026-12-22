@@ -22,14 +22,17 @@ import numpy as np
 from lumora.core.color import luminance, rgb_to_lab, srgb_to_work
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.core.params import BaseParams
-from lumora.single.base import GENERAL_CURVE, apply_base
+from lumora.single.base import GENERAL_CURVE, apply_base, colour_terms
 
 SIDE = 512
 GRID = (0.03, 0.06, 0.1, 0.15, 0.2, 0.28, 0.36, 0.45, 0.55, 0.65, 0.75, 0.85, 0.93)
 MIN_LIKE = 0.8  # correlation of the coarse picture with the camera's
 MAX_OFF = 0.08  # mean difference of the coarse lightness
-RIDGE = 0.002  # how much evidence it takes to change colours
-MAX_MIX = 0.6
+RIDGE = 0.01  # how much evidence it takes to change colours
+MAX_MIX = 0.35
+SHIFT_RIDGE = 0.0003
+MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
+GENERAL_MIX = 0.7
 
 
 def _fit_size(img: np.ndarray, side: int = SIDE) -> np.ndarray:
@@ -108,21 +111,50 @@ def _colors(a: np.ndarray, cam: np.ndarray, base: BaseParams) -> list[tuple[floa
     return [tuple(round(float(v), 4) for v in row) for row in m]
 
 
+def _patches(img: np.ndarray, side: int = 96) -> np.ndarray:
+    """N x 3 small averages, soft enough that the camera's lens correction hardly matters."""
+    soft = cv2.GaussianBlur(np.clip(img, 0, 1), (0, 0), max(img.shape[:2]) / 250)
+    return cv2.resize(soft, (side, side), interpolation=cv2.INTER_AREA).reshape(-1, 3)
+
+
+def _attention(cam: np.ndarray) -> np.ndarray:
+    """Weight per patch: half the same for all, half by how far its colour is from the rest.
+    A narrow pink band on the horizon counts for more than its area."""
+    ab = rgb_to_lab(cam[None])[0, :, 1:]
+    away = np.hypot(*(ab - np.median(ab, axis=0)).T)
+    w = 0.5 + 0.5 * away / max(float(away.mean()), 1e-3)
+    return w / w.sum()
+
+
 def _color_error(img: np.ndarray, cam: np.ndarray) -> float:
-    a, b = (rgb_to_lab(np.clip(_tiny(x), 0, None)[None])[0, :, 1:] for x in (img, cam))
-    return float(np.hypot(*(a - b).T).mean())
+    a, b = _patches(img), _patches(cam)
+    off = np.hypot(*(rgb_to_lab(a[None])[0] - rgb_to_lab(b[None])[0])[:, 1:].T)
+    return float((off * _attention(b)).sum())
 
 
-def _tone(a: np.ndarray, want: np.ndarray, color: list) -> BaseParams:
+def _shift(img: np.ndarray, cam: np.ndarray) -> list[tuple[float, ...]]:
+    """Weights of `colour_terms` that take the colours of `img` to the camera's. One matrix
+    cannot: a camera turns the glow of one sunset yellow and that of another one pink."""
+    a, b = _patches(img), _patches(cam)
+    w = _attention(b) * len(b)
+    s, t = np.sqrt(a), np.sqrt(b)
+    f = colour_terms(s).astype(np.float64)
+    fw = f * w[:, None]
+    k = np.linalg.solve(fw.T @ f + SHIFT_RIDGE * len(f) * np.eye(f.shape[1]), fw.T @ (t - s))
+    return [tuple(round(float(v), 4) for v in row) for row in k]
+
+
+def _tone(a: np.ndarray, want: np.ndarray, color: list, mix: float = 0.0) -> BaseParams:
     src = _light(a)
     curve = _curve(src, want)
     q = np.linspace(0.2, 99.8, 400)
     # the curve acts on the largest and smallest channel: correct for coloured pictures
     for _ in range(2):
-        got = _light(apply_base(a, BaseParams(profile="camera", curve=curve, color=color)))
+        got = _light(apply_base(a, BaseParams(profile="camera", curve=curve, color=color,
+                                               per_channel=mix)))
         curve = _curve(src, np.interp(_curve_y(curve, src), np.percentile(got, q),
                                       np.percentile(want, q)))
-    return BaseParams(profile="camera", curve=curve, color=color)
+    return BaseParams(profile="camera", curve=curve, color=color, per_channel=mix)
 
 
 def fit_camera_look(img: np.ndarray, camera: np.ndarray) -> tuple[BaseParams | None, dict]:
@@ -135,13 +167,21 @@ def fit_camera_look(img: np.ndarray, camera: np.ndarray) -> tuple[BaseParams | N
     want = _light(cam)
     if float(want.std()) < 0.01 or float(_light(a).std()) < 0.002:
         return None, {"note": "no contrast to fit"}
-    base = _tone(a, want, [])
-    error = _color_error(apply_base(a, base), cam)
-    color = _colors(a, cam, base)
-    if color:
-        better = _tone(a, want, color)
+    base, error = BaseParams(), np.inf
+    for mix in MIXES:
+        plain = _tone(a, want, [], mix)
+        tries = [plain]
+        if color := _colors(a, cam, plain):
+            tries.append(_tone(a, want, color, mix))
+        for tried in tries:
+            now = _color_error(apply_base(a, tried), cam)
+            if now < 0.95 * error:  # only for a visible gain: simpler looks come first
+                base, error = tried, now
+    out = apply_base(a, base)
+    if shift := _shift(out, cam):
+        better = base.model_copy(update={"shift": shift})
         now = _color_error(apply_base(a, better), cam)
-        if now < 0.9 * error:
+        if now < 0.95 * error:
             base, error = better, now
     got = _coarse(_light(apply_base(a, base)))
     ref = _coarse(want)
@@ -167,7 +207,7 @@ def start_look(img: np.ndarray, camera: np.ndarray | None) -> tuple[BaseParams, 
             return base, {"decided_by": "camera", **info}
     else:
         info = {"note": "the file has no camera JPEG"}
-    return BaseParams(profile="camera", curve=[]), {"decided_by": "general", **info}
+    return BaseParams(profile="camera", per_channel=GENERAL_MIX), {"decided_by": "general", **info}
 
 
 __all__ = ["GENERAL_CURVE", "fit_camera_look", "start_look"]

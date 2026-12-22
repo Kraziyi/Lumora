@@ -224,7 +224,8 @@ class Catalog:
     def _shot(self, name: str) -> ShotInfo:
         p = self.photos[name]
         return ShotInfo(name, datetime.fromisoformat(p["captured_at"]), p["ev"], p["exposure_s"],
-                        p["iso"], p["camera"], p["focal_length"])
+                        p["iso"], p["camera"], p["focal_length"],
+                        len(p["metrics"].get("faces") or []))
 
     def _regroup(self, gap_s: float) -> None:
         fixed = {tuple(g["photos"]): g for g in self.groups if g.get("by") not in (None, "rule")}

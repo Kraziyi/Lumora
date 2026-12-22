@@ -2,7 +2,7 @@ id = "base/night"
 title = "Night sky basics"
 zh = "夜景基础"
 includes = ["base/every-photo"]
-grading = "Stars stay neutral white; keep the sky dark but not crushed. When pushing nebula or Milky Way colour, set stars.separate so stars keep their own colour and size."
+grading = "Stars stay neutral white; keep the sky dark but not crushed, and land and water just readable: darken the sky with a local edit, not the whole frame, and give the Milky Way local contrast before any darkening. When pushing nebula or Milky Way colour, set stars.separate so stars keep their own colour and size."
 pitfalls = [
   "warm light pollution near the horizon: correct it locally, not with global white balance",
   "noise in the dark sky grows with every saturation and clarity push",

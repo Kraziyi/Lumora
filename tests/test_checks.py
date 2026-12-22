@@ -172,3 +172,49 @@ def test_tilt_left_is_what_framing_measured_minus_the_rotation():
     flat = np.full((100, 150, 3), 0.4, np.float32)
     assert geometry_metrics(flat, level=level)["tilt_deg"] == 1.5
     assert geometry_metrics(flat, 1.4, level=level)["tilt_deg"] == 0.1
+
+
+def test_railings_behind_a_person_are_not_a_tilt():
+    from lumora.single.level import for_portrait
+
+    flat = np.full((100, 150, 3), 0.4, np.float32)
+    level = {"source": "horizon", "confidence": 0.9, "rotate_deg": 9.0}
+    assert "tilt_deg" not in geometry_metrics(flat, level=for_portrait(level))
+    level["rotate_deg"] = 2.0
+    assert geometry_metrics(flat, level=for_portrait(level))["tilt_deg"] == 2.0
+
+
+def test_going_too_far_from_the_camera_fires():
+    from lumora.ai.checks import camera_metrics
+
+    cam = _camera()
+    y = (0.2126 * cam[..., 0] + 0.7152 * cam[..., 1] + 0.0722 * cam[..., 2])[..., None]
+
+    def checks(img, ref=cam):
+        return run_checks({"camera": camera_metrics(np.clip(img, 0, 1), ref)})
+
+    assert _fires(checks(y + (cam - y) * 1.8), "more colourful")
+    assert not _fires(checks(y + (cam - y) * 1.2), "more colourful")
+    night = cam * 0.12
+    assert _fires(checks(night * 0.2, night), "went black")
+    assert not _fires(checks(night * 0.9, night), "went black")
+
+
+def test_darker_on_purpose_is_not_called_flat_or_grey():
+    from lumora.ai.checks import camera_metrics
+
+    cam = _camera()
+    fired = run_checks({"camera": camera_metrics(cam * 0.6, cam)})
+    assert len(fired) == 1 and "fine when the mood asks for it" in fired[0]
+
+
+def test_land_lost_to_black_at_night_fires():
+    from lumora.ai.checks import camera_metrics
+
+    night = np.full((200, 300, 3), 0.12, np.float32)
+    night[140:] = 0.06  # land and lake, just readable
+    edit = night.copy()
+    edit[140:] = 0.015
+    assert _fires(run_checks({"camera": camera_metrics(edit, night)}), "went black")
+    assert _fires(run_checks({"camera": camera_metrics(edit[:, :220], night)}), "went black")
+    assert not _fires(run_checks({"camera": camera_metrics(night, night)}), "went black")

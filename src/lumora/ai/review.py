@@ -29,6 +29,8 @@ SIDE = 1024
 PAIR = 500  # each half of the comparison
 CLOSE_PX = 220
 CLOSE_SHOWN = 480
+FACE_SIDE = 640
+MAX_FACES = 2
 
 
 class ReviewRequest(BaseModel):
@@ -38,6 +40,8 @@ class ReviewRequest(BaseModel):
     presence: dict[str, float] = Field({}, description="Current values the rule may lower")
     locked: list[str] = []
     close_looks: list[tuple[float, float]] = Field([], description="Centres of images 2..")
+    face_looks: int = Field(0, description="Last images: close-ups of this many faces")
+    healed: int = Field(0, description="Healed spots, circled in the face close-ups")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -59,7 +63,9 @@ class ReviewResult(BaseModel):
 SYSTEM = """You check a finished photo edit before it is exported. Be a strict picture editor.
 Image 0: left the photo as the camera rendered it, right the edited result. Images 2 and up,
 if any (image 1 is the result alone): enlarged looks at the light source, when it is in the
-frame, and at the places most likely damaged.
+frame, and at the places most likely damaged. The last face_looks images are faces of the
+result; circles mark what was healed. A circle around a smear, a disc of another colour, a
+copied eyelash or a missing mole is damage: lower retouch.blemish_removal or set it to 0.
 measured: numbers of the result; checks: those past their limit. halo is the brightness of
 rims along edges (0..255), noise_gain how many times grainier smooth areas became, cast how
 far neutral tones moved in CIELAB a, b. intent: what the edits were meant to do.
@@ -68,7 +74,10 @@ and pleasant?) and as a photographer (light, depth, colour harmony, attention on
 Look for: bright or dark rims at the skyline and around the subject, bands in the sky, crunchy
 or plastic texture, grey sky or skin, green or orange skin, a visible seam between sky and
 land, a sun or moon gone grey or ringed, lost highlights,
-a flat or dull result. A look that was asked for is not a fault.
+colour pushed past what is natural (a sunset as one flat orange), a flat or dull result.
+A look that was asked for is not a fault.
+An edit that is no better than the left one is "worse_than_start": then the plan goes back
+towards the start.
 verdict: "good" = export it; "fix" = better than the start but something needs repair;
 "worse_than_start" = an ordinary viewer would prefer the left one.
 issues: kind is one of """ + ", ".join(KINDS) + """; at = where, 0..1 of the result.
@@ -85,6 +94,7 @@ Answer with one JSON object only:
 _KIND = {"halo": "halo", "banding_pct": "banding", "noise_gain": "noise",
          "highlights_clipped_pct": "clipping", "shadows_clipped_pct": "clipping",
          "contrast_loss_pct": "flat", "colour_loss_pct": "grey", "darker_by": "dark",
+         "colour_gain_pct": "over_processed", "went_black_pct": "dark",
          "tilt_deg": "tilt", "frame_lost_pct": "composition"}
 
 
@@ -247,15 +257,19 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
     got = session.measure(n.id)
     light = _light_source(start)
     spots = ([light] if light else []) + _worst_places(start, after, 2 if light else 3)
+    faces = [p.read_bytes() for p in
+             session.closeups(n.id, FACE_SIDE, mark=bool(n.params.heal))[:MAX_FACES]]
     now = flatten(n.params.model_dump(mode="json"))
     return ReviewRequest(
         measured=got["metrics"], checks=got["checks"],
         intent=[t for p in session.path(n.id) if (t := (p.plan.intent if p.plan else "")
                                                  or p.prompt)],
         presence={p: float(now[p]) for p in _RULE_FIELDS}, locked=list(session.state.locks),
-        close_looks=spots, prompt=prompt,
+        close_looks=spots, face_looks=len(faces),
+        healed=len(n.params.heal) if faces else 0, prompt=prompt,
         thumbnails=[encode_jpeg(_side_by_side([left, downscale(after, PAIR)])),
-                    encode_jpeg(after)] + [_close_look(after, s) for s in spots])
+                    encode_jpeg(after)] + [_close_look(after, s) for s in spots]
+        + faces)
 
 
 def _record(session, node_id: str, res: ReviewResult, by: str, prompt: str | None,

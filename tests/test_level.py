@@ -120,3 +120,14 @@ def test_level_verticals_outvote_a_disagreeing_diagonal():
 def test_any_image_size_is_measured(size):
     res = estimate_level(tilt(seascape(*size), 2.0))
     assert res["rotate_deg"] == pytest.approx(2.0, abs=0.2)
+
+
+def test_a_sloping_shore_alone_is_not_a_horizon():
+    """A lake shore running at 16 degrees was reported as tilt (real photo, 2026-12-22)."""
+    yy, xx = np.mgrid[0:400, 0:600].astype(np.float32)
+    img = np.full((400, 600, 3), 0.3, np.float32)
+    img[yy > 180 + np.tan(np.radians(14)) * (xx - 300)] = 0.05
+    assert estimate_level(img)["confidence"] < 0.3
+    img[:] = 0.3
+    img[yy > 180 + np.tan(np.radians(3)) * (xx - 300)] = 0.05
+    assert estimate_level(img)["confidence"] > 0.5
