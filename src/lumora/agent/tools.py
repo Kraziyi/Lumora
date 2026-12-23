@@ -2026,7 +2026,8 @@ def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     from lumora.ai.star_trails import STAR_TRAILS_TASK, build_star_trails_request
 
     small, meta = _small_sequence(inp.files, max_side=1024)
-    req = build_star_trails_request(small, inp.prompt, full_size=_full_size(inp.files[0]))
+    req = build_star_trails_request(small, inp.prompt, full_size=_full_size(inp.files[0]),
+                                    exif=[m.exif for m in meta])
     d = external.prepare(STAR_TRAILS_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files]})
     return external.describe(d, include_spec=inp.include_spec)
@@ -2047,6 +2048,8 @@ class StackStarTrailsInput(BaseModel):
     provider: str | None = None
     decided_by: str = "external-agent"
     linear: bool = True
+    target_degrees: float | None = Field(
+        None, gt=0, le=360, description="Wanted trail angle: reports the shooting time it needs")
     sequence_dir: str | None = None
     sequence_format: str = "tif"
     preview: PreviewOpts | None = PreviewOpts()
@@ -2071,6 +2074,7 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
     )
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
+    from lumora.multi.startrail import hours_for_angle, turned_angle
 
     device = compute_device(inp.device)
     if inp.sequence_format not in ("tif", "jpg"):
@@ -2080,13 +2084,14 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
             files = inp.files or ctx["files"]
-            small, _ = _small_sequence(files, max_side=1024)
+            small, meta = _small_sequence(files, max_side=1024)
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
             files = inp.files
-            small, _ = _small_sequence(files, max_side=1024)
-            req = build_star_trails_request(small, full_size=_full_size(files[0]))
+            small, meta = _small_sequence(files, max_side=1024)
+            req = build_star_trails_request(small, full_size=_full_size(files[0]),
+                                            exif=[m.exif for m in meta])
             plan, by = _decide(STAR_TRAILS_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
@@ -2107,6 +2112,11 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
         "output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                         source=files[0])),
         "decided_by": by, "plan": plan.model_dump(), "device": device}
+    turned = turned_angle([m.exif for i, m in enumerate(meta) if i not in set(plan.exclude)])
+    if turned or inp.target_degrees:
+        result["turned"] = turned or {}
+    if inp.target_degrees:
+        result["turned"]["hours_for_target"] = round(hours_for_angle(inp.target_degrees), 2)
     if seq_dir is not None:
         result["sequence_dir"] = str(seq_dir)
     return _with_preview(result, "stack_star_trails", layers["composite"], out, inp.preview,

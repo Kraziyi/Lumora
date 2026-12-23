@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -532,6 +533,28 @@ def test_j13_compute_device(cli, tmp_path):
         {"files": files, "output_path": str(tmp_path / "x.tif"), "device": "gpu0"}),
         check=False)
     assert bad.code != 0 and "unknown device" in bad.err and not (tmp_path / "x.tif").exists()
+
+
+def test_j14_star_trails_show_through_an_arch(cli, tmp_path):
+    """Star trails behind a rock arch through a prepared request: trails run in the opening
+    too, the rock around it stays free of them, and the answer to "how long for 110 degrees"
+    comes with the result."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import night_arch
+
+    frames, truth = night_arch()
+    files = [str(write_linear_tiff(f, tmp_path / f"a{i}.tif")) for i, f in enumerate(frames)]
+    req = cli("tool", "run", "prepare_star_trails", json.dumps({"files": files})).json()
+    out = tmp_path / "trails.tif"
+    res = cli("tool", "run", "stack_star_trails", json.dumps(
+        {"request": req["request"], "output_path": str(out), "target_degrees": 110,
+         "plan": {"gap_steps": 1, "sky": "stars"}})).json()
+    assert res["turned"]["hours_for_target"] == 7.31
+    got, still = read_image(out).data, np.median(frames, axis=0)
+    lit = (got - still).mean(2) > 0.05
+    core = cv2.erode(truth.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    rock = cv2.dilate(truth.astype(np.uint8), np.ones((9, 9), np.uint8)) == 0
+    assert lit[120:][core[120:]].mean() > 0.2 and lit[rock].mean() < 0.001
 
 
 def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):

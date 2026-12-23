@@ -343,6 +343,26 @@ def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
     return frames, mask
 
 
+def night_arch(n: int = 8, h: int = 240, w: int = 320, n_stars: int = 1500, noise: float = 0.002,
+               seed: int = 0) -> tuple[list[np.ndarray], np.ndarray]:
+    """Stars turning behind a brown rock wall that rises on the right and has an opening with
+    sky in it. Returns (frames, true sky 0/1)."""
+    sky, _ = night_sequence(n, h, w, n_stars, fwhm=2.0, rot_deg=1.0, shift=(3.0, 1.5),
+                            noise=noise, sky=0.03, seed=seed, horizon=False)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    edge = h * (0.45 - 0.3 * np.clip((xx - 0.7 * w) / (0.3 * w), 0, 1) ** 2)
+    hole = ((xx - 0.4 * w) / (0.16 * w)) ** 2 + ((yy - 0.7 * h) / (0.13 * h)) ** 2 < 1
+    mask = ((yy < edge) | hole).astype(np.float32)
+    rng = np.random.default_rng(seed + 1)
+    tex = cv2.GaussianBlur(rng.uniform(0.5, 1.5, (h, w)).astype(np.float32), (0, 0), 1.5)
+    rock = tex[..., None] * np.array([0.036, 0.026, 0.016], np.float32)
+    out = []
+    for f in sky:
+        grain = rng.normal(0, noise, f.shape).astype(np.float32)
+        out.append(np.where(mask[..., None] > 0, f, np.clip(rock + grain, 0, None)))
+    return out, mask
+
+
 def add_streak(frame: np.ndarray, p0: tuple[float, float], p1: tuple[float, float],
                peak: float = 0.5, width: float = 1.5, blinks: int = 0,
                taper: bool = True) -> np.ndarray:
