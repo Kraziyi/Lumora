@@ -240,6 +240,38 @@ photos, 3:2 stays 3:2), `fps` the speed (default 25). Length = frames / fps.
 `LUMORA_DEVICE`, or leave both unset for automatic GPU selection. Use `cpu`
 for the NumPy reference implementation.
 
+## Longer star trails than photographed
+
+`stack_star_trails` with `extend_to_degrees: 110` writes a second picture next to the real one,
+`<output>_extended_110deg`. The real stack at `output_path` stays as it is. Use it only when
+the person asks for longer trails, and tell them that this picture is extended.
+
+What is real: the stars, their colours and brightness, the circles they follow (lens and pole
+are fitted from the stars), the sky glow and the ground. What is not: the added length. Where
+the camera never saw a part of the circle, stars from another part at the same distance from
+the pole are used again. Star cores that are burnt out in the photos take the blue or gold of
+their own halo, so that long bright trails are not plain white. Trails stop at the skyline seen
+in the ground picture, also when the sky mask has a soft edge. The result's `extended` says so
+in numbers:
+
+| Field | Meaning |
+| --- | --- |
+| `label` | the sentence to show with the picture. It is also written into the file's XMP and goes on into every export made from it |
+| `photographed_degrees`, `extended_to_degrees` | what the camera recorded, and the drawn angle |
+| `own_stars_pct`, `repeated_stars_pct` | share of the trail length drawn from stars the camera saw in that place of the sky, and from repeated ones |
+| `exposure_ev` | how much the whole picture, ground included, was darkened so that long trails do not burn out |
+| `lens_fit` | `residual_px`: median distance between predicted and found stars; `stars_found_again_pct`, `focal_px`, `pole_xy` |
+
+Needs capture times, a camera that did not move, at least 2 degrees of turning and a
+straight-line lens (no fisheye). The focal length is read from EXIF and otherwise found by the
+fit. When the fit is poor, stars are too few, the angle is already reached, or more than 80 %
+of the trails would be repeated stars, `extended` is `{"rejected": true, "reason": ...}` and
+only the real stack is written. `fade` has no effect here: extended trails fade at both ends.
+Up to 42 frames are read a second time.
+
+The lens fit (`multi/sky_turn.py`) is small and kept apart, so that the lens model of the
+multi-camera sky alignment can take its place later.
+
 ## Night focus stacks (`areas`)
 
 Two frames taken minutes apart differ: the stars move, a headlamp lights only one, a person
