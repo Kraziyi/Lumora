@@ -77,7 +77,8 @@ Journeys (keep this list in sync with `tests/e2e/`):
 - **J3** exported files: EXIF, ICC profile, TIFF compression, input orientation and input colour profile.
 - **J4** a stale request: the photographer changed things after `prepare`.
 - **J5** headless `ai auto` with a provider that cannot run.
-- **J6** merge (HDR; a night focus stack with masks) then grade the result.
+- **J6** merge (HDR; a night focus stack with masks; a light-painted burst) then grade the
+  result.
 - **J7** common errors print one line, no traceback.
 - **J8** `LUMORA_HOME` keeps the photo folder clean.
 - **J9** `cull --write-xmp` merges into an existing Lightroom sidecar.

@@ -181,8 +181,8 @@ not done yet.
 | multi | `run_pipeline` | the technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`, `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`; writes a linear TIFF ready for `prepare_edit`. Reports per step who decided, confidence and checks; an image only when something fired. `plans` gives your plan for single steps | each step's own task and rule |
 | multi | `prepare_hdr` | prepare an HDR decision: per-frame thumbnails + motion map, exposure, clipped/crushed and motion fractions | merge mode, reference, deghosting, frames to drop / `hdr_merge` |
 | multi | `merge_hdr` | merge a bracket per plan (radiance merge or exposure fusion, deghosting), linear TIFF or preview | plan as above, or rule: radiance merge when EXIF is present, middle exposure as reference (one stop darker if badly clipped), deghost when there is motion |
-| multi | `prepare_frame_blend` | prepare a blend of several frames of one tripod view (#129): the numbered frames, capture times, brightness of sky and ground, areas that can be named | base frame; per area another frame or the mean, max or median of all / `frame_blend` |
-| multi | `blend_frames` | blend per plan: `mean` = one long exposure (water, clouds), `max` = trails, `median` = moving people vanish, or an area (sky, foreground, water, subject, polygon, a mask cut with `segment_object` on the base) from one frame. Frames are aligned to the base; a frame of another view is refused, so no foreign skies. Edges mix over about 0.8 % of the long side | plan as above; rule: same light: mean of all; else land from the frame nearest middle grey and sky from the brightest that does not clip it |
+| multi | `prepare_frame_blend` | prepare a blend of several frames of one tripod view (#129): the numbered frames, capture times, brightness of sky and ground, areas that can be named | base frame; per area another frame, the mean, max or median of all, or the light of some frames with the detail of all / `frame_blend` |
+| multi | `blend_frames` | blend per plan: `mean` = one long exposure (water, clouds), `max` = trails, `median` = moving people vanish, `{"light": [frames]}` = the light of these frames with the detail of the whole burst (below), or an area (sky, foreground, water, subject, polygon, a mask cut with `segment_object` on the base) from one frame. Frames are aligned to the base; a frame of another view is refused, so no foreign skies. Edges mix over about 0.8 % of the long side | plan as above; rule: same light: mean of all; else land from the frame nearest middle grey and sky from the brightest that does not clip it |
 | multi | `prepare_focus` | prepare a focus-stack decision: thumbnails + focus map (which frame each pixel comes from), coverage, sharpness, magnification (breathing), alignment quality; optional `areas` (see below) stored in the request and reused; a frame that supplies a whole area cannot be dropped | reference, frames to drop, align or not / `focus_stack` |
 | multi | `stack_focus` | affine alignment (focus breathing) + sharpness map + pyramid blend, no hard seams or halos. Night stacks with different sky, light or people per frame use `areas`; if the alignment area does not align, the result is `rejected` and nothing is written | plan as above; rule: drop frames that are blurry everywhere or fail to align, use the most magnified frame as reference (no black borders) |
 | multi | `prepare_panorama` | prepare a panorama decision: estimated cameras (which frames connect, total field of view, pairwise confidence), a numbered contact sheet and a quick stitch per candidate projection (green box = auto crop) | projection, frames to drop, wave correction, blend, exposure compensation, crop / `panorama_plan` |
@@ -235,6 +235,18 @@ sets the size of the frames, `preset` the size of the video (`h265-4k` is 3840 w
 photos, 3:2 stays 3:2), `fps` the speed (default 25). Length = frames / fps.
 
 ## Star trail acceleration
+
+`blend_frames` with a source `{"light": [i, ...]}` is for tripod bursts whose light changes from
+frame to frame (a lamp moving through a night scene, passing clouds), where a mean would mix the
+light. Every small patch is described by the few pictures all frames share; the chosen frames
+decide how much of each is used, so their brightness, colour and shadows stay while noise, which
+fits none of them, drops out. The noise is learned from the burst itself. `borrowed` reports
+`noise_lowered` (times less grain), `own_pct` (share taken from the chosen frames directly because
+only they show something there) and `stuck_pixels` (repaired). It needs 3 frames, better 8 or
+more. A person who is only in the chosen frame normally comes out whole. If rock shines through
+them, add their area from that frame, drawn tight: it keeps the grain of one frame. The moving sky
+belongs in its own area with one frame as the source. About 4 s per megapixel for 54
+frames on a 10-core CPU; frames are held as half floats (6 bytes per pixel each).
 
 `stack_star_trails` reports the device used. Select it with `device`, then
 `LUMORA_DEVICE`, or leave both unset for automatic GPU selection. Use `cpu`
