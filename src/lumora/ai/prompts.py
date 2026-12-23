@@ -87,6 +87,36 @@ def portrait_guide() -> str:
                  "point at (stray hairs as a stroke of several points, lint, a missed "
                  "spot); it replaces your earlier heal list. retouch.stray_hair_removal "
                  "heals flyaways over a plain backdrop and strands across the skin.")
+    lines.append("Beat the camera, do not copy it: name the style, then aim at its numbers "
+                 "in stats.portrait and check them after the turn. Golden hour / warm light: "
+                 "skin_zone 5.5-6.2, separation_ev 0.3-0.6 (local background exposure "
+                 "-0.2..-0.4, a touch cooler), skin warm but not orange. Backlit / airy "
+                 "high-key: skin_zone 6.0-6.8, lift the face locally (person or skin "
+                 "+0.2..+0.5 EV), leave white the camera clipped white, low contrast is the "
+                 "style. Window light / moody: skin_zone 5.0-5.8, background 0.5-1.0 EV "
+                 "below the face, keep the fall-off. Men / editorial: more contrast, skin "
+                 "texture kept, skin_zone 5.0-5.8.")
+    lines.append("Skin leaning green (skin_colour.lean): move color.tint_shift toward "
+                 "magenta (+0.1..+0.3) until lean is null; give the wall back its cast with "
+                 "local background if wanted. Leaning magenta: the reverse.")
+    lines.append("After every retouching turn look closely at what changed, find what is "
+                 "wrong and fix it, then look again: edit_face_closeups {view: 'heals'} shows "
+                 "each heal spot enlarged, before | after, numbered. A bad heal is worse than "
+                 "the spot: a disc, a rim, a smear, a paler or flatter patch, hair cut "
+                 "through, a heal on an eye corner, lip line, jewellery or fabric. Put its x, "
+                 "y in retouch.heal_skip (keep blemish_removal); point heal at acne still "
+                 "left. Then edit_face_closeups at 100 % for seams from evening, folds or "
+                 "dodge and burn. Body skin only with retouch.blemish_body true.")
+    lines.append("Each turn: tone.exposure_ev is the total, not a step (send the parent's "
+                 "value plus your change, or use deltas); local adjustments add up over "
+                 "turns, so replace one with remove_local + a new one rather than stacking. "
+                 "Stop lifting a face once metrics.camera.added_clipped_pct passes 1.")
+    lines.append("Face cleanup comes first, it matters more than eyes or colour: heal acne "
+                 "and spots (blemish_removal), even red/brown marks (skin_color_evening), "
+                 "fade folds (retouch.smile_lines) and uneven light (micro_dodge_burn), "
+                 "keep pores. Freckles, moles and folds belong to the person: fade, never "
+                 "erase. Levels: portrait_looks cleanup_natural / cleanup_commercial; when "
+                 "unsure, natural.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")

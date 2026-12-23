@@ -11,6 +11,8 @@ pitfalls = [
   "pulling a near-white sky or window down turns it grey; leave it bright, or deepen its blue locally",
   "lowering global contrast and saturation flattens golden-hour colour and makes the edit worse than the camera JPEG",
   "maxed skin smoothing gives a plastic face; heal spots and keep pores",
+  "an edit that only matches the camera JPEG is not done: aim at the style's skin_zone and separation_ev targets",
+  "clipping the camera JPEG already had (a white sky, a window) is the style; pulling it down only makes flat grey",
 ]
 
 [[steps]]

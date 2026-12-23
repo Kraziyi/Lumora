@@ -805,6 +805,8 @@ class BlemishInput(BaseModel):
     input_path: str
     sensitivity: float = Field(0.5, ge=0, le=1, description="Higher finds fainter spots")
     keep_moles: bool = True
+    body: bool = Field(False, description="Also the skin away from the faces")
+    freckles: float = Field(0.4, ge=0, le=1, description="How far freckles fade (0 keeps)")
     models: bool = Field(False, description="Download the face detector on first use")
 
 
@@ -818,18 +820,20 @@ class BlemishInput(BaseModel):
                         "edit", "nothing is removed unless a plan or the photographer "
                         "asks"))
 def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
-    from lumora.core.raw import load
-    from lumora.masks.semantic import compute_masks
-    from lumora.single.blemish import detect_blemishes
+    from lumora.ai.session import EditSession
 
-    img = load(Path(inp.input_path), half_size=True).data
-    ms = compute_masks(img, ["face", "skin", "eyes", "brows", "lips", "teeth"],
-                       backend="model" if inp.models else "auto")
-    r = detect_blemishes(img, ms.masks, ms.faces, inp.sensitivity,
-                         include_moles=not inp.keep_moles)
-    out = {"faces": len(ms.faces), **r.to_json(), "face_detection": ms.face_detection}
-    if not ms.faces:
-        out["notes"] = [ms.face_detection["reason"]]
+    # the edit's own frame, masks and faces, so the list is what retouch.blemish_removal
+    # at this sensitivity heals
+    s = EditSession.open(inp.input_path)
+    if inp.models:
+        from lumora.masks.portrait import detect_faces
+
+        s._faces = list(detect_faces(s.frame().data, backend="model")[0])
+    r = s.blemishes(inp.sensitivity, inp.keep_moles, inp.body, inp.freckles)
+    out = {"faces": len(s.faces()), **r.to_json()}
+    if not s.faces():
+        out["notes"] = ["no face found (the face detector's model is downloaded with "
+                        "models: true)"]
     return out
 
 
@@ -869,10 +873,17 @@ class CloseupInput(BaseModel):
     max_side: int = Field(768, ge=256, le=2048)
     mark: bool = Field(False, description="Circle every heal spot (yellow: blemishes "
                                           "found, cyan: the AI's, magenta: by hand)")
-    view: Literal["color", "light", "uneven"] = Field("color", description=(
+    view: Literal["color", "light", "uneven", "heals"] = Field("color", description=(
         "light = lightness only, to judge where the light falls; uneven = blotches and hard "
         "shadow edges exaggerated 4x, to see what to dodge and burn (even skin and "
-        "everything but skin is flat grey)"))
+        "everything but skin is flat grey); heals = every heal spot enlarged, before | "
+        "after, numbered as in `spots`, tiles about 0.4 x max_side: look for discs, rims, "
+        "smears, hair cut through"))
+
+
+def heal_tile(max_side: int) -> int:
+    """Side of one before/after tile of the heals sheet: 320 px at the default 768."""
+    return max(128, min(512, round(max_side * 5 / 12)))
 
 
 @tool("edit_face_closeups", "Close-up of each face in a state of a photo's edit (default "
@@ -883,6 +894,13 @@ def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
+    if inp.view == "heals":
+        try:
+            sheet, spots = s.heal_closeups(inp.node, tile=heal_tile(inp.max_side))
+        except KeyError as e:
+            return {"rejected": True, "reason": str(e)}
+        return {"node": inp.node or s.state.head, "images": [str(sheet)] if sheet else [],
+                "spots": spots, **({} if sheet else {"notes": ["no heal spots"]})}
     try:
         paths = s.closeups(inp.node, inp.max_side, inp.mark, inp.view)
     except KeyError as e:

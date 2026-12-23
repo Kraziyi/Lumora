@@ -62,17 +62,61 @@ def _seeds(shape: tuple[int, int], faces: list) -> tuple[np.ndarray, list]:
         near |= np.hypot(lx, (ly - 3.0) / 1.6) < 7.0
         head = _ellipse_mask((h, w), f, 0.0, 0.15, 1.5, 1.95)
         body = np.zeros((h, w), np.uint8)
-        cv2.fillPoly(body, [_poly(f, [(-0.8, 1.3), (0.8, 1.3), (1.2, 1.9), (3.6, 2.25),
-                                      (4.2, 9.0), (-4.2, 9.0), (-3.6, 2.25), (-1.2, 1.9)])], 1)
+        cv2.fillPoly(body, [_poly(f, [(-1.7, 0.9), (1.7, 0.9), (1.9, 1.9), (3.6, 2.25),
+                                      (4.2, 9.0), (-4.2, 9.0), (-3.6, 2.25), (-1.9, 1.9)])], 1)
         gc[head | (body > 0)] = cv2.GC_PR_FGD
         core = _ellipse_mask((h, w), f, 0.0, 0.35, 0.72, 0.95)
         chest = np.zeros((h, w), np.uint8)
         cv2.fillPoly(chest, [_poly(f, [(-0.35, 1.6), (0.35, 1.6), (0.45, 2.9),
                                        (-0.45, 2.9)])], 1)
+        # the top of the head above the forehead is the person too (hair or not), so dark
+        # or glowing hair cannot become the background's colour model
+        crown = _ellipse_mask((h, w), f, 0.0, -1.0, 0.5, 0.22)
         cores.append(core)
-        gc[core | (chest > 0)] = cv2.GC_FGD  # under the chin is the person
+        gc[core | crown | (chest > 0)] = cv2.GC_FGD  # under the chin is the person
     gc[~near] = cv2.GC_BGD
     return gc, cores
+
+
+HAIR_REACH = (3.0, 7.0)  # long hair: up to this far beside (|lx|) and below (ly) the eyes
+HAIR_LIKE = (14.0, 7.0)  # max CIELAB L / ab distance from the crown's hair colour
+
+
+def _long_hair(small: np.ndarray, person: np.ndarray, crown: np.ndarray,
+               not_skin: np.ndarray, faces: list,
+               size: tuple[int, int]) -> np.ndarray:
+    """Hair that falls beside the neck and over the shoulders: person pixels near each head,
+    outside the face, not skin, and of the crown's own hair colour (real-photo round 2: the
+    hair mask was a small blob on the crown)."""
+    from lumora.core.color import rgb_to_lab
+    from lumora.masks.portrait import _frame
+
+    sel = crown > 0.6
+    if sel.sum() < 30:
+        return np.zeros_like(crown)
+    lab = rgb_to_lab(np.asarray(small, np.float32))
+    ref = np.median(lab[sel], axis=0)
+    dl = np.abs(lab[..., 0] - ref[0])
+    dab = np.hypot(lab[..., 1] - ref[1], lab[..., 2] - ref[2])
+    like = (1 - np.clip((dl - HAIR_LIKE[0]) / HAIR_LIKE[0], 0, 1)) \
+        * (1 - np.clip((dab - HAIR_LIKE[1]) / HAIR_LIKE[1], 0, 1))
+    sw, sh = size
+    yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32) + 0.5
+    reach = np.zeros((sh, sw), np.float32)
+    face_only = np.zeros((sh, sw), np.float32)
+    for face in faces:
+        lx, ly = _frame(face.landmarks, sw, sh).local(xx, yy)
+        reach = np.maximum(reach, ((np.abs(lx) < HAIR_REACH[0]) & (ly > -0.5)
+                                   & (ly < HAIR_REACH[1])).astype(np.float32))
+        face_only = np.maximum(face_only, (np.hypot(lx / 0.95, (ly - 0.42) / 1.35) < 1)
+                               .astype(np.float32))
+    cand = person * reach * not_skin * like * (1 - face_only)
+    # keep only what hangs from the crown's hair
+    n, lab_cc = cv2.connectedComponents(((cand > 0.5) | sel).astype(np.uint8), connectivity=8)
+    keep = np.zeros(n, bool)
+    keep[np.unique(lab_cc[sel])] = True
+    keep[0] = False
+    return (cand * keep[lab_cc]).astype(np.float32)
 
 
 def _detector_ready() -> bool:
@@ -157,10 +201,12 @@ def person_masks(img: np.ndarray, faces: list, skin: np.ndarray | None = None,
     sk = np.zeros((sh, sw), np.float32) if skin is None else cv2.resize(
         np.asarray(skin, np.float32), (sw, sh), interpolation=cv2.INTER_AREA)
     not_skin = 1.0 - np.clip(sk * 1.5, 0, 1)
-    parts = {"person": person, "background": 1.0 - person,
-             "hair": person * head * (1 - face_geo) * not_skin,
+    crown = person * head * (1 - face_geo) * not_skin
+    hair = np.maximum(crown, _long_hair(small, person, crown, not_skin, faces,
+                                        (sw, sh)))
+    parts = {"person": person, "background": 1.0 - person, "hair": hair,
              "clothes": person * (1 - cv2.dilate(head, np.ones((3, 3), np.uint8)))
-             * not_skin}
+             * not_skin * (1 - hair)}
     guide = None
     if s < 1:
         guide = cv2.cvtColor(to_display(img), cv2.COLOR_RGB2GRAY).astype(np.float32)

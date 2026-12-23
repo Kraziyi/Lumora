@@ -113,6 +113,7 @@ Answer with one JSON object only:
 # metric -> (kind of issue, repaired by rule)
 _KIND = {"halo": "halo", "banding_pct": "banding", "noise_gain": "noise",
          "highlights_clipped_pct": "clipping", "shadows_clipped_pct": "clipping",
+         "added_clipped_pct": "clipping", "greyed_white_pct": "grey",
          "contrast_loss_pct": "flat", "colour_loss_pct": "grey", "darker_by": "dark",
          "colour_gain_pct": "over_processed", "went_black_pct": "dark",
          "tilt_deg": "tilt", "frame_lost_pct": "composition"}
@@ -145,6 +146,8 @@ class ReviewTask(AITask[ReviewRequest, ReviewResult]):
         from lumora.ai.plan import is_locked
 
         found = {k: v for k, v in _numbers(req.measured).items() if k in _KIND}
+        if "added_clipped_pct" in found:  # clipping the camera had is the photo's own
+            found.pop("highlights_clipped_pct", None)
         issues, deltas = [], {}
         for name, value in found.items():
             if req.finish == "crafted" and name in LOOK_CHECKS:
@@ -202,8 +205,10 @@ def _repair(metric: str, now: dict[str, float]) -> dict[str, float]:
                 "detail.noise_luminance": 0.15}
     if metric == "banding_pct":
         return {**lower("presence.dehaze", "presence.clarity"), "effects.grain": 0.08}
-    if metric == "highlights_clipped_pct":
+    if metric in ("highlights_clipped_pct", "added_clipped_pct"):
         return {"tone.highlights": -0.2}
+    if metric == "greyed_white_pct":  # a JPEG's burnt white has no detail: keep it white
+        return {"tone.whites": 0.15}
     if metric == "shadows_clipped_pct":
         return {"tone.shadows": 0.15}
     return {}

@@ -599,15 +599,19 @@ class EditSession:
             self._faces = list(detect_faces(self.frame().data)[0])
         return list(self._faces)
 
-    def blemishes(self, sensitivity: float, keep_moles: bool = True):
-        """Blemishes on the faces of the source frame (lumora.single.blemish), cached."""
-        from lumora.single.blemish import detect_blemishes
+    def blemishes(self, sensitivity: float, keep_moles: bool = True, body: bool = False,
+                  freckles: float = 1.0):
+        """Blemishes on the faces (and, with body, the other skin) of the source frame
+        (lumora.single.blemish), cached."""
+        from lumora.single import blemish
 
-        key = (round(float(sensitivity), 4), bool(keep_moles))
+        key = (round(float(sensitivity), 4), bool(keep_moles), bool(body),
+               round(float(freckles), 4))
         if key not in self._blemish_cache:
-            self._blemish_cache[key] = detect_blemishes(
+            self._blemish_cache[key] = blemish.detect_blemishes(
                 self.frame().data, self.masks(), self.faces(), sensitivity,
-                include_moles=not keep_moles)
+                include_moles=not keep_moles, include_body=bool(body),
+                freckles=float(freckles))
         return self._blemish_cache[key]
 
     def stray_hairs(self, sensitivity: float):
@@ -640,14 +644,18 @@ class EditSession:
                 continue
             if parent is not None and have:
                 pr, cr = parent.params.retouch, p.retouch
-                same = getattr(pr, field) == want and (
-                    by != "blemish" or pr.keep_moles == cr.keep_moles)
+                same = (getattr(pr, field) == want and pr.heal_skip == cr.heal_skip
+                        and (by != "blemish"
+                             or (pr.keep_moles, pr.blemish_body, pr.freckles)
+                             == (cr.keep_moles, cr.blemish_body, cr.freckles)))
                 if same and have == [hs for hs in parent.params.heal if hs.by == by]:
                     continue
             if by == "blemish":
-                found = self.blemishes(want, p.retouch.keep_moles).spots
+                found = self.blemishes(want, p.retouch.keep_moles,
+                                       p.retouch.blemish_body, p.retouch.freckles).spots
             else:
                 found = self.stray_hairs(want).strokes
+            found = _skip_spots(found, p.retouch.heal_skip, self.frame().data.shape)
             node.params = p.model_copy(update={
                 "heal": [hs for hs in p.heal if hs.by != by] + list(found)})
             if not self.faces():
@@ -861,6 +869,76 @@ class EditSession:
                 self._write(disp, p)
             out.append(p)
         return out
+
+    def heal_closeups(self, node_id: str | None = None, tile: int = 320,
+                      limit: int = 24) -> tuple[Path | None, list[dict[str, Any]]]:
+        """One sheet of every heal spot of a state, enlarged: before and after side by side,
+        numbered, each about 5 heal radii across, rendered with the state's own retouching.
+
+        yi (2026-12-22): a heal read as a flat skin-coloured disc that the whole-face view
+        hid; every change is to be looked at closely. Returns the sheet (None without
+        spots) and the numbered spots (x, y, by) so a bad one can go into
+        retouch.heal_skip or be dropped from heal."""
+        import cv2
+
+        from lumora.core.io import to_display
+        from lumora.core.params import EffectsParams, GeometryParams
+        from lumora.single.heal import heal
+        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
+        from lumora.single.render import render
+
+        self._ensure_root()
+        n = self.node(node_id)
+        spots = list(n.params.heal)[:limit]
+        if not spots:
+            return None, []
+        p = self.dir_for(self.image) / "nodes" / n.id / f"heals_{tile}.jpg"
+        listed = [{"n": i + 1, "x": round(hs.points[0][0], 4), "y": round(hs.points[0][1], 4),
+                   "by": hs.by} for i, hs in enumerate(spots)]
+        if p.exists():
+            return p, listed
+        fr = self.frame()
+        src = np.asarray(fr.data, np.float32)
+        h, w = src.shape[:2]
+        lens = n.params.lens
+        healed = apply_lens(heal(src, n.params.heal), lens)
+        plain = apply_lens(src, lens)
+        params = n.params.model_copy(update={"geometry": GeometryParams(),
+                                             "lens": without_optics(lens),
+                                             "effects": EffectsParams(), "heal": []})
+        masks = self._masks_for(params)
+        if masks is not None:
+            masks = {k: cv2.resize(warp_mask_for_lens(np.asarray(m, np.float32), lens),
+                                   (w, h)) for k, m in masks.items()}
+        tiles = []
+        for i, hs in enumerate(spots):
+            xs = [x * w for x, _ in hs.points]
+            ys = [y * h for _, y in hs.points]
+            half = max(12.0, 2.5 * hs.radius * w * 1.2,
+                       (max(xs) - min(xs)) / 2 + 2 * hs.radius * w,
+                       (max(ys) - min(ys)) / 2 + 2 * hs.radius * w)
+            cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+            x0, x1 = int(max(0, cx - half)), int(min(w, cx + half))
+            y0, y1 = int(max(0, cy - half)), int(min(h, cy + half))
+            pair = []
+            for img in (plain, healed):
+                sub = None if masks is None else {k: v[y0:y1, x0:x1] for k, v in
+                                                  masks.items()}
+                d = to_display(render(img[y0:y1, x0:x1], params, masks=sub,
+                                      meta=fr.exif)).astype(np.float32)
+                pair.append(cv2.resize(d, (tile, tile), interpolation=cv2.INTER_CUBIC))
+            t = np.ascontiguousarray(np.concatenate([pair[0], np.ones((tile, 2, 3),
+                                                     np.float32), pair[1]], 1))
+            t8 = np.ascontiguousarray((np.clip(t, 0, 1) * 255).astype(np.uint8))
+            cv2.putText(t8, str(i + 1), (4, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                        (255, 255, 0), 2, cv2.LINE_AA)
+            tiles.append(t8.astype(np.float32) / 255)
+        cols = 3
+        blank = np.zeros_like(tiles[0])
+        rows = [np.concatenate((tiles[k:k + cols] + [blank] * cols)[:cols], 1)
+                for k in range(0, len(tiles), cols)]
+        self._write(np.concatenate(rows, 0), p)
+        return p, listed
 
     def contact_sheet(self, node_ids: list[str], max_side: int = 512) -> Path:
         p = self.dir_for(self.image) / "compare" / ("sheet_" + "_".join(node_ids) + ".jpg")
@@ -1280,6 +1358,7 @@ class EditSession:
             measure,
             tone_metrics,
         )
+        from lumora.core.raw import is_raw
 
         n = self.node(node_id)
         ref = against or n.parent
@@ -1299,8 +1378,18 @@ class EditSession:
                        geometry=geometry_metrics(disp, g.rotate_deg, g.crop, fr.shape[:2],
                                                  (g.perspective_v, g.perspective_h),
                                                  self._photo_level()),
-                       camera=camera_metrics(disp, cam) if cam is not None else {},
+                       camera=camera_metrics(disp, cam, raw=is_raw(self.image),
+                                             subject=self._subject(g))
+                       if cam is not None else {},
                        artifacts=damage, bird=bird)
+
+    def _subject(self, g) -> np.ndarray | None:
+        """The person mask of the source frame when the photo has a face and the edit
+        keeps the frame as it is (no crop or turn), else None."""
+        if (not self.faces() or g.crop is not None or g.rotate_deg or g.perspective_v
+                or g.perspective_h):
+            return None
+        return self.masks().get("person")
 
     def _photo_level(self) -> dict[str, Any]:
         if self._level is None:
@@ -1512,3 +1601,19 @@ def record_tool_result(output: Path | str, state: dict[str, Any]) -> Node:
 
 def session_json(obj: Any) -> str:
     return json.dumps(obj, indent=2, ensure_ascii=False, default=str)
+
+
+def _skip_spots(spots, skip, shape) -> list:
+    """Auto-found heal spots without the ones at retouch.heal_skip points: a spot is left
+    out when a point lies within its radius (at least 1 % of the width) of any of its
+    points."""
+    if not skip:
+        return list(spots)
+    h, w = shape[:2]
+    out = []
+    for hs in spots:
+        r = max(hs.radius, 0.01) * w
+        if not any(np.hypot((px - sx) * w, (py - sy) * h) <= r
+                   for sx, sy in skip for px, py in hs.points):
+            out.append(hs)
+    return out

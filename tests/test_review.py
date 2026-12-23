@@ -276,3 +276,20 @@ def test_faces_are_looked_at_with_healed_spots_marked(photo, monkeypatch):
     req = build_review_request(s, n.id)
     assert asked == [True] and (req.face_looks, req.healed) == (2, 1)
     assert len(req.thumbnails) == 2 + len(req.close_looks) + 2
+
+
+def test_rule_review_judges_clipping_against_the_camera():
+    """Clipping the camera JPEG already had is the photo's own (round 2/3); the rule
+    review knows the camera comparison's clipping metrics."""
+    from lumora.ai.review import REVIEW_TASK, ReviewRequest
+
+    own = REVIEW_TASK.fallback(ReviewRequest(measured={
+        "tone": {"highlights_clipped_pct": 25.0},
+        "camera": {"added_clipped_pct": 0.1, "greyed_white_pct": 0.0}}))
+    assert own.verdict == "good" and not own.issues
+    more = REVIEW_TASK.fallback(ReviewRequest(measured={
+        "tone": {"highlights_clipped_pct": 25.0},
+        "camera": {"added_clipped_pct": 4.0, "greyed_white_pct": 6.0}}))
+    kinds = {i.kind for i in more.issues}
+    assert kinds == {"clipping", "grey"} and more.plan is not None
+    assert more.plan.deltas["tone"]["highlights"] < 0
