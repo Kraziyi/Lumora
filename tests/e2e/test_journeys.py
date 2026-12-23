@@ -634,3 +634,40 @@ def test_j17_timelapse_with_even_light(cli, tmp_path):
     assert res["exposure"]["largest_jump_ev"]["after"] < 0.05
     assert Path(res["exposure"]["chart_path"]).is_file()
     assert len(json.loads(Path(res["exposure"]["data_path"]).read_text())["gain_ev"]) == 10
+
+
+def test_j18_star_trails_drawn_on_to_a_chosen_angle(cli, tmp_path):
+    """A real sequence of 13 degrees asked to 60: the real stack is written as always, the
+    longer one is a second file that says in its name, in the result and inside the file (also
+    after grading and export) that it is extended. A target the camera already reached is
+    refused with a reason and the real stack is still there."""
+    pytest.importorskip("exifread")
+    from lumora.core.io import read_image
+    from tests.synthetic import turning_sky, write_night_file
+
+    sky = turning_sky()
+    files = [str(write_night_file(tmp_path / f"n{i}.tif", f, s))
+             for i, (f, s) in enumerate(zip(sky["frames"], sky["seconds"], strict=True))]
+    out = tmp_path / "trails.tif"
+    args = {"files": files, "output_path": str(out), "plan": {"horizon": [[0, 0.77], [1, 0.77]]}}
+    res = cli("tool", "run", "stack_star_trails", json.dumps(
+        {**args, "extend_to_degrees": 60})).json()
+    ext = res["extended"]
+    longer = tmp_path / "trails_extended_60deg.tif"
+    assert Path(ext["output_path"]) == longer and out.is_file()
+    assert ext["photographed_degrees"] == pytest.approx(13, abs=0.2)
+    assert "Extended star trails" in ext["label"] and Path(ext["preview_path"]).is_file()
+    real, drawn = read_image(out).data, read_image(longer).data
+    lit = [(x[:200].mean(2) > 0.05).mean() for x in (real, drawn * 2 ** -ext["exposure_ev"])]
+    assert lit[1] > 2 * lit[0]
+    assert ext["label"].encode() in longer.read_bytes()
+    assert b"Extended star trails" not in out.read_bytes()
+    jpg = tmp_path / "final.jpg"
+    cli("ai", "render", longer, jpg)
+    assert ext["label"].encode() in jpg.read_bytes()
+
+    short = cli("tool", "run", "stack_star_trails", json.dumps(
+        {**args, "output_path": str(tmp_path / "again.tif"), "extend_to_degrees": 10})).json()
+    assert short["extended"]["rejected"] and "already" in short["extended"]["reason"]
+    assert (tmp_path / "again.tif").is_file()
+    assert not list(tmp_path.glob("again_extended*"))

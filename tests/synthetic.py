@@ -873,3 +873,79 @@ def bird_scene(h: int = 480, w: int = 720, seed: int = 0, eye: bool = True, righ
     box = (on_x.min() / w, on_y.min() / h, np.ptp(on_x) / w, np.ptp(on_y) / h)
     return img.astype(np.float32), {"body": body, "head": head, "bird": bird,
                                     "eye": (ex, ey, er), "box": tuple(map(float, box))}
+
+
+def turning_sky(n: int = 14, h: int = 320, w: int = 480, focal_px: float = 200.0,
+                step_deg: float = 1.0, pole=(0.25, -0.35, 1.0), distortion=(-0.03, 0.01),
+                centre=(2.5, -1.5), n_stars: int = 5000, fwhm: float = 2.2, sky: float = 0.02,
+                noise: float = 0.001, ground: bool = True, seed: int = 0,
+                brightest: float = 0.8, extra=None) -> dict:
+    """An untracked wide-angle night: stars on a sphere that turns `step_deg` per frame about
+    `pole` (camera axes: x right, y down, z forward), seen through a distorted lens above dark
+    ground. Returns the frames, the true sky mask, `seconds` (sidereal), the stars (unit rays
+    at frame 0, brightness, colour) and `place(rays, degrees)` -> pixel positions. extra:
+    (direction, brightness, colour) of one more star, which becomes the last one."""
+    rng = np.random.default_rng(seed)
+    v = rng.normal(size=(n_stars, 3))
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    amp = 0.03 * rng.uniform(0, 1, n_stars) ** -0.6
+    amp = np.minimum(amp, brightest)
+    colour = 1 + rng.uniform(-0.35, 0.35, (n_stars, 1)) * np.array([[1.0, 0.0, -1.0]])
+    if extra is not None:
+        v = np.vstack([v, np.asarray(extra[0]) / np.linalg.norm(extra[0])])
+        amp, colour = np.append(amp, extra[1]), np.vstack([colour, extra[2]])
+    axis = np.asarray(pole, np.float64) / np.linalg.norm(pole)
+    c = np.array([(w - 1) / 2 + centre[0], (h - 1) / 2 + centre[1]])
+
+    def place(rays, degrees):
+        a = np.radians(degrees)
+        r = (rays * np.cos(a) + np.cross(axis, rays) * np.sin(a)
+             + np.outer(rays @ axis, axis) * (1 - np.cos(a)))
+        front = r[:, 2] > 0.15
+        u = r[:, :2] / np.where(front, r[:, 2], 1.0)[:, None]
+        q = (u**2).sum(1)
+        xy = u * (1 + distortion[0] * q + distortion[1] * q * q)[:, None] * focal_px + c
+        return np.where(front[:, None], xy, -1e4)
+
+    x = np.arange(w, dtype=np.float32)
+    hz = h * 0.8 + 8 * np.sin(x / 31.0) if ground else np.full(w, h + 1.0)
+    mask = (np.arange(h)[:, None] < hz[None, :]).astype(np.float32)
+    tex = 0.004 + 0.006 * rng.uniform(0, 1, (h, w, 1)).astype(np.float32)
+    glow = sky * (1 + 0.5 * np.linspace(0, 1, h, dtype=np.float32))[:, None, None]
+    s2 = 2 * (fwhm / 2.355) ** 2
+    frames = []
+    for i in range(n):
+        img = np.broadcast_to(glow * np.array([0.8, 1.0, 1.2], np.float32), (h, w, 3)).copy()
+        xy = place(v, i * step_deg)
+        inside = (xy > -4).all(1) & (xy[:, 0] < w + 4) & (xy[:, 1] < h + 4)
+        for (px, py), am, col in zip(xy[inside], amp[inside], colour[inside], strict=True):
+            x0, x1 = max(int(px) - 4, 0), min(int(px) + 6, w)
+            y0, y1 = max(int(py) - 4, 0), min(int(py) + 6, h)
+            if x0 < x1 and y0 < y1:
+                gx = np.exp(-(np.arange(x0, x1) - px) ** 2 / s2)
+                gy = np.exp(-(np.arange(y0, y1) - py) ** 2 / s2)
+                img[y0:y1, x0:x1] += (am * np.outer(gy, gx))[..., None] * col
+        img = img * mask[..., None] + tex * (1 - mask[..., None])
+        img += rng.normal(0, noise, img.shape)
+        frames.append(np.clip(img, 0, None).astype(np.float32))
+    seconds = [i * step_deg / 360 * 86164.09 for i in range(n)]
+    return {"frames": frames, "mask": mask, "seconds": seconds, "rays": v, "amp": amp,
+            "colour": colour, "place": place, "glow": glow}
+
+
+def write_night_file(path, img: np.ndarray, seconds: float, focal_mm: float | None = 14.4):
+    """A linear TIFF with the capture time (`seconds` after midnight) and focal length of a
+    frame of `turning_sky` (200 px at 480 px width = 15 mm on a 36 mm sensor)."""
+    from datetime import datetime, timedelta
+
+    import tifffile
+
+    from lumora.core.io import LINEAR_TAG
+    from lumora.core.metadata import tiff_append_exif, tiff_extratags
+
+    meta = {"captured_at": datetime(2026, 1, 1) + timedelta(seconds=round(seconds)),
+            "exposure_time": 20.0, "focal_length": focal_mm}
+    tifffile.imwrite(str(path), img.astype(np.float32), photometric="rgb",
+                     description=LINEAR_TAG, metadata=None, extratags=tiff_extratags(meta))
+    tiff_append_exif(path, meta)
+    return path

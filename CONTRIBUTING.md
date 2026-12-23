@@ -84,6 +84,8 @@ Journeys (keep this list in sync with `tests/e2e/`):
 - **J10** batch: sync one photo's look to others, export many, `ai auto` on several photos.
 - **J17** timelapse: prepare, plan, render numbered frames; a passing light does not darken
   the rest, and the brightness check is written.
+- **J18** star trails drawn on to a chosen angle: a second file, labelled as extended also
+  after export; refused when the angle is already reached.
 
 Keep journeys light: synthetic inputs of a few hundred pixels, one test per journey, extend
 an existing journey before adding a new one. A known bug is written as a failing journey
