@@ -50,8 +50,14 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
                                "look at both"),
     "colour_loss_pct": (10.0, "less colourful than the camera JPEG: -{v:.0f} % (> {t:g} %): "
                               "look at sky and skin"),
-    "darker_by": (0.06, "darker than the camera JPEG: middle tone -{v:.2f} (> {t:g}): "
-                        "fine when the mood asks for it, otherwise look at both"),
+    "added_clipped_pct": (1.0, "highlights clipped {v:.1f} % more than the camera JPEG "
+                               "(> {t:g} %)"),
+    "greyed_white_pct": (2.0, "white the camera clipped was pulled down to flat grey on "
+                              "{v:.1f} % of the frame (> {t:g} %): a JPEG has no detail "
+                              "there; keep it white"),
+    "darker_by": (0.06, "darker than the camera JPEG: middle tone (of the person, when "
+                        "there is one) -{v:.2f} (> {t:g}): fine when the mood asks for it, "
+                        "otherwise look at both"),
     "colour_gain_pct": (30.0, "much more colourful than the camera JPEG: +{v:.0f} % (> {t:g} %): "
                               "does it still look natural? edit_strength 0.5 or less warmth "
                               "and saturation"),
@@ -255,38 +261,89 @@ def _colourfulness(d: np.ndarray) -> float:
     return float(np.hypot(rg.std(), yb.std()) + 0.3 * np.hypot(rg.mean(), yb.mean()))
 
 
-def camera_metrics(display: np.ndarray, camera: np.ndarray) -> dict[str, Any]:
+CAMERA_CLIP = 0.98  # a display value the camera rendering counts as burnt-out white
+
+
+def camera_metrics(display: np.ndarray, camera: np.ndarray, raw: bool = False,
+                   subject: np.ndarray | None = None) -> dict[str, Any]:
     """How an edit compares with the camera's own rendering (both sRGB display, 0..1, any
-    size): contrast (spread of display luminance) and colourfulness lost, in %, and how
-    much darker the middle tone got. Positive = worse than the camera. The other way round,
-    colour gained and the share of the picture that lost its shapes to black: edits that
-    start from a good picture more often go too far than not far enough (landscape retest,
-    2026-12-22).
+    size): contrast (spread of display luminance) and colourfulness lost, in %, how much
+    darker the middle tone got, highlights clipped beyond what the camera clipped and, for
+    a JPEG (`raw` False), how much of the camera's burnt-out white was pulled down to grey.
+    Positive = worse than the camera. The other way round, colour gained and the share of
+    the picture that lost its shapes to black: edits that start from a good picture more
+    often go too far than not far enough (landscape retest, 2026-12-22).
 
     Real-photo review (2026-12-21): four of five portrait edits ended flatter, greyer or
-    darker than the camera JPEG without any check noticing. A deliberate moody look may
-    trip these; they only ask the AI to look at both."""
-    def stats(img: np.ndarray) -> tuple[float, float, float, np.ndarray]:
-        d = _small(np.clip(img, 0, 1), 256)
-        y = 0.2126 * d[..., 0] + 0.7152 * d[..., 1] + 0.0722 * d[..., 2]
-        return float(y.std()), _colourfulness(d), float(np.median(y)), y
+    darker than the camera JPEG without any check noticing. Round 2 (2026-12-22): a white
+    sky the camera clipped is the photo's style, not a fault, and recovering it lowered
+    the frame's spread; so contrast, colour and middle tone are compared where the camera
+    did not clip, when both images are the same frame. A deliberate moody look may trip
+    these; they only ask the AI to look at both.
 
-    c, k, m, y = stats(display)
-    c0, k0, m0, y0 = stats(camera)
+    `subject` (0..1, the source frame's person mask): round 3 found the background darkening
+    the portrait guide asks for flagged as darker than the camera. With a subject covering
+    2-90 % of a same-shaped frame, darker_by is the subject's middle tone and
+    background_darker_by the rest's (no threshold)."""
+    d = _small(np.clip(display, 0, 1), 256)
+    c0d = _small(np.clip(camera, 0, 1), 256)
+    same = abs(d.shape[0] / d.shape[1] - c0d.shape[0] / c0d.shape[1]) < 0.01
+    out: dict[str, Any] = {}
+    keep = None
+    if same:
+        import cv2
+
+        d = cv2.resize(d, (c0d.shape[1], c0d.shape[0]), interpolation=cv2.INTER_AREA)
+        burnt = c0d.min(axis=-1) >= CAMERA_CLIP
+        hi, hi0 = d.max(axis=-1) >= 0.999, c0d.max(axis=-1) >= 0.999
+        out["added_clipped_pct"] = _r(100 * max(0.0, float(hi.mean() - hi0.mean())), 2)
+        if not raw:
+            yd = 0.2126 * d[..., 0] + 0.7152 * d[..., 1] + 0.0722 * d[..., 2]
+            out["greyed_white_pct"] = _r(100 * float((burnt & (yd < 0.9)).mean()), 2)
+        if (~burnt).mean() > 0.2:
+            keep = ~burnt
+
+    def lum(img: np.ndarray) -> np.ndarray:
+        return 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
+
+    def stats(img: np.ndarray) -> tuple[float, float, float, float]:
+        px = img[keep] if keep is not None else img.reshape(-1, 3)
+        y = lum(px)
+        return float(y.std()), _colourfulness(px[:, None]), float(np.median(y)), \
+            float(y.mean())
+
+    c, k, m, mean = stats(d)
+    c0, k0, m0, mean0 = stats(c0d)
+    y, y0 = lum(d), lum(c0d)
     # pixel by pixel; by shares when the edit was cropped
     if y.shape == y0.shape:
         black = float(((y0 > 0.04) & (y < 0.03) & (y < 0.5 * y0)).mean())
     else:
         black = float((y < 0.025).mean() - (y0 < 0.04).mean())
     # a darker picture has less contrast and colour in numbers without being flat or grey
-    dim = min(1.0, max(float(y.mean()) / max(float(y0.mean()), 1e-6), 0.4))
+    dim = min(1.0, max(mean / max(mean0, 1e-6), 0.4))
+    k_raw0 = k0
     c0, k0 = c0 * dim, k0 * dim
+    if same and subject is not None:
+        import cv2
+
+        sub = cv2.resize(np.asarray(subject, np.float32), (c0d.shape[1], c0d.shape[0]),
+                         interpolation=cv2.INTER_AREA) > 0.5
+        if 0.02 < sub.mean() < 0.9:
+
+            def mid(img: np.ndarray, where: np.ndarray) -> float:
+                px = img[where & keep] if keep is not None and (where & keep).sum() > 20 \
+                    else img[where]
+                return float(np.median(lum(px)))
+
+            m0, m = mid(c0d, sub), mid(d, sub)
+            out["background_darker_by"] = _r(mid(c0d, ~sub) - mid(d, ~sub))
     return {"contrast_loss_pct": _r(100 * (1 - c / max(c0, 1e-6)), 1),
             "colour_loss_pct": _r(100 * (1 - k / max(k0, 1e-6)), 1),
             "darker_by": _r(m0 - m),
             # a nearly grey photo gains a lot in % from very little
-            "colour_gain_pct": _r(100 * max(0.0, (k - k0) / max(k0, 0.08)), 1),
-            "went_black_pct": _r(100 * max(0.0, black), 1)}
+            "colour_gain_pct": _r(100 * max(0.0, (k - k_raw0) / max(k_raw0, 0.08)), 1),
+            "went_black_pct": _r(100 * max(0.0, black), 1), **out}
 
 
 def _walk(metrics: dict[str, Any]):
@@ -308,8 +365,11 @@ def run_check(name: str, value: float) -> str | None:
 
 def run_checks(metrics: dict[str, Any], skip: set[str] | frozenset[str] = frozenset()
                ) -> list[str]:
-    """One-line warnings for every metric past its threshold (in THRESHOLDS order)."""
+    """One-line warnings for every metric past its threshold (in THRESHOLDS order). With a
+    comparison to the camera, clipping is judged by what the edit adds to the camera's."""
     seen = dict(_walk(metrics))
+    if "added_clipped_pct" in seen:
+        seen.pop("highlights_clipped_pct", None)
     found = (run_check(name, seen[name]) for name in THRESHOLDS
              if name in seen and name not in skip)
     return [f for f in found if f]
