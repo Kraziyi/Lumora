@@ -1,5 +1,6 @@
 """Render parity and 30-frame timelapse acceptance checks. No photos or network."""
 
+import json
 import os
 
 import numpy as np
@@ -156,7 +157,11 @@ def test_batch_and_timelapse_files(tmp_path, monkeypatch):
             "plan": {"keyframes": [0, 11], "stabilise": True}})
         assert res["device"] == d and res["frames"] == len(frames)
         assert created == [d]
-    paths = list((tmp_path / "cpu").glob("*.*"))
+    checks = [json.loads((tmp_path / d / "exposure_check.json").read_text(encoding="utf-8"))
+              for d in ("cpu", DEVICE)]
+    for curve in checks[0]:
+        np.testing.assert_allclose(checks[1][curve], checks[0][curve], atol=1e-3)
+    paths = [p for p in (tmp_path / "cpu").glob("*.*") if p.suffix in (".png", ".tif")]
     assert len(paths) == 14
     for path in paths:
         ref = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
