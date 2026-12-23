@@ -240,5 +240,6 @@ def execute_star_trails(frames: Sequence[np.ndarray], plan: StarTrailsPlan,
         if mask.shape != (h, w):
             mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
     ground = keep.index(plan.ground) if isinstance(plan.ground, int) else plan.ground
-    return star_trails(fs, None, mask, gap_steps=plan.gap_steps, level=plan.level,
-                       fade=plan.fade, ground=ground, on_frame=on_frame, device=device)
+    layers = star_trails(fs, None, mask, gap_steps=plan.gap_steps, level=plan.level,
+                         fade=plan.fade, ground=ground, on_frame=on_frame, device=device)
+    return {**layers, "sky_mask": np.ones((h, w), np.float32) if mask is None else mask}

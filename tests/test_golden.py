@@ -252,6 +252,18 @@ def test_golden_milky_way_keep_bright_stars():
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
 
 
+def test_golden_extended_star_trails():
+    from lumora.multi.trail_extend import extend_star_trails
+    from tests.synthetic import turning_sky
+
+    s = turning_sky(n=10, h=200, w=300, focal_px=125.0, step_deg=1.5, n_stars=2500)
+    ground = np.median(s["frames"], axis=0).astype(np.float32)
+    out, _ = extend_star_trails(s["frames"], s["seconds"], 70.0, s["mask"], ground,
+                                focal_px=[120.0])
+    assert_golden("extended_star_trails", out[:, ::2],
+                  Tolerance(max_abs=6e-2, mean_abs=2e-3, min_psnr_db=38))
+
+
 def test_golden_star_trails():
     from lumora.multi.startrail import star_trails
     from tests.synthetic import night_sequence
