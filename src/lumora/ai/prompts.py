@@ -289,7 +289,9 @@ masks along what is already lit; burn corners, empty sky and bright distractions
 light.sculpt 0.3-0.6 gives slopes, clouds and walls volume. light.rays only where beams are \
 already hinted at: [{x, y: the source, may lie outside 0..1; strength 0.2-0.5, length, \
 threshold, warmth, aim_deg: 0 right, 90 down; spread_deg, mask}]; light.glow 0.15-0.35 around \
-the source.
+the source; light.haze 0.2-0.4 parts near from \
+far, by day only (at night it is fog over black); call compute_masks with models first, or \
+distance is guessed from height and a tall near tower fogs too.
 - colour: warm the light, cool the shade, two or three families in all. Finished work of this \
 kind is less saturated than it seems: mute what is not the subject instead of raising vibrance.
 - finish: local clarity and sharpening on the first look, softness elsewhere.
@@ -297,10 +299,13 @@ What such pictures measure: median luma 0.23-0.4, darkest 5 % at 0.06-0.1 (deep,
 black), brightest 5 % at 0.65-0.85, the brightest small area about 2.3 times the mean.
 Follow the light that is there; never light a side it cannot reach. A radial mask across a \
 skyline lights the sky behind too: intersect it with the object's mask (segment_object), a \
-luminance or a colour range; when a cut-out object is opened up, subtract 'sky' from its mask, \
-or the sky's noise lights up as a rim. Keep rays off what stands nearer than the beam (mask). \
-Lifted night foregrounds: take the colour out of the blacks (saturation -0.8 there). Before \
-answering look for rims, grey haze, coloured blacks, bands."""
+luminance or a colour range; when a cut-out object or the land is opened up, subtract 'sky' and \
+add "grow": -0.004 to its mask, or a bright rim lights up along the skyline. Warm only what the \
+light hits: warming a shaded wall or cloud makes mud. Darkening drains colour: give burnt shade \
+its cool back (temperature_shift -0.2, tint_shift +0.1) before it goes grey or green. Keep rays \
+off what stands nearer than the beam (mask). Lifted night foregrounds: take the colour out of \
+the blacks (saturation -0.8 there). After each turn look closely (prepare_review), name what is \
+wrong and repair it."""
 
 
 HABIT_ORDER = (" Set light and contrast first: they deepen colours by themselves. Warmer, cooler, "
