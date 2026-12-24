@@ -65,9 +65,11 @@ BUMP_REACH = 0.035  # a bump's highlight and shadow lie this close together (IOD
 BUMP_SEEN = 0.03  # and both are at least this strong (log luminance)
 BUMP_GAIN = 1.0  # weight of a bump against the pores' own light/shade pairs
 BUMP_SCALE = 0.01  # blur (IOD) before looking for bumps
+STEP_MARK = 0.05  # log: how far beyond both sides of a step a mark's core lies
 EDGE_STEP = 0.08  # max departure (log luminance) of the rim from a smooth fall-off of light
 BG_MEDIAN = 0.2  # window of the edge-keeping skin-level estimate, in IOD
 FEATURES = ("eyes", "brows", "lips", "teeth")
+DOUBTFUL_LISTED = 40  # most doubtful spots listed, strongest first
 
 
 @dataclass
@@ -92,11 +94,16 @@ class BlemishResult:
     found: list[Blemish] = field(default_factory=list)
     kept: list[Blemish] = field(default_factory=list)  # moles left alone
     notes: list[str] = field(default_factory=list)
+    # spots the rules dare not heal, with why: for the AI to look at and judge
+    doubtful: list[tuple[Blemish, str]] = field(default_factory=list)
 
     def to_json(self) -> dict:
+        ranked = sorted(self.doubtful, key=lambda d: -d[0].score)[:DOUBTFUL_LISTED]
         return {"heal": [s.model_dump(mode="json") for s in self.spots],
                 "found": [b.to_json() for b in self.found],
-                "kept_moles": [b.to_json() for b in self.kept], "notes": self.notes}
+                "kept_moles": [b.to_json() for b in self.kept],
+                "doubtful": [{**b.to_json(), "why": why} for b, why in ranked],
+                "notes": self.notes}
 
 
 def threshold_for(sensitivity: float) -> float:
@@ -122,6 +129,26 @@ def _face_iod(face) -> tuple[np.ndarray, np.ndarray, float]:
     lm = face.landmarks
     el, er = np.array(lm["eye_left"], np.float64), np.array(lm["eye_right"], np.float64)
     return el, er, float(np.hypot(*(er - el)))
+
+
+def _beyond_step(low_y, rw, xx, yy, cx, cy, r_w) -> bool:
+    """Whether a spot whose rim crosses a step of light lies beyond both of its sides:
+    its core darker than the shade, or brighter than the lit side, each continued to the
+    spot as a plane. A bare shadow edge lies between them (round 8, 9369: acne all along
+    the edge of the brow's shadow)."""
+    if int(rw.sum()) < 16:
+        return False
+    med = float(np.median(low_y[rw]))
+    core = np.hypot(xx - cx, yy - cy) <= max(1.0, 0.5 * r_w)
+    at = []
+    for side in (rw & (low_y <= med), rw & (low_y > med)):
+        if int(side.sum()) < 8:
+            return False
+        a = np.stack([xx[side], yy[side], np.ones(int(side.sum()), np.float32)], 1)
+        c = np.linalg.lstsq(a, low_y[side], rcond=None)[0]
+        at.append(float(c[0] * cx + c[1] * cy + c[2]))
+    return (float(low_y[core].min()) < min(at) - STEP_MARK
+            or float(low_y[core].max()) > max(at) + STEP_MARK)
 
 
 def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Sequence,
@@ -413,6 +440,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             src = None
             # the heal rebuilds the mark from its rim: a rim on an eye, lip or hair would
             # carry that colour in (the orange disc beside the nose on 9390)
+            why = "rim not plain skin of the face's colour (an edge, hair, a feature)"
             if kind == "cluster":  # its rim is its neighbours: skin is what is asked
                 rim = ring & valid
                 sure = rim.sum() >= 8 and (m[ring] > 0.5).mean() >= 0.95 and abs(
@@ -433,6 +461,10 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                 # a smooth fall-off of light is fine (the heal follows it); a step is not
                 step_ = np.abs(low_y[rw] - a @ coef)
                 sure = float(np.percentile(step_, 90)) <= EDGE_STEP
+                if not sure:
+                    why = ("on a shadow's edge, darker than both sides: likely a mark"
+                           if _beyond_step(low_y, rw, xx_, yy_, cx, cy, r_w)
+                           else "on a shadow's edge")
             if sure:
                 ty, trg = float(low_y[rim].mean()), float(low_rg[rim].mean())
                 best = np.inf
@@ -454,6 +486,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                             best, src = cost, (qx - cx, qy - cy)
             if not sure:
                 dropped += 1
+                res.doubtful.append((b, why))
                 continue
             res.found.append(b)
             fade = freckles if b.kind == "freckle" else 1.0

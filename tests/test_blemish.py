@@ -772,3 +772,34 @@ def test_a_heal_smaller_than_the_mark_leaves_no_rim():
     y_out = cv2.GaussianBlur(np.log(luminance(out) + 1e-6), (0, 0), 3)
     near = d2 <= 18 ** 2
     assert np.abs(y_out - y_true)[near].max() < 0.045  # 0.12 at the radius given
+
+
+def test_spots_left_alone_are_listed_for_the_ai_to_judge():
+    """Round 8 (9369): acne all along the edge of the brow's shadow was left alone, and
+    the AI never heard of it. A spot the rules dare not heal is listed as doubtful with
+    why, so the AI can look at it and point a heal at it; marks darker than both sides of
+    a shadow's edge are told apart from a bare edge."""
+    from lumora.agent.tools import run_tool  # noqa: F401  (tool output checked below)
+
+    img, truth, faces, masks = _scene(blemishes=12, pores=0.03)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
+    ex = lm["nose"][0] * SIDE - 0.3 * iod
+    step = 1 / (1 + np.exp(-(xx - ex) / 1.5))
+    img = img * (1 - 0.35 * step * truth["skin"])[..., None]
+    on_edge = [(ex, lm["eye_left"][1] * SIDE + f * iod) for f in (0.35, 0.5, 0.65)]
+    sig = 0.02 * iod
+    for x, y in on_edge:
+        img *= (1 - 0.25 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sig * sig)))[
+            ..., None]
+    res = detect_blemishes(img.astype(np.float32), masks, faces, 0.6)
+    js = res.to_json()
+    assert "doubtful" in js
+    near = [d for d in js["doubtful"] if any(
+        np.hypot(d["x"] * SIDE - x, d["y"] * SIDE - y) < 0.06 * iod for x, y in on_edge)]
+    assert len(near) >= 2
+    assert all("shadow" in d["why"] for d in near)
+    assert sum("darker than both sides" in d["why"] for d in near) >= 2
+    assert not [b for b in res.found if any(np.hypot(b.x * SIDE - x, b.y * SIDE - y)
+                                            < 0.06 * iod for x, y in on_edge)]
