@@ -244,6 +244,8 @@ def _late_halo(p: EditParams, h: int, w: int,
     if p.retouch.shine_reduction > 0:
         px += shine_halo(masks, w)
     px += backdrop_halo(p.backdrop, diag)
+    px += sum(grow_px(r.mask, w) for r in p.light.rays
+              if r.strength and r.mask is not None)
     return _ceil(px)
 
 

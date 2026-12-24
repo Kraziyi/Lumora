@@ -1,13 +1,14 @@
-"""Shape the light that is in the picture (issue #125): sculpt, rays, glow.
+"""Shape the light that is in the picture (issue #125): sculpt, haze, rays, glow.
 
 - sculpt: large-scale dodge and burn that follows the existing light. The smoothed
   brightness of a place (edge-aware, about 2 % of the diagonal) is compared with that of its
   wider surroundings; what is brighter is lifted, what is darker is lowered, at most 1 stop.
+- haze: air between near and far. Distant land takes the colour of the sky at the skyline.
 - rays: beams that start at bright openings and run away from the light source, in the
   colour of the opening. No opening on the line from the source, no beam.
 - glow: a bloom around bright areas (Orton effect).
 
-All three are smooth, so they are measured once on a small copy of the whole picture and
+All are smooth, so they are measured once on a small copy of the whole picture and
 sampled at full size: every tile, the preview and the full picture agree. Sculpt keeps
 edges at full size by storing the guided filter's coefficients, not its result.
 """
@@ -43,6 +44,9 @@ SCULPT_GAIN = 1.6
 RAY_GAIN = 5.0
 VEIL = 0.35  # share of the even haze between beams that stays
 HAZE = 0.7  # share of a beam that has the colour of the air around it
+HAZE_MOST = 0.6  # share of the air's colour in the farthest land at most
+HAZE_FALL = 2.0  # how fast air clears towards the camera
+GLOW_IN_SHADE = 0.1  # share of the glow that reaches deep shade
 FLOOR = 2.0 ** -9  # deeper black than this is noise, not shade
 
 
@@ -50,6 +54,8 @@ def light_fields(p: LightParams) -> set[str]:
     """Names of the whole-image fields this edit needs."""
     out = {"light:near", "light:wide"} if p.sculpt else set()
     out |= {f"light:rays{i}" for i, r in enumerate(p.rays) if r.strength}
+    if p.haze:
+        out.add("light:air")
     return out | ({"light:glow"} if p.glow else set())
 
 
@@ -116,7 +122,7 @@ def _sculpt(img: np.ndarray, amount: float) -> np.ndarray:
     h, w = img.shape[:2]
     f = whole_field("light:near", img, _near_field)
     wide = whole_field("light:wide", img, lambda _: _wide_field(f[..., 0] * f[..., 2] + f[..., 1]),
-                  whole=True)
+                       whole=True)
     c = sample_resized(f[..., :2], h, w)
     near = c[..., 0] * _stops(img) + c[..., 1]
     at = np.clip(near - LEVELS[0], 0, len(LEVELS) - 1.001)
@@ -210,6 +216,28 @@ def _screen(img: np.ndarray, add: np.ndarray) -> np.ndarray:
     return img + np.minimum(add, 1.0) * np.maximum(1.0 - img, 0)
 
 
+def _air_field(small: np.ndarray, sky: np.ndarray) -> np.ndarray:
+    """Colour of the air at the horizon: the sky just above the land (1 x 1 x 3)."""
+    h, w = small.shape[:2]
+    sky = cv2.resize(sky, (w, h), interpolation=cv2.INTER_AREA)
+    near_land = sky * gaussian(1 - sky, 0.03 * float(np.hypot(h, w)))
+    near_land *= sky > 0.9
+    total = float(near_land.sum())
+    if total < 1e-3:  # no skyline: no air to take a colour from
+        return np.zeros((1, 1, 3), np.float32)
+    lit = np.minimum(small, 1.0) * near_land[..., None]
+    return (lit.sum(axis=(0, 1)) / total)[None, None]
+
+
+def _haze_over(img: np.ndarray, amount: float, masks: dict[str, np.ndarray]) -> np.ndarray:
+    sky, depth = (rasterize(n, img, masks) for n in ("sky", "depth"))
+    air = whole_field("light:air", img, lambda s: _air_field(s, sky))
+    if not air.any():
+        return img
+    t = HAZE_MOST * amount * depth ** HAZE_FALL * (1 - sky)
+    return img + t[..., None] * (air - img)
+
+
 def apply_light(img: np.ndarray, p: LightParams,
                 masks: dict[str, np.ndarray] | None = None) -> np.ndarray:
     if p.is_identity():
@@ -218,6 +246,11 @@ def apply_light(img: np.ndarray, p: LightParams,
     base = img
     if p.sculpt:
         img = _sculpt(img, p.sculpt)
+    if p.haze:
+        try:
+            img = _haze_over(img, p.haze, masks or {})
+        except KeyError as e:
+            warnings.warn(f"haze skipped: {e}", stacklevel=3)
     for i, r in enumerate(p.rays):
         if r.strength:
             f = whole_field(f"light:rays{i}", img, lambda s, r=r: _ray_field(s, r))
@@ -231,5 +264,9 @@ def apply_light(img: np.ndarray, p: LightParams,
             img = _screen(img, add)
     if p.glow:
         f = whole_field("light:glow", img, lambda s: _glow_field(s, p))
-        img = _screen(img, p.glow * sample_resized(f, h, w))
+        # shade next to the light keeps its depth and colour: yellow bloom over blue-grey
+        # cloud would only make grey-green fog
+        y = linear_to_srgb(np.clip(luminance(img), 0, 1))
+        keep = GLOW_IN_SHADE + (1 - GLOW_IN_SHADE) * smoothstep(y, 0.12, 0.5)
+        img = _screen(img, p.glow * keep[..., None] * sample_resized(f, h, w))
     return img.astype(np.float32, copy=False)

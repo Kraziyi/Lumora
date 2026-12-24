@@ -177,8 +177,9 @@ The AI loop is designed to read little:
 - MCP `images: auto` inlines each image once per server process and none on navigation
   (`edit_checkout`, `edit_select`, `undo_edit`); skipped images are listed in
   `unchanged_images` (#72).
-- Executing tools return `metrics` and `checks` (#73); the AI looks at images only when a
-  check fires or for a final review.
+- Executing tools return `metrics` and `checks` (#73); numbers do not replace
+  looking: after every turn the AI reviews before/after close-ups and repairs what it finds,
+  until nothing is left (owner rule, 2026-12-22).
 - `tests/e2e/test_token_budget.py` measures a 3-turn grade (about 5k tokens today, down
   from 24k).
 

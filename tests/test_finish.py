@@ -10,7 +10,7 @@ import pytest
 from lumora.agent.tools import REGISTRY, run_tool
 from lumora.ai.session import EditSession
 from lumora.ai.task import TaskError
-from lumora.core.params import EditParams
+from lumora.core.params import EditParams, LightParams, LightRays
 
 DESIGN = {"light": "low sun from the left, through the gap", "first_look": "the lit ridge",
           "quiet": "upper sky and foreground", "depth": "ridges paler with distance",
@@ -136,6 +136,15 @@ def test_tools_and_history(photo):
 def test_guide_finds_the_heavy_finish():
     for q in ("重度精修 雪山日出", "风光 光影重塑", "competition landscape, heavy finish"):
         assert "landscape/crafted" in run_tool("guide", {"query": q})["ids"], q
+
+
+def test_masks_named_only_by_the_light_are_found(photo):
+    s = EditSession.open(photo)
+    s._ensure_root()
+    assert {"sky", "depth"} <= set(s._masks_for(EditParams(light=LightParams(haze=0.3))))
+    p = EditParams(light=LightParams(rays=[LightRays(x=0.5, y=0, strength=0.4, mask="sky")]))
+    assert "sky" in s._masks_for(p)
+    assert s._masks_for(EditParams(light=LightParams(glow=0.3))) is None
 
 
 def test_later_turns_are_told_how_to_change_a_local_edit(photo):

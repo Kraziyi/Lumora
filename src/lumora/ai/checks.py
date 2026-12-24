@@ -3,7 +3,7 @@
 After each executing step the AI used to look at a picture to know whether it worked.
 Most of those questions have numeric answers that cost ~100 tokens instead of ~1 k: every
 executing tool returns a compact `metrics` block and a `checks` list of one-line warnings.
-The AI looks at the image only when `checks` is non-empty, or for the final review.
+They do not replace looking: every edit is also reviewed closely (lumora.ai.review).
 
 Metrics are measured on a small analysis copy (<= ANALYSIS_SIDE px), never on the full
 image, and are deterministic. Every threshold lives in THRESHOLDS.
