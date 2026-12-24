@@ -1968,7 +1968,7 @@ class EnhanceEmissionInput(EmissionGuide):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("enhance_emission_nebulae", "Optional H-alpha step on linear sky data, after "
+@tool("enhance_emission_nebulae", "Optional H-alpha step. Linear sky data, after "
       "process_milky_way and before grading or meteor compositing: boosts the photo's own "
       "red excess over the continuum where the guide says emission exists (no survey pixel "
       "is ever written into the image), inside the sky. Strength from the user (`strength`, "
@@ -2716,4 +2716,5 @@ from lumora.agent import (  # noqa: E402, F401
     tools_masks,
     tools_pipeline,
     tools_review,
+    tools_sky_join,
 )
