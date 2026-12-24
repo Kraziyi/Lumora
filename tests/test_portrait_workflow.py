@@ -309,3 +309,24 @@ def test_eye_cleanup_on_a_profile_leaves_the_sky_alone():
     assert float(diff[sky].max()) < 0.01
     for k in ("eyes", "brows", "under_eyes", "smile_lines", "nose", "cheekbones", "teeth"):
         assert float(masks[k][sky].max()) < 0.05, k
+
+
+def test_face_mask_reaches_the_near_temple_of_a_turned_head():
+    """Real-photo round 6 (9369): on a head turned to one side the nose sits toward the far
+    eye, and the near cheek and temple reach well past an ellipse centred between the eyes;
+    the acne there was never searched."""
+    n = 400
+    yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / n
+    img = np.empty((n, n, 3), np.float32)
+    img[:] = _col(0.75, 0.82, 0.95)
+    head = ((xx - 0.47) / 0.2) ** 2 + ((yy - 0.5) / 0.27) ** 2 <= 1  # wider to the left
+    img[head] = _col(0.86, 0.66, 0.54)
+    img *= np.random.default_rng(4).normal(1, 0.01, (n, n, 1)).astype(np.float32)
+    # eyes 0.1 apart (iod 40 px) at y 0.45, centre 0.5; the nose 0.02 toward the right eye
+    marks = {"eye_left": (0.45, 0.45), "eye_right": (0.55, 0.45), "nose": (0.52, 0.52),
+             "mouth_left": (0.47, 0.58), "mouth_right": (0.54, 0.58)}
+    m = portrait_masks(img, [Face.from_landmarks(marks)])["face"]
+    near = (np.abs(xx - (0.5 - 0.12)) < 0.01) & (np.abs(yy - 0.43) < 0.01)  # 1.2 iod left
+    far = (np.abs(xx - (0.5 + 0.12)) < 0.01) & (np.abs(yy - 0.43) < 0.01)
+    assert float(m[near].mean()) > 0.5
+    assert float(m[far].mean()) < 0.2
