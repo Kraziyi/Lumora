@@ -10,9 +10,10 @@
 This has to happen before demosaicing, which would smear every hot pixel over its
 neighbours. Bias frames are not needed: the black level comes with the file.
 
-Frames that do not fit a photo (another exposure time, ISO, aperture, focal length) are not
-used for it; `Calibration.warnings()` says so. Several sets can be given together, each photo
-finds its own.
+Several sets can be given together, each photo finds its own. Flats of another aperture or focal
+length are not used. Darks of another exposure time or ISO still help: hot pixels stay where
+they are, and the smooth part (glow) grows with time and ISO, so it is scaled as long as that
+is not too far. `Calibration.warnings()` says all of this.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ MAX_HOT_SHARE = 0.01  # more hot pixels than this is glow, not defects
 LIGHT_IN_DARK = 0.05  # of the range: a "dark" brighter than this has seen light
 MIN_FLAT, MAX_FLAT = 0.03, 0.9  # of the range: usable level of a flat
 MAX_GAIN = 8.0
+REACH = 8.0  # how many times the darks' time x ISO their glow is still scaled to
 FEW = 5  # fewer frames than this add visible noise of their own
 
 
@@ -145,6 +147,7 @@ class Calibration:
         self._used: dict[str, set[Path]] = {"darks": set(), "flats": set()}
         self._hot = 0
         self._notes: list[str] = []
+        self._without: dict[str, list[str]] = {}  # what was done instead: for which settings
 
     def __bool__(self) -> bool:
         return any(self.sets.values())
@@ -153,22 +156,46 @@ class Calibration:
         if text not in self._notes:
             self._notes.append(text)
 
+    def _other_dark(self, exif: dict[str, Any]) -> tuple[np.ndarray | None, np.ndarray]:
+        """(glow scaled to this photo or None, hot pixels) from darks of other settings: those
+        nearest in time x ISO, longer ones first because they show more."""
+        want = (exif.get("exposure_time") or 0) * (exif.get("iso") or 0)
+        groups: dict[float, list[Path]] = {}
+        for f, e in self.sets["darks"]:
+            groups.setdefault((e.get("exposure_time") or 0) * (e.get("iso") or 0), []).append(f)
+        have = min(groups, key=lambda g: (not g, g < want, abs(g - want)))
+        files = groups[have]
+        dark, hot = self._dark(files)
+        photo = f"{exif.get('exposure_time') or 0:g} s ISO {exif.get('iso') or 0:g}"
+
+        def told(instead: str) -> None:
+            if photo not in self._without.setdefault(instead, []):
+                self._without[instead].append(photo)
+
+        if not want or not have or want / have > REACH:
+            told("from the given ones only the hot pixels are used")
+            return None, hot
+        told("the glow of the given ones is scaled to them; darks of the same time and ISO "
+             "are better")
+        key = ("glow", *files)
+        if key not in self._made:
+            plain = np.where(hot, cv2.medianBlur(dark, 5), dark)
+            glow = cv2.GaussianBlur(plain, (0, 0), 3.0)
+            self._made[key] = glow + cv2.GaussianBlur(plain - glow, (0, 0), 3.0)
+        return self._made[key] * np.float32(want / have), hot
+
     def _darks_for(self, exif: dict[str, Any]) -> list[Path]:
         t, iso = exif.get("exposure_time"), exif.get("iso")
-        out, others = [], set()
+        out = []
         for f, e in self.sets["darks"]:
             td, isod = e.get("exposure_time"), e.get("iso")
             if (_known(t, td) and abs(td / t - 1) > EXPOSURE_TOL) or (
                     _known(iso, isod) and iso != isod):
-                others.add(f"{td or 0:g} s ISO {isod or 0:g}")
                 continue
             out.append(f)
             if not _known(t, td, iso, isod):
                 self._note("exposure time or ISO of the darks or photos is unknown, so whether "
                            "they fit was not checked")
-        if self.sets["darks"] and not out:
-            self._note(f"no darks for photos of {t or 0:g} s ISO {iso or 0:g} (given: "
-                       f"{', '.join(sorted(others))}): not used there")
         return out
 
     def _flats_for(self, exif: dict[str, Any]) -> list[Path]:
@@ -218,7 +245,7 @@ class Calibration:
     def apply(self, raw, exif: dict[str, Any], name: str = "") -> None:
         """Correct the opened RAW `raw` (rawpy) in place, before it is developed."""
         darks, flats = self._darks_for(exif), self._flats_for(exif)
-        if not darks and not flats:
+        if not self.sets["darks"] and not flats:
             return
         data = _mosaic(raw, name)
         black, white = _black(raw), float(raw.white_level)
@@ -226,13 +253,13 @@ class Calibration:
         full = x >= 0.99 * white  # nothing is known about clipped pixels: they stay white
         x -= black
         hot = None
-        if darks:
-            dark, hot = self._dark(darks)
-            if dark.shape != x.shape:
+        if self.sets["darks"]:
+            dark, hot = self._dark(darks) if darks else self._other_dark(exif)
+            if hot.shape != x.shape:
                 raise CalibrationError(f"the darks have another size than {name}")
-            x -= dark
+            if dark is not None:
+                x -= dark
             self._used["darks"].update(darks)
-            self._hot = max(self._hot, int(hot.sum()))
         if flats:
             flat = self._flat(flats)
             if flat.shape != x.shape:
@@ -242,6 +269,7 @@ class Calibration:
         x += black
         x[full] = white
         if hot is not None:
+            self._hot = max(self._hot, int(hot.sum()))
             _repair(x, hot, _colours(raw))
         data[:] = np.clip(x + 0.5, 0, white).astype(data.dtype)
 
@@ -250,4 +278,5 @@ class Calibration:
                 "hot_pixels": self._hot}
 
     def warnings(self) -> list[str]:
-        return list(self._notes)
+        return [*self._notes, *(f"no darks for photos of {', '.join(photos)}: {instead}"
+                                for instead, photos in self._without.items())]

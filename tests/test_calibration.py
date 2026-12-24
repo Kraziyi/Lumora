@@ -1,5 +1,6 @@
 """Dark and flat frames, applied to the sensor data of synthetic RAWs before demosaicing."""
 
+import cv2
 import numpy as np
 import pytest
 
@@ -91,6 +92,23 @@ def test_flats_keep_the_colour_and_never_darken_white(shoot):
     assert out.min() >= 0.99 * np.median(plain)
 
 
+def test_the_glow_of_longer_darks_is_scaled(shoot):
+    from lumora.core.calibrate import Calibration
+    from lumora.core.raw import load
+
+    d, s = shoot["dir"], shoot["sensor"]
+    long = [s.write(d / f"long{i}.dng", 0.0, dark=4.0, exposure_time=120.0, iso=3200)
+            for i in range(6)]
+    cal = Calibration(long, shoot["flats"])
+    got = load(shoot["lights"][0], calibration=cal).data
+    own = load(shoot["lights"][0], calibration=Calibration(shoot["darks"],
+                                                           shoot["flats"])).data
+    np.testing.assert_allclose(got.mean(axis=(0, 1)), own.mean(axis=(0, 1)), rtol=0.01)
+    np.testing.assert_allclose(luminance(got)[4:-4, -12:-4].mean(),  # where the glow is
+                               luminance(own)[4:-4, -12:-4].mean(), rtol=0.03)
+    assert "scaled" in " ".join(cal.warnings())
+
+
 def test_frames_of_other_settings_are_not_used_and_said_so(shoot):
     from lumora.core.calibrate import Calibration
     from lumora.core.raw import load
@@ -99,10 +117,14 @@ def test_frames_of_other_settings_are_not_used_and_said_so(shoot):
     short = [s.write(d / f"short{i}.dng", 0.0, dark=0.1, exposure_time=6.0) for i in range(3)]
     stopped = [s.write(d / f"stop{i}.dng", 0.5, dark=0, f_number=8.0) for i in range(3)]
     cal = Calibration(short, stopped)
-    np.testing.assert_array_equal(load(shoot["lights"][0], calibration=cal).data,
-                                  load(shoot["lights"][0]).data)
+    got, plain = (load(shoot["lights"][0], **k).data for k in ({"calibration": cal}, {}))
+    changed = np.abs(got - plain).max(axis=2) > 1e-6
+    near_hot = cv2.dilate(shoot["sensor"].hot.astype(np.uint8), np.ones((11, 11))) > 0
+    assert changed.any() and not (changed & ~near_hot).any()  # hot pixels stay where they are
+    assert luminance(got)[4:-4, 4:-4].max() < 0.5 * luminance(plain)[4:-4, 4:-4].max()
     said = " ".join(cal.warnings())
     assert "60 s" in said and "f/8" in said
+    assert cal.report()["darks_used"] == 0
     # mixed sets: each light finds its own
     cal = Calibration(short + shoot["darks"], [])
     load(shoot["lights"][0], calibration=cal)

@@ -110,15 +110,34 @@ The result's `skyline` reports `horizon_step_px`, `band_px`, `occluder_pct` and
 `seam_contrast_pct` (near 0 = no seam). Ground seams and exposure matching in panoramas are
 not done yet.
 
+From RAW files to one picture of a night landscape: `run_pipeline` with `night_landscape` takes
+the files or folders of one evening, in any mix. `night_sets` sorts them (sky frames, the land by
+focus position with its bracket, darks, flats; name a folder `darks` or `flats` when in doubt),
+then: equal exposures are averaged, each focus position is merged with `merge_hdr` to the same
+reference exposure, `stack_focus` joins the positions aligned on the land only, `stack_astro`
+stacks the sky registered on the stars (`sky_only`: no separate ground, land ignored), and
+`join_sky` puts it behind the land. The result has `sets` (what each file was used for) and
+`matte_path` (white = sky) for sky-only edits. `remove_background` and `process_milky_way` run
+only with a plan or a provider, because no rule can tell a town's glow from the Milky Way; both
+take the matte as `mask_path`. With frames of the sky only, the land comes from them and a
+warning says so. A file that was sorted wrongly: `prepare_night_sets`, then pass your answer as
+`plans.night_sets`.
+
+What to shoot from one tripod position: 10 or more tracked (or 20 or more untracked) sky frames;
+tracker off, the land at each focus position with 2 or 3 exposures two stops apart; 10 darks
+with the settings of the sky frames; 10 flats at the same aperture.
+
 Dark and flat frames: `prepare_hdr` / `merge_hdr`, `prepare_focus` / `stack_focus` and
 `prepare_astro_stack` / `stack_astro` take `calibration: {darks: [...], flats: [...]}` (RAW
 files only). They are applied to the sensor data before demosaicing (`lumora/core/calibrate.py`):
 darks remove dark current, amplifier glow and hot pixels, flats remove corner shading and dust
 without changing colour or dimming clipped stars. Darks need the exposure time and ISO of the
 photos (and the same evening's temperature), flats the lens, aperture and focal length; frames
-that do not fit are not used and `warnings` says so. Several sets may be given at once, each
-photo finds its own. Leave the camera's long-exposure noise reduction off when darks are given
-(both would subtract the same thing twice), and do not also divide out vignetting later. Bias
+that do not fit are not used and `warnings` says so. Darks of another exposure time or ISO still
+locate the hot pixels, and their glow is scaled to photos of up to 8 times their time x ISO;
+darks of the same settings are better. Several sets may be given at once, each photo finds its
+own. Leave the camera's long-exposure noise reduction off when darks are given (both would
+subtract the same thing twice), and do not also divide out vignetting later. Bias
 frames are not needed. The result reports `calibration` (`darks_used`, `flats_used`,
 `hot_pixels`).
 
@@ -196,7 +215,8 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | export | `prepare_caption` / `submit_caption` | suggest a title, caption and keywords from the preview; the suggestion is kept, not written | the words / `caption`, fallback: no suggestion |
 | export | `set_caption` | the words the user gave or agreed to; every later export carries them (XMP), with the author, copyright and contact of `[export]` in `config.toml` | — |
 | export | `soft_proof` | colours of an edit a printer cannot reproduce (its ICC profile): share of the picture and a marked image; needs the `proof` extra | — |
-| multi | `run_pipeline` | the technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`, `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`; writes a linear TIFF ready for `prepare_edit`. Reports per step who decided, confidence and checks; an image only when something fired. `plans` gives your plan for single steps | each step's own task and rule |
+| multi | `run_pipeline` | the technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`, `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`, `night_landscape` (all files of an evening, see below); writes a linear TIFF ready for `prepare_edit`. Reports per step who decided, confidence and checks; an image only when something fired. `plans` gives your plan for single steps | each step's own task and rule |
+| multi | `prepare_night_sets` | prepare sorting an evening's files for `run_pipeline` `night_landscape`: contact sheet and per frame time, settings, brightness, detail, stars, whether the focus moved | which frames are the sky, the land (by focus position), darks, flats / `night_sets` |
 | multi | `prepare_hdr` | prepare an HDR decision: per-frame thumbnails + motion map, exposure, clipped/crushed and motion fractions | merge mode, reference, deghosting, frames to drop / `hdr_merge` |
 | multi | `merge_hdr` | merge a bracket per plan (radiance merge or exposure fusion, deghosting), linear TIFF or preview | plan as above, or rule: radiance merge when EXIF is present, middle exposure as reference (one stop darker if badly clipped), deghost when there is motion |
 | multi | `prepare_frame_blend` | prepare a blend of several frames of one tripod view (#129): the numbered frames, capture times, brightness of sky and ground, areas that can be named | base frame; per area another frame or the mean, max or median of all / `frame_blend` |

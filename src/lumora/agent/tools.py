@@ -202,7 +202,7 @@ class NoInput(BaseModel):
     pass
 
 
-@tool("list_film_stocks", "List built-in film simulation ids for FilmParams.stock.", NoInput,
+@tool("list_film_stocks", "Film simulation ids for FilmParams.stock.", NoInput,
       category="meta")
 def list_film_stocks(inp: NoInput) -> list[str]:
     from lumora.single.film import STOCKS
@@ -1506,6 +1506,8 @@ class StackAstroInput(BaseModel):
     provider: str | None = None
     decided_by: str = "external-agent"
     save_layers: bool = False
+    sky_only: bool = Field(False, description="Register everything on the stars, whatever the "
+                           "plan says: the land comes from its own picture (join_sky)")
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
     # None: LUMORA_DEVICE, else the GPU when there is one ("auto"); "cpu" = exact CPU path
@@ -1552,11 +1554,13 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             cal = _calibration(inp.calibration)
             frames, paths = load_compact(inp.files, calibration=cal)
             masks = frame_masks(specs, len(frames), frames[0].shape[:2])
-            req = build_astro_request(frames, masked=sorted(masks))
+            req = build_astro_request(frames, masked=sorted(masks), sky_only=inp.sky_only)
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except (TaskError, CalibrationError) as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_astro(frames, plan, masks, device=device)
+    if inp.sky_only:
+        plan = plan.model_copy(update={"separate_ground": False})
+    layers = execute_astro(frames, plan, masks, device=device, sky_only=inp.sky_only)
     out = Path(inp.output_path)
     src = paths[0]
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
@@ -1690,6 +1694,8 @@ class PrepareMilkyWayInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
     input_path: str
     prompt: str | None = None
+    mask_path: str | None = Field(None, description="Sky mask image (white = sky), e.g. "
+                                  "join_sky's <out>_matte.png; default: detected")
 
 
 @tool("prepare_milky_way", "Start an AI decision on how to clean up a Milky Way / night-sky "
@@ -1707,9 +1713,10 @@ def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request
 
     img = load_frames([inp.input_path], half_size=True)[0].data
-    req = build_milky_way_request(img, inp.prompt)
+    req = build_milky_way_request(img, inp.prompt,
+                                  mask=_sky_mask_arg(inp.mask_path, img.shape[:2]))
     d = external.prepare(MILKY_WAY_TASK, req, requests_root([inp.input_path]), context={
-        "input_path": str(Path(inp.input_path).resolve())})
+        "input_path": str(Path(inp.input_path).resolve()), "mask_path": inp.mask_path})
     return external.describe(d, include_spec=inp.include_spec)
 
 
@@ -1720,6 +1727,8 @@ class ProcessMilkyWayInput(BaseModel):
     plan: dict[str, Any] | None = None
     provider: str | None = None
     decided_by: str = "external-agent"
+    mask_path: str | None = Field(None, description="Sky mask image (white = sky), e.g. "
+                                  "join_sky's <out>_matte.png; default: detected")
     save_layers: bool = False
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
@@ -1748,22 +1757,24 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     from lumora.ai.task import TaskError
     from lumora.core.io import write_output
 
+    mask_path = inp.mask_path
     try:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
             src = inp.input_path or ctx["input_path"]
+            mask_path = mask_path or ctx.get("mask_path")
             img = load_frames([src])[0].data
         else:
             if not inp.input_path:
                 raise ValueError("give input_path or a prepared request")
             src = inp.input_path
             img = load_frames([src])[0].data
-            req = build_milky_way_request(img)
+            req = build_milky_way_request(img, mask=_sky_mask_arg(mask_path, img.shape[:2]))
             plan, by = _decide(MILKY_WAY_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except TaskError as e:
         return {"rejected": True, "reason": str(e)}
-    layers = execute_milky_way(img, plan)
+    layers = execute_milky_way(img, plan, _sky_mask_arg(mask_path, img.shape[:2]))
     out = Path(inp.output_path)
     result: dict[str, Any] = {
         "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),

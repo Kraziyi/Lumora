@@ -1013,3 +1013,94 @@ def sky_and_foreground(h: int = 400, w: int = 600, seed: int = 0, move: tuple[in
     return {"sky": grain(cut(tracked, *move)), "ground": grain(cut(ground)) * ground_gain,
             "truth": (cut(clear * sky_at[..., None] + dark) * ground_gain).astype(np.float32),
             "mask": cut(sky_at), "rough": np.ascontiguousarray(cut(rough))}
+
+
+def night_shoot(folder, h: int = 400, w: int = 600, subs: int = 8, move=(24, -10),
+                seed: int = 0) -> dict:
+    """One evening at one place, as RAW files with capture data, in shooting order: tracked sky
+    frames (60 s, ISO 1600; the land drifts through them), then, with the camera pointed
+    slightly elsewhere and the tracker off, the land at two focus distances with three
+    exposures each (ISO 800), then darks of the sky frames and flats. The sensor has glow and
+    hot pixels, the lens dark corners.
+
+    {'sky', 'foreground' [[near focus...], [far focus...]], 'darks', 'flats': paths, 'truth':
+    the land all sharp under the round-star sky, 'mask': its sky}."""
+    from datetime import datetime, timedelta
+    from pathlib import Path
+
+    import cv2
+
+    from lumora.core.color import REC2020_TO_XYZ
+
+    folder = Path(folder)
+    rng = np.random.default_rng(seed)
+    pad = 60
+    big = sky_and_foreground(h + 2 * pad, w + 2 * pad, seed=seed, noise=0, smear_px=0.0,
+                             ground_gain=1.0)
+    world, up = big["truth"], big["mask"]
+    ridge = np.argmax(up < 0.5, axis=0).astype(np.float32)
+    rows = np.arange(world.shape[0], dtype=np.float32)[:, None]
+    near = np.clip((rows - ridge[None]) / (0.1 * h) - 0.7, 0, 1)[..., None]  # 0 at the ridge
+    soft = cv2.GaussianBlur(world, (0, 0), 2.5)
+
+    def slid(img, d):
+        return cv2.warpAffine(img, np.float32([[1, 0, d], [0, 1, 0.25 * d]]),
+                              img.shape[1::-1], borderMode=cv2.BORDER_REFLECT)
+
+    def cut(img, dx=0, dy=0):
+        return img[pad - dy:pad - dy + h, pad - dx:pad - dx + w]
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    lens = 1 - 0.35 * (((yy - h / 2) / (h / 2)) ** 2 + ((xx - w / 2) / (w / 2)) ** 2) / 2
+    glow = 30 + 120 * np.exp(-(w - xx) / 40)
+    hot = np.zeros((h, w), np.float32)
+    hot[rng.integers(4, h - 4, 120), rng.integers(4, w - 4, 120)] = 5000
+    clock = datetime(2026, 12, 12, 22, 0, 0)
+
+    def shoot(name, light, seconds, iso, shade=True):
+        nonlocal clock
+        dark = (glow + hot) * seconds / 60 * iso / 1600
+
+        def sensor(data):
+            x = (data - 512) * (lens if shade else 1) + dark
+            return 512 + x + rng.normal(0, 4, x.shape)
+
+        path = folder / f"{name}.dng"
+        write_synthetic_dng(path, light @ REC2020_TO_XYZ.T, np.linalg.inv(REC2020_TO_XYZ),
+                            sensor=sensor, exif={
+                                "exposure_time": float(seconds), "f_number": 2.8, "iso": iso,
+                                "focal_length": 20.0, "when": clock.strftime(
+                                    "%Y:%m:%d %H:%M:%S")})
+        clock += timedelta(seconds=float(seconds) + 2)
+        return str(path)
+
+    out: dict = {"sky": [], "foreground": [], "darks": [], "flats": []}
+    stars = _round_star_sky(big)
+    for i, d in enumerate(np.linspace(-8, 8, subs)):
+        land, seen = slid(world * (up[..., None] < 0.5), d), slid(up, d)[..., None]
+        out["sky"].append(shoot(f"IMG_{100 + i}", cut(stars * seen + land, *move), 60, 1600))
+    clock += timedelta(minutes=5)
+    trails = np.mean([slid(stars, d) for d in np.linspace(-6, 6, 25)], axis=0)
+    n = 200
+    for share in (near, 1 - near):  # first focused on the ridge, then on the near ground
+        frames = []
+        land = world * (1 - share) + soft * share
+        view = np.where(up[..., None] > 0.5, trails, land)
+        for seconds in (30, 120, 480):
+            frames.append(shoot(f"IMG_{n}", cut(view) * seconds / 120, seconds, 800))
+            n += 1
+        out["foreground"].append(frames)
+    black = np.zeros((h, w, 3), np.float32)
+    out["darks"] = [shoot(f"IMG_{300 + i}", black, 60, 1600) for i in range(6)]
+    grey = np.full((h, w, 3), 0.5, np.float32)
+    out["flats"] = [shoot(f"IMG_{400 + i}", grey, 0.02, 100) for i in range(6)]
+    return {**out, "truth": np.ascontiguousarray(cut(np.where(up[..., None] > 0.5, stars,
+                                                              world))),
+            "mask": np.ascontiguousarray(cut(up))}
+
+
+def _round_star_sky(t: dict) -> np.ndarray:
+    """The sky of `sky_and_foreground`, continued behind the land."""
+    from lumora.multi.panorama import _fill_holes
+
+    return _fill_holes(t["truth"].astype(np.float32), t["mask"] > 0.5)
