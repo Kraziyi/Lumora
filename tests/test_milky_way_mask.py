@@ -22,6 +22,7 @@ def test_finds_star_clouds_not_lanes_or_plain_sky():
     assert bright > 0.6
     assert lane < 0.35 * bright
     assert plain < 0.08
+    assert lane > 2 * plain  # a lifted band keeps together across its lanes
     assert m[~where["sky"]].max() == 0
     assert m.dtype == np.float32 and m.min() >= 0 and m.max() <= 1
 

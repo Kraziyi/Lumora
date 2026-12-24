@@ -4,7 +4,8 @@ Heavy finishes of night landscapes lift the bright star clouds and leave the dus
 the sky around them dark. A radial mask cannot do that: it lifts the lanes with the clouds.
 This mask follows the light that is there. Stars are taken out on a small copy, the smooth
 sky (gradient, light pollution, vignetting) is fitted to the darker part of the sky, and what
-stands above it is the band: 1 in the brightest clouds, about 0 in dust lanes and plain sky.
+stands above it is the band: 1 in the brightest clouds, little in dust lanes (so the band keeps
+together when it is lifted), about 0 in plain sky.
 
 A photo without a band gives no mask: it needs a sky full of stars, and what stands out has
 to be faint, large and long (not a cloud, a dome of light or the halo of the moon).
@@ -19,7 +20,8 @@ from lumora.core.color import luminance
 
 SIDE = 768
 DEGREE, UPRIGHT = 3, 6  # of the smooth sky, and by height alone
-FINE, COARSE = 0.004, 0.012  # blurs, of the diagonal
+FINE, COARSE, BROAD = 0.004, 0.012, 0.06  # blurs, of the diagonal
+WHOLE = 0.2  # share of the mask that is the band without its structure
 FAINT, STRONG = 0.08, 1.6  # stops above the plain sky: weaker is noise, stronger is no band
 SOFT = 0.75  # below 1: faint parts of the band count more
 LONG = 1.4  # length over width at least
@@ -133,5 +135,9 @@ def milky_way_mask(img: np.ndarray, sky: np.ndarray) -> np.ndarray | None:
     share_seen = np.clip((coarse - plain) / top, 0, 1)
     seen = coarse + (smooth(FINE) - coarse) * share_seen - plain
     band = np.clip((seen - 0.05 * top) / (0.95 * top), 0, 1) ** SOFT * near
+    # a share of the band as a whole, or a lifted band falls apart into separate clouds
+    whole = _blur(band.astype(np.float32), BROAD * diagonal)
+    whole = whole / max(float(whole.max()), 1e-6) * near
+    band = (1 - WHOLE) * band + WHOLE * whole
     out = cv2.resize(band.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
     return (np.clip(out, 0, 1) * np.asarray(sky, np.float32)).astype(np.float32)

@@ -306,10 +306,13 @@ shade around them): shadows raised everywhere go flat. Warm only what the \
 light hits: warming a shaded wall or cloud makes mud. Darkening drains colour: give burnt shade \
 its cool back (temperature_shift -0.2, tint_shift +0.1) before it goes grey or green. Keep rays \
 off what stands nearer than the beam (mask). Lifted night foregrounds: take the colour out of \
-the blacks (saturation -0.8 there). Milky Way: hold the sky down and nearly neutral, more at \
-the top; separate the stars (stars.reduction 0.4-0.6); lift the mask "milky_way" (star clouds \
-without the dust lanes) by 1-1.5 EV with contrast and a little clarity, beyond that it turns to \
-smoke; warm the glow at the horizon; leave land black that holds only noise. After each turn look \
+the blacks (saturation -0.8 there). Milky Way: hold the sky \
+down and nearly neutral, more at the top; lift the mask "milky_way" (star clouds without the dust \
+lanes) by 0.7-1.1 EV in a single exposure, 1.5 at most in a stack, with a little clarity and its \
+own warmth (temperature_shift 0.3-0.5, tint_shift 0.1, saturation 0.3). Do not use \
+stars.separate for this: the stars have to brighten with the clouds they lie in, or the band \
+turns to white smoke. Few stars, no colour or a torn band in the close look: take the lift back. \
+Warm the glow at the horizon; leave land black that holds only noise. After each turn look \
 closely (prepare_review), name what is \
 wrong and repair it."""
 
