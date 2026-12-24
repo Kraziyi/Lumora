@@ -1187,10 +1187,44 @@ def _from_request(request: str, plan: dict[str, Any] | None) -> tuple[Any, Any, 
     return out, None, ctx
 
 
+class CalibrationInput(BaseModel):
+    darks: list[str] = Field([], description="RAWs with the lens cap on, exposure time and ISO "
+                             "of the photos")
+    flats: list[str] = Field([], description="RAWs of an evenly lit surface, lens, aperture and "
+                             "focal length of the photos")
+
+
+def _calibration_field():
+    return Field(None, description="Dark and flat frames for these RAW photos")
+
+
+def _calibration(inp: CalibrationInput | None, ctx: dict[str, Any] | None = None):
+    """The frames given now, or those a prepared request remembers."""
+    from lumora.core.calibrate import Calibration
+
+    spec = inp.model_dump() if inp else (ctx or {}).get("calibration")
+    return Calibration(**spec) if spec else None
+
+
+def _calibration_context(inp: CalibrationInput | None) -> dict[str, Any]:
+    if not inp:
+        return {}
+    return {"calibration": {k: [str(Path(f).resolve()) for f in v]
+                            for k, v in inp.model_dump().items()}}
+
+
+def _calibration_report(result: dict[str, Any], cal: Any) -> None:
+    if cal:
+        result["calibration"] = cal.report()
+        if cal.warnings():
+            result["warnings"] = [*(result.get("warnings") or []), *cal.warnings()]
+
+
 class PrepareHDRInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
     exposures: list[float] | None = None
+    calibration: CalibrationInput | None = _calibration_field()
     prompt: str | None = None
 
 
@@ -1205,12 +1239,17 @@ def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.frames import exif_exposures, load_frames, requests_root
     from lumora.ai.hdr import HDR_TASK, build_hdr_request
+    from lumora.core.calibrate import CalibrationError
 
-    frames = load_frames(inp.files, half_size=True)
+    try:
+        frames = load_frames(inp.files, half_size=True, calibration=_calibration(inp.calibration))
+    except CalibrationError as e:
+        return {"rejected": True, "reason": str(e)}
     exposures = inp.exposures or exif_exposures(frames)
     req = build_hdr_request([f.data for f in frames], exposures, inp.prompt)
     d = external.prepare(HDR_TASK, req, requests_root(inp.files), context={
-        "files": [str(Path(f).resolve()) for f in inp.files], "exposures": exposures})
+        "files": [str(Path(f).resolve()) for f in inp.files], "exposures": exposures,
+        **_calibration_context(inp.calibration)})
     return external.describe(d, include_spec=inp.include_spec)
 
 
@@ -1220,6 +1259,7 @@ class MergeHDRInput(BaseModel):
     request: str | None = None
     plan: dict[str, Any] | None = None
     exposures: list[float] | None = None
+    calibration: CalibrationInput | None = _calibration_field()
     provider: str | None = None
     decided_by: str = "external-agent"
     align: bool = True
@@ -1238,6 +1278,7 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
     from lumora.ai.frames import exif_exposures, load_frames
     from lumora.ai.hdr import HDR_TASK, build_hdr_request, execute_hdr
     from lumora.ai.task import TaskError
+    from lumora.core.calibrate import CalibrationError
     from lumora.core.io import write_output
 
     try:
@@ -1246,15 +1287,17 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
             by = by or inp.decided_by
             files = inp.files or ctx["files"]
             exposures = inp.exposures or ctx.get("exposures")
-            frames = load_frames(files)
+            cal = _calibration(inp.calibration, ctx)
+            frames = load_frames(files, calibration=cal)
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
-            frames = load_frames(inp.files)
+            cal = _calibration(inp.calibration)
+            frames = load_frames(inp.files, calibration=cal)
             exposures = inp.exposures or exif_exposures(frames)
             req = build_hdr_request([f.data for f in frames], exposures)
             plan, by = _decide(HDR_TASK, req, inp.plan, inp.provider, inp.decided_by)
-    except TaskError as e:
+    except (TaskError, CalibrationError) as e:
         return {"rejected": True, "reason": str(e)}
     from lumora.ai.checks import capture_merge
 
@@ -1263,6 +1306,7 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
     quality["rejected_pct"] = round(100 * len(plan.exclude) / len(frames), 1)
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
+    _calibration_report(result, cal)
     return _with_preview(result, "merge_hdr", out, path, inp.preview,
                          {"files": [str(f.path) for f in frames], "exposures": exposures},
                          {"align": inp.align}, metrics={"merge": quality})
@@ -1303,6 +1347,7 @@ class FocusAreasInput(BaseModel):
 
 class PrepareFocusInput(PrepareFramesInput):
     areas: FocusAreasInput | None = None
+    calibration: CalibrationInput | None = _calibration_field()
 
 
 @tool("prepare_focus", "Start an AI decision on how to focus-stack frames shot at different "
@@ -1317,17 +1362,19 @@ def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.focus import FOCUS_TASK, build_focus_request, load_areas
     from lumora.ai.frames import load_frames, requests_root
+    from lumora.core.calibrate import CalibrationError
     from lumora.multi.focus import FocusAreaError
 
-    frames = load_frames(inp.files, half_size=True)
-    context: dict[str, Any] = {"files": [str(Path(f).resolve()) for f in inp.files]}
+    context: dict[str, Any] = {"files": [str(Path(f).resolve()) for f in inp.files],
+                               **_calibration_context(inp.calibration)}
     areas = None
     try:
+        frames = load_frames(inp.files, half_size=True, calibration=_calibration(inp.calibration))
         if inp.areas:
             context["areas"] = inp.areas.resolved()
             areas = load_areas(context["areas"], frames[0].shape, len(frames))
         req = build_focus_request([f.data for f in frames], inp.prompt, areas=areas)
-    except FocusAreaError as e:
+    except (FocusAreaError, CalibrationError) as e:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(FOCUS_TASK, req, requests_root(inp.files), context=context)
     return external.describe(d, include_spec=inp.include_spec)
@@ -1342,6 +1389,7 @@ class StackFocusInput(BaseModel):
     decided_by: str = "external-agent"
     align: bool = True
     areas: FocusAreasInput | None = None
+    calibration: CalibrationInput | None = _calibration_field()
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -1366,6 +1414,7 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
     )
     from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
+    from lumora.core.calibrate import CalibrationError
     from lumora.core.io import write_output
     from lumora.multi.focus import FocusAreaError
 
@@ -1375,13 +1424,15 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
-            frames = load_frames(inp.files or ctx["files"])
+            cal = _calibration(inp.calibration, ctx)
+            frames = load_frames(inp.files or ctx["files"], calibration=cal)
             spec = spec or ctx.get("areas")
             areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
         else:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
-            frames = load_frames(inp.files)
+            cal = _calibration(inp.calibration)
+            frames = load_frames(inp.files, calibration=cal)
             areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
             req = build_focus_request([f.data for f in frames], areas=areas)
             plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
@@ -1394,7 +1445,7 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
             else:
                 out = execute_focus(data, plan, align=inp.align)
         quality["rejected_pct"] = round(100 * len(plan.exclude) / len(frames), 1)
-    except (TaskError, FocusAreaError) as e:
+    except (TaskError, FocusAreaError, CalibrationError) as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(out, Path(inp.output_path), linear=inp.linear, source=frames[0].path)
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump()}
@@ -1402,6 +1453,7 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
     if report:
         result |= {"alignment": report["frames"], "warnings": report["warnings"]}
         params["areas"] = spec
+    _calibration_report(result, cal)
     return _with_preview(result, "stack_focus", out, path, inp.preview,
                          {"files": [str(f.path) for f in frames]}, params,
                          metrics={"merge": quality})
@@ -1414,6 +1466,7 @@ def _frame_mask_field():
 
 class PrepareAstroInput(PrepareFramesInput):
     frame_masks: list[FrameMask] | None = _frame_mask_field()
+    calibration: CalibrationInput | None = _calibration_field()
 
 
 @tool("prepare_astro_stack", "Start an AI decision on how to stack night-sky sub-exposures. "
@@ -1429,14 +1482,19 @@ def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.astro import ASTRO_TASK, build_astro_request
     from lumora.ai.frames import load_frames, requests_root
+    from lumora.core.calibrate import CalibrationError
     from lumora.multi.frame_checks import frame_masks
 
-    frames = load_frames(inp.files, half_size=True)
+    try:
+        frames = load_frames(inp.files, half_size=True, calibration=_calibration(inp.calibration))
+    except CalibrationError as e:
+        return {"rejected": True, "reason": str(e)}
     masked = sorted(frame_masks(inp.frame_masks, len(frames), frames[0].shape[:2]))
     req = build_astro_request([f.data for f in frames], inp.prompt, masked=masked)
     d = external.prepare(ASTRO_TASK, req, requests_root(inp.files), context={
         "files": [str(Path(f).resolve()) for f in inp.files],
-        "frame_masks": [m.model_dump(mode="json") for m in inp.frame_masks or []]})
+        "frame_masks": [m.model_dump(mode="json") for m in inp.frame_masks or []],
+        **_calibration_context(inp.calibration)})
     return external.describe(d, include_spec=inp.include_spec)
 
 
@@ -1453,6 +1511,7 @@ class StackAstroInput(BaseModel):
     # None: LUMORA_DEVICE, else the GPU when there is one ("auto"); "cpu" = exact CPU path
     device: str | None = None
     frame_masks: list[FrameMask] | None = _frame_mask_field()
+    calibration: CalibrationInput | None = _calibration_field()
 
 
 @tool("stack_astro", "Stack night-sky sub-exposures: register the sky on stars, reject "
@@ -1471,6 +1530,7 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
     from lumora.ai.frames import load_compact, save_mask
     from lumora.ai.task import TaskError
+    from lumora.core.calibrate import CalibrationError
     from lumora.core.io import write_output
     from lumora.multi.frame_checks import frame_masks
 
@@ -1480,7 +1540,8 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
         if inp.request:
             plan, by, ctx = _from_request(inp.request, inp.plan)
             by = by or inp.decided_by
-            frames, paths = load_compact(inp.files or ctx["files"])
+            cal = _calibration(inp.calibration, ctx)
+            frames, paths = load_compact(inp.files or ctx["files"], calibration=cal)
             if specs is None:
                 specs = [FrameMask.model_validate(m) for m in ctx.get("frame_masks", [])]
             masks = frame_masks(specs, len(frames), frames[0].shape[:2])
@@ -1488,11 +1549,12 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
             if not inp.files:
                 raise ValueError("give files or a prepared request")
             # float16 in memory, float32 math (owner decision 2026-12-15)
-            frames, paths = load_compact(inp.files)
+            cal = _calibration(inp.calibration)
+            frames, paths = load_compact(inp.files, calibration=cal)
             masks = frame_masks(specs, len(frames), frames[0].shape[:2])
             req = build_astro_request(frames, masked=sorted(masks))
             plan, by = _decide(ASTRO_TASK, req, inp.plan, inp.provider, inp.decided_by)
-    except TaskError as e:
+    except (TaskError, CalibrationError) as e:
         return {"rejected": True, "reason": str(e)}
     layers = execute_astro(frames, plan, masks, device=device)
     out = Path(inp.output_path)
@@ -1500,6 +1562,7 @@ def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     result = {"output_path": str(write_output(layers["composite"], out, linear=inp.linear,
                                               source=src)),
               "decided_by": by, "plan": plan.model_dump(), "device": device}
+    _calibration_report(result, cal)
     if "skyline" in layers:
         result["skyline"] = layers["skyline"]
     if inp.save_layers:

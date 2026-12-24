@@ -110,6 +110,18 @@ The result's `skyline` reports `horizon_step_px`, `band_px`, `occluder_pct` and
 `seam_contrast_pct` (near 0 = no seam). Ground seams and exposure matching in panoramas are
 not done yet.
 
+Dark and flat frames: `prepare_hdr` / `merge_hdr`, `prepare_focus` / `stack_focus` and
+`prepare_astro_stack` / `stack_astro` take `calibration: {darks: [...], flats: [...]}` (RAW
+files only). They are applied to the sensor data before demosaicing (`lumora/core/calibrate.py`):
+darks remove dark current, amplifier glow and hot pixels, flats remove corner shading and dust
+without changing colour or dimming clipped stars. Darks need the exposure time and ISO of the
+photos (and the same evening's temperature), flats the lens, aperture and focal length; frames
+that do not fit are not used and `warnings` says so. Several sets may be given at once, each
+photo finds its own. Leave the camera's long-exposure noise reduction off when darks are given
+(both would subtract the same thing twice), and do not also divide out vignetting later. Bias
+frames are not needed. The result reports `calibration` (`darks_used`, `flats_used`,
+`hot_pixels`).
+
 A tracked sky and its own foreground: `stack_astro` (sky) and, if bracketed, `merge_hdr` /
 `stack_focus` (land), then `join_sky`. What it cannot do: a different focal length or crop for
 the two; land that is as bright as the sky behind it (the skyline then follows the given mask);

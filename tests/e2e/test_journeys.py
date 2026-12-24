@@ -579,6 +579,29 @@ def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
     ground = read_image(tmp_path / "stack_ground.tif").data
     np.testing.assert_allclose(comp[tree], ground[tree], atol=1e-6)
 
+
+def test_j14_dark_and_flat_frames_clean_a_raw_stack(cli, tmp_path):
+    """RAW subs from a sensor with glow and hot pixels behind a shading lens: prepared with
+    their darks and flats, stacked from the request, even from edge to edge."""
+    from lumora.core.color import luminance
+    from lumora.core.io import read_image
+    from tests.test_calibration import H, Sensor, W
+
+    s, scene = Sensor(), np.full((H, W, 3), 0.1, np.float32)
+    subs = [s.write(tmp_path / f"s{i}.dng", scene) for i in range(3)]
+    cal = {"darks": [s.write(tmp_path / f"d{i}.dng", 0.0) for i in range(5)],
+           "flats": [s.write(tmp_path / f"f{i}.dng", 0.5, dark=0) for i in range(5)]}
+    req = cli("tool", "run", "prepare_astro_stack", json.dumps(
+        {"files": subs, "calibration": cal})).json()
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"request": req["request"], "output_path": str(out), "preview": None,
+         "plan": {"method": "median", "separate_ground": False}})).json()
+    assert res["calibration"]["darks_used"] == res["calibration"]["flats_used"] == 5
+    y = luminance(read_image(out).data)[4:-4, 4:-4]
+    assert np.percentile(np.abs(y / np.median(y) - 1), 99) < 0.03
+
+
 def test_j15_astro_stack_self_check_and_frame_mask(cli, tmp_path):
     """Stacking a night with a wrong exposure, a bumped tripod and a car light: the rule
     plan rejects those frames with a reason each; a frame mask hides the car light in its
