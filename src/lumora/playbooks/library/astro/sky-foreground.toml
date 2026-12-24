@@ -22,7 +22,7 @@ id = "stack_sky"
 need = "must"
 stage = 20
 tools = ["stack_astro"]
-why = "sky frames only, separate_ground false for a tracker; untracked: save_layers and use <out>_sky"
+why = "sky frames only, separate_ground false for a tracker; untracked: save_layers and use <out>_sky. Dark and flat frames go in calibration"
 
 [[steps]]
 id = "join"

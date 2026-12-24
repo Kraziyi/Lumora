@@ -6,11 +6,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
 from lumora.core.image import Frame
+
+if TYPE_CHECKING:
+    from lumora.core.calibrate import Calibration
 
 THUMB_MAX_SIDE = 384
 
@@ -54,18 +58,19 @@ def exposure_measures(img: np.ndarray, max_side: int = 512) -> dict[str, float]:
             "crushed_pct": round(float((y <= 0.03).mean() * 100), 2)}
 
 
-def load_frames(files: Sequence[str | Path], half_size: bool = False) -> list[Frame]:
+def load_frames(files: Sequence[str | Path], half_size: bool = False,
+                calibration: Calibration | None = None) -> list[Frame]:
     from lumora.core.raw import load
 
-    frames = [load(Path(f), half_size=half_size) for f in files]
+    frames = [load(Path(f), half_size=half_size, calibration=calibration) for f in files]
     shapes = {f.shape for f in frames}
     if len(shapes) > 1:
         raise ValueError(f"frames differ in size: {sorted(shapes)}")
     return frames
 
 
-def load_compact(files: Sequence[str | Path], half_size: bool = False
-                 ) -> tuple[list[np.ndarray], list[Path]]:
+def load_compact(files: Sequence[str | Path], half_size: bool = False,
+                 calibration: Calibration | None = None) -> tuple[list[np.ndarray], list[Path]]:
     """Long sequences for stacking: each file is decoded on its own and kept as an
     H x W x 3 float16 array (half the memory of float32 Frames; owner decision 2026-12-15).
     float16 keeps ~3 significant digits at every brightness, far below sensor noise;
@@ -74,7 +79,7 @@ def load_compact(files: Sequence[str | Path], half_size: bool = False
 
     data, paths, shape = [], [], None
     for f in files:
-        frame = load(Path(f), half_size=half_size)
+        frame = load(Path(f), half_size=half_size, calibration=calibration)
         if shape is not None and frame.data.shape != shape:
             raise ValueError(f"frames differ in size: {shape[:2]} and {frame.shape}")
         shape = frame.data.shape
@@ -85,9 +90,19 @@ def load_compact(files: Sequence[str | Path], half_size: bool = False
 
 
 def exif_exposures(frames: Sequence[Frame]) -> list[float] | None:
-    """Exposure times from EXIF, or None unless every frame has one."""
+    """Exposure times from EXIF, or None unless every frame has one. When the bracket was made
+    with ISO or aperture, these are the times that would have given the same brightness at the
+    settings of the first frame."""
     ts = [f.exposure_seconds for f in frames]
-    return [float(t) for t in ts] if all(ts) else None
+    if not all(ts):
+        return None
+    out = [float(t) for t in ts]
+    for field, power in (("iso", 1), ("aperture", -2)):
+        vals = [getattr(f, field) for f in frames]
+        if all(vals) and len(set(vals)) > 1:
+            out = [t * (float(v) / float(vals[0])) ** power
+                   for t, v in zip(out, vals, strict=True)]
+    return out
 
 
 def requests_root(files: Sequence[str | Path]) -> Path:

@@ -60,13 +60,15 @@ def star_field(h: int = 128, w: int = 128, n: int = 60, fwhm: float = 2.5,
 
 def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
                         neutral=(1.0, 1.0, 1.0), crop=None, black: int = 512,
-                        white: int = 16383) -> None:
+                        white: int = 16383, sensor=None, exif: dict | None = None) -> None:
     """Write a minimal Bayer (RGGB) DNG that LibRaw can decode.
 
     scene_xyz: H x W x 3 scene colours in CIE XYZ (D65-relative, Y of white = 1).
     cam_from_xyz: 3x3 camera matrix (DNG ColorMatrix1, calibrated for D65).
     neutral: AsShotNeutral, the camera's raw response to the scene white.
     crop: (left, top, width, height) DefaultCrop; pixels outside it are written black.
+    sensor: function(raw counts, float) -> raw counts, to add what a real sensor and lens do.
+    exif: exposure_time, f_number, focal_length (numbers), iso, when ("Y:m:d H:M:S").
     """
     import tifffile
 
@@ -82,7 +84,10 @@ def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
     cfa[0::2, 1::2] = cam[0::2, 1::2, 1]
     cfa[1::2, 0::2] = cam[1::2, 0::2, 1]
     cfa[1::2, 1::2] = cam[1::2, 1::2, 2]
-    data = (black + cfa * (white - black)).astype(np.uint16)
+    data = black + cfa * (white - black)
+    if sensor is not None:
+        data = np.clip(sensor(data), 0, white)
+    data = data.astype(np.uint16)
 
     def srat(vals, den=10000):
         return tuple(v for x in vals for v in (int(round(x * den)), den))
@@ -106,15 +111,47 @@ def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
         mask[y:y + ch, x:x + cw] = False
         data[mask] = black
         tags += [(50719, "2I", 2, (x, 1, y, 1), True), (50720, "2I", 2, (cw, 1, ch, 1), True)]
+    if exif:
+        tags.append((34666, "I", 1, 0, True))  # stands in for ExifIFD, see _append_exif
     tifffile.imwrite(str(path), data, photometric=32803, extratags=tags, subfiletype=0)
+    if exif:
+        _append_exif(path, exif)
 
 
-def _tiff_ifd(entries: list[tuple[int, int, object]]) -> bytes:
-    """Little-endian TIFF with one IFD. entries: (tag, type, value); types 2, 3, 5 only."""
+def _append_exif(path, exif: dict) -> None:
+    """Write an EXIF block at the end of a TIFF whose tag 34666 keeps the place of
+    ExifIFD (34665), which tifffile does not write."""
+    import struct
+
+    import tifffile
+
+    def ratio(v):
+        return round(v * 1000), 1000
+
+    entries = [(tag, typ, ratio(exif[k]) if typ == 5 else exif[k]) for tag, typ, k in (
+        (0x829A, 5, "exposure_time"), (0x829D, 5, "f_number"), (0x8827, 3, "iso"),
+        (0x9003, 2, "when"), (0x920A, 5, "focal_length")) if k in exif]
+    with tifffile.TiffFile(str(path)) as tif:
+        tag = tif.pages[0].tags[34666]
+        entry, at = tag.offset, tag.valueoffset
+    with open(path, "r+b") as fh:
+        start = fh.seek(0, 2)
+        start += start % 2
+        fh.seek(start)
+        fh.write(_tiff_ifd(entries, start)[8:])  # without the file header
+        fh.seek(at)
+        fh.write(struct.pack("<I", start))
+        fh.seek(entry)
+        fh.write(struct.pack("<H", 34665))
+
+
+def _tiff_ifd(entries: list[tuple[int, int, object]], start: int = 8) -> bytes:
+    """Little-endian TIFF with one IFD. entries: (tag, type, value); types 2, 3, 5 only.
+    start: where in the file the IFD will stand."""
     import struct
 
     n = len(entries)
-    data_off = 8 + 2 + 12 * n + 4
+    data_off = start + 2 + 12 * n + 4
     head, tail = b"", b""
     for tag, typ, val in sorted(entries):
         if typ == 2:
