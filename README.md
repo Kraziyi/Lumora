@@ -101,7 +101,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Sharpness where it matters (faces, a bird's eye and body), exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
 | Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails, frame blending (sky and land from different frames, long exposure from a series); `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
-| Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
+| Timelapse | Stabilisation, deflicker that ignores passing lights, holy-grail ramps checked against the pixels, smooth automatic white balance, limits against burnt highlights, before/after brightness check, AI keyframe grading, video export | `lumora/timelapse` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 
 ## Platforms

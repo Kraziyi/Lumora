@@ -217,6 +217,19 @@ def test_golden_timelapse_exposure_and_stabilise():
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
 
 
+def test_golden_timelapse_even_light():
+    """Gains for a dawn with rounded exposures in the EXIF, limited near the highlights."""
+    from lumora.timelapse.exposure import checked_ev
+    from lumora.timelapse.holygrail import exposure_gains
+    from tests.test_timelapse_exposure import _stepless
+
+    b, noted, _ = _stepless(n=48)
+    ev, _ = checked_ev(b, noted)
+    gains = exposure_gains(b, ev, window=9, keep=0.5,
+                           highlights_log2=b + np.linspace(3.5, 4.9, 48))
+    assert_golden("timelapse_even_light", np.repeat(gains[None, :, None], 3, axis=2) / 8.0)
+
+
 def test_golden_milky_way():
     from lumora.ai.milky_way import MilkyWayPlan, execute_milky_way
     from tests.synthetic import milky_way_scene

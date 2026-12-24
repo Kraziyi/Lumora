@@ -16,7 +16,8 @@ needs no segmentation model:
   sampled from the face (so neck, ears and hands are included), near a face, without eyes,
   brows and lips;
 - parts placed in the face's own frame (x along the eyes, y down the face, unit = the
-  distance between the eyes): "eyes", "brows", "under_eyes", "nose", "lips", "teeth"
+  distance between the eyes): "eyes", "brows", "under_eyes", "smile_lines" (nasolabial
+  folds), "nose", "lips", "teeth"
   (bright, low-chroma pixels inside the mouth), "cheekbones", "jaw", "forehead".
 
 Hair, person and clothes need a segmentation model and come later (#51). Only shapes of
@@ -38,8 +39,9 @@ import numpy as np
 from lumora.core.color import luminance, rgb_to_lab
 from lumora.core.io import to_display
 
-PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "nose", "lips", "teeth",
-                  "cheekbones", "jaw", "forehead", "person", "background", "hair", "clothes")
+PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "smile_lines", "nose", "lips",
+                  "teeth", "cheekbones", "jaw", "forehead", "person", "background", "hair",
+                  "clothes")
 LANDMARKS = ("eye_left", "eye_right", "nose", "mouth_left", "mouth_right")  # image left/right
 
 Backend = Literal["auto", "rule", "model"]
@@ -217,12 +219,30 @@ def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
                            _ellipse(lx, ly, 0.62, 0.45, 0.28, 0.17)),
         "forehead": _ellipse(lx, ly, 0.0, -0.62, 0.72, 0.28),
     }
+    # nasolabial folds: from each nose wing to just past the mouth corner
+    folds = np.zeros_like(lx)
+    for sg in (-1, 1):
+        ax, ay = nx + sg * 0.3, ny + 0.06
+        bx, by = mx + sg * (f.mouth_half + 0.17), my + 0.15
+        vx, vy = bx - ax, by - ay
+        t = np.clip(((lx - ax) * vx + (ly - ay) * vy) / max(vx * vx + vy * vy, 1e-6), 0, 1)
+        d = np.hypot(lx - (ax + t * vx), ly - (ay + t * vy))
+        folds = np.maximum(folds, 1.0 - _smooth(d, 0.07, 0.13))
+    m["smile_lines"] = folds
     inner = _ellipse(lx, ly, 0.0, fy0, 0.78, fry * 0.8, 0.12)
     m["jaw"] = face * (1 - inner) * _smooth(ly, my - 0.1, my + 0.25)
     return m
 
 
 # ---- masks ---------------------------------------------------------------------------------
+
+def _fill_holes(m: np.ndarray) -> np.ndarray:
+    """`m` (uint8 0/1) with every region not connected to the image border filled."""
+    pad = np.pad(m, 1).astype(np.uint8)
+    flood = pad.copy()
+    cv2.floodFill(flood, np.zeros((pad.shape[0] + 2, pad.shape[1] + 2), np.uint8), (0, 0), 1)
+    return (pad | (1 - flood))[1:-1, 1:-1].astype(np.uint8)
+
 
 def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
     """Likelihood that each pixel has the sampled skin's colour.
@@ -231,13 +251,21 @@ def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
     with shading, so the shadow side of a strongly lit face stays skin; only pixels more than
     about four stops darker than the sampled skin (hair, deep shadow) are left out.
     """
+    x = np.maximum(np.asarray(img, np.float32), 0)
+    # Skin is red-dominant in any light a portrait is taken in; a sample reaching past the
+    # face (a profile whose hidden eye sits in the sky) must not teach the sky's colour
+    # (real-photo round 6).
+    sample = sample & (x[..., 0] > x[..., 1]) & (x[..., 0] > x[..., 2])
     if int(sample.sum()) < 20:
         return None
-    x = np.maximum(np.asarray(img, np.float32), 0)
     tot = x.sum(axis=2)
     rg = x[..., :2] / np.maximum(tot, 1e-6)[..., None]
     px = rg[sample]
     mu = np.median(px, axis=0)
+    # spread from the bulk of the sample (lips, stubble or a strand of hair at its edge
+    # would widen it to anything)
+    d0 = np.hypot(*(px - mu).T)
+    px = px[d0 <= max(3.0 * 1.4826 * float(np.median(d0)), 0.01)]
     cov = np.cov((px - mu).T) + np.eye(2) * 0.012 ** 2
     inv = np.linalg.inv(cov).astype(np.float32)
     d = (rg - mu.astype(np.float32)).reshape(-1, 2)
@@ -294,14 +322,17 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     # size closed and a thin margin.
     if skin_c.any():
         iod = max(_frame(fc.landmarks, sw, sh).iod for fc in faces)
-        head = ((skin_c > 0.35) | (feature > 0.3)).astype(np.uint8)
+        # Features count only where skin surrounds them: on a profile the hidden eye's
+        # landmark sits in the sky in front of the nose bridge (real-photo round 6).
         k = max(3, int(round(0.45 * iod)) | 1)
-        head = cv2.morphologyEx(head, cv2.MORPH_CLOSE,
+        head = cv2.morphologyEx((skin_c > 0.35).astype(np.uint8), cv2.MORPH_CLOSE,
                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        head = _fill_holes(head)
         g = max(3, int(round(0.04 * iod)) | 1)
         head = cv2.dilate(head, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (g, g)))
         support = cv2.GaussianBlur(head.astype(np.float32), (0, 0), max(0.6, 0.02 * iod))
-        for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes"):
+        for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes",
+                   "smile_lines", "eyes", "brows", "lips", "teeth"):
             acc[k_] = acc[k_] * support
     guide = cv2.cvtColor(to_display(np.asarray(img, np.float32)), cv2.COLOR_RGB2GRAY) \
         if s < 1 else None
@@ -309,8 +340,15 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     from lumora.masks.person import PERSON_NAMES, person_masks
 
     wanted_person = [k for k in names if k in PERSON_NAMES]
-    if wanted_person:
-        out.update(person_masks(img, faces, acc["skin"], wanted_person))
+    if wanted_person or "skin" in names:
+        pm = person_masks(img, faces, acc["skin"], PERSON_NAMES)
+        out.update({k: v for k, v in pm.items() if k in wanted_person})
+        if "person" in pm:
+            # skin-coloured pixels off the person (a warm backlit sky, a wall) are not skin
+            # (real-photo round 2: the skin mask was an ellipse over the sky round the head)
+            on = cv2.resize(pm["person"], (sw, sh), interpolation=cv2.INTER_AREA) \
+                if s < 1 else pm["person"]
+            acc["skin"] = acc["skin"] * np.clip(on, 0, 1)
     for k in names:
         if k not in acc or k in PERSON_NAMES:
             continue

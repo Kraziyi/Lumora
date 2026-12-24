@@ -241,3 +241,18 @@ def test_a_photo_that_starts_at_the_gamut_edge_can_still_get_more_colour():
     assert color_guard.over_limit(color_metrics(_display(img)(before)))
     kept, rep = guard_saturation(before, after, _display(img))
     assert rep is None and kept == after
+
+
+def test_clipping_the_photo_already_had_is_not_reported_again():
+    """Round 3: 'highlights clip on 25 % (limit 0.5 %)' fired on every turn of a photo
+    whose camera JPEG had a quarter of its frame burnt white, for a 0.1 % change."""
+    from lumora.ai.color_guard import luminance_clipping
+    from lumora.core.params import ToneParams
+
+    img = _skin_patch().copy()
+    img[: img.shape[0] // 4] = 50.0  # a burnt-out sky
+    small = EditParams(tone=ToneParams(exposure_ev=0.05))
+    assert luminance_clipping(EditParams(), small, _display(img)) is None
+    big = EditParams(tone=ToneParams(exposure_ev=2.5))
+    rep = luminance_clipping(EditParams(), big, _display(img))
+    assert rep is not None and "more than" in rep["reason"]

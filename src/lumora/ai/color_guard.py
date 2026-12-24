@@ -165,9 +165,9 @@ def tone_changes(before: EditParams, after: EditParams) -> list[str]:
 
 def luminance_clipping(before: EditParams, after: EditParams,
                        display: Callable[[EditParams], np.ndarray]) -> dict[str, Any] | None:
-    """A report when the plan clips highlights (any channel at full scale) beyond the limit
-    and more than before, naming the tone fields it changed; None otherwise. Nothing is
-    changed: which field to pull back is the model's call."""
+    """A report when the plan clips highlights (any channel at full scale) on more than the
+    limit beyond what `before` already clipped, naming the tone fields it changed; None
+    otherwise. Nothing is changed: which field to pull back is the model's call."""
     fields = tone_changes(before, after)
     if not fields:
         return None
@@ -175,13 +175,14 @@ def luminance_clipping(before: EditParams, after: EditParams,
     if pct <= LUM_CLIP_LIMIT_PCT:
         return None
     was = _lum_clip_pct(display(before))
-    if pct <= was + 1e-6:
+    if pct - was <= LUM_CLIP_LIMIT_PCT:  # clipping the photo already had is its own
         return None
     vals = _local_paths(after)
     return {"kind": "luminance",
             "fields": {k: [vals.get(k), vals.get(k)] if k != "curve" else ["changed"] * 2
                        for k in fields},
             "clipped_pct": pct, "before_pct": was,
-            "reason": (f"highlights clip on {pct:.2f} % of the image (was {was:.2f} %, limit "
-                       f"{LUM_CLIP_LIMIT_PCT:g} %) from " + ", ".join(fields) + "; lower "
+            "reason": (f"highlights clip on {pct:.2f} % of the image, {pct - was:.2f} % more "
+                       f"than the {was:.2f} % it had (limit {LUM_CLIP_LIMIT_PCT:g} % more), "
+                       "from " + ", ".join(fields) + "; lower "
                        "exposure or whites, or pull highlights, rather than saturation")}

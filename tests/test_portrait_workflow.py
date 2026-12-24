@@ -289,3 +289,23 @@ def test_sync_matches_skin_colour_across_a_set(tmp_path, monkeypatch):
     labs = [skin_lab(p) for p in paths]
     worst = max(np.hypot(*(a - b)) for a in labs for b in labs)
     assert worst < 3, worst
+
+
+def test_eye_cleanup_on_a_profile_leaves_the_sky_alone():
+    """Real-photo round 6 (side profile): the hidden eye's landmark sits in the sky in
+    front of the nose bridge, and under-eye / eye cleanup painted a pale oval there."""
+    from lumora.core.params import EditParams, RetouchParams
+    from lumora.single.render import render
+
+    img, truth = profile_scene()
+    marks = dict(truth["landmarks"], eye_left=(0.35, 0.42))  # far eye: past the nose bridge
+    masks = portrait_masks(img, [Face.from_landmarks(marks)])
+    p = EditParams(retouch=RetouchParams(under_eye=1.0, eye_brighten=1.0,
+                                         sclera_whitening=1.0, smile_lines=1.0))
+    base = render(img, EditParams(), masks=masks)
+    out = render(img, p, masks=masks)
+    sky = ~_dilate(truth["head"], 3)
+    diff = np.abs(np.log(np.maximum(out, 1e-5)) - np.log(np.maximum(base, 1e-5))).max(axis=2)
+    assert float(diff[sky].max()) < 0.01
+    for k in ("eyes", "brows", "under_eyes", "smile_lines", "nose", "cheekbones", "teeth"):
+        assert float(masks[k][sky].max()) < 0.05, k

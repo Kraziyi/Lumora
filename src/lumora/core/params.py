@@ -279,7 +279,8 @@ class CalibrationParams(BaseModel):
         return self == CalibrationParams()
 
 
-DodgeBurnRegion = Literal["forehead", "brows", "eyes", "under_eyes", "nose", "cheekbones",
+DodgeBurnRegion = Literal["forehead", "brows", "eyes", "under_eyes", "smile_lines", "nose",
+                          "cheekbones",
                           "lips", "jaw", "face", "skin"]
 
 
@@ -304,6 +305,16 @@ class RetouchParams(BaseModel):
         "Needs a detected face"))
     keep_moles: bool = Field(True, description=(
         "With blemish_removal: leave moles (much darker, not red) on the face"))
+    freckles: float = Field(0.4, ge=0, le=1, description=(
+        "With blemish_removal: how far freckles fade (0 keeps them, 0.3-0.5 natural, "
+        "0.8-1 commercial)"))
+    blemish_body: bool = Field(False, description=(
+        "With blemish_removal: also the skin away from the faces (neck, shoulders, arms). "
+        "Off by default: skin-coloured fabric and hair there pass for skin"))
+    heal_skip: list[tuple[float, float]] = Field(default_factory=list, max_length=64,
+                                                 description=(
+        "Points (x, y in 0..1) where spots found by blemish_removal / stray_hair_removal "
+        "are left alone, e.g. a spot the close-ups show is not on skin"))
     stray_hair_removal: float = Field(0.0, ge=0, le=1, description=(
         "Find and heal stray hairs (flyaways) over a plain backdrop and across the skin "
         "near each face; higher finds fainter ones. They become heal strokes (by='hair'). "
@@ -312,6 +323,10 @@ class RetouchParams(BaseModel):
         "Soften dark circles and the shadow of bags: the smooth under-eye level and its "
         "blue/purple cast pulled toward the cheek skin (at most 75 %, texture kept). Needs "
         "the 'under_eyes' mask"))
+    smile_lines: float = Field(0.0, ge=0, le=1, description=(
+        "Fade the nasolabial folds: the fold's shadow lifted toward the cheek beside it, "
+        "light only, crease and texture kept, never erased (0.3-0.5 natural, 0.8-1 "
+        "commercial). Needs the 'smile_lines' mask"))
     teeth_whitening: float = Field(0.0, ge=0, le=1, description=(
         "Take yellow out of the teeth and lift them slightly. Needs the 'teeth' mask"))
     eye_brighten: float = Field(0.0, ge=0, le=1, description=(
@@ -485,6 +500,8 @@ class HealSpot(BaseModel):
     radius: float = Field(0.01, gt=0, le=0.25, description="Fraction of the image width")
     source: tuple[float, float] | None = Field(
         None, description="Normalised offset (dx, dy) to copy texture from; null = auto")
+    strength: float = Field(1.0, gt=0, le=1, description=(
+        "How far the spot fades: 1 heals it, less leaves part of it (freckles)"))
     by: Literal["user", "detect", "ai", "blemish", "hair"] = Field(
         "user", description="Who placed it; 'blemish' / 'hair' entries come from "
                             "retouch.blemish_removal / stray_hair_removal and are detected "
