@@ -4,7 +4,7 @@ zh = "银河（堆栈）"
 aliases = ["milky way", "galactic core", "core", "银河", "银心", "银河拱桥"]
 includes = ["base/night", "base/sequence"]
 composes_with = ["astro/meteor-shower", "landscape/panorama"]
-grading = "Bring out dust lanes with local contrast on the core; colour the core warm and the outer arms neutral; keep the foreground natural, lit only as much as the scene allows."
+grading = "Lift the mask milky_way (star clouds without the dust lanes) and hold the rest of the sky down; colour the core warm and the outer arms neutral; keep the foreground natural, lit only as much as the scene allows."
 
 [[steps]]
 id = "stack_sky"

@@ -300,11 +300,17 @@ black), brightest 5 % at 0.65-0.85, the brightest small area about 2.3 times the
 Follow the light that is there; never light a side it cannot reach. A radial mask across a \
 skyline lights the sky behind too: intersect it with the object's mask (segment_object), a \
 luminance or a colour range; when a cut-out object or the land is opened up, subtract 'sky' and \
-add "grow": -0.004 to its mask, or a bright rim lights up along the skyline. Warm only what the \
+intersect a luminance range that ends below the sky's brightness (or "grow": -0.004), or a bright \
+rim lights up along the skyline. Open shade by its lighter things only (luminance lo above the \
+shade around them): shadows raised everywhere go flat. Warm only what the \
 light hits: warming a shaded wall or cloud makes mud. Darkening drains colour: give burnt shade \
 its cool back (temperature_shift -0.2, tint_shift +0.1) before it goes grey or green. Keep rays \
 off what stands nearer than the beam (mask). Lifted night foregrounds: take the colour out of \
-the blacks (saturation -0.8 there). After each turn look closely (prepare_review), name what is \
+the blacks (saturation -0.8 there). Milky Way: hold the sky down and nearly neutral, more at \
+the top; separate the stars (stars.reduction 0.4-0.6); lift the mask "milky_way" (star clouds \
+without the dust lanes) by 1-1.5 EV with contrast and a little clarity, beyond that it turns to \
+smoke; warm the glow at the horizon; leave land black that holds only noise. After each turn look \
+closely (prepare_review), name what is \
 wrong and repair it."""
 
 

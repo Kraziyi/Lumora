@@ -918,3 +918,35 @@ def bird_scene(h: int = 480, w: int = 720, seed: int = 0, eye: bool = True, righ
     box = (on_x.min() / w, on_y.min() / h, np.ptp(on_x) / w, np.ptp(on_y) / h)
     return img.astype(np.float32), {"body": body, "head": head, "bird": bird,
                                     "eye": (ex, ey, er), "box": tuple(map(float, box))}
+
+
+def night_with_band(h: int = 480, w: int = 640, seed: int = 0, band: float = 0.35,
+                    noise: float = 0.0015, clouds: bool = False
+                    ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Stars over black land, a gradient, and a Milky Way `band` stops above the sky with a
+    dust lane along its middle. `clouds`: no stars, a bright cloud bank instead of the band.
+    Returns (image, {"sky", "bright", "lane", "plain"} as bool masks)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    x, y = xx / w, yy / h
+    off = (x - 0.62 + 0.35 * y) / np.hypot(1, 0.35)  # from the axis, leaning to the left
+    light = np.exp(-0.5 * (off / 0.09) ** 2)
+    lane = np.exp(-0.5 * (off / 0.018) ** 2)
+    level = 0.03 * np.exp2(1.2 * y + 0.4 * x)
+    sky = level * np.exp2((0 if clouds else band) * light - 1.2 * band * lane * (not clouds))
+    if clouds:
+        sky = sky * np.exp2(3 * np.exp(-0.5 * ((y - 0.3 - 0.1 * x) / 0.06) ** 2))
+    img = np.dstack([sky, sky, sky * 1.1])
+    if not clouds:
+        spots = np.zeros((h, w), np.float32)
+        n = h * w // 90
+        spots[rng.integers(0, h, n), rng.integers(0, w, n)] = rng.uniform(0.1, 1.5, n)
+        img += cv2.GaussianBlur(spots, (0, 0), 0.8)[..., None]
+    img += rng.normal(0, noise, img.shape)
+    land = y > 0.75 + 0.05 * np.sin(x * 9)
+    img[land] = 0.001 + np.abs(rng.normal(0, noise / 3, (int(land.sum()), 3)))
+    return np.maximum(img, 0).astype(np.float32), {
+        "sky": ~land, "bright": (light > 0.7) & (lane < 0.05) & ~land,
+        "lane": (lane > 0.8) & ~land, "plain": (light < 0.05) & ~land}

@@ -9,9 +9,10 @@ guided upsample) and handed to `render(..., masks=...)` as named masks, so tiled
 renders sample exactly the same values. Without the `[masks]` extra or downloaded weights
 the rule fallback gives "sky" (lumora.masks.sky), "foreground" (1 - sky) and "depth" (sky
 farthest, otherwise higher in the frame is farther). A photo without sky has neither "sky"
-nor "foreground". A photo with a bird has "bird", "background" and, when its eye was found,
-"bird_head" and "bird_eye" (lumora.masks.bird). "subject" is the main object a detector
-finds (lumora.masks.objects); any other area is cut out by pointing at it
+nor "foreground". A night sky with the Milky Way has "milky_way": its star clouds without
+the dust lanes (lumora.masks.milky_way). A photo with a bird has "bird", "background" and,
+when its eye was found, "bird_head" and "bird_eye" (lumora.masks.bird). "subject" is the main
+object a detector finds (lumora.masks.objects); any other area is cut out by pointing at it
 (lumora.masks.segment).
 """
 
@@ -28,6 +29,7 @@ import numpy as np
 from lumora.core.color import luminance
 from lumora.core.image import linear_to_srgb
 from lumora.masks.bird import BIRD_NAMES, Bird, bird_masks, detect_birds
+from lumora.masks.milky_way import milky_way_mask
 from lumora.masks.portrait import PORTRAIT_NAMES, Face
 from lumora.masks.sky import sky_model, sky_rule
 
@@ -35,8 +37,8 @@ from lumora.masks.sky import sky_model, sky_rule
 # `DepthRangeMask`. "subject" needs the object detector's weights.
 # Portrait names (lumora.masks.portrait) exist only when the photo has a face.
 MASK_NAMES = ("sky", "water", "vegetation", "mountain", "foreground", "subject", "depth",
-              *BIRD_NAMES, *PORTRAIT_NAMES)
-RULE_NAMES = ("sky", "foreground", "depth")
+              "milky_way", *BIRD_NAMES, *PORTRAIT_NAMES)
+RULE_NAMES = ("sky", "foreground", "depth", "milky_way")
 
 Backend = Literal["auto", "rule", "model"]
 
@@ -132,7 +134,7 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
                     if k in want and k not in small:
                         small[k] = v
                         out.decided_by[k] = "model"
-    if "sky" not in small and want & {"sky", "foreground", "depth"}:
+    if "sky" not in small and want & set(RULE_NAMES):
         cut = None
         if backend == "model":
             segment.download()
@@ -175,6 +177,10 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
     if "depth" in want and "depth" not in out.masks:
         out.masks["depth"] = depth_rule(out.masks["sky"])
         out.decided_by["depth"] = "rule"
+    if "milky_way" in want and "sky" in out.masks and not no_sky:
+        band = milky_way_mask(img, out.masks["sky"])
+        if band is not None:
+            out.masks["milky_way"], out.decided_by["milky_way"] = band, "rule"
     if no_sky and names is None:  # nothing to offer as a target
         want -= {"sky", "foreground"}
     for k in list(out.masks):
