@@ -200,3 +200,18 @@ def test_tools_prepare_join_and_refuse(tmp_path):
     assert not (tmp_path / "no.tif").exists()
     bad = run_tool("join_sky", {**files, "output_path": files["ground_path"]})
     assert bad["rejected"] and "overwrite" in bad["reason"]
+
+
+def test_no_pale_line_follows_the_ridge_in_a_large_picture():
+    """The smear's edge is sharper than the copy it is measured on. What was missed of it used
+    to be brightened with the stars: a rim up to 13 % brighter than the sky, seen at once."""
+    t = sky_and_foreground(h=1200, w=1800, smear_px=40.0, move=(30, -12))
+    out = join(t["sky"], t["ground"], t["rough"], crop=False)["image"]
+    sky = t["mask"] > 0.5
+    off = luminance(out) / np.maximum(luminance(t["truth"]), 1e-6) - 1
+    away = cv2.distanceTransform(sky.astype(np.uint8), cv2.DIST_L2, 5)
+    for x in range(0, 1800 - 29, 30):
+        o, d = off[:, x:x + 30], away[:, x:x + 30]
+        above = np.median(o[(d > 60) & (d < 100)])
+        rim = max(np.median(o[(d > k - 1) & (d <= k + 1)]) for k in range(3, 40)) - above
+        assert rim < 0.05, f"a rim of {100 * rim:.1f} % at x = {x}"

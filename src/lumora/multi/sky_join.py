@@ -273,6 +273,35 @@ def _trend(field_: np.ndarray, known: np.ndarray, degree: int) -> np.ndarray:
     return fit + np.where(known[..., None], rest, cv2.GaussianBlur(rest, (0, 0), max(h, w) / 60))
 
 
+def _drawn_out(rest: np.ndarray, where: np.ndarray, step: int = 1, turns: int = 12
+               ) -> np.ndarray:
+    """The part of `rest` (H x W x 3) that runs on along a line, in the pixels `where`: the
+    median along the direction in which it is strongest (15 pixels, `step` apart). A star is
+    shorter than half of any line through it, so nothing of it is found."""
+    h, w = where.shape
+    out = np.zeros_like(rest)
+    found = np.flatnonzero(where)
+    flat = cv2.GaussianBlur(rest, (0, 0), 0.6 * step).reshape(h * w, 3)
+    y, along = luminance(flat[None])[0].astype(np.float32), step * np.arange(-7, 8)
+    ways = [(np.round(along * np.sin(t)).astype(int), np.round(along * np.cos(t)).astype(int))
+            for t in np.pi * np.arange(turns) / turns]
+    dy, dx = np.array([d[0] for d in ways]), np.array([d[1] for d in ways])
+
+    def line(yy: np.ndarray, xx: np.ndarray, i: Any) -> np.ndarray:
+        return (np.clip(yy[:, None] + dy[i], 0, h - 1) * w
+                + np.clip(xx[:, None] + dx[i], 0, w - 1))
+
+    for at in np.array_split(found, len(found) // 200_000 + 1):  # memory
+        yy, xx = np.divmod(at, w)
+        best, way = np.zeros(len(at), np.float32), np.zeros(len(at), int)
+        for i in range(turns):
+            mid = np.partition(y[line(yy, xx, i)], 7, axis=1)[:, 7]
+            more = np.abs(mid) > np.abs(best)
+            best[more], way[more] = mid[more], i
+        out.reshape(h * w, 3)[at] = np.partition(flat[line(yy, xx, way)], 7, axis=1)[:, 7]
+    return out
+
+
 def _extent(dirty: np.ndarray, away: np.ndarray, m: np.ndarray, limit: float) -> float:
     """How far from the ridge the land reaches: the distance at which the share of dirty
     pixels has come down to what it is far away (errors of the background, not land)."""
@@ -307,12 +336,11 @@ def clean_near_ridge(sky: np.ndarray, line: Skyline, valid: np.ndarray) -> Clean
     away = _distance(_resize(line.sky.astype(np.float32), small) > 0.99)
     # the smear runs on across the ridge, so its background is read on both sides of it
     bg = _smooth(ss, ok, 1.0)
-    # smoothing rounds off the bend where the smear begins, which would show as a pale line;
-    # large stars stand higher above the background than that and stay stars
-    first, most = bg, 0.04 * bg
-    for _ in range(3):
-        rest = cv2.medianBlur(np.where(ok[..., None], ss - bg, 0).astype(np.float32), 5)
-        bg = np.clip(bg + cv2.GaussianBlur(rest, (0, 0), 0.7), first - most, first + most)
+    # smoothing rounds off the bend where the smear begins and its streaks, which would then
+    # pass for stars and be made brighter: a pale line along the ridge
+    near = ok & (away <= MAX_REACH * max(small)) & (_distance(~(away > 0)) <= 8)
+    for _ in range(2):
+        bg = bg + _drawn_out(np.where(ok[..., None], ss - bg, 0).astype(np.float32), near)
     fore = _resize(line.behind, small).astype(np.float32)
     eps = 1e-3 * float(np.median(luminance(bg)[m])) + 1e-9
     log_bg = np.log(bg + eps)
@@ -374,8 +402,16 @@ def clean_near_ridge(sky: np.ndarray, line: Skyline, valid: np.ndarray) -> Clean
     active = _resize(cv2.dilate((ramp > 0).astype(np.uint8), np.ones((3, 3), np.uint8))
                      .astype(np.float32), (h, w)) > 0
     b = _resize(boost, (h, w))[..., None]
-    out = _resize(new_bg.astype(np.float32), (h, w)) + (
-        sky - _resize(old_bg.astype(np.float32), (h, w))) * b
+    detail = np.where(active[..., None], sky - _resize(old_bg.astype(np.float32), (h, w)), 0)
+    # the edges of the smear are sharper than the work copy: take what is left of them out too
+    smeared = cv2.dilate((share * ramp > CLEAN).astype(np.uint8), np.ones((5, 5), np.uint8))
+    smeared = _resize(cv2.GaussianBlur(smeared.astype(np.float32), (0, 0), 1.5), (h, w))
+    smeared = smeared * (line.sky | (line.alpha > 0))
+    detail = detail.astype(np.float32)
+    for _ in range(2):  # the second time for thin lines, which the first only thins
+        detail -= _drawn_out(detail, smeared > 0.01, int(np.clip(round(f), 1, 3)), 24
+                             ) * smeared[..., None]
+    out = _resize(new_bg.astype(np.float32), (h, w)) + detail * b
     out = np.where(active[..., None], np.maximum(out, 0), sky).astype(np.float32)
     report["filled_pct"] = round(100 * float((lost & m).sum() / max(m.sum(), 1)), 2)
     return Clean(out, report)
