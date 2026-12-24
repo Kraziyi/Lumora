@@ -79,6 +79,11 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
     holes = []
     for s in spots:
         r = max(2, int(round(s.radius * w * 1.2)))
+        if s.by == "ai" and s.type == "spot" and len(s.points) == 1:
+            grown = _mark_reach(out, s, r)  # a guessed radius: reach as far as the mark
+            if grown > r:  # a mark with a soft edge: heal it in place, nothing pasted
+                s = s.model_copy(update={"by": "blemish"})
+            r = grown
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
         for piece in _pieces(pts, 3 * r):
             holes.append((s, r, piece, _hole((h, w), piece, r)))
@@ -152,6 +157,7 @@ def _shows(result: np.ndarray, hole: np.ndarray, r: int) -> float:
     return max(step, PATCH_TEXTURE / max(ratio, 1e-6))
 
 
+REACH_CALM = 1.0  # a band departing more than the outer skin's spread is still mark
 CAP_MARGIN = 0.03  # log: how far a heal may lift a mark above its ring's darker side
 
 
@@ -190,6 +196,41 @@ def _robust_plane(v: np.ndarray, fit: np.ndarray
         use = nxt
     plane = coef[0] * xx + coef[1] * yy + coef[2]
     return plane, e, use, mad
+
+
+def _mark_reach(out: np.ndarray, s: HealSpot, r: int) -> int:
+    """The radius a heal of a guessed size needs: grown (up to twice `r`) while the band just
+    outside it, all the way round, still departs from the skin's smooth light the way the
+    mark's centre does (round 7, 9369: a radius smaller than the bump left its edge as a
+    ring). The median round the band ignores a neighbouring bump on one side."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = int(5.5 * r) + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return r
+    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    outer = (d > 3.0) & (d <= 4.5)
+    core = d <= 0.5
+    if outer.sum() < 12 or not core.any():
+        return r
+    plane, e, use, mad = _robust_plane(y, outer)
+    res = y - plane - float(np.median(e[use]))
+    sign = np.sign(float(np.median(res[core])))
+    if sign == 0:
+        return r
+    calm = 1.4826 * float(np.median(np.abs(res[outer]))) + 1e-4
+    grow = 1.0
+    while grow < 2.0:
+        band = (d > grow) & (d <= grow + 0.25)
+        if not band.any() or sign * float(np.median(res[band])) <= REACH_CALM * calm:
+            break
+        grow += 0.25
+    return int(round(r * min(grow, 2.0)))
 
 
 def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:

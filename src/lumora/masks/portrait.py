@@ -198,12 +198,19 @@ def _ellipse(lx, ly, x0, y0, rx, ry, soft=0.25):
     return 1.0 - _smooth(d, 1.0 - soft, 1.0 + soft)
 
 
+TURN_GROW = 2.5  # how far the near side of a turned face reaches, per unit of nose offset
+
+
 def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
     top = -0.95
     fy0, fry = (top + f.chin) / 2, (f.chin - top) / 2
-    face = _ellipse(lx, ly, 0.0, fy0, 1.0, fry, 0.12)
     mx, my = f.mouth
     nx, ny = f.nose
+    # A turned head: the nose sits toward the far eye and the near cheek and temple reach
+    # further out (real-photo round 6, 9369: acne on the near temple was never searched).
+    turn = float(np.clip(nx, -0.4, 0.4))
+    rx = np.where(lx * turn < 0, 1.0 + TURN_GROW * abs(turn), 1.0).astype(np.float32)
+    face = _ellipse(lx, ly, 0.0, fy0, rx, fry, 0.12)
     both = np.maximum
     m = {
         "face": face,
