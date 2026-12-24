@@ -363,6 +363,40 @@ def test_shapes_that_are_no_sky_are_refused(monkeypatch):
     assert sky.sky_model(img[::-1].copy()) is None
 
 
+def hazy_hills(edge, h=300, w=450):
+    """Pale sky over something a little darker and just as smooth, then rough ground. With a
+    sharp `edge` that is a range in the haze, otherwise a bank of cloud."""
+    rng = np.random.default_rng(3)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ridge = 130 + 14 * np.sin(xx / 45)
+    ground = yy > 200
+    depth = (yy > ridge).astype(np.float32) if edge == "sharp" else \
+        np.clip((yy - ridge + 50) / 100, 0, 1)
+    img = np.float32([0.68, 0.76, 0.86]) - 0.09 * depth[..., None]
+    img[ground] = 0.2 * (1 + 0.5 * rng.normal(0, 1, (h, w, 1)))[ground]
+    return lin(np.clip(img, 0, 1)), yy < ridge, ~ground
+
+
+def test_hills_in_the_haze_are_not_sky(monkeypatch):
+    img, above, smooth = hazy_hills("sharp")
+    answers(monkeypatch, (smooth, 0.95), (above, 0.9))
+    assert iou(sky.sky_model(img) > 0.5, above) > 0.97
+
+
+@pytest.mark.parametrize("edge,rating", [("soft", 0.9), ("sharp", 0.6)])
+def test_a_bank_of_cloud_stays_in_the_sky(monkeypatch, edge, rating):
+    """No line where the guess stops, or a guess the model itself doubts."""
+    img, above, smooth = hazy_hills(edge)
+    answers(monkeypatch, (smooth, 0.95), (above, rating))
+    assert iou(sky.sky_model(img) > 0.5, smooth) > 0.97
+
+
+def test_one_guess_against_many_draws_no_ridge(monkeypatch):
+    img, above, smooth = hazy_hills("sharp")
+    answers(monkeypatch, (smooth, 0.95), (smooth, 0.9), (above, 0.9))
+    assert iou(sky.sky_model(img) > 0.5, smooth) > 0.97
+
+
 def night_scene(h=400, w=300):
     """Stars over black hills and a lake, with a greenish airglow."""
     rng = np.random.default_rng(5)

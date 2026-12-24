@@ -6,7 +6,8 @@ rest of the photo; not green; without fine texture. Two ways to turn that into a
 - with the weights of lumora.masks.segment cached, points along the top edge and deeper in
   the photo are cut out one by one. The pieces that look like sky are joined; if several
   guesses agree on one shape that spans the top and is smoother than the rest, that is the
-  sky whatever its colour (storm clouds, sunset, stars);
+  sky whatever its colour (storm clouds, sunset, stars). Hills in the haze look like sky and
+  are cut off again where sure guesses stop at their ridge (`_above_ridge`);
 - otherwise GrabCut, seeded by the likeness, keeps what is connected to the top edge. Dark
   clouds and night skies are neither blue nor bright and are not found this way.
 
@@ -26,6 +27,11 @@ MIN_SHARE = 0.02
 TOP_POINTS = (0.06, 0.2, 0.35, 0.5, 0.65, 0.8, 0.94)
 DEEP_POINTS = [(x, y) for y in (0.2, 0.35, 0.5) for x in (0.2, 0.5, 0.8)]
 AGREE = 3  # guesses that must show the same shape
+# A guess that stops higher up shows hills in the sky. Chosen on 276 labelled photos (COCO
+# val2017): clouds are cut off by few, unsure guesses, along a soft or torn edge.
+RIDGE_RATING = 0.8
+RIDGE_SUPPORT = 0.8  # against the guesses for the larger shape
+RIDGE_STEP = 2.0  # Lab difference that four fifths of the ridge line show
 
 
 def _step(x, lo, hi):
@@ -250,6 +256,50 @@ def _by_shape(guesses: list, d: np.ndarray) -> np.ndarray | None:
     return shape if last < 0.93 and last - first < 0.5 else None
 
 
+def _overlap(a: np.ndarray, b: np.ndarray) -> float:
+    return float((a & b).sum()) / max(1, int((a | b).sum()))
+
+
+def _ends_at_a_line(sky: np.ndarray, rest: np.ndarray, lab: np.ndarray) -> bool:
+    """Whether the colour changes along the lower edge of `sky`, where `rest` follows."""
+    h, w = sky.shape
+    steps = []
+    for x in np.where(sky.any(axis=0))[0]:
+        low = h - 1 - int(sky[::-1, x].argmax())
+        if low + 4 < h and low >= 2 and rest[low + 1:low + 4, x].sum() >= 2:
+            steps.append(np.linalg.norm(lab[low - 2:low + 1, x].mean(axis=0)
+                                        - lab[low + 2:low + 5, x].mean(axis=0)))
+    return len(steps) >= 0.1 * w and float(np.percentile(steps, 20)) > RIDGE_STEP
+
+
+def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
+    """`taken` without the hills under it: hazy or snowy, they look like sky, but guesses the
+    model is sure of stop at their ridge."""
+    h, w = d.shape[:2]
+    whole = _small(taken, w, h)
+    lows = [(m, _small(m, w, h), rating) for m, rating in guesses]
+
+    def support(shape: np.ndarray) -> float:
+        return sum(r for _, low, r in lows if _overlap(low, shape) > 0.85)
+
+    lab = cv2.cvtColor(d, cv2.COLOR_RGB2LAB)
+    needed, best, cut = RIDGE_SUPPORT * support(whole), 0.0, None
+    for m, low, rating in lows:
+        part = low & whole
+        rest = whole & ~low
+        if rating <= RIDGE_RATING or part.sum() < 0.93 * low.sum() or \
+                part.mean() < MIN_SHARE or rest.mean() < MIN_SHARE or \
+                part[:3].any(axis=0).mean() < 0.2:
+            continue
+        hangs = np.cumsum(part[::-1], axis=0)[::-1] > 0
+        if (hangs & rest).sum() > 0.05 * rest.sum():
+            continue  # it leaves out something in the sky, not under it
+        votes = support(part)
+        if votes > max(needed, best) and _ends_at_a_line(part, rest, lab):
+            best, cut = votes, m
+    return taken if cut is None else taken & cut
+
+
 def _without_specks(mask: np.ndarray) -> np.ndarray:
     """`mask` without single pixels and thin lines that stand apart from its solid parts."""
     k = np.ones((5, 5), np.uint8)
@@ -293,5 +343,6 @@ def sky_model(img: np.ndarray) -> np.ndarray | None:
         taken = shaped
     if taken is None:
         return None
+    taken = _above_ridge(taken, guesses, d)
     out = segment._tidy(taken.astype(np.uint8), [])
     return segment.full_size(out.astype(np.float32), img)
