@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   pull_request:
+# A new push to a PR stops the run of the commit before it: macOS runners are few, and jobs that
+# wait 15 minutes for one are cancelled. Runs on main are never stopped.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 env:
   # Everything a user can install except the heavy `ml` extra (torch).
   EXTRAS: --extra dev --extra raw --extra astro --extra psd --extra heif --extra agent --extra claude --extra openai --extra masks --extra lens --extra proof
