@@ -1,0 +1,21 @@
+id = "astro/light-painting"
+title = "Light-painted night burst"
+zh = "夜景光绘、人工补光"
+aliases = ["light painting", "light painted", "headlamp", "torch", "flashlight", "lamp-lit arch", "person with a headlamp", "光绘", "头灯", "手电", "补光", "人工补光"]
+includes = ["base/night", "base/sequence"]
+grading = "One light source and one direction. Without the lamp the land is naturally dark: open the shadows gently and evenly, and keep the person a clear shape against what is behind them."
+pitfalls = [
+  "a plain mean mixes every lamp position: use {\"light\": [frame]} instead",
+  "look at the person at 100 %: if rock shines through, add their area from the chosen frame, drawn tight, because it keeps that frame's grain",
+  "frames where the lamp points at the lens veil the whole picture: exclude them",
+  "for a scene without lamp light, choose the frames in which no lamp was on and take only the person from another frame",
+  "stars move during a burst: take the sky from one frame or a star stack",
+  "check that the camera did not move between the ground burst and the sky frames; align the sky to the ground, not the other way round",
+]
+
+[[steps]]
+id = "light"
+need = "must"
+stage = 20
+tools = ["prepare_frame_blend", "blend_frames"]
+why = "the light of the chosen frames with the detail of the whole burst: far less noise, shadows stay where they were"

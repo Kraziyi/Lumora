@@ -4,7 +4,11 @@ zh = "星轨"
 aliases = ["star trails", "startrails", "trails", "星轨", "同心圆"]
 includes = ["base/night", "base/sequence"]
 grading = "Trails should be continuous and neutral to slightly blue; a clean ground from the median stack; keep the sky dark."
-pitfalls = ["gaps between frames break trails: let gap filling interpolate"]
+pitfalls = [
+  "gaps between frames break trails: let gap filling interpolate",
+  "sky seen through an arch or between rocks needs trails too: check the red tint covers it",
+  "tell the photographer how many degrees were captured; 15 degrees an hour is the limit of real trails",
+]
 
 [[steps]]
 id = "stack_trails"

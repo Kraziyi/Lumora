@@ -6,6 +6,8 @@ unit tests (they are not committed).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import cv2
 import numpy as np
 
@@ -378,6 +380,26 @@ def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
         rgb = np.clip(img, 0, None)[..., None] * np.array([0.9, 1.0, 1.1], np.float32)
         frames.append(rgb.astype(np.float32))
     return frames, mask
+
+
+def night_arch(n: int = 8, h: int = 240, w: int = 320, n_stars: int = 1500, noise: float = 0.002,
+               seed: int = 0) -> tuple[list[np.ndarray], np.ndarray]:
+    """Stars turning behind a brown rock wall that rises on the right and has an opening with
+    sky in it. Returns (frames, true sky 0/1)."""
+    sky, _ = night_sequence(n, h, w, n_stars, fwhm=2.0, rot_deg=1.0, shift=(3.0, 1.5),
+                            noise=noise, sky=0.03, seed=seed, horizon=False)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    edge = h * (0.45 - 0.3 * np.clip((xx - 0.7 * w) / (0.3 * w), 0, 1) ** 2)
+    hole = ((xx - 0.4 * w) / (0.16 * w)) ** 2 + ((yy - 0.7 * h) / (0.13 * h)) ** 2 < 1
+    mask = ((yy < edge) | hole).astype(np.float32)
+    rng = np.random.default_rng(seed + 1)
+    tex = cv2.GaussianBlur(rng.uniform(0.5, 1.5, (h, w)).astype(np.float32), (0, 0), 1.5)
+    rock = tex[..., None] * np.array([0.036, 0.026, 0.016], np.float32)
+    out = []
+    for f in sky:
+        grain = rng.normal(0, noise, f.shape).astype(np.float32)
+        out.append(np.where(mask[..., None] > 0, f, np.clip(rock + grain, 0, None)))
+    return out, mask
 
 
 def add_streak(frame: np.ndarray, p0: tuple[float, float], p1: tuple[float, float],
@@ -1104,3 +1126,117 @@ def _round_star_sky(t: dict) -> np.ndarray:
     from lumora.multi.panorama import _fill_holes
 
     return _fill_holes(t["truth"].astype(np.float32), t["mask"] > 0.5)
+
+
+def lamp_burst(n: int = 24, h: int = 160, w: int = 240, seed: int = 0, noise: float = 1.0,
+               figure: dict[int, tuple[int, int]] | None = None, dark: Sequence[int] = ()
+               ) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
+    """A tripod burst of rough rock while somebody moves a lamp: every frame shows the same
+    rock under another light (the lamp also changes which side of each bump is lit).
+
+    figure: {frame: (y, x)} puts a dark standing person (40 x 14 px) there. dark: frames
+    without the lamp. Returns (noisy frames, the same frames without noise, H x W texture)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    height = sum(cv2.GaussianBlur(rng.normal(0, 1, (h, w)), (0, 0), s) * s ** 1.5
+                 for s in (1.2, 3.0, 8.0))
+    gy, gx = np.gradient(height)
+    norm = np.sqrt(1 + gx ** 2 + gy ** 2)
+    normal = np.stack([-gx, -gy, np.ones_like(gx)], -1) / norm[..., None]
+    albedo = (0.6 + 0.4 * cv2.GaussianBlur(rng.uniform(0, 1, (h, w)), (0, 0), 1.0))[..., None]
+    rock = albedo * np.array([1.3, 0.9, 0.6])
+    yy, xx = np.mgrid[0:h, 0:w]
+    night = 0.004 * (0.4 + 0.6 * np.clip(normal @ np.array([0.5, -0.5, 0.7]), 0, 1))
+    clean, noisy = [], []
+    for i in range(n):
+        light = night.copy()
+        if i not in dark:
+            ly, lx = rng.uniform(0, h), rng.uniform(0, w)
+            d = np.stack([lx - xx, ly - yy, np.full((h, w), 60.0)], -1)
+            r2 = (d ** 2).sum(-1)
+            light += 0.08 * (60.0 ** 2 / r2) * np.clip((normal * d).sum(-1) / np.sqrt(r2), 0, 1)
+        f = rock * light[..., None]
+        if figure and i in figure:
+            y, x = figure[i]
+            f[y:y + 40, x:x + 14] = 0.0015
+        clean.append(f.astype(np.float32))
+        sd = noise * np.sqrt(4e-5 * f + 4e-7)
+        noisy.append((f + rng.normal(0, 1, f.shape) * sd).astype(np.float32))
+    return noisy, clean, albedo[..., 0].astype(np.float32)
+
+
+def turning_sky(n: int = 14, h: int = 320, w: int = 480, focal_px: float = 200.0,
+                step_deg: float = 1.0, pole=(0.25, -0.35, 1.0), distortion=(-0.03, 0.01),
+                centre=(2.5, -1.5), n_stars: int = 5000, fwhm: float = 2.2, sky: float = 0.02,
+                noise: float = 0.001, ground: bool = True, seed: int = 0,
+                brightest: float = 0.8, extra=None) -> dict:
+    """An untracked wide-angle night: stars on a sphere that turns `step_deg` per frame about
+    `pole` (camera axes: x right, y down, z forward), seen through a distorted lens above dark
+    ground. Returns the frames, the true sky mask, `seconds` (sidereal), the stars (unit rays
+    at frame 0, brightness, colour) and `place(rays, degrees)` -> pixel positions. extra:
+    (direction, brightness, colour) of one more star, which becomes the last one."""
+    rng = np.random.default_rng(seed)
+    v = rng.normal(size=(n_stars, 3))
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    amp = 0.03 * rng.uniform(0, 1, n_stars) ** -0.6
+    amp = np.minimum(amp, brightest)
+    colour = 1 + rng.uniform(-0.35, 0.35, (n_stars, 1)) * np.array([[1.0, 0.0, -1.0]])
+    if extra is not None:
+        v = np.vstack([v, np.asarray(extra[0]) / np.linalg.norm(extra[0])])
+        amp, colour = np.append(amp, extra[1]), np.vstack([colour, extra[2]])
+    axis = np.asarray(pole, np.float64) / np.linalg.norm(pole)
+    c = np.array([(w - 1) / 2 + centre[0], (h - 1) / 2 + centre[1]])
+
+    def place(rays, degrees):
+        a = np.radians(degrees)
+        r = (rays * np.cos(a) + np.cross(axis, rays) * np.sin(a)
+             + np.outer(rays @ axis, axis) * (1 - np.cos(a)))
+        front = r[:, 2] > 0.15
+        u = r[:, :2] / np.where(front, r[:, 2], 1.0)[:, None]
+        q = (u**2).sum(1)
+        xy = u * (1 + distortion[0] * q + distortion[1] * q * q)[:, None] * focal_px + c
+        return np.where(front[:, None], xy, -1e4)
+
+    x = np.arange(w, dtype=np.float32)
+    hz = h * 0.8 + 8 * np.sin(x / 31.0) if ground else np.full(w, h + 1.0)
+    mask = (np.arange(h)[:, None] < hz[None, :]).astype(np.float32)
+    tex = 0.004 + 0.006 * rng.uniform(0, 1, (h, w, 1)).astype(np.float32)
+    glow = sky * (1 + 0.5 * np.linspace(0, 1, h, dtype=np.float32))[:, None, None]
+    s2 = 2 * (fwhm / 2.355) ** 2
+    frames = []
+    for i in range(n):
+        img = np.broadcast_to(glow * np.array([0.8, 1.0, 1.2], np.float32), (h, w, 3)).copy()
+        xy = place(v, i * step_deg)
+        inside = (xy > -4).all(1) & (xy[:, 0] < w + 4) & (xy[:, 1] < h + 4)
+        for (px, py), am, col in zip(xy[inside], amp[inside], colour[inside], strict=True):
+            x0, x1 = max(int(px) - 4, 0), min(int(px) + 6, w)
+            y0, y1 = max(int(py) - 4, 0), min(int(py) + 6, h)
+            if x0 < x1 and y0 < y1:
+                gx = np.exp(-(np.arange(x0, x1) - px) ** 2 / s2)
+                gy = np.exp(-(np.arange(y0, y1) - py) ** 2 / s2)
+                img[y0:y1, x0:x1] += (am * np.outer(gy, gx))[..., None] * col
+        img = img * mask[..., None] + tex * (1 - mask[..., None])
+        img += rng.normal(0, noise, img.shape)
+        frames.append(np.clip(img, 0, None).astype(np.float32))
+    seconds = [i * step_deg / 360 * 86164.09 for i in range(n)]
+    return {"frames": frames, "mask": mask, "seconds": seconds, "rays": v, "amp": amp,
+            "colour": colour, "place": place, "glow": glow}
+
+
+def write_night_file(path, img: np.ndarray, seconds: float, focal_mm: float | None = 14.4):
+    """A linear TIFF with the capture time (`seconds` after midnight) and focal length of a
+    frame of `turning_sky` (200 px at 480 px width = 15 mm on a 36 mm sensor)."""
+    from datetime import datetime, timedelta
+
+    import tifffile
+
+    from lumora.core.io import LINEAR_TAG
+    from lumora.core.metadata import tiff_append_exif, tiff_extratags
+
+    meta = {"captured_at": datetime(2026, 1, 1) + timedelta(seconds=round(seconds)),
+            "exposure_time": 20.0, "focal_length": focal_mm}
+    tifffile.imwrite(str(path), img.astype(np.float32), photometric="rgb",
+                     description=LINEAR_TAG, metadata=None, extratags=tiff_extratags(meta))
+    tiff_append_exif(path, meta)
+    return path

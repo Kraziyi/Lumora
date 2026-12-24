@@ -204,6 +204,31 @@ def xmp_packet(credit, extra: str = "") -> bytes:
             f'{own}{extra}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>').encode()
 
 
+def read_note(path: Path | str) -> str:
+    """The note (`Credit.note`) Lumora wrote into a file, for example that star trails were
+    extended; "" when there is none. It goes on into every export of that file."""
+    import re
+    from xml.sax.saxutils import unescape
+
+    path = Path(path)
+    try:
+        if path.suffix.lower() in (".tif", ".tiff"):
+            import tifffile
+
+            with tifffile.TiffFile(str(path)) as tf:
+                tag = tf.pages[0].tags.get(700)
+                block = bytes(tag.value) if tag else b""
+        else:
+            with open(path, "rb") as fh:
+                block = fh.read(1 << 18)
+    except Exception:  # noqa: BLE001 - unreadable metadata must not break an export
+        return ""
+    if b"<photoshop:Instructions>" not in block:
+        return ""
+    m = re.search(rb"<photoshop:Instructions>(.*?)</photoshop:Instructions>", block, re.S)
+    return unescape(m[1].decode("utf-8", "replace")) if m else ""
+
+
 def jpeg_add(jpeg: bytes, exif: bytes | None, icc: bytes | None,
              xmp: bytes | None = None) -> bytes:
     """Insert APP1 Exif, APP1 XMP and APP2 ICC_PROFILE segments right after the JPEG's SOI

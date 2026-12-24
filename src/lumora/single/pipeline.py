@@ -20,7 +20,7 @@ from lumora.core.export import (
     load_export_config,
 )
 from lumora.core.io import write_preview, write_tiff16
-from lumora.core.metadata import read_gps
+from lumora.core.metadata import read_gps, read_note
 from lumora.core.params import EditParams
 from lumora.core.raw import load
 from lumora.single.lut import bake, write_cube
@@ -53,10 +53,11 @@ def _credit(src: Path, opts: ExportOptions, config: ExportConfig,
             ) -> tuple[Credit, bool, str | None]:
     """What to write about the photo, whether to leave its position out, and why."""
     cap = caption or {}
+    notes = [read_note(src), f"Enlarged {opts.upscale}x (Lanczos)" if opts.upscale > 1 else ""]
     credit = Credit(title=cap.get("title", ""), caption=cap.get("caption", ""),
                     keywords=clean_keywords(cap.get("keywords", [])), author=config.author,
                     copyright=config.copyright, contact=config.contact,
-                    note=f"Enlarged {opts.upscale}x (Lanczos)" if opts.upscale > 1 else "")
+                    note="; ".join(n for n in notes if n))
     strip, why = gps_decision(
         read_gps(src), opts.strip_gps,
         [credit.title, credit.caption, *credit.keywords, *(private_words or [])], config)

@@ -219,8 +219,8 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | multi | `prepare_night_sets` | prepare sorting an evening's files for `run_pipeline` `night_landscape`: contact sheet and per frame time, settings, brightness, detail, stars, whether the focus moved | which frames are the sky, the land (by focus position), darks, flats / `night_sets` |
 | multi | `prepare_hdr` | prepare an HDR decision: per-frame thumbnails + motion map, exposure, clipped/crushed and motion fractions | merge mode, reference, deghosting, frames to drop / `hdr_merge` |
 | multi | `merge_hdr` | merge a bracket per plan (radiance merge or exposure fusion, deghosting), linear TIFF or preview | plan as above, or rule: radiance merge when EXIF is present, middle exposure as reference (one stop darker if badly clipped), deghost when there is motion |
-| multi | `prepare_frame_blend` | prepare a blend of several frames of one tripod view (#129): the numbered frames, capture times, brightness of sky and ground, areas that can be named | base frame; per area another frame or the mean, max or median of all / `frame_blend` |
-| multi | `blend_frames` | blend per plan: `mean` = one long exposure (water, clouds), `max` = trails, `median` = moving people vanish, or an area (sky, foreground, water, subject, polygon, a mask cut with `segment_object` on the base) from one frame. Frames are aligned to the base; a frame of another view is refused, so no foreign skies. Edges mix over about 0.8 % of the long side | plan as above; rule: same light: mean of all; else land from the frame nearest middle grey and sky from the brightest that does not clip it |
+| multi | `prepare_frame_blend` | prepare a blend of several frames of one tripod view (#129): the numbered frames, capture times, brightness of sky and ground, areas that can be named | base frame; per area another frame, the mean, max or median of all, or the light of some frames with the detail of all / `frame_blend` |
+| multi | `blend_frames` | blend per plan: `mean` = one long exposure (water, clouds), `max` = trails, `median` = moving people vanish, `{"light": [frames]}` = the light of these frames with the detail of the whole burst (below), or an area (sky, foreground, water, subject, polygon, a mask cut with `segment_object` on the base) from one frame. Frames are aligned to the base; a frame of another view is refused, so no foreign skies. Edges mix over about 0.8 % of the long side | plan as above; rule: same light: mean of all; else land from the frame nearest middle grey and sky from the brightest that does not clip it |
 | multi | `prepare_focus` | prepare a focus-stack decision: thumbnails + focus map (which frame each pixel comes from), coverage, sharpness, magnification (breathing), alignment quality; optional `areas` (see below) stored in the request and reused; a frame that supplies a whole area cannot be dropped | reference, frames to drop, align or not / `focus_stack` |
 | multi | `stack_focus` | affine alignment (focus breathing) + sharpness map + pyramid blend, no hard seams or halos. Night stacks with different sky, light or people per frame use `areas`; if the alignment area does not align, the result is `rejected` and nothing is written | plan as above; rule: drop frames that are blurry everywhere or fail to align, use the most magnified frame as reference (no black borders) |
 | multi | `prepare_panorama` | prepare a panorama decision: estimated cameras (which frames connect, total field of view, pairwise confidence), a numbered contact sheet and a quick stitch per candidate projection (green box = auto crop) | projection, frames to drop, wave correction, blend, exposure compensation, crop / `panorama_plan` |
@@ -236,8 +236,8 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | astro | `prepare_emission_nebulae` | prepare an H-alpha decision (optional, off by default): stretched photo + denoised red-excess map (inside the guide only), its `snr`, guide source (none / file / survey), continuum fit R = aG + bB + c | strength 0 (off) .. 8 / `emission_nebulae` |
 | astro | `enhance_emission_nebulae` | boost only the photo's own red excess (#84): continuum fitted on a ~1/4-size starless proxy by noise-whitened total least squares (warm nebulae, light pollution and residual domes go to 0), denoise radius grows with strength, weighted by the guide, sky mask (`mask_path` or `horizon`) and a height gate (`exclude_low`); added to R with a little G/B (deep red, not magenta/orange). The guide only says where: survey data (e.g. Finkbeiner 2003, user-downloaded, HEALPix NESTED galactic, `.npy` or `.fits`) is reprojected with a plate solution (`plate`) into a 0..1 weight and never written into pixels. Use after `process_milky_way`, before grading and meteor compositing. Returns strength, `snr`, `clip_pct` per channel, hue of the boost, `warnings` (strength > 6.5 or beyond the SNR looks painted); optional added layer | a user `strength` is locked and wins; then the plan; rule: no guide or SNR < 3 → off, else 4 |
 | astro | `separate_stars` | star separation (#65): classic white top-hat (no model) splits a night image into starless + stars, starless + stars == input; for viewing or exporting layers. To grade nebulae without touching stars, set `stars.separate` in the edit (`prepare_edit` / `submit_edit`): colour, HSL, grading and local adjustments then act on the starless layer, stars follow global tone and curve with their own `brightness`, `saturation`, `reduction`, and are added back. Returns both layer paths and the stars' share of light | no judgement; separation is chosen by the grade's `stars.separate`, the rule leaves it off |
-| astro | `prepare_star_trails` | prepare a star-trails decision: numbered contact sheet + a straight lighten of the whole sequence (sky tinted), per-frame sky background / stars / streaks, star motion between frames vs arc length per frame (gaps) | frames to drop, gap-fill steps, sky levelling, fade (comet tails), ground source, horizon / `star_trails_plan` |
-| astro | `stack_star_trails` | sky lighten stack: fills gaps with the rotation measured from stars, removes per-frame sky brightness changes, optional fade; ground from median / lighten / one chosen frame (light painting); each frame read once; optional growing-trails sequence for timelapse | plan as above; rule: drop clearly brighter frames, fill gaps when arcs do not join, level, no fade, median ground |
+| astro | `prepare_star_trails` | prepare a star-trails decision: numbered contact sheet + a straight lighten of the whole sequence (sky tinted), per-frame sky background / stars / streaks, star motion between frames vs arc length per frame (gaps), hours and degrees captured | frames to drop, gap-fill steps, sky levelling, fade (comet tails), ground source, sky by stars or by horizon / `star_trails_plan` |
+| astro | `stack_star_trails` | sky lighten stack: fills gaps with the rotation measured from stars, removes per-frame sky brightness changes, optional fade; ground from median / lighten / one chosen frame (light painting); each frame read once; optional growing-trails sequence for timelapse; `turned` = hours and degrees captured, `target_degrees` adds the shooting time a wanted angle needs | plan as above; rule: drop clearly brighter frames, fill gaps when arcs do not join, level, no fade, median ground |
 | astro | `detect_meteors` | find streaks in a sequence (each frame minus the median of its neighbours, long straight components); measure length / width / straightness / light curve / frames present; write a `meteor_review` request (a stretched crop per candidate). Full resolution in tiles by default, keeping only a few frames of luminance in memory; a second matched-filter pass finds faint thin meteors a few sigma above noise. Any sequence length (2+ frames use neighbours, a single frame needs `background_path`, e.g. a stack); the sky mask is relaxed by `horizon_margin` (default 3 % of height) so meteors at the horizon reach review. `detection` reports resolution, per-frame noise, candidates per pass and the `device`. The `device` argument overrides `LUMORA_DEVICE`; auto selects CUDA for frame medians when available and CPU otherwise. MPS can be requested explicitly. Optional radiant (#79): `plate_solve: true` sends a downscaled, sky-only, metadata-free 16-bit FITS stack to the user's own ASTAP or astrometry.net `solve-field` (subprocess), or pass `wcs_path`; the shower catalogue (IMO major showers, `shower` or chosen by capture date, with daily drift) places the radiant, and each candidate gets `radiant_offset_deg` and `direction_ok`. Without a solve, the intersection of streak lines (≥ 3 agreeing) is used, with a note in `radiant.warnings`. Each candidate also has `snr` and `taper` (ends dimmer than the middle: satellites ~0, meteors ≥ 0.3). `frame_masks` (as in `stack_astro`): streaks centred in a frame's mask are listed in `masked_out` and never composited | what each streak is / `meteor_review`; fallback: length / straightness / frames / blinking (3+ frames, steady, no taper = satellite); > 15° off the radiant or past it = sporadic |
 | astro | `review_meteors` | judge candidates with a built-in model (no request folder) | same |
 | astro | `prepare_meteor_composite` | validate the AI's review (or apply the rule), draw all numbered candidates on the base image, prepare the composite decision; each candidate has `snr`, `flux`, `radiant_offset_deg`, `direction_ok`. User `filters` are stored in the request and shown to the model as locked | which meteors, blend, brightness, filters / `meteor_composite_plan` |
@@ -276,9 +276,63 @@ photos, 3:2 stays 3:2), `fps` the speed (default 25). Length = frames / fps.
 
 ## Star trail acceleration
 
+`blend_frames` with a source `{"light": [i, ...]}` is for tripod bursts whose light changes from
+frame to frame (a lamp moving through a night scene, passing clouds), where a mean would mix the
+light. Every small patch is described by the few pictures all frames share; the chosen frames
+decide how much of each is used, so their brightness, colour and shadows stay while noise, which
+fits none of them, drops out. The noise is learned from the burst itself. `borrowed` reports
+`noise_lowered` (times less grain), `own_pct` (share taken from the chosen frames directly because
+only they show something there) and `stuck_pixels` (repaired). It needs 3 frames, better 8 or
+more. A person who is only in the chosen frame normally comes out whole. If rock shines through
+them, add their area from that frame, drawn tight: it keeps the grain of one frame. The moving sky
+belongs in its own area with one frame as the source. About 4 s per megapixel for 54
+frames on a 10-core CPU; frames are held as half floats (6 bytes per pixel each).
+
+The automatic sky follows where stars pass (`sky: "stars"`), so trails also show through an arch
+and stop at a steep rock, which one horizon per column cannot do. Colour and edges of the static
+picture place the border. It needs at least 3 frames and dense stars; with fewer stars, or when a
+large part of the sky has none (a cloud bank), the horizon of `sky_mask_from_motion` is used, as
+with `sky: "horizon"`. A drawn `horizon` always wins. The same mask tells the levelling what the
+sky is, so lamps on the ground do not change its brightness.
+
+`turned` comes from the capture times: the sky turns 15.04 degrees an hour, so 110 degrees need
+7.3 hours. It is left out when a frame has no capture time.
+
 `stack_star_trails` reports the device used. Select it with `device`, then
 `LUMORA_DEVICE`, or leave both unset for automatic GPU selection. Use `cpu`
 for the NumPy reference implementation.
+
+## Longer star trails than photographed
+
+`stack_star_trails` with `extend_to_degrees: 110` writes a second picture next to the real one,
+`<output>_extended_110deg`. The real stack at `output_path` stays as it is. Use it only when
+the person asks for longer trails, and tell them that this picture is extended.
+
+What is real: the stars, their colours and brightness, the circles they follow (lens and pole
+are fitted from the stars), the sky glow and the ground. What is not: the added length. Where
+the camera never saw a part of the circle, stars from another part at the same distance from
+the pole are used again. Star cores that are burnt out in the photos take the blue or gold of
+their own halo, so that long bright trails are not plain white. Trails stop at the skyline seen
+in the ground picture, also when the sky mask has a soft edge. The result's `extended` says so
+in numbers:
+
+| Field | Meaning |
+| --- | --- |
+| `label` | the sentence to show with the picture. It is also written into the file's XMP and goes on into every export made from it |
+| `photographed_degrees`, `extended_to_degrees` | what the camera recorded, and the drawn angle |
+| `own_stars_pct`, `repeated_stars_pct` | share of the trail length drawn from stars the camera saw in that place of the sky, and from repeated ones |
+| `exposure_ev` | how much the whole picture, ground included, was darkened so that long trails do not burn out |
+| `lens_fit` | `residual_px`: median distance between predicted and found stars; `stars_found_again_pct`, `focal_px`, `pole_xy` |
+
+Needs capture times, a camera that did not move, at least 2 degrees of turning and a
+straight-line lens (no fisheye). The focal length is read from EXIF and otherwise found by the
+fit. When the fit is poor, stars are too few, the angle is already reached, or more than 80 %
+of the trails would be repeated stars, `extended` is `{"rejected": true, "reason": ...}` and
+only the real stack is written. `fade` has no effect here: extended trails fade at both ends.
+Up to 42 frames are read a second time.
+
+The lens fit (`multi/sky_turn.py`) is small and kept apart, so that the lens model of the
+multi-camera sky alignment can take its place later.
 
 ## Night focus stacks (`areas`)
 
