@@ -736,3 +736,39 @@ def test_a_heal_beside_a_bright_edge_does_not_lighten_the_shadow():
     spot = (d2 <= 6 ** 2) & ~lit
     shade = luminance(img)[spot].mean()
     assert luminance(out)[spot].mean() < 1.06 * shade
+
+
+def test_the_heals_view_shows_every_spot(portrait_session):
+    """Round 7: the sheet showed only 24 of 28 spots, so the AI could not review the rest.
+    Every spot is shown, on as many sheets as it takes."""
+    from lumora.agent.tools import run_tool
+    from lumora.core.params import HealSpot
+
+    s, _ = portrait_session
+    spots = [HealSpot(points=[(0.3 + 0.012 * (i % 10), 0.3 + 0.05 * (i // 10))],
+                     radius=0.004, by="ai") for i in range(30)]
+    s.tweak({"heal": [sp.model_dump() for sp in spots]})
+    out = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals",
+                                          "max_side": 384})
+    assert [sp["n"] for sp in out["spots"]] == list(range(1, 31))
+    assert len(out["images"]) == 2
+
+
+def test_a_heal_smaller_than_the_mark_leaves_no_rim():
+    """Round 7 (9369): a spot placed with a radius smaller than the bump left the bump's
+    edge as an orange ring. A heal reaches as far as the mark does (up to twice the
+    radius given). The radius of a spot the AI points at is a guess; a detected spot's is
+    measured and kept."""
+    img, light, pores = _graded_skin()
+    n = img.shape[0]
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = 80
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    mark = np.exp(-d2 / (2 * 6.0 ** 2))  # visible out to ~14 px
+    marked = img * np.stack([1 - 0.2 * mark, 1 - 0.4 * mark, 1 - 0.35 * mark], -1)
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(c / n, c / n)],
+                                                    radius=8 / n, by="ai")])
+    y_true = cv2.GaussianBlur(np.log(luminance(img) + 1e-6), (0, 0), 3)
+    y_out = cv2.GaussianBlur(np.log(luminance(out) + 1e-6), (0, 0), 3)
+    near = d2 <= 18 ** 2
+    assert np.abs(y_out - y_true)[near].max() < 0.045  # 0.12 at the radius given

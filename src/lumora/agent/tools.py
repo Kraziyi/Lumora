@@ -896,11 +896,11 @@ def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
     s = EditSession.open(inp.input_path)
     if inp.view == "heals":
         try:
-            sheet, spots = s.heal_closeups(inp.node, tile=heal_tile(inp.max_side))
+            sheets, spots = s.heal_closeups(inp.node, tile=heal_tile(inp.max_side))
         except KeyError as e:
             return {"rejected": True, "reason": str(e)}
-        return {"node": inp.node or s.state.head, "images": [str(sheet)] if sheet else [],
-                "spots": spots, **({} if sheet else {"notes": ["no heal spots"]})}
+        return {"node": inp.node or s.state.head, "images": [str(p) for p in sheets],
+                "spots": spots, **({} if sheets else {"notes": ["no heal spots"]})}
     try:
         paths = s.closeups(inp.node, inp.max_side, inp.mark, inp.view)
     except KeyError as e:
