@@ -73,14 +73,46 @@ def test_each_side_keeps_its_source_and_the_join_does_not_show():
     assert ratio.min() > 0.98 and ratio.max() < 1.27
 
 
+def _stars_over_rock(turn, camera=0):
+    """A starry sky moved by `turn` over a rock; a bumped `camera` moves both."""
+    rng = np.random.default_rng(3)
+    stars = np.zeros((520, 420), np.float32)
+    stars[rng.integers(5, 515, 900), rng.integers(5, 415, 900)] = 0.3
+    stars = cv2.GaussianBlur(stars, (0, 0), 0.7)  # small, as at the size compared
+    rock = cv2.GaussianBlur(rng.uniform(-1, 1, (520, 420)).astype(np.float32), (0, 0), 2.0)
+    rock = np.clip(0.02 + 0.15 * rock, 0.002, None)
+    img = 0.01 + stars[40:440, 40 - turn - camera:340 - turn - camera]
+    img[260:] = rock[300:440, 40 - camera:340 - camera]
+    noise = rng.normal(0, 0.0004, img.shape + (3,))
+    return (img[..., None] + noise).astype(np.float32)
+
+
+def test_turning_stars_do_not_move_the_rock():
+    base, later = _stars_over_rock(0), _stars_over_rock(9)
+    out, info = align_to(base, later)
+    assert info["moved_px"] == 0 and np.array_equal(out, later)
+
+
+def test_a_bumped_camera_is_still_corrected_under_stars():
+    """The rule above must not hide a real bump (between two frames the stars hardly turn)."""
+    base, bumped = _stars_over_rock(0), _stars_over_rock(0, camera=6)
+    assert align_to(base, bumped)[1]["moved_px"] == pytest.approx(6, abs=0.2)
+
+
 def test_a_shifted_frame_is_moved_back_and_a_still_one_is_untouched():
-    a = detail_scene(200, 300)
-    shifted = np.roll(a, 5, axis=1)
+    wide = detail_scene(200, 310)
+    a, shifted = wide[:, 5:305], wide[:, :300]
     back, info = align_to(a, shifted)
-    assert info["moved_px"] == pytest.approx(5, abs=0.5)
+    assert info["moved_px"] == pytest.approx(5, abs=0.1)
     assert np.abs(back - a)[10:-10, 15:-15].mean() < 0.01
     same, info = align_to(a, a * 1.4)
     assert info["moved_px"] == 0 and np.array_equal(same, (a * 1.4).astype(np.float32))
+
+
+@pytest.mark.parametrize("size", [(160, 240), (200, 300), (600, 900)])
+def test_similar_texture_is_not_the_same_view(size):
+    with pytest.raises(DifferentView, match="same position"):
+        align_to(detail_scene(*size), detail_scene(*size, seed=5))
 
 
 def test_another_view_is_refused():

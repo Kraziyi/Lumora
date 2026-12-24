@@ -79,6 +79,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | `meteor_review` | meteor vs plane vs satellite vs noise, shower membership (radiant offset measured from an optional plate solve with ASTAP or astrometry.net, or from where the streak lines meet) | done |
 | `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
 | `sky_join` | where a stacked sky sits behind a foreground shot on its own, how bright it is, skyline, crop | done |
+| `night_sets` | what every file of an evening is for: sky, land by focus position, darks, flats | done |
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals), perspective and crop box and aspect; fields you set by hand stay locked | done |
 | `qa_review` | final check before export: is the result better than the camera's picture, rims, bands, grain, grey or dull colour, and the corrections that repair it | done |
@@ -101,8 +102,9 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); the AI points at anything in the photo (a lake, a ridge, one building) and gets a clean mask of it; sky and main subject found automatically; depth from an ONNX model with the `masks` extra; rule-based sky/foreground/depth before any model is downloaded | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Sharpness where it matters (faces, a bird's eye and body), exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails, frame blending (sky and land from different frames, long exposure from a series), a tracked sky joined to its own foreground; `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails (also through arches), frame blending (sky and land from different frames, long exposure from a series, the light of one frame with the detail of a whole burst), a tracked sky joined to its own foreground, dark and flat frames; `run_pipeline` runs all technical steps of a job in one call, up to a whole evening of mixed RAW files (`night_landscape`) | `lumora/multi` |
 | Timelapse | Stabilisation, deflicker that ignores passing lights, holy-grail ramps checked against the pixels, smooth automatic white balance, limits against burnt highlights, before/after brightness check, AI keyframe grading, video export | `lumora/timelapse` |
+| Longer star trails | Real trails of a few degrees drawn on to a chosen angle (for example 110) from the same stars, as a second picture labelled as extended in its name, its result and its metadata; refused when the stars do not allow it | `lumora/multi/trail_extend.py` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 
 ## Platforms

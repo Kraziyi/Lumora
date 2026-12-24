@@ -422,10 +422,11 @@ def _source_rows(warp: np.ndarray, y0: int, y1: int, w: int, h: int) -> tuple[in
 def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
                          ref_index: int = 0, method: Method = "sigma_clip",
                          kappa: float = 2.5, *, strip_mb: float | None = None,
-                         workers: int | None = None,
-                         device: str | None = None) -> dict[str, np.ndarray]:
+                         workers: int | None = None, device: str | None = None,
+                         register_in: np.ndarray | None = None) -> dict[str, np.ndarray]:
     """Return {'sky', 'ground', 'composite'}. sky_mask: H x W in [0, 1] (1 = sky); None =
-    all sky (tracked or sky-only sequences: everything is registered).
+    all sky (tracked or sky-only sequences: everything is registered). register_in: where to
+    look for stars when registering (default: sky_mask).
 
     Registration is measured on whole frames, but each frame is warped strip by strip while
     stacking, so no registered copy of the sequence is ever held in memory. Frames may be
@@ -440,6 +441,7 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
     ref = frames[ref_index]
     h, w = ref.shape[:2]
     m = np.ones((h, w), np.float32) if sky_mask is None else sky_mask.astype(np.float32)
+    seen = m if register_in is None else register_in.astype(np.float32)
     dev = resolve_device(device)
     on_device = dev != "cpu" and method != "mean"
     if on_device:
@@ -448,11 +450,11 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
         def small(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
             return downscale_area(img, size, dev)
 
-        warps = [None if i == ref_index else register_sky(ref, f, m, downscale=small)
+        warps = [None if i == ref_index else register_sky(ref, f, seen, downscale=small)
                  for i, f in enumerate(frames)]
     else:
         ref32 = ref.astype(np.float32, copy=False)
-        warps = [None if i == ref_index else register_sky(ref32, f, m)
+        warps = [None if i == ref_index else register_sky(ref32, f, seen)
                  for i, f in enumerate(frames)]
         del ref32
 

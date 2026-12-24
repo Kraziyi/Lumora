@@ -4,7 +4,7 @@ zh = "跟踪天空＋单独地景"
 aliases = ["tracked sky", "star tracker", "separate foreground", "blue hour foreground", "赤道仪", "跟踪天空", "单独拍的地景", "单独地景", "天空地景合成", "地景合成"]
 includes = ["base/night", "base/sequence"]
 composes_with = ["landscape/hdr-bracket"]
-grading = "Bring out dust lanes with local contrast on the core; keep the land darker than the sky that lights it, with one light direction. Use the matte of the join for sky-only edits."
+grading = "Bring out dust lanes with local contrast on the core; keep the land darker than the sky that lights it, with one light direction. Use the matte of the join for sky-only edits. Unmerged RAW files of the evening: run_pipeline night_landscape does every step up to the join in one call; check its sets."
 pitfalls = [
   "both must come from the same place, camera and lens, uncropped",
   "water keeps the reflection of the foreground shot: its stars are trailed and it must not be brighter than the sky",
@@ -22,7 +22,7 @@ id = "stack_sky"
 need = "must"
 stage = 20
 tools = ["stack_astro"]
-why = "sky frames only, separate_ground false for a tracker; untracked: save_layers and use <out>_sky"
+why = "sky frames only, separate_ground false for a tracker; untracked: save_layers and use <out>_sky. Dark and flat frames go in calibration"
 
 [[steps]]
 id = "join"
@@ -45,4 +45,5 @@ id = "milky_way"
 need = "should"
 stage = 55
 tools = ["process_milky_way"]
+why = "with the same mask_path"
 after = ["join"]
