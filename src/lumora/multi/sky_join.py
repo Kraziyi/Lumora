@@ -340,7 +340,8 @@ def clean_near_ridge(sky: np.ndarray, line: Skyline, valid: np.ndarray) -> Clean
     # pass for stars and be made brighter: a pale line along the ridge
     near = ok & (away <= MAX_REACH * max(small)) & (_distance(~(away > 0)) <= 8)
     for _ in range(2):
-        bg = bg + _drawn_out(np.where(ok[..., None], ss - bg, 0).astype(np.float32), near)
+        bg = np.maximum(bg + _drawn_out(np.where(ok[..., None], ss - bg, 0).astype(
+            np.float32), near), 0)
     fore = _resize(line.behind, small).astype(np.float32)
     eps = 1e-3 * float(np.median(luminance(bg)[m])) + 1e-9
     log_bg = np.log(bg + eps)

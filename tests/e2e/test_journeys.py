@@ -602,6 +602,26 @@ def test_j14_dark_and_flat_frames_clean_a_raw_stack(cli, tmp_path):
     assert np.percentile(np.abs(y / np.median(y) - 1), 99) < 0.03
 
 
+def test_j14_a_folder_of_raw_files_becomes_one_night_landscape(cli, tmp_path):
+    """One evening in a folder: tracked sky, bracketed land at two focus distances, darks and
+    flats. The AI looks at the sorting, then one call makes the picture to grade."""
+    from lumora.core.io import read_image
+    from tests.synthetic import night_shoot
+
+    folder, out = tmp_path / "evening", tmp_path / "night.tif"
+    folder.mkdir()
+    night_shoot(folder, h=300, w=450, subs=4)
+    req = cli("tool", "run", "prepare_night_sets", json.dumps({"files": [str(folder)]})).json()
+    assert req["task"] == "night_sets" and req["images"]
+    res = cli("tool", "run", "run_pipeline", json.dumps(
+        {"recipe": "night_landscape", "files": [str(folder)], "output_path": str(out),
+         "plans": {"night_sets": {"sky": ["0-3"], "foreground": [["4-6"], ["7-9"]],
+                                  "darks": ["10-15"], "flats": ["16-21"]}}})).json()
+    assert res["status"] == "done" and not res["sets"]["unused"]
+    assert Path(res["matte_path"]).is_file() and read_image(out).data.shape[2] == 3
+    assert cli("ai", "prepare", str(out)).json()["request"]
+
+
 def test_j15_astro_stack_self_check_and_frame_mask(cli, tmp_path):
     """Stacking a night with a wrong exposure, a bumped tripod and a car light: the rule
     plan rejects those frames with a reason each; a frame mask hides the car light in its
