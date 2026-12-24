@@ -188,3 +188,18 @@ def test_rays_stay_inside_their_mask():
     add = luminance(render(img, p, {"left": left}) - img)
     y = int(0.45 * H)
     assert add[y, int(0.47 * W)] > 0.01 and abs(add[y, int(0.53 * W)]) < 1e-5
+
+
+def test_beam_is_deeper_in_colour_where_it_is_faint():
+    """Thin amber light over blue shade used to add up to grey (seen on a real hill)."""
+    img = _gap()
+    out = render(img, _light(rays=[LightRays(x=0.5, y=0.0, strength=0.8, length=0.7)])) - img
+    row = out[int(0.45 * H)]
+    y = luminance(row)
+    strong, faint = y > 0.8 * y.max(), (y > 0.05 * y.max()) & (y < 0.2 * y.max())
+    warm = [float((row[m][:, 0] / row[m][:, 2]).mean()) for m in (strong, faint)]
+    assert warm[1] > 1.08 * warm[0]
+    white = _gap()
+    white[white > 0.06] = 0.9
+    add = render(white, _light(rays=[LightRays(x=0.5, y=0.0, strength=0.8)])) - white
+    assert np.allclose(add[..., 0], add[..., 2], atol=2e-3)  # white light stays white

@@ -44,6 +44,7 @@ SCULPT_GAIN = 1.6
 RAY_GAIN = 5.0
 VEIL = 0.35  # share of the even haze between beams that stays
 HAZE = 0.7  # share of a beam that has the colour of the air around it
+FAINT_DEPTH = 1.5  # how much deeper the colour of the faintest part of a beam is
 HAZE_MOST = 0.6  # share of the air's colour in the farthest land at most
 HAZE_FALL = 2.0  # how fast air clears towards the camera
 GLOW_IN_SHADE = 0.1  # share of the glow that reaches deep shade
@@ -59,7 +60,7 @@ def light_fields(p: LightParams) -> set[str]:
     return out | ({"light:glow"} if p.glow else set())
 
 
-def _small(img: np.ndarray) -> np.ndarray:
+def shrink(img: np.ndarray) -> np.ndarray:
     h, w = img.shape[:2]
     s = FIELD_SIDE / max(h, w)
     x = np.maximum(img, 0).astype(np.float32)
@@ -69,13 +70,13 @@ def _small(img: np.ndarray) -> np.ndarray:
                       interpolation=cv2.INTER_AREA)
 
 
-def _field(name: str, img: np.ndarray, make, whole: bool = False) -> np.ndarray:
+def whole_field(name: str, img: np.ndarray, make, whole: bool = False) -> np.ndarray:
     """The named whole-image field: from the analysis pass, or made from a small
     copy of IMG now (`whole`: MAKE has what it needs already)."""
     reg = _REGION.get()
     if reg is not None and name in reg.fields:
         return reg.fields[name]
-    f = make(None if whole else _small(img)).astype(np.float32)
+    f = make(None if whole else shrink(img)).astype(np.float32)
     if reg is not None and reg.analysis:
         reg.fields[name] = f
         if reg.wanted <= reg.fields.keys():
@@ -120,9 +121,9 @@ def _wide_field(near: np.ndarray) -> np.ndarray:
 
 def _sculpt(img: np.ndarray, amount: float) -> np.ndarray:
     h, w = img.shape[:2]
-    f = _field("light:near", img, _near_field)
-    wide = _field("light:wide", img, lambda _: _wide_field(f[..., 0] * f[..., 2] + f[..., 1]),
-                  whole=True)
+    f = whole_field("light:near", img, _near_field)
+    wide = whole_field("light:wide", img, lambda _: _wide_field(f[..., 0] * f[..., 2] + f[..., 1]),
+                       whole=True)
     c = sample_resized(f[..., :2], h, w)
     near = c[..., 0] * _stops(img) + c[..., 1]
     at = np.clip(near - LEVELS[0], 0, len(LEVELS) - 1.001)
@@ -188,7 +189,16 @@ def _ray_field(small: np.ndarray, r: LightRays) -> np.ndarray:
     out = cv2.warpPolar(acc, (w, h), centre, far, flags | cv2.WARP_INVERSE_MAP)
     out = np.maximum(out, 0) * (1 - _cover(small, r.threshold))[..., None]
     out = (1 - HAZE) * out + HAZE * luminance(out)[..., None] * _haze(small, 0.05 * diag)
-    return _tint(out, r.warmth)
+    return _tint(_deepen_faint(out), r.warmth)
+
+
+def _deepen_faint(light: np.ndarray) -> np.ndarray:
+    """The same light with more colour where it is faint. Thin warm light over cool shade adds
+    up to grey, which reads as dirt at the edges of a beam; white light stays white."""
+    y = np.maximum(luminance(light), 1e-6)[..., None]
+    faint = 1 - np.sqrt(np.clip(y / max(float(np.percentile(y, 99.5)), 1e-6), 0, 1))
+    colour = np.maximum(light / y, 0.02) ** (1 + FAINT_DEPTH * faint)
+    return colour * (y / np.maximum(luminance(colour), 1e-6)[..., None])
 
 
 def _haze(small: np.ndarray, sigma: float) -> np.ndarray:
@@ -231,7 +241,7 @@ def _air_field(small: np.ndarray, sky: np.ndarray) -> np.ndarray:
 
 def _haze_over(img: np.ndarray, amount: float, masks: dict[str, np.ndarray]) -> np.ndarray:
     sky, depth = (rasterize(n, img, masks) for n in ("sky", "depth"))
-    air = _field("light:air", img, lambda s: _air_field(s, sky))
+    air = whole_field("light:air", img, lambda s: _air_field(s, sky))
     if not air.any():
         return img
     t = HAZE_MOST * amount * depth ** HAZE_FALL * (1 - sky)
@@ -253,7 +263,7 @@ def apply_light(img: np.ndarray, p: LightParams,
             warnings.warn(f"haze skipped: {e}", stacklevel=3)
     for i, r in enumerate(p.rays):
         if r.strength:
-            f = _field(f"light:rays{i}", img, lambda s, r=r: _ray_field(s, r))
+            f = whole_field(f"light:rays{i}", img, lambda s, r=r: _ray_field(s, r))
             add = RAY_GAIN * r.strength * sample_resized(f, h, w)
             if r.mask is not None:
                 try:
@@ -263,7 +273,7 @@ def apply_light(img: np.ndarray, p: LightParams,
                     continue
             img = _screen(img, add)
     if p.glow:
-        f = _field("light:glow", img, lambda s: _glow_field(s, p))
+        f = whole_field("light:glow", img, lambda s: _glow_field(s, p))
         # shade next to the light keeps its depth and colour: yellow bloom over blue-grey
         # cloud would only make grey-green fog
         y = linear_to_srgb(np.clip(luminance(img), 0, 1))

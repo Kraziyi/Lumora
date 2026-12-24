@@ -53,11 +53,11 @@ ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail", "selecti
 # Semantic targets a model may name. Names with a matching mask in the request are used
 # directly; "sky"/"foreground" fall back to a gradient at the model's horizon estimate.
 SEMANTIC_TARGETS = ("sky", "foreground", "ground", "subject", "water", "mountain", "vegetation",
-                    "people", "background", "face", "skin", "eyes", "brows", "under_eyes",
-                    "smile_lines", "nose", "lips", "teeth", "cheekbones", "jaw", "forehead",
-                    "person", "hair",
-                    "clothes", "bird", "bird_head", "bird_eye")
-TARGET_ALIASES = {"mountains": "mountain", "trees": "vegetation", "ground": "foreground",
+                    "milky_way", "people", "background", "face", "skin", "eyes", "brows",
+                    "under_eyes", "smile_lines", "nose", "lips", "teeth", "cheekbones", "jaw",
+                    "forehead", "person", "hair", "clothes", "bird", "bird_head", "bird_eye")
+TARGET_ALIASES = {"mountains": "mountain", "trees": "vegetation",
+                  "galaxy": "milky_way", "galactic_core": "milky_way", "ground": "foreground",
                   "eye": "eyes", "eyebrows": "brows", "brow": "brows", "lip": "lips",
                   "mouth": "lips", "under_eye": "under_eyes", "dark_circles": "under_eyes",
                   "nasolabial": "smile_lines", "laugh_lines": "smile_lines",

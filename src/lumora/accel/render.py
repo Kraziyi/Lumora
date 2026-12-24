@@ -9,10 +9,12 @@ from lumora.accel.stack import to_device, torch_name
 from lumora.core.color import LUMA, WORK_TO_SRGB, relative_shift_matrix, white_balance_matrix
 from lumora.core.image import _LUT_MIN_SIZE, _table
 from lumora.single.base import (
+    CALM_FIELD,
     MAX_SHIFT,
     ROLL_KNEE,
     SHOULDER_KNEE,
     TOE_CONTRAST,
+    calm_field,
     camera_baseline,
     camera_table,
     resolve_profile,
@@ -20,6 +22,7 @@ from lumora.single.base import (
 from lumora.single.color import _hue_tint, as_shot_white
 from lumora.single.filters import current_region, sample_resized
 from lumora.single.gamut import CEILING, KNEE
+from lumora.single.light import shrink
 from lumora.single.tone import (
     _CURVE_N,
     GOLD,
@@ -159,6 +162,8 @@ class TorchRender:
 
     def camera(self, x, p, ev, white):
         x = x.clamp_min(0) * (2.0 ** ev)
+        if p.calm:
+            x = self.calm(x, p.calm)
         near = _smooth(x.amin(-1, keepdim=True), 0.45, 0.85)
         if p.color:
             x = torch.lerp((x @ self.tensor(p.color).T).clamp_min(0), x, near)
@@ -195,6 +200,18 @@ class TorchRender:
         pale = 1 - _smooth((g - torch.minimum(r, b)) / g.clamp_min(1e-6), 0.35, 0.6)
         g = g - _smooth(g, 0.5, 0.75) * pale * (g - torch.maximum(r, b)).clamp_min(0)
         return torch.stack([r, g, b], -1)
+
+    def calm(self, x, calm):
+        h, w = x.shape[:2]
+        field = current_region(h, w).fields.get(CALM_FIELD)
+        if field is None:
+            field = calm_field(shrink(x.cpu().numpy()), calm)
+        f = self.upload(sample_resized(field, h, w))
+        y = _y(x).clamp_min(1e-6)[..., None]
+        c = f[..., :1] * (x[..., ::2] / y - 1) + f[..., 1:]
+        r, b = (y * (1 + c)).unbind(-1)
+        wr, wg, wb = (float(v) for v in LUMA)
+        return torch.stack([r, (y[..., 0] - wr * r - wb * b) / wg, b], -1).clamp_min(0)
 
     def dehaze(self, x, amount, key):
         field = current_region(*x.shape[:2]).fields.get(f"dehaze:{key}")

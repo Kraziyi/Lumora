@@ -168,14 +168,18 @@ MILKY_WAY_TASK = register_task(MilkyWayTask())
 
 
 def build_milky_way_request(img: np.ndarray, prompt: str | None = None,
-                            max_side: int = 1024) -> MilkyWayRequest:
+                            max_side: int = 1024,
+                            mask: np.ndarray | None = None) -> MilkyWayRequest:
     from lumora.ai.frames import downscale, overlay_jpeg, thumbnail_jpeg
     from lumora.multi.astro_stack import sky_mask_from_image, star_quality
     from lumora.single.gradient import fit_sky_background, gradient_strength, horizon_glow_pct
 
     h, w = img.shape[:2]
     small = downscale(img, max_side)
-    mask, source = sky_mask_from_image(small)
+    if mask is None:
+        mask, source = sky_mask_from_image(small)
+    else:
+        mask, source = _given(mask, small.shape[:2]), "given"
     sky = mask if mask is not None else np.zeros(small.shape[:2], np.float32)
     has_sky = mask is not None
     q = star_quality(small, mask)
@@ -196,6 +200,13 @@ def build_milky_way_request(img: np.ndarray, prompt: str | None = None,
         sky_source=source, prompt=prompt,
         thumbnails=[overlay_jpeg(view(small), sky * 0.5, max_side=768),
                     thumbnail_jpeg(view(bg), 768)])
+
+
+def _given(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    import cv2
+
+    m = np.asarray(mask, np.float32)
+    return m if m.shape == shape else cv2.resize(m, shape[::-1], interpolation=cv2.INTER_AREA)
 
 
 def _sky_mask(m: np.ndarray) -> np.ndarray:
@@ -226,8 +237,10 @@ def _foreground_stats(before: np.ndarray, after: np.ndarray, fg: np.ndarray
             "chroma_shift": round(float(np.abs(ca - cb).max()), 5)}
 
 
-def execute_milky_way(img: np.ndarray, plan: MilkyWayPlan) -> dict[str, Any]:
-    """Returns {'result', 'background', 'stars'} (layers are what was subtracted) and
+def execute_milky_way(img: np.ndarray, plan: MilkyWayPlan,
+                      sky: np.ndarray | None = None) -> dict[str, Any]:
+    """`sky`: sky mask (default: detected; a horizon in the plan wins).
+    Returns {'result', 'background', 'stars'} (layers are what was subtracted) and
     'report': the sky mask used and its source, the share of the frame corrected, a
     before/after foreground statistic and warnings; with `keep_bright_stars` also
     `star_reduction`: the measured star size and how many stars were kept and faded. 'mask'
@@ -242,6 +255,8 @@ def execute_milky_way(img: np.ndarray, plan: MilkyWayPlan) -> dict[str, Any]:
     if plan.horizon is not None:
         mask, source = horizon_to_mask(plan.horizon, h, w,
                                        feather_px=max(1.0, max(h, w) / 400)), "plan"
+    elif sky is not None:
+        mask, source = _given(sky, (h, w)), "given"
     else:
         mask, source = sky_mask_from_image(img)
     if mask is None:
