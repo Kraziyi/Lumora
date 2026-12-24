@@ -303,3 +303,12 @@ def test_golden_star_separation_grade():
         "tone": {"contrast": 0.3}})
     assert_golden("star_separation_grade", render(img, p),
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_sky_join():
+    from lumora.multi.sky_join import join, shift_warp
+    from tests.synthetic import sky_and_foreground
+
+    t = sky_and_foreground(h=160, w=240)
+    out = join(t["sky"], t["ground"], t["rough"], warp=shift_warp(0, 0))
+    assert_golden("sky_join", out["image"])

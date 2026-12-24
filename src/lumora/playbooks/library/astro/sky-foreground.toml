@@ -1,0 +1,48 @@
+id = "astro/sky-foreground"
+title = "Tracked sky with its own foreground"
+zh = "跟踪天空＋单独地景"
+aliases = ["tracked sky", "star tracker", "separate foreground", "blue hour foreground", "赤道仪", "跟踪天空", "单独拍的地景", "单独地景", "天空地景合成", "地景合成"]
+includes = ["base/night", "base/sequence"]
+composes_with = ["landscape/hdr-bracket"]
+grading = "Bring out dust lanes with local contrast on the core; keep the land darker than the sky that lights it, with one light direction. Use the matte of the join for sky-only edits."
+pitfalls = [
+  "both must come from the same place, camera and lens, uncropped",
+  "water keeps the reflection of the foreground shot: its stars are trailed and it must not be brighter than the sky",
+]
+
+[[steps]]
+id = "foreground"
+need = "should"
+stage = 15
+tools = ["merge_hdr", "stack_focus"]
+why = "only when the land was bracketed or focus-stacked: merge the exposures of each focus position first, all to the same reference exposure, then stack the focus positions"
+
+[[steps]]
+id = "stack_sky"
+need = "must"
+stage = 20
+tools = ["stack_astro"]
+why = "sky frames only, separate_ground false for a tracker; untracked: save_layers and use <out>_sky"
+
+[[steps]]
+id = "join"
+need = "must"
+stage = 40
+tools = ["join_sky"]
+why = "places the sky by the ridge, removes the smeared land above it, matches the exposure; prepare_sky_join first when it warns. Look at the skyline enlarged"
+after = ["stack_sky"]
+
+[[steps]]
+id = "background"
+need = "should"
+stage = 50
+tools = ["remove_background"]
+why = "light pollution, sky only: mask_path = the join's matte_path"
+after = ["join"]
+
+[[steps]]
+id = "milky_way"
+need = "should"
+stage = 55
+tools = ["process_milky_way"]
+after = ["join"]

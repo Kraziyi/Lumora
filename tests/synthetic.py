@@ -918,3 +918,61 @@ def bird_scene(h: int = 480, w: int = 720, seed: int = 0, eye: bool = True, righ
     box = (on_x.min() / w, on_y.min() / h, np.ptp(on_x) / w, np.ptp(on_y) / h)
     return img.astype(np.float32), {"body": body, "head": head, "bird": bird,
                                     "eye": (ex, ey, er), "box": tuple(map(float, box))}
+
+
+def sky_and_foreground(h: int = 400, w: int = 600, seed: int = 0, move: tuple[int, int] = (0, 0),
+                       land: float = 0.012, ground_gain: float = 3.0, twilight: float = 0.0,
+                       smear_px: float = 8.0, noise: float = 4e-4,
+                       texture: float = 0.5) -> dict[str, np.ndarray]:
+    """A tracked sky stack (round stars, smeared land) and a foreground of the same place
+    shot on its own (sharp land, trailed stars, `ground_gain` times the light). `move`: how
+    far the camera pointed elsewhere for the sky, in px (right, down). `twilight`: extra glow
+    at the horizon behind the foreground only. `truth` is the foreground with the round-star
+    sky at the foreground's exposure; `rough` a sky mask that is off by some pixels."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    pad = 120
+    hh, ww = h + 2 * pad, w + 2 * pad
+    x = np.arange(ww, dtype=np.float32)
+    ridge = pad + 0.62 * h + 26 * np.sin(x / 47) + 14 * np.sin(x / 19 + 1) - 45 * np.exp(
+        -((x - ww * 0.55) / 30) ** 2)
+    for tree in (0.3, 0.33, 0.72):
+        ridge = ridge - 24 * (np.abs(x - tree * ww) < 1.6)
+    rows = np.arange(hh, dtype=np.float32)[:, None]
+    sky_at = (rows < ridge[None]).astype(np.float32)
+    rock = cv2.GaussianBlur(rng.normal(0, 1, (hh, ww)).astype(np.float32), (0, 0), 1.2)
+    rock = land * np.clip(1 + texture * rock / rock.std(), 0.1, 3)[..., None] * np.float32(
+        [1.0, 0.85, 0.7])
+    glow = 0.02 + 0.03 * np.exp((rows - ridge.mean()) / (0.35 * h)).clip(0, 1.5)
+    band = 0.02 * np.exp(-(((x[None] - 0.5 * ww) - 0.3 * (rows - pad)) / 60) ** 2)
+    clear = (glow + band)[..., None] * np.float32([0.95, 1.0, 1.1])
+    stars = np.zeros((hh, ww), np.float32)
+    ys, xs = rng.integers(0, hh, 700), rng.integers(0, ww, 700)
+    stars[ys, xs] = rng.pareto(1.5, 700).clip(0, 15) + 0.5
+    stars = cv2.GaussianBlur(stars, (0, 0), 1.1)
+    stars *= 0.25 / stars.max()
+    clear = (clear + stars[..., None]).astype(np.float32)
+
+    def slide(img: np.ndarray, d: float) -> np.ndarray:
+        return cv2.warpAffine(img, np.float32([[1, 0, d], [0, 1, 0.25 * d]]), (ww, hh),
+                              borderMode=cv2.BORDER_REFLECT)
+
+    steps = np.linspace(-smear_px, smear_px, 33)
+    dark = rock * (1 - sky_at[..., None])
+    tracked = np.mean([clear * slide(sky_at, d)[..., None] + slide(dark, d) for d in steps],
+                      axis=0)
+    trails = np.mean([slide(clear, d) for d in steps], axis=0)
+    dusk = twilight * np.exp((rows - ridge.mean()) / (0.2 * h)).clip(0, 2)[..., None]
+    ground = (trails + dusk) * sky_at[..., None] + dark
+
+    def cut(img: np.ndarray, dx: int = 0, dy: int = 0) -> np.ndarray:
+        return img[pad - dy:pad - dy + h, pad - dx:pad - dx + w]
+
+    def grain(img: np.ndarray) -> np.ndarray:
+        return np.maximum(img + rng.normal(0, noise, img.shape), 0).astype(np.float32)
+
+    rough = (rows < cv2.GaussianBlur(ridge[None], (0, 0), 12) + 3).astype(np.float32)
+    return {"sky": grain(cut(tracked, *move)), "ground": grain(cut(ground)) * ground_gain,
+            "truth": (cut(clear * sky_at[..., None] + dark) * ground_gain).astype(np.float32),
+            "mask": cut(sky_at), "rough": np.ascontiguousarray(cut(rough))}
