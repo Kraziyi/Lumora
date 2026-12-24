@@ -2144,6 +2144,9 @@ class StackStarTrailsInput(BaseModel):
         None, gt=0, le=360, description="Wanted trail angle: reports the shooting time it needs")
     sequence_dir: str | None = None
     sequence_format: str = "tif"
+    extend_to_degrees: float | None = Field(
+        None, gt=0, le=360, description="Only when the person asks for longer trails than were "
+        "photographed: also write <output>_extended_<n>deg, labelled as extended")
     preview: PreviewOpts | None = PreviewOpts()
 
 
@@ -2152,7 +2155,9 @@ class StackStarTrailsInput(BaseModel):
       "optional fade, foreground from the median / lighten / one frame. Reads each frame "
       "once. Plan from a prepare_star_trails request, given directly, a built-in provider, "
       "or the rule fallback. sequence_dir also writes the growing trails as numbered frames "
-      "(.tif linear for grading with render_timelapse, or .jpg).", StackStarTrailsInput,
+      "(.tif linear for grading with render_timelapse, or .jpg). extend_to_degrees also "
+      "draws the trails on to a longer angle, as a second file; tell the person that this one "
+      "is extended.", StackStarTrailsInput,
       category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
                         "foreground source and horizon.", "star_trails_plan", "rule plan"))
@@ -2211,9 +2216,43 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
         result["turned"]["hours_for_target"] = round(hours_for_angle(inp.target_degrees), 2)
     if seq_dir is not None:
         result["sequence_dir"] = str(seq_dir)
+    if inp.extend_to_degrees is not None:
+        result["extended"] = _extended_trails(inp, files, plan, by, layers)
     return _with_preview(result, "stack_star_trails", layers["composite"], out, inp.preview,
                          {"files": [str(f) for f in files]},
                          {"sequence_format": inp.sequence_format}, stretch_default=True)
+
+
+def _extended_trails(inp: StackStarTrailsInput, files: list[str], plan, by: str, layers
+                     ) -> dict[str, Any]:
+    """The second picture of stack_star_trails, longer than photographed, or why not."""
+    from lumora.ai.frames import StreamFrames
+    from lumora.core.exif import read_exif
+    from lumora.core.export import Credit
+    from lumora.core.io import write_output
+    from lumora.multi.sky_turn import SkyTurnError
+    from lumora.multi.trail_extend import capture_seconds, extend_star_trails, focal_guesses
+
+    kept = [f for i, f in enumerate(files) if i not in set(plan.exclude)]
+    exif = [read_exif(Path(f)) for f in kept]
+    ground = layers["ground"]
+    try:
+        img, report = extend_star_trails(
+            StreamFrames(kept), capture_seconds(exif), inp.extend_to_degrees,
+            layers["sky_mask"], ground,
+            focal_guesses(exif[0].get("focal_length"), max(ground.shape[:2])),
+            exif[-1].get("exposure_time") or 0.0)
+    except SkyTurnError as e:
+        return {"rejected": True, "reason": str(e)}
+    out = Path(inp.output_path)
+    out = out.with_name(f"{out.stem}_extended_{inp.extend_to_degrees:g}deg{out.suffix}")
+    path = write_output(img, out, linear=inp.linear, source=files[0],
+                        credit=Credit(note=report["label"]))
+    return _with_preview({"output_path": str(path), **report, "decided_by": by},
+                         "stack_star_trails", img, out, inp.preview,
+                         {"files": [str(f) for f in files]},
+                         {"extend_to_degrees": inp.extend_to_degrees, "label": report["label"],
+                          "plan": plan.model_dump()}, stretch_default=True)
 
 
 class DetectMeteorsInput(BaseModel):

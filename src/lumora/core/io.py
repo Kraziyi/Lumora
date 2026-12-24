@@ -217,22 +217,24 @@ LINEAR_TAG = "lumora:linear-working-space"
 
 
 def write_linear_tiff(frame: Frame | np.ndarray, path: Path,
-                      source: Path | str | None = None) -> Path:
+                      source: Path | str | None = None, credit=None) -> Path:
     """Write a 32-bit float TIFF in the linear working space, values above 1 kept.
 
     This is the lossless hand-off format between Lumora tools (a merge feeding the grader):
     `read_image` reads it back bit-exact, with the capture metadata of `source` (so a merge
     keeps its camera, lens and exposure). Other apps see unmanaged linear float data.
+    credit: a `lumora.core.export.Credit`; its note stays with every export made from the file.
     """
     import tifffile
 
-    from lumora.core.metadata import tiff_append_exif, tiff_extratags
+    from lumora.core.metadata import tiff_append_exif, tiff_extratags, xmp_packet
 
     data = frame.data if isinstance(frame, Frame) else frame
     meta, gps = _source_meta(source, strip_gps=False)
     tifffile.imwrite(str(path), np.ascontiguousarray(data, dtype=np.float32),
                      photometric="rgb", description=LINEAR_TAG, metadata=None,
-                     extratags=tiff_extratags(meta, bool(gps)))
+                     extratags=tiff_extratags(meta, bool(gps),
+                                              xmp_packet(credit) if credit else None))
     tiff_append_exif(Path(path), meta, gps)
     return Path(path)
 
@@ -254,7 +256,7 @@ def _read_linear_tiff(path: Path) -> np.ndarray | None:
 
 
 def write_output(frame: Frame | np.ndarray, path: Path, linear: bool = True,
-                 source: Path | str | None = None) -> Path:
+                 source: Path | str | None = None, credit=None) -> Path:
     """Write a tool result, format chosen by suffix, with the capture metadata of `source`
     (usually the first input file).
 
@@ -266,9 +268,10 @@ def write_output(frame: Frame | np.ndarray, path: Path, linear: bool = True,
     path.parent.mkdir(parents=True, exist_ok=True)
     data = frame.data if isinstance(frame, Frame) else frame
     if path.suffix.lower() in (".tif", ".tiff"):
-        return (write_linear_tiff(data, path, source) if linear
-                else write_tiff16(data, path, source=source))
-    return write_preview(data, path, max_side=max(data.shape[:2]), source=source, icc=True)
+        return (write_linear_tiff(data, path, source, credit) if linear
+                else write_tiff16(data, path, source=source, credit=credit))
+    return write_preview(data, path, max_side=max(data.shape[:2]), source=source, icc=True,
+                         credit=credit)
 
 
 def write_preview(frame: Frame | np.ndarray, path: Path, max_side: int = 2048,
