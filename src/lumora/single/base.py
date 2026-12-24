@@ -33,7 +33,10 @@ GENERAL_CURVE = [(0.0, 0.0), (0.05, 0.025), (0.1, 0.06), (0.2, 0.165), (0.3, 0.3
 ROLL_KNEE = 0.5  # raised exposure: linear value from where white is approached softly
 TOE_CONTRAST = 0.08  # extra log-contrast around middle grey
 SHOULDER_KNEE = 0.6  # linear value where highlight compression starts
-MAX_SHIFT = 0.25  # of a channel, encoded: a fit never runs away on colours it did not see
+# How far `shift` moves any channel at most, as a share of the brightest one (both encoded). The
+# fit does not see small things; without a limit in step with their light, dark strong colours
+# (a crane at dusk, a blue sign) turned grey or into another hue.
+MAX_SHIFT = 0.15
 CALM_RADIUS = 0.004  # of the image diagonal
 CALM_FIELD = "base:calm"
 _MID = 0.18
@@ -177,7 +180,9 @@ def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarr
     if p.shift:
         e = np.sqrt(np.clip(out, 0, 1))
         d = colour_terms(e) @ np.asarray(p.shift, np.float32)
-        out = np.clip(e + np.clip(d, -MAX_SHIFT, MAX_SHIFT), 0, 1) ** 2
+        most = MAX_SHIFT * e.max(axis=-1, keepdims=True)
+        d = d * np.minimum(1, most / np.maximum(np.abs(d).max(axis=-1, keepdims=True), 1e-6))
+        out = np.clip(e + d, 0, 1) ** 2
     out = _no_mint(out)
     return out.astype(np.float32, copy=False)
 

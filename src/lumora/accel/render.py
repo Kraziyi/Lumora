@@ -194,7 +194,9 @@ class TorchRender:
             terms = torch.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v],
                                 -1)
             terms = terms * (1 - _smooth(e.amin(-1, keepdim=True), 0.8, 0.97))
-            d = (terms @ self.tensor(p.shift)).clamp(-MAX_SHIFT, MAX_SHIFT)
+            d = terms @ self.tensor(p.shift)
+            most = MAX_SHIFT * e.amax(-1, keepdim=True)
+            d = d * (most / d.abs().amax(-1, keepdim=True).clamp_min(1e-6)).clamp_max(1)
             out = (e + d).clamp(0, 1) ** 2
         r, g, b = out.unbind(-1)
         pale = 1 - _smooth((g - torch.minimum(r, b)) / g.clamp_min(1e-6), 0.35, 0.6)

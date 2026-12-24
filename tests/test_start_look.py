@@ -314,6 +314,27 @@ def test_colours_the_photo_does_not_contain_stay_within_reach(scene):
     assert np.sqrt((d ** 2).mean()) < 0.32
 
 
+@pytest.mark.parametrize("light", [0.05, 0.12])
+def test_small_dark_things_keep_their_colour(light):
+    """Thin signs and cranes under a pink dusk: the fit does not see them (a red crane turned
+    olive on a real photo, 2026-12-22)."""
+    img = _low_sun([1, 0.42, 0.2], 0.35)
+    colours = {"red": (1, 0.2, 0.2), "green": (0.2, 1, 0.4), "blue": (0.2, 0.4, 1),
+               "violet": (0.6, 0.2, 1)}
+    at = {}
+    for i, (name, c) in enumerate(colours.items()):
+        at[name] = 30 + 60 * i
+        img[60:95, at[name]:at[name] + 2] = srgb_to_work(np.float32([[c]]) * light)
+    cam = _sunset_camera(img * 1.6, pink=True)
+    base, info = fit_camera_look(img, cam)
+    assert base is not None and base.shift, info
+    got = rgb_to_lab(render(img, EditParams(base=base), meta=RAW))
+    want = rgb_to_lab(srgb_to_work(srgb_to_linear(cam).astype(np.float32)))
+    for name, x in at.items():
+        a, b = (v[62:93, x, 1:].mean(axis=0) for v in (got, want))
+        assert a @ b > 0.4 * (b @ b), (name, a, b)  # blue was left with 0.26 and 0.12
+
+
 def test_the_colour_change_leaves_greys_alone():
     base, _ = fit_camera_look(_low_sun([1, 0.42, 0.2]), _camera(_low_sun([1, 0.42, 0.2])))
     base = base.model_copy(update={"shift": [(0.5, -0.4, 0.3)] * 9})
