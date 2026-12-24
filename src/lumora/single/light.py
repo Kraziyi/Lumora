@@ -44,6 +44,7 @@ SCULPT_GAIN = 1.6
 RAY_GAIN = 5.0
 VEIL = 0.35  # share of the even haze between beams that stays
 HAZE = 0.7  # share of a beam that has the colour of the air around it
+FAINT_DEPTH = 1.5  # how much deeper the colour of the faintest part of a beam is
 HAZE_MOST = 0.6  # share of the air's colour in the farthest land at most
 HAZE_FALL = 2.0  # how fast air clears towards the camera
 GLOW_IN_SHADE = 0.1  # share of the glow that reaches deep shade
@@ -188,7 +189,16 @@ def _ray_field(small: np.ndarray, r: LightRays) -> np.ndarray:
     out = cv2.warpPolar(acc, (w, h), centre, far, flags | cv2.WARP_INVERSE_MAP)
     out = np.maximum(out, 0) * (1 - _cover(small, r.threshold))[..., None]
     out = (1 - HAZE) * out + HAZE * luminance(out)[..., None] * _haze(small, 0.05 * diag)
-    return _tint(out, r.warmth)
+    return _tint(_deepen_faint(out), r.warmth)
+
+
+def _deepen_faint(light: np.ndarray) -> np.ndarray:
+    """The same light with more colour where it is faint. Thin warm light over cool shade adds
+    up to grey, which reads as dirt at the edges of a beam; white light stays white."""
+    y = np.maximum(luminance(light), 1e-6)[..., None]
+    faint = 1 - np.sqrt(np.clip(y / max(float(np.percentile(y, 99.5)), 1e-6), 0, 1))
+    colour = np.maximum(light / y, 0.02) ** (1 + FAINT_DEPTH * faint)
+    return colour * (y / np.maximum(luminance(colour), 1e-6)[..., None])
 
 
 def _haze(small: np.ndarray, sigma: float) -> np.ndarray:
