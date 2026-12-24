@@ -257,6 +257,29 @@ def test_j6_long_exposure_from_a_series_then_grade(cli, tmp_path):
     assert res["rejected"] and not (tmp_path / "bad.tif").exists()
 
 
+def test_j6_light_painting_keeps_one_light_and_one_person(cli, tmp_path):
+    """A lamp moves through a night burst: one frame's light with the detail of all of them,
+    the person from that frame alone, through a prepared request, then graded."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import lamp_burst
+
+    noisy, clean, _ = lamp_burst(10, h=140, w=200, figure={4: (60, 90)})
+    files = [str(write_linear_tiff(f, tmp_path / f"l{i}.tif")) for i, f in enumerate(noisy)]
+    req = cli("tool", "run", "prepare_frame_blend", json.dumps({"files": files})).json()
+    out = tmp_path / "light.tif"
+    body = [[0.44, 0.41], [0.53, 0.41], [0.53, 0.73], [0.44, 0.73]]
+    res = cli("tool", "run", "blend_frames", json.dumps(
+        {"request": req["request"], "output_path": str(out), "plan": {"base": 4, "areas": [
+            {"area": "all", "source": {"light": 4}}, {"area": body, "source": 4}]}})).json()
+    assert res["combined"] == 10 and res["borrowed"][0]["light"] == [4]
+    assert res["borrowed"][0]["noise_lowered"] > 1.5
+    got = read_image(out).data
+    err = lambda a: np.std((a - clean[4])[:50])  # noqa: E731 - above the person
+    assert err(got) < 0.7 * err(noisy[4])
+    assert abs(got[:50].mean() / clean[4][:50].mean() - 1) < 0.02  # the same light
+    assert cli("ai", "prepare", out).json()["request"]
+
+
 def test_j6_night_focus_stack_then_grade(cli, tmp_path):
     """A night pair (moved stars, a lamp and a person in one frame) focus-stacked with masks
     through a prepared request, refused when the frames do not line up, then graded."""

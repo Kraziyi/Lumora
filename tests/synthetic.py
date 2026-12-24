@@ -6,6 +6,8 @@ unit tests (they are not committed).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import cv2
 import numpy as np
 
@@ -1104,3 +1106,41 @@ def _round_star_sky(t: dict) -> np.ndarray:
     from lumora.multi.panorama import _fill_holes
 
     return _fill_holes(t["truth"].astype(np.float32), t["mask"] > 0.5)
+
+
+def lamp_burst(n: int = 24, h: int = 160, w: int = 240, seed: int = 0, noise: float = 1.0,
+               figure: dict[int, tuple[int, int]] | None = None, dark: Sequence[int] = ()
+               ) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
+    """A tripod burst of rough rock while somebody moves a lamp: every frame shows the same
+    rock under another light (the lamp also changes which side of each bump is lit).
+
+    figure: {frame: (y, x)} puts a dark standing person (40 x 14 px) there. dark: frames
+    without the lamp. Returns (noisy frames, the same frames without noise, H x W texture)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    height = sum(cv2.GaussianBlur(rng.normal(0, 1, (h, w)), (0, 0), s) * s ** 1.5
+                 for s in (1.2, 3.0, 8.0))
+    gy, gx = np.gradient(height)
+    norm = np.sqrt(1 + gx ** 2 + gy ** 2)
+    normal = np.stack([-gx, -gy, np.ones_like(gx)], -1) / norm[..., None]
+    albedo = (0.6 + 0.4 * cv2.GaussianBlur(rng.uniform(0, 1, (h, w)), (0, 0), 1.0))[..., None]
+    rock = albedo * np.array([1.3, 0.9, 0.6])
+    yy, xx = np.mgrid[0:h, 0:w]
+    night = 0.004 * (0.4 + 0.6 * np.clip(normal @ np.array([0.5, -0.5, 0.7]), 0, 1))
+    clean, noisy = [], []
+    for i in range(n):
+        light = night.copy()
+        if i not in dark:
+            ly, lx = rng.uniform(0, h), rng.uniform(0, w)
+            d = np.stack([lx - xx, ly - yy, np.full((h, w), 60.0)], -1)
+            r2 = (d ** 2).sum(-1)
+            light += 0.08 * (60.0 ** 2 / r2) * np.clip((normal * d).sum(-1) / np.sqrt(r2), 0, 1)
+        f = rock * light[..., None]
+        if figure and i in figure:
+            y, x = figure[i]
+            f[y:y + 40, x:x + 14] = 0.0015
+        clean.append(f.astype(np.float32))
+        sd = noise * np.sqrt(4e-5 * f + 4e-7)
+        noisy.append((f + rng.normal(0, 1, f.shape) * sd).astype(np.float32))
+    return noisy, clean, albedo[..., 0].astype(np.float32)
