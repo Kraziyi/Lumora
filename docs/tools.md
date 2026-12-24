@@ -171,7 +171,7 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | ai | `submit_framing` | submit a framing plan: check locks, crop inside the frame, aspect matches pixels; recorded as a state (a branch if the edit moved on) | — |
 | ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule; `upright` as above | same |
 | ai | `set_geometry` | the user straightens, corrects perspective or crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg`, `perspective_v`, `perspective_h`, `crop`) until `unlock` | — |
-| ai | `prepare_review` | the final check before export: the camera's picture beside the result, enlarged looks at likely damage, metrics and checks; the sun or moon and up to two faces (healed spots circled) always get an enlarged look | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
+| ai | `prepare_review` | the close look after every turn and before export: the camera's picture beside the result, enlarged before/after pairs of the places that changed worst (rims, blotches, colour), metrics and checks; the sun or moon and up to two faces (healed spots circled) always get an enlarged look | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
 | ai | `submit_review` | submit a review: the verdict (`good`, `fix`, `worse_than_start`) is kept with the state, a repair plan becomes a new state through the usual guards and locks, with its own metrics | — |
 | ai | `auto_review` | check and repair in one step by a built-in provider or the rule | same |
 | ai | `prepare_defringe` | prepare a decision on colour fringes: the measurement and enlarged looks at the worst edges | how much purple/green to remove, optionally only in a mask / `defringe`, fallback: amounts from the measured strength, none when invisible |
@@ -385,8 +385,9 @@ Light shaping (`EditParams.light`, `single/light.py`), all off by default:
 | Parameter | What it does |
 | --- | --- |
 | `sculpt` 0..1 | dodge and burn along the light that is there, up to 1 stop; compared with surroundings of similar brightness, so no rim appears along a skyline; hue kept, lifting fades out near white |
+| `haze` 0..1 | air between near and far: distant land takes the colour of the sky at the skyline, near land stays clear; uses the masks `sky` and `depth` (`compute_masks` with `models: true` gives real distances, the rule only height in the frame) |
 | `rays` (up to 4) | beams from the bright openings of the picture, spreading away from a source at `x`, `y` (may lie outside); `aim_deg`, `spread_deg` and `mask` limit them; they take the colour of the lit haze. No opening, no beam |
-| `glow` 0..1 | bloom around bright areas (Orton effect) |
+| `glow` 0..1 | bloom around bright areas (Orton effect); deep shade keeps its depth and colour |
 
 A natural plan that sends `light` has it dropped with a warning; by hand (`edit_tweak`) it works
 in either finish. States with any of it are listed with `relit: true`, because some
@@ -395,7 +396,9 @@ competitions restrict added light.
 ## Metrics and checks (#73)
 
 Executing tools and `submit_edit` return `metrics` and `checks`; the AI reads the numbers
-first and looks at images only when `checks` is non-empty or for a final review. Metrics
+first, then looks closely with `prepare_review` after every turn: before/after pairs, cut from a
+2048 px render, of the light source and of the places with the strongest rims, new grain or
+blotches and moved colour. It names the faults, repairs them and looks again. Metrics
 are computed deterministically on a ≤512 px analysis copy: `tone` (luminance p1/p50/p99,
 highlight/shadow clipping %, mean saturation; `submit_edit` adds `delta` vs the previous
 state), `geometry` (residual horizon tilt, % of frame lost to rotation + crop), `stars`

@@ -35,7 +35,7 @@ id = "review"
 need = "must"
 stage = 88
 tools = ["prepare_review", "submit_review"]
-why = "is it better than the camera's picture, for an ordinary viewer too? repair rims, grey sky, bad skin before export"
+why = "after every edit look closely at the before/after pairs, name the faults, repair, look again until none is left; is it better than the camera's picture, for an ordinary viewer too?"
 
 [[steps]]
 id = "export"

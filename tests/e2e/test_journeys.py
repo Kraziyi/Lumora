@@ -80,7 +80,7 @@ def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
               answer({"tone": {"contrast": 0.3}}, {"tone": {"exposure_ev": -0.2}}),
               "--by", "claude-chat", "--out", out).json()
     assert res["head"] == "n1" and out.is_file()
-    # numbers first: the AI looks at the images only when a check fires (#73)
+    # numbers first (#73), then the close look that `next` asks for
     assert {"p50", "highlights_clipped_pct", "delta"} <= set(res["metrics"]["tone"])
     assert isinstance(res["checks"], list)
     assert any("prepare_review" in n for n in res["next"])  # what is left before export
