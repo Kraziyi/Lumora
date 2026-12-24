@@ -38,9 +38,9 @@ SHIFT_CARE = (0.001, 0.0003, 0.0001, 0.00003)
 SHIFT_REACH = 0.3
 MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
 GENERAL_MIX = 0.7
-# BaseParams.calm. Above 0.1 real glints go with the grain: pink light in the surf of a dusk
-# photo went from 2 % to 0.4 % of the pixels (camera: 6 %).
-CALMS = (0.0, 0.03, 0.06, 0.1)
+# BaseParams.calm. Chosen at full size on a noisy dusk photo: at 0.06 the surf has the fine
+# colour of the camera's JPEG; above it the real pink light in it goes with the noise.
+CALMS = (0.0, 0.03, 0.06)
 GRAIN = 1.15  # of the camera's fine colour is as calm as the camera
 
 
