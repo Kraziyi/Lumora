@@ -534,6 +534,30 @@ def test_j13_compute_device(cli, tmp_path):
     assert bad.code != 0 and "unknown device" in bad.err and not (tmp_path / "x.tif").exists()
 
 
+def test_j14_tracked_sky_joins_its_own_foreground(cli, tmp_path):
+    """A sky stacked on the stars and a foreground shot on its own, the camera pointed slightly
+    elsewhere: joined through a prepared request, cleaned with the matte, then graded."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import sky_and_foreground
+
+    t = sky_and_foreground(move=(30, -12))
+    sky = str(write_linear_tiff(t["sky"], tmp_path / "sky.tif"))
+    land = str(write_linear_tiff(t["ground"], tmp_path / "land.tif"))
+    req = cli("tool", "run", "prepare_sky_join", json.dumps(
+        {"sky_path": sky, "ground_path": land})).json()
+    out = tmp_path / "joined.tif"
+    res = cli("tool", "run", "join_sky", json.dumps(
+        {"request": req["request"], "plan": {"sky_ev": -0.3}, "output_path": str(out)})).json()
+    x0, y0, x1, y1 = res["join"]["crop"]
+    got = read_image(out).data
+    assert got.shape[:2] == (y1 - y0, x1 - x0) and 25 < res["join"]["moved_px"] < 36
+    np.testing.assert_array_equal(got[-60:], t["ground"][y0:y1, x0:x1][-60:])
+    clean = cli("tool", "run", "remove_background", json.dumps(
+        {"input_path": str(out), "output_path": str(tmp_path / "clean.tif"),
+         "mask_path": res["matte_path"]})).json()
+    assert cli("ai", "prepare", clean["output_path"]).json()["request"]
+
+
 def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
     """Stacking an untracked night with a tree in front of the sky: the composite takes the
     tree from the as-shot stack instead of the star-registered sky, and reports the
