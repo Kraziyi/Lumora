@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 
+import cv2
 import numpy as np
+import pytest
 
 from lumora.ai.checks import (
     THRESHOLDS,
@@ -236,6 +238,27 @@ def test_white_the_photo_had_and_bright_dust_with_tone_are_no_blown_patch():
     glints = _dust_glow(0.8).copy()
     glints[200:290:9, 20:380:9] = 1.0  # single bright pixels on water
     assert run_checks({"patch": blown_patch_metrics(glints, _dust_glow(0.8))}) == []
+
+
+@pytest.mark.parametrize("land", [0.5, 0.86])
+@pytest.mark.parametrize("air", [0.965, 0.985])
+def test_a_scene_graded_to_white_on_purpose_is_no_blown_patch(land, air):
+    """A pure white sandstorm: the whole sky is near paper white, or white in places among
+    nearly white air. That is the look, not a hole in it."""
+    from lumora.ai.checks import blown_patch_metrics
+
+    rng = np.random.default_rng(1)
+    big = cv2.GaussianBlur(rng.normal(0, 1, (300, 400)).astype(np.float32), (0, 0), 14)
+    big /= np.abs(big).max()
+    sky = np.arange(300)[:, None] < 170
+
+    def scene(level, spread, ground):
+        y = np.where(sky, level + spread * big, ground + 0.03 * big)
+        return np.repeat(np.clip(y, 0, 1)[..., None], 3, 2).astype(np.float32)
+
+    edit = scene(air, 0.025, land)
+    assert (edit[..., 1] >= 0.975).mean() > 0.01
+    assert run_checks({"patch": blown_patch_metrics(edit, scene(0.74, 0.05, 0.68))}) == []
 
 
 def test_recovering_a_white_sky_is_not_called_flatter():
