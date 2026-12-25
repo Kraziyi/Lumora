@@ -100,7 +100,7 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
         if s.by == "detect" and s.type == "spot":
             calm, depth = _dust_here(out, s, r)
             if calm:  # dust only took some light: nothing has to be pasted
-                _blend_spot(out, s, r)
+                _blend_spot(out, s, r, dust=True)
                 continue
             if depth < DUST_HIDDEN:  # on sand or leaves it does not show, a patch would
                 continue
@@ -340,12 +340,14 @@ def _two_sided_fill(v: np.ndarray, fit: np.ndarray, side: np.ndarray) -> np.ndar
     return (out[0] * (1 - side) + out[1] * side).astype(np.float32)
 
 
-def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
+def _blend_spot(out: np.ndarray, s: HealSpot, r: int, dust: bool = False) -> None:
     """Heal a skin mark in place without pasting anything (yi 2026-12-22: a copied patch
     read as a flat skin-coloured disc). In log colour, the mark's smooth part is rebuilt
     from the skin round it (its light fall-off and colour continue through), while the
     skin's own fine texture stays, clipped to the strength of the texture round it so a
-    mark's sharp core goes too. It fades out to nothing at the hole's edge."""
+    mark's sharp core goes too. It fades out to nothing at the hole's edge.
+    `dust` is a round shade with a sharp edge, which would stay as if it were texture: what
+    it took away at each distance from its middle is put back first."""
     h, w = out.shape[:2]
     cx, cy = s.points[0][0] * w, s.points[0][1] * h
     pad = 3 * r + 3
@@ -360,15 +362,51 @@ def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
     fit = known & (d <= 2.2)
     if fit.sum() < 12:
         return
+    t = np.clip((1.0 - d) / 0.35, 0, 1)
+    alpha = (t * t * (3 - 2 * t))[..., None]
     lg = np.log(np.maximum(box, 1e-6)).astype(np.float32)
+    healed = lg
+    if dust:
+        healed = lg + _shade_by_distance(lg, d, known, fit, r)[..., None] * (d < 1)[..., None]
+    for _ in range(DUST_PASSES if dust else 1):
+        healed = healed + (_rebuilt(healed, known, fit, r) - healed) * alpha
+    box[:] = np.exp(lg + (healed - lg) * np.float32(s.strength))
+
+
+def _shade_by_distance(lg: np.ndarray, d: np.ndarray, known: np.ndarray, fit: np.ndarray,
+                       r: int) -> np.ndarray:
+    """How much light a round shade took at each distance `d` (1 = the hole's edge) from its
+    middle, in log: a mean over whole rings, so that no grain is taken for shade."""
+    y = lg.mean(axis=2)
+    soft = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    fill = _plane_fill(soft, known, fit, max(2.0, float(r)))
+    miss = fill - y
+    # it was found on a small copy: its true middle may be a few pixels off
+    deep = np.where(d < 1, fill - soft, 0)
+    deep = np.maximum(deep - 0.5 * deep.max(), 0)
+    if deep.sum() > 0:
+        yy, xx = np.mgrid[:d.shape[0], :d.shape[1]].astype(np.float32)
+        cx, cy = (float((c * deep).sum() / deep.sum()) for c in (xx, yy))
+        d = np.hypot(xx - cx, yy - cy) / r
+    bins = np.minimum((d * r).astype(np.int32), r)
+    n = np.bincount(bins.ravel(), minlength=r + 1).astype(np.float32)
+    ring = np.bincount(bins.ravel(), weights=miss.ravel(), minlength=r + 1) / np.maximum(n, 1)
+    some = np.maximum(n[:-1], 1)
+    ring = (cv2.GaussianBlur((ring[:-1] * some)[None].astype(np.float32), (0, 0), 1.0)
+            / cv2.GaussianBlur(some[None], (0, 0), 1.0))[0]
+    return np.interp(d * r, np.arange(r) + 0.5, ring).astype(np.float32)
+
+
+def _rebuilt(lg: np.ndarray, known: np.ndarray, fit: np.ndarray, r: int) -> np.ndarray:
+    """The log colour `lg` with its smooth part carried in from `known`, and its own fine
+    texture, no stronger than on `fit`."""
+    yy, xx = np.mgrid[:lg.shape[0], :lg.shape[1]].astype(np.float32)
     sig = max(1.0, r / 6)  # pores and grain finer than this stay
     new = np.empty_like(lg)
     lows = np.empty_like(lg)
     fills = np.empty_like(lg)
     for k in range(3):
         low = cv2.GaussianBlur(lg[..., k], (0, 0), sig)
-        hf = lg[..., k] - low
-        lim = 2.0 * float(np.std(hf[fit]))
         lows[..., k] = low
         fills[..., k] = _plane_fill(low, known, fit, max(2.0, float(r)))
     # across a hard edge of light no plane fits: rebuild from a median of the skin round
@@ -398,12 +436,11 @@ def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
     dark = fit & (y0_ <= np.median(y0_[fit]))
     cap = _robust_plane(y0_, dark)[0] if dark.sum() >= 12 else yf
     excess = np.maximum(yf - np.maximum(y0_, cap + CAP_MARGIN), 0)
-    new -= excess[..., None]
-    t = np.clip((1.0 - d) / 0.35, 0, 1)
-    alpha = (t * t * (3 - 2 * t) * np.float32(s.strength))[..., None]
-    box[:] = np.exp(lg + (new - lg) * alpha)
+    return new - excess[..., None]
 
 
+DUST_PASSES = 2  # rebuilds of a spot of dust: the second takes what is not round about it
+DUST_ROUNDS = 3  # looks for dust, each with what the last one found taken away
 DUST_FAINT = 0.003  # least depth (share of the light) of a spot many photos agree on
 DUST_ALONE = 0.25  # share of its depth that most of what lies round it may reach
 DUST_SIGMA = 6.0  # how far its middle depth must stand off the spread of the smooth areas
@@ -423,7 +460,8 @@ def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 1024,
     much quieter than one frame, so spots down to DUST_FAINT are found when they stand
     clearly off its spread: they show as soon as fog or a pale sky gets more contrast.
     A spot must be darker than what is round it on every side the frame has, so a dark
-    corner is none.
+    corner is none. A strong speck hides a faint one beside it, so what was found is taken
+    away and the frames are looked at again.
     """
     if not frames:
         return []
@@ -451,7 +489,41 @@ def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 1024,
     n_ok = ok.sum(axis=0)
     need = np.where(n_ok >= 4, n_ok - 1, np.maximum(n_ok, 1))
     enough = n_ok >= max(1, (len(ys) + 1) // 2)
-    found: list[tuple[float, float, float, float]] = []  # depth, x, y, radius in pixels
+    out: list[tuple[float, float, float, float]] = []  # depth, x, y, radius in pixels
+    for _ in range(DUST_ROUNDS):
+        new = []
+        for d in _dust_round(ys, ok, need, enough, threshold, px):
+            # the small scale first: it places and sizes a spot better
+            if all(np.hypot(d[1] - o[1], d[2] - o[2]) > max(d[3], o[3]) for o in out):
+                out.append(d)
+                new.append(d)
+        if not new:
+            break
+        for y in ys:
+            for _, x, y0, r in new:
+                _level(y, x, y0, r)
+    sw, sh = size
+    return [HealSpot(points=[((x + 0.5) / sw, (y + 0.5) / sh)], radius=min(r / sw, 0.25),
+                     by="detect") for _, x, y, r in out]
+
+
+def _level(y: np.ndarray, cx: float, cy: float, r: float) -> None:
+    """Put the light round a spot into it, in place."""
+    pad = int(2.2 * r) + 2
+    y0, x0 = max(0, int(cy - pad)), max(0, int(cx - pad))
+    box = y[y0:int(cy + pad) + 1, x0:int(cx + pad) + 1]
+    yy, xx = np.mgrid[:box.shape[0], :box.shape[1]]
+    d = np.hypot(xx + x0 - cx, yy + y0 - cy) / r
+    ring = (d > 1.0) & (d <= 2.2)
+    if ring.sum() >= 12:
+        box[d <= 1.0] = _robust_plane(box, ring)[0][d <= 1.0]
+
+
+def _dust_round(ys: Sequence[np.ndarray], ok: np.ndarray, need: np.ndarray,
+                enough: np.ndarray, threshold: float, px: float
+                ) -> list[tuple[float, float, float, float]]:
+    """(depth, x, y, radius) of the spots that show in the log frames `ys` as they are."""
+    found: list[tuple[float, float, float, float]] = []
     for scale in (1.0, 2.0):
         dark = np.stack([_around(y, 6 * scale * px) - y for y in ys])
         # the middle one of the smooth frames, so that a bird in one of them does not count
@@ -487,13 +559,7 @@ def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 1024,
             r = _spot_radius(shape, x, y0, peak, 14 * scale * px)
             if _dark_all_round(shape, x, y0, r, peak) and _alone(shape, x, y0, r, peak):
                 found.append((peak, x, y0, 1.5 * r))
-    out: list[tuple[float, float, float, float]] = []
-    for d in found:  # the small scale first: it places and sizes a spot better
-        if all(np.hypot(d[1] - o[1], d[2] - o[2]) > max(d[3], o[3]) for o in out):
-            out.append(d)
-    sw, sh = size
-    return [HealSpot(points=[((x + 0.5) / sw, (y + 0.5) / sh)], radius=min(r / sw, 0.25),
-                     by="detect") for _, x, y, r in out]
+    return found
 
 
 def _median(stack: np.ndarray) -> np.ndarray:

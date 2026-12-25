@@ -69,6 +69,40 @@ def test_healing_found_dust_leaves_the_sky_smooth():
     assert np.abs(a - b).max() < 0.004  # the dust took 0.018 away
 
 
+def _speck(img: np.ndarray, x: float, y: float, r: float, depth: float) -> np.ndarray:
+    """Dust as a stopped-down lens draws it: a flat disc with a short soft edge."""
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    d = np.hypot(xx - x * W, yy - y * H)
+    disc = np.clip((r - d) / 3 + 0.5, 0, 1)
+    return img * (1 - depth * disc)[..., None].astype(np.float32)
+
+
+def test_healing_sharp_edged_dust_leaves_no_ghost_ring():
+    """A darkened pale sky showed the edge of a healed speck as a ring."""
+    clean = _whiteout()[0]
+    img = _speck(clean, 0.41, 0.15, 8, 0.12)
+    out = heal(img, [HealSpot(points=[(0.4115, 0.1485)], radius=14 / W, by="detect")])
+    a, b = (cv2.GaussianBlur(v[..., 1], (0, 0), 1.5)[60:120, 298:358] for v in (out, clean))
+    assert np.abs(a - b).max() < 0.005  # the dust took 0.07 away
+    grain = [float((v[..., 1] - cv2.GaussianBlur(v[..., 1], (0, 0), 1.5))[82:98, 320:336].std())
+             for v in (out, clean)]
+    assert grain[0] > 0.7 * grain[1]
+
+
+def test_faint_dust_beside_a_strong_speck_is_found():
+    dust = [(0.41, 0.15, 0.12), (0.445, 0.165, 0.02)]
+    frames = []
+    for i in range(6):
+        f = _whiteout(i, turn=70 * i)[0]
+        for x, y, depth in dust:
+            f = _speck(f, x, y, 8, depth)
+        frames.append(f)
+    found = [s.points[0] for s in detect_sensor_dust(frames)]
+    assert len(found) == len(dust)
+    for x, y, _ in dust:
+        assert any(abs(a - x) < 0.01 and abs(b - y) < 0.015 for a, b in found)
+
+
 def test_found_dust_hidden_by_texture_is_left_alone():
     """Found in the sky of other frames; in this one the hut's edge lies there."""
     img = _whiteout()[0]
