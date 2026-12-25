@@ -852,7 +852,7 @@ def test_a_listed_pimple_is_sized_to_its_red_halo():
     red = 0.15 * np.exp(-d2 / (2 * halo ** 2))
     img = img * np.stack([np.exp(red), np.exp(-0.5 * red), np.exp(-0.5 * red)], -1)
     b = Blemish(x=100 / n, y=100 / n, diameter_iod=0.03, kind="bump", score=8, face=0,
-                heal_radius=6 / n)
+                heal_radius=9 / n)  # the detector sees the redness too
     out = refine_on_full(img.astype(np.float32), b)
     assert out is not None
     assert out.heal_radius * n >= 1.5 * halo  # red still 0.04 log out there
@@ -908,3 +908,29 @@ def test_a_dot_on_a_flushed_cheek_keeps_its_size():
     out = refine_on_full(img.astype(np.float32), b)
     assert out is not None
     assert out.heal_radius * n <= 13
+
+
+def test_a_listed_spots_heal_stays_near_its_size():
+    """Round 12 (9369): spots the AI left were listed with heals up to 3.5 times their
+    size, grown into the lit skin or flush round them; picked, they would heal as
+    discs. A listed heal is at most twice the detected size, and never wider than the
+    largest blemish needs (`HEAL_MAX_IOD` of the eye distance)."""
+    from lumora.single.blemish import GROW_MAX, HEAL_MAX_IOD, Blemish, refine_on_full
+
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    img = _skin_patch(n) * np.exp(0.08 * np.exp(-d2 / (2 * 6.0 ** 2)))[..., None]  # faint
+    flush = 0.1 * np.exp(-((xx - 103) ** 2 + (yy - 100) ** 2) / (2 * 12.0 ** 2))
+    img = img * np.stack([np.exp(flush), np.exp(-0.5 * flush), np.exp(-0.5 * flush)], -1)
+    img = img.astype(np.float32)
+
+    def listed(iod=None):
+        b = Blemish(x=0.5, y=0.5, diameter_iod=0.03, kind="bump", score=8, face=0,
+                    heal_radius=10 / n)
+        return refine_on_full(img, b, iod)
+
+    out = listed()
+    assert out is not None and out.heal_radius * n <= GROW_MAX * 10
+    out = listed(iod=150)
+    assert out is not None and out.heal_radius * n <= HEAL_MAX_IOD * 150 + 1e-3
