@@ -927,17 +927,32 @@ def _sunlit_scene():
     sig = 0.015 * iod
     img = img * (1 - 0.35 * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sig * sig))
                  )[..., None]
+    # the lit eye's white and highlight (9390): bright, near-white, not skin
+    ex, ey = lm["eye_left"][0] * SIDE, lm["eye_left"][1] * SIDE
+    white = truth["eyes"] & (np.hypot(xx - ex, yy - ey) > 0.09 * iod)
+    img = np.where(white[..., None], (0.8 * img.max() * np.array([1.0, 0.93, 0.88])
+                                      ).astype(np.float32), img)
+    # lit strands of hair over the cheek's edge (9390): thin, bright, warm
+    strands = np.zeros((SIDE, SIDE), np.uint8)
+    for k in range(3):
+        x_ = int(lm["eye_left"][0] * SIDE - (0.75 + 0.07 * k) * iod)
+        cv2.line(strands, (x_, int(ey - 0.4 * iod)), (x_ + 12, int(ey + 0.9 * iod)), 1, 2)
+    lit_px = img[int(sy) - int(0.06 * iod), int(sx)]
+    img = np.where(strands[..., None] > 0, lit_px * 1.05, img)
     face = Face.from_landmarks(lm)
-    return img.astype(np.float32), truth, [face], (sx, sy), iod
+    return img.astype(np.float32), truth, [face], (sx, sy), iod, white, strands > 0
 
 
 def test_sunlit_skin_is_skin_and_its_spots_are_found():
     """Round 11 (9369): the sunlit side of the face read near-white, fell out of the skin
     mask, sat above the detector's range of light and was not the face's colour, so its
     acne was never looked at. It is skin, and a spot on it is found; a white shirt is
-    still not skin."""
-    img, truth, faces, (sx, sy), iod = _sunlit_scene()
+    still not skin, and neither are the lit eye's white nor lit strands of hair (round
+    13, 9390: the eye white went pinkish grey)."""
+    img, truth, faces, (sx, sy), iod, white, strands = _sunlit_scene()
     masks = portrait_masks(img, faces)
+    assert masks["skin"][white].max() < 0.3
+    assert np.percentile(masks["skin"][strands & ~truth["skin"]], 90) < 0.3
     assert masks["skin"][int(sy) - int(0.06 * iod), int(sx)] > 0.6
     lm = truth["landmarks"]
     assert masks["skin"][int((lm["mouth_left"][1] + 0.3) * SIDE), int(0.5 * SIDE)] < 0.2
