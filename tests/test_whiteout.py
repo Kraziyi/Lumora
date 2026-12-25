@@ -117,6 +117,19 @@ def test_the_cut_follows_a_far_faint_ridge_without_steps(seed, blown):
     assert np.abs(np.diff(line)).max() <= 2
 
 
+@pytest.mark.parametrize("seed", range(3))
+def test_dust_that_hides_the_ridge_makes_no_bump(seed):
+    """Smooth dust as bright as the ground: the ridge is gone behind it, and only the upper
+    edge of the dust shows. The cut runs on beside it (a real sandstorm frame, #248)."""
+    img, _, below = _faint_ridge(seed)
+    x = np.arange(W)[None]
+    dust = ((np.abs(x - 300) < 13) & (below > -11) & (below <= 0)).astype(np.float32)
+    img = img * (1 - 0.02 * cv2.GaussianBlur(dust, (0, 0), 1.5))[..., None]
+    line = (sky_masks.without_ground(np.ones((H, W), np.float32), img) > 0.5).sum(axis=0)
+    assert (_ridge() - line).max() < 4  # was 11 rows up in the sky
+    assert np.abs(line - _ridge()).max() < 6
+
+
 @pytest.mark.parametrize("kind", ["fog", "clouds"])
 def test_a_photo_of_only_sky_keeps_its_mask(kind):
     rng = np.random.default_rng(3)

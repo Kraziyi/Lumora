@@ -356,7 +356,7 @@ GROUND_TEXTURE = 0.4  # log: how much more fine texture than the sky makes it gr
 GROUND_SPAN = 0.9  # share of the columns whose lowest part must be ground
 RIDGE_REACH = (24, 14)  # rows above and below the start of the texture to look for the ridge
 RIDGE_BESIDE = 65  # columns: a bump narrower than this is no ridge
-RIDGE_MOVE, RIDGE_COST = 12, 0.15  # rows the line may move per column, and the price of one
+RIDGE_MOVE, RIDGE_COST = 12, 0.5  # rows the line may move per column, and the price of one
 GRAIN_LEFT = 0.15  # of white noise after the coarser band
 # How much rougher than the sky the cut part must be (`_relief`). On 336 labelled photos wrong
 # cuts had 1.1 and 3.1, right ones 4.4 and more, but for two (2.5 and 2.9).
