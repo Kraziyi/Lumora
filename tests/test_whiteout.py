@@ -90,6 +90,22 @@ def test_white_ground_is_cut_from_the_sky():
     assert out[below].max() < 0.05
 
 
+@pytest.mark.parametrize("seed", range(3))
+def test_the_cut_follows_a_far_faint_ridge_without_steps(seed):
+    """The ground differs from the air by 1.5 % at the ridge; ripples show only nearer (#248)."""
+    rng = np.random.default_rng(seed)
+    below = np.arange(H, dtype=np.float32)[:, None] - _ridge()[None].astype(np.float32)
+    near = np.clip(below / 30, 0.25, 1)
+    rough = cv2.GaussianBlur(rng.normal(0, 1, (H, W)).astype(np.float32), (0, 0), 1.2) * 0.05
+    y = 0.6 * np.where(below > 0, 0.985 + near * rough, 1)
+    y = y * (1 + rng.normal(0, 0.003, (H, W)))
+    img = np.repeat(y[..., None], 3, axis=2).astype(np.float32)
+    out = sky_masks.without_ground(np.ones((H, W), np.float32), img)
+    line = (out > 0.5).sum(axis=0)
+    assert np.abs(line - _ridge()).mean() < 2
+    assert np.abs(np.diff(line)).max() <= 2
+
+
 @pytest.mark.parametrize("kind", ["fog", "clouds"])
 def test_a_photo_of_only_sky_keeps_its_mask(kind):
     rng = np.random.default_rng(3)

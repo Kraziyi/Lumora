@@ -354,6 +354,8 @@ def sky_model(img: np.ndarray) -> np.ndarray | None:
 GROUND_SIDE = 1024
 GROUND_TEXTURE = 0.4  # log: how much more fine texture than the sky makes it ground
 GROUND_SPAN = 0.9  # share of the columns whose lowest part must be ground
+RIDGE_REACH = (24, 14)  # rows above and below the start of the texture to look for the ridge
+RIDGE_MOVE, RIDGE_COST = 12, 0.15  # rows the line may move per column, and the price of one
 GRAIN_LEFT = 0.15  # of white noise after the coarser band
 # How much rougher than the sky the cut part must be (`_relief`). On 336 labelled photos wrong
 # cuts had 1.1 and 3.1, right ones 4.4 and more, but for two (2.5 and 2.9).
@@ -397,11 +399,6 @@ def without_ground(mask: np.ndarray, img: np.ndarray) -> np.ndarray:
     line = np.where(ground.any(axis=0), ground.argmax(axis=0), sh)
     if (line < 0.95 * sh).mean() < GROUND_SPAN or (line < 0.05 * sh).mean() > 0.5:
         return mask
-    # the blur starts the texture a little above the edge: go to the strongest step nearby
-    grad = np.abs(cv2.Sobel(cv2.GaussianBlur(y, (0, 0), 1.5), cv2.CV_32F, 0, 1))
-    reach = np.arange(sh)[:, None] - line[None]
-    grad[(reach < 0) | (reach > 14)] = -1
-    edge = np.where(line < sh, grad.argmax(axis=0), sh).astype(np.float32)
     # things standing in front of the sky are cut out of `mask` already: behind them the
     # ground goes on from one side to the other
     things = cv2.dilate((cv2.resize(mask, size, interpolation=cv2.INTER_AREA) < 0.5
@@ -410,10 +407,7 @@ def without_ground(mask: np.ndarray, img: np.ndarray) -> np.ndarray:
     free = ~things[np.minimum(line, sh - 1), x] & (line < sh)
     if free.mean() < 0.2:
         return mask
-    edge = np.interp(x, x[free], edge[free])
-    pad = 10
-    e = np.pad(edge, pad, mode="edge")
-    edge = np.median(np.stack([e[i:i + sw] for i in range(2 * pad + 1)]), axis=0)
+    edge = _ridge_line(y, np.interp(x, x[free], line[free]), free)
     if _relief(y, edge) < GROUND_RELIEF:
         return mask
     edge = cv2.resize(edge[None].astype(np.float32), (w, 1),
@@ -421,6 +415,39 @@ def without_ground(mask: np.ndarray, img: np.ndarray) -> np.ndarray:
     soft = max(1.0, 1.5 * h / sh)
     air = np.clip((edge[None] - np.arange(h, dtype=np.float32)[:, None]) / soft + 0.5, 0, 1)
     return np.minimum(mask, air).astype(np.float32)
+
+
+def _ridge_line(y: np.ndarray, near: np.ndarray, free: np.ndarray) -> np.ndarray:
+    """The row of the ridge in each column: the path across the log lightness `y` that
+    follows the strongest steps within RIDGE_REACH of `near`, where every row it moves up or
+    down costs something. Where no step stands out, or a thing hides it (not `free`), the
+    path runs on smoothly instead of jumping (#248)."""
+    sh, sw = y.shape
+    step = np.abs(cv2.Sobel(cv2.GaussianBlur(y, (0, 0), 1.5), cv2.CV_32F, 0, 1))
+    step = cv2.blur(step, (9, 1))
+    up, down = RIDGE_REACH
+    rows = np.arange(sh)[:, None] - near[None]
+    inside = (rows >= -up) & (rows <= down)
+    # a step counts by how far it stands out from what is usual there
+    worth = step / (step + 2 * float(np.median(step[inside])) + 1e-6)
+    worth = np.where(inside, worth * free[None], -1.0).astype(np.float32)
+    moves = np.arange(-RIDGE_MOVE, RIDGE_MOVE + 1)
+    best, came = worth[:, 0].copy(), np.zeros((sw, sh), np.int16)
+    for c in range(1, sw):
+        wide = np.pad(best, RIDGE_MOVE, constant_values=-np.inf)
+        options = np.stack([wide[RIDGE_MOVE + m:RIDGE_MOVE + m + sh] - RIDGE_COST * abs(m)
+                            for m in moves])
+        pick = options.argmax(axis=0)
+        came[c] = moves[pick]
+        best = options[pick, np.arange(sh)] + worth[:, c]
+    path = np.empty(sw, np.float32)
+    at = int(best.argmax())
+    for c in range(sw - 1, -1, -1):
+        path[c] = at
+        at += int(came[c, at])
+    x = np.arange(sw)
+    path = np.interp(x, x[free], path[free]).astype(np.float32)[None]
+    return cv2.blur(path, (5, 1), borderType=cv2.BORDER_REPLICATE)[0]
 
 
 def _relief(y: np.ndarray, edge: np.ndarray) -> float:
