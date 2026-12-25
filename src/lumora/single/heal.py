@@ -82,7 +82,10 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
         r = max(2, int(round(s.radius * w * 1.2)))
         if s.by == "ai" and s.type == "spot" and len(s.points) == 1:
             grown = _mark_reach(out, s, r)  # a guessed radius: reach as far as the mark
-            if grown > r:  # a mark with a soft edge: heal it in place, nothing pasted
+            # a mark with a soft edge, or one by an edge of light, is healed in place: a
+            # patch copied from elsewhere puts that edge in another place (#8 on 9369, a
+            # dark streak from the shade side)
+            if grown > r or _by_an_edge(out, s, grown):
                 s = s.model_copy(update={"by": "blemish"})
             r = grown
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
@@ -236,6 +239,27 @@ def _robust_plane(v: np.ndarray, fit: np.ndarray
     return plane, e, use, mad
 
 
+def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
+    """Whether the ring a heal of radius `r` rebuilds from crosses a hard edge of light."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = int(2.2 * r) + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return False
+    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    fit = (d > 1.0) & (d <= 2.2)
+    if fit.sum() < 12:
+        return False
+    a3 = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    step = np.abs(y[fit] - a3 @ np.linalg.lstsq(a3, y[fit], rcond=None)[0])
+    return float(np.percentile(step, 90)) > HEAL_STEP
+
+
 def _mark_reach(out: np.ndarray, s: HealSpot, r: int) -> int:
     """The radius a heal of a guessed size needs: grown (up to twice `r`) while the band just
     outside it, all the way round, still departs from the skin's smooth light the way the
@@ -307,16 +331,43 @@ def _edge_offset(ym: np.ndarray, fit: np.ndarray, xx: np.ndarray, yy: np.ndarray
             best, at = sse, 0.5 * (ps[i - 1] + ps[i])
     if at is None:
         return None
-    return (u - at).astype(np.float32)
+    lin = (u - at).astype(np.float32)
+    # A curved edge (a cheek's or temple's turn): a straight one through where it crosses
+    # the ring lies pixels off inside the hole (#8 on 9369, a dark streak). The ring's
+    # pixels on the ramp itself trace the edge: a parabola along it follows the turn.
+    t = (-c[1] * xx + c[0] * yy) / g  # along the edge
+    mid = 0.5 * (lo + hi)
+    ramp = np.abs(v - mid) < 0.3 * (hi - lo)
+    if int(ramp.sum()) < 12:
+        return lin
+    tr, ur = t[fit][ramp], p[ramp]
+    # the hole is what matters: the ramp nearest it counts most (a tight turn is no
+    # parabola all the way round a wide ring)
+    near = np.hypot(xx[fit][ramp] - float(xx[fit].mean()), yy[fit][ramp] - float(
+        yy[fit].mean()))
+    wt = 1.0 / np.maximum(near / max(float(near.min()), 1.0), 1.0) ** 2
+    t0, ts = float(xx[fit].mean() * -c[1] + yy[fit].mean() * c[0]) / g, max(
+        float(np.ptp(tr)), 1.0)
+    tn = (tr - t0) / ts
+    q = np.stack([np.ones_like(tn), tn, tn * tn], 1) * wt[:, None]
+    a = np.linalg.lstsq(q, ur * wt, rcond=None)[0]
+    tt = (t - t0) / ts
+    curved = (u - (a[0] + a[1] * tt + a[2] * tt * tt)).astype(np.float32)
+
+    def misfit(sd: np.ndarray) -> float:  # the ring against two flat sides split at sd = 0
+        return float(((v - np.where(sd[fit] > 0, hi, lo)) ** 2).sum())
+    return curved if misfit(curved) < misfit(lin) else lin
 
 
-def _clip_along(hf: np.ndarray, fit: np.ndarray, signed: np.ndarray) -> np.ndarray:
-    """`hf` clipped to the spread the ring shows at the same distance from an edge."""
+def _clip_along(hf: np.ndarray, fit: np.ndarray, signed: np.ndarray, reach: float = 3.0
+                ) -> np.ndarray:
+    """`hf` clipped to the spread the ring shows at the same distance from an edge, out to
+    `reach` pixels from it (as far as the blur of the smooth part spreads the edge)."""
     band = np.round(signed * 2).astype(np.int32)  # half-pixel steps
-    calm = fit & (np.abs(signed) > 3)
+    calm = fit & (np.abs(signed) > reach)
     spread = 2.0 * float(np.std(hf[calm if calm.sum() >= 12 else fit]))
     lo, hi = np.full_like(hf, -spread), np.full_like(hf, spread)
-    for b_ in np.unique(band[fit & (np.abs(signed) <= 3)]):
+    for b_ in np.unique(band[fit & (np.abs(signed) <= reach)]):
         near = fit & (np.abs(band - b_) <= 1)
         here = band == b_
         mid = float(np.median(hf[near]))
@@ -428,13 +479,15 @@ def _rebuilt(lg: np.ndarray, known: np.ndarray, fit: np.ndarray, r: int) -> np.n
             new[..., k] = fills[..., k] + np.clip(hf, -lim, lim)
         else:  # an edge's own detail depends on the distance from it: allow what the ring
             # shows at that distance, and no more
-            new[..., k] = fills[..., k] + _clip_along(hf, fit, signed)
+            new[..., k] = fills[..., k] + _clip_along(hf, fit, signed, max(3.0, 3 * sig))
     # Never lighten a mark above the shadow it sits in (round 7, 9362: a spot in the shade
     # beside a lit fingertip became a pale disc). The cap is a plane through the ring's
     # darker half: on a smooth fall-off it is the same plane, across a step it is the shade.
     y0_, yf = lows.mean(axis=2), fills.mean(axis=2)
+    # Across a hard edge each side is already rebuilt from its own side of the ring: a cap
+    # through the darker half would hold a mark on the lit side down to the shade.
     dark = fit & (y0_ <= np.median(y0_[fit]))
-    cap = _robust_plane(y0_, dark)[0] if dark.sum() >= 12 else yf
+    cap = yf if signed is not None or dark.sum() < 12 else _robust_plane(y0_, dark)[0]
     excess = np.maximum(yf - np.maximum(y0_, cap + CAP_MARGIN), 0)
     return new - excess[..., None]
 

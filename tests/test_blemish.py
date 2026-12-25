@@ -986,3 +986,25 @@ def test_a_listed_spots_heal_stays_near_its_size():
     assert out is not None and out.heal_radius * n <= GROW_MAX * 10
     out = listed(iod=150)
     assert out is not None and out.heal_radius * n <= HEAL_MAX_IOD * 150 + 1e-3
+
+
+@pytest.mark.parametrize("bend, gap", [(150, 6), (60, 12), (1e9, -6)])
+def test_an_ai_heal_by_a_curved_edge_of_light_keeps_the_edge(bend, gap):
+    """#8 (9369, round 12): an AI heal beside the temple's curved light/shade boundary
+    copied a patch from further along it, and the edge in the patch lay elsewhere: a dark
+    red-brown streak. By an edge of light a mark is healed in place, the edge followed
+    through the hole as it turns."""
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    into_shade = (np.hypot(xx - (c + gap + bend), yy - c) - bend if bend < 1e6
+                  else c + gap - xx)  # < 0 in the shade
+    clean = _skin_patch(n) * (1 - 0.5 / (1 + np.exp(np.clip(into_shade / 1.5, -50, 50))))[
+        ..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    marked = clean * np.exp(-0.3 * np.exp(-d2 / (2 * 5.0 ** 2)))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=19 / n,
+                                                    by="ai")])
+    lt = cv2.GaussianBlur(np.log(luminance(clean)), (0, 0), 1.5)
+    lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
+    assert np.abs(lo - lt)[d2 <= 30 ** 2].max() < 0.08
