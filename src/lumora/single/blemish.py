@@ -69,6 +69,8 @@ STEP_MARK = 0.05  # log: how far beyond both sides of a step a mark's core lies
 EDGE_STEP = 0.08  # max departure (log luminance) of the rim from a smooth fall-off of light
 BG_MEDIAN = 0.2  # window of the edge-keeping skin-level estimate, in IOD
 FEATURES = ("eyes", "brows", "lips", "teeth")
+REFINE_VISIBLE = 0.04  # log: ... and is at least this far off the skin's level
+REFINE_SEEN = 7.0  # a listed doubtful mark stands this far out of its window's texture
 DOUBTFUL_LISTED = 40  # most doubtful spots listed, strongest first
 
 
@@ -81,11 +83,18 @@ class Blemish:
     # (small, dark) | "mole"
     score: float  # peak contrast in robust standard deviations
     face: int
+    heal_radius: float | None = None  # a HealSpot radius (fraction of width) that covers it
+    contrast: float | None = None  # at full size, times the skin's own texture
 
     def to_json(self) -> dict:
-        return {"x": round(self.x, 5), "y": round(self.y, 5),
-                "diameter_iod": round(self.diameter_iod, 4), "kind": self.kind,
-                "score": round(self.score, 1), "face": self.face}
+        out = {"x": round(self.x, 5), "y": round(self.y, 5),
+               "diameter_iod": round(self.diameter_iod, 4), "kind": self.kind,
+               "score": round(self.score, 1), "face": self.face}
+        if self.heal_radius is not None:
+            out["heal_radius"] = round(self.heal_radius, 5)
+        if self.contrast is not None:
+            out["contrast"] = round(self.contrast, 1)
+        return out
 
 
 @dataclass
@@ -98,7 +107,7 @@ class BlemishResult:
     doubtful: list[tuple[Blemish, str]] = field(default_factory=list)
 
     def to_json(self) -> dict:
-        ranked = sorted(self.doubtful, key=lambda d: -d[0].score)[:DOUBTFUL_LISTED]
+        ranked = self.doubtful[:DOUBTFUL_LISTED]
         return {"heal": [s.model_dump(mode="json") for s in self.spots],
                 "found": [b.to_json() for b in self.found],
                 "kept_moles": [b.to_json() for b in self.kept],
@@ -129,6 +138,91 @@ def _face_iod(face) -> tuple[np.ndarray, np.ndarray, float]:
     lm = face.landmarks
     el, er = np.array(lm["eye_left"], np.float64), np.array(lm["eye_right"], np.float64)
     return el, er, float(np.hypot(*(er - el)))
+
+
+def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
+    """`b` re-centred and re-sized on the full-resolution image: the mark is the part of
+    the window round it that stands out of the skin's smooth level (darker, or a bump's
+    light and shade), taken where it is strongest near the given point. The work-scale
+    centre can be a few pixels off at full size, and a heal half off a pimple leaves a
+    crescent (round 9, 9369). None when nothing there stands out at full size; sets
+    `b.contrast` (how far the mark stands out of the window's own texture)."""
+    if b.heal_radius is None:
+        return b
+    h, w = img.shape[:2]
+    r = max(2.0, b.heal_radius * w)
+    cx, cy = b.x * w, b.y * h
+    pad = int(3 * r) + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return b
+    y = np.log(np.maximum(luminance(np.asarray(img[y0:y1, x0:x1], np.float32)), 1e-6))
+    fine = cv2.GaussianBlur(y, (0, 0), max(0.8, r / 5))
+    # the skin's level without the mark: a median keeps a shadow's edge sharp, so the
+    # edge itself does not read as a mark beside it
+    lo_, hi_ = float(y.min()), float(y.max())
+    q = np.round((y - lo_) / max(hi_ - lo_, 1e-6) * 255).astype(np.uint8)
+    k_ = min(255, max(3, int(3 * r) | 1))
+    base = cv2.GaussianBlur(cv2.medianBlur(q, k_).astype(np.float32), (0, 0), max(1.0, r / 3))
+    base = base / 255 * (hi_ - lo_) + lo_
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy)
+    look = d <= 1.5 * r
+    if not look.any():
+        return b
+    dev = fine - base
+    noise = float(np.percentile(np.abs(dev), 25))  # dense acne fills the window
+    # the mark's body is its stronger side (a pimple's lit dome, a spot's dark core);
+    # its other side (the dome's shadow) is part of what a heal must cover
+    pos, neg = np.maximum(dev, 0), np.maximum(-dev, 0)
+    body, other = (pos, neg) if float(pos[look].max()) >= float(neg[look].max()) else (neg, pos)
+    peak = float(body[look].max())
+    if peak <= REFINE_SEEN * noise or peak < REFINE_VISIBLE:
+        return None
+    b.contrast = peak / max(noise, 1e-6)
+    near = d <= 3.0 * r
+    strong = (body >= 0.3 * peak) & near
+    _, lab_ = cv2.connectedComponents(strong.astype(np.uint8), connectivity=8)
+    k = int(np.argmax(np.where(look, body, -1)))
+    keep = lab_ == lab_.flat[k]
+    ys, xs = np.nonzero(keep)
+    wts = body[ys, xs]
+    nx_ = float((xx[ys, xs] * wts).sum() / wts.sum())
+    ny_ = float((yy[ys, xs] * wts).sum() / wts.sum())
+    reach = float(np.hypot(xx[keep] - nx_, yy[keep] - ny_).max())
+    # the other side, where it hugs the body (within half a radius of it)
+    side = (other >= 0.3 * peak) & near & (cv2.dilate(keep.astype(np.uint8), np.ones(
+        (max(3, int(r) | 1),) * 2, np.uint8)) > 0)
+    if side.any() and float(other[side].max()) >= 0.6 * peak:
+        # light and shade about as strong: a raised bump, whose centre the work-scale
+        # detector already placed between them; only its size is taken from here
+        nx_, ny_ = cx, cy
+        both = keep | side
+        reach = float(np.hypot(xx[both] - nx_, yy[both] - ny_).max())
+    elif side.any():
+        reach = max(reach, float(np.hypot(xx[side] - nx_, yy[side] - ny_).max()))
+    b.x, b.y = nx_ / w, ny_ / h
+    b.heal_radius = float(np.clip(reach + 1.5, 0.7 * r, 1.3 * r) / w)
+    return b
+
+
+def _at_peak(b: Blemish, lab: np.ndarray, i: int, z: np.ndarray, x0: int, y0: int,
+             sx: float, sy: float, w: int, h: int) -> Blemish:
+    """`b` moved to the strongest point of blob `i` and sized by the part of the blob
+    at least half as strong, so a heal pointed at it lands on the mark (a blob can hold
+    two marks, and its centroid lie between them)."""
+    ys, xs = np.nonzero(lab == i)
+    if not len(ys):
+        return b
+    v = z[ys, xs]
+    k = int(np.argmax(v))
+    near = (np.hypot(xs - xs[k], ys - ys[k]) <= 0.5 * np.sqrt(len(ys))) & (v >= 0.5 * v[k])
+    diam = 2 * np.sqrt(max(int(near.sum()), 1) / np.pi)
+    b.x = float((x0 + (xs[k] + 0.5) / sx) / w)
+    b.y = float((y0 + (ys[k] + 0.5) / sy) / h)
+    b.heal_radius = float(min(max((0.75 * diam + 1.0) / sx, 1.5) / w, 0.25))
+    return b
 
 
 def _beyond_step(low_y, rw, xx, yy, cx, cy, r_w) -> bool:
@@ -165,6 +259,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
     freckles: how far freckles fade (HealSpot.strength); 0 leaves them out of the spots
            (they stay in `found`).
     """
+    h_full, w_full = img.shape[:2]
     img = np.asarray(img, np.float32)
     h, w = img.shape[:2]
     res = BlemishResult()
@@ -374,12 +469,14 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         # dense acne: bumps with other bumps close by are healed as one patch, piece by
         # piece over the whole patch (round 5: 9369's temple, 30 found, 1 healed)
         bumps = [c for c in cands if c[4] == "bump"]
+        dense_bumps: list = []  # the bumps a patch was made of, to name doubtful ones
         if len(bumps) >= 3:
             pts_ = np.array([c[1] for c in bumps], np.float32)
             dd_ = np.hypot(pts_[:, None, 0] - pts_[None, :, 0], pts_[:, None, 1] - pts_[None, :, 1])
             dense_ = (dd_ < CLUSTER_NEAR * iod).sum(1) - 1 >= 2
             if dense_.any():
                 ids_ = [bumps[k][0] for k in np.nonzero(dense_)[0]]
+                dense_bumps = [bumps[k] for k in np.nonzero(dense_)[0]]
                 patch = cv2.dilate(np.isin(lab, ids_).astype(np.uint8), cv2.getStructuringElement(
                     cv2.MORPH_ELLIPSE, (max(3, int(0.04 * iod) | 1),) * 2)) > 0
                 patch &= valid
@@ -415,10 +512,15 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
         busy = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1.0))
         tex = max(float(np.median(busy[valid])), 1e-4)
         skin_rg = float(np.median(rg[valid]))
-        if len(cands) > MAX_SPOTS_SURE:
-            res.notes.append(f"face {fi}: {len(cands)} candidates is more than skin has; "
+        # a patch's pieces cover dense acne, however many; single spots are capped
+        pieces = [c for c in cands if c[4] == "cluster"]
+        single = [c for c in cands if c[4] != "cluster"]
+        if len(single) > MAX_SPOTS_SURE:
+            res.notes.append(f"face {fi}: {len(single)} candidates is more than skin has; "
                              f"only the {MAX_SPOTS_SURE} clearest kept")
-            cands = sorted(cands, key=lambda c: -c[5])[:MAX_SPOTS_SURE]
+            single = sorted(single, key=lambda c: -c[5])[:MAX_SPOTS_SURE]
+        cands = single + pieces
+        doubtful_pieces: list = []
         hh, ww = y.shape
         yy_, xx_ = np.mgrid[0:hh, 0:ww].astype(np.float32)
         dropped = 0
@@ -426,11 +528,13 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             fx, fy = (x0 + (cx + 0.5) / sx) / w, (y0 + (cy + 0.5) / sy) / h
             b = Blemish(x=float(fx), y=float(fy), diameter_iod=float(d_iod), kind=kind,
                         score=pk, face=fi)
+            piece = kind == "cluster"
             if kind == "mole" and not include_moles:
                 res.kept.append(b)
                 continue
             r_w = 0.75 * diam + 1.0  # a margin round the visible edge (work px)
             r_px = r_w / sx
+            b.heal_radius = float(min(max(r_px, 1.5) / w, 0.25))
             r_h = r_w * 1.2  # lumora.single.heal widens the hole by 1.2
             rr = np.hypot(xx_ - cx, yy_ - cy)
             ring = (rr > r_h) & (rr <= 2.2 * r_h)
@@ -486,7 +590,10 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                             best, src = cost, (qx - cx, qy - cy)
             if not sure:
                 dropped += 1
-                res.doubtful.append((b, why))
+                if piece:  # named by the bumps under it, below
+                    doubtful_pieces.append(((cx, cy), why))
+                else:
+                    res.doubtful.append((_at_peak(b, lab, _i, z, x0, y0, sx, sy, w, h), why))
                 continue
             res.found.append(b)
             fade = freckles if b.kind == "freckle" else 1.0
@@ -497,8 +604,33 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                                       source=None if src is None else (
                                           float(src[0] / sx / w), float(src[1] / sy / h)),
                                       strength=float(min(fade, 1.0)), by="blemish"))
+        # a doubtful piece of a patch is listed as the bumps it covers, each at its own
+        # centre and once (round 9, 9369: grid points 20 px apart missed the pimples)
+        reach = CLUSTER_STEP * iod
+        seen_ids: set = set()
+        for (pcx, pcy), why in doubtful_pieces:
+            for i, (bx_, by_c), _diam, d_iod, _k, pk in dense_bumps:
+                if i in seen_ids or np.hypot(bx_ - pcx, by_c - pcy) > reach:
+                    continue
+                seen_ids.add(i)
+                bb = Blemish(x=0.0, y=0.0, diameter_iod=float(d_iod), kind="bump", score=pk,
+                             face=fi)
+                res.doubtful.append((_at_peak(bb, lab, i, z, x0, y0, sx, sy, w, h), why))
         if dropped:
             who = f"face {fi}" if fi >= 0 else "body"
             res.notes.append(f"{who}: {dropped} doubtful spot(s) left alone (rim not plain "
                              "skin: an edge, hair, a feature; no clean skin round it)")
+    # doubtful spots are for the AI to point heals at: centred and sized at full size,
+    # each mark once
+    listed: list[tuple[Blemish, str]] = []
+    for b0, why in sorted(res.doubtful, key=lambda d: -d[0].score):
+        b = refine_on_full(img, b0)
+        if b is None:
+            continue
+        r = (b.heal_radius or 0.0) * w_full
+        if any(np.hypot((b.x - o.x) * w_full, (b.y - o.y) * h_full)
+               < max(r, (o.heal_radius or 0.0) * w_full) for o, _ in listed):
+            continue
+        listed.append((b, why))
+    res.doubtful = sorted(listed, key=lambda d: -(d[0].contrast or 0.0))
     return res

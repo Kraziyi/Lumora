@@ -803,3 +803,33 @@ def test_spots_left_alone_are_listed_for_the_ai_to_judge():
     assert sum("darker than both sides" in d["why"] for d in near) >= 2
     assert not [b for b in res.found if any(np.hypot(b.x * SIDE - x, b.y * SIDE - y)
                                             < 0.06 * iod for x, y in on_edge)]
+
+
+def test_doubtful_dense_acne_is_listed_bump_by_bump():
+    """Round 9 (9369): the doubtful list held the grid points of a dense patch (about
+    20 px apart, same size and score), so the AI's heals missed the pimples' centres and
+    two entries named the same pimple. Each doubtful bump is listed at its own centre,
+    once, with the radius to heal it."""
+    img, truth, faces, masks = _scene(pores=0.03)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    cx, cy = lm["eye_left"][0] * SIDE + 0.15 * iod, lm["eye_left"][1] * SIDE - 0.64 * iod
+    centres = [(cx + i * 0.075 * iod, cy + j * 0.075 * iod + (i % 2) * 0.035 * iod)
+               for i in range(-3, 4) for j in (-1, 0, 1)]
+    centres = [p for p in centres if truth["skin"][int(p[1]), int(p[0])]]
+    img = _bumps(img, centres, iod)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
+    step = 1 / (1 + np.exp(-(xx - cx - 0.02 * iod) / 1.5))  # a shadow's edge through it
+    img = (img * (1 - 0.4 * step * truth["skin"])[..., None]).astype(np.float32)
+    res = detect_blemishes(img, masks, faces, 0.6)
+    js = res.to_json()["doubtful"]
+    near = [d for d in js if abs(d["x"] * SIDE - cx) < 0.25 * iod
+            and abs(d["y"] * SIDE - cy) < 0.12 * iod]  # on the patch
+    assert len(near) >= 3
+    for d in near:
+        off = min(np.hypot(d["x"] * SIDE - x, d["y"] * SIDE - y) for x, y in centres)
+        assert off < 0.035 * iod, (d, off / iod)  # within a bump's own radius
+        assert 0.02 * iod < d["heal_radius"] * SIDE < 0.08 * iod  # covers one bump
+    pts = np.array([(d["x"], d["y"]) for d in near]) * SIDE
+    gaps = np.hypot(*(pts[:, None] - pts[None]).transpose(2, 0, 1)) + np.eye(len(pts)) * 1e9
+    assert gaps.min() > 0.03 * iod
