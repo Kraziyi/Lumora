@@ -1,11 +1,12 @@
 import numpy as np
 
 from lumora.core.image import linear_to_srgb
-from lumora.core.params import EditParams, LocalAdjustment, ToneParams
-from lumora.masks.render import rasterize
+from lumora.core.params import BackdropParams, EditParams, LocalAdjustment, ToneParams
+from lumora.masks.render import grow_px, rasterize
 from lumora.masks.spec import (
     BrushMask,
     BrushStroke,
+    ChannelMask,
     ColorRangeMask,
     LinearGradientMask,
     LuminanceRangeMask,
@@ -92,3 +93,52 @@ def test_missing_named_mask_is_skipped_with_warning(scene):
     with pytest.warns(UserWarning):
         out = render(scene, p)
     assert np.allclose(out, scene, atol=1e-4)
+
+
+def _noisy_wall() -> np.ndarray:
+    """A dim, slightly warm wall beside a neutral one, with the noise of a high-ISO file."""
+    rng = np.random.default_rng(3)
+    img = np.full((240, 360, 3), 0.05, np.float32)
+    img[:, :180] = (0.058, 0.05, 0.047)
+    return np.clip(img * (1 + rng.normal(0, 0.10, img.shape)), 0, 1).astype(np.float32)
+
+
+def _warm(smooth: float) -> MaskSpec:
+    return MaskSpec.of(ChannelMask(channel="red", minus="blue", lo=0.015, feather=0.01),
+                       smooth=smooth)
+
+
+def test_smooth_keeps_noise_from_speckling_a_colour_mask():
+    """2026-12-25: a wall near the limit of a red-minus-blue mask came out as yellow specks,
+    each pixel's noise deciding for itself."""
+    img = _noisy_wall()
+    wall, other = np.s_[20:220, 20:160], np.s_[20:220, 200:340]
+    assert rasterize(_warm(0), img)[wall].std() > 0.3
+    m = rasterize(_warm(0.012), img)
+    assert m[wall].std() < 0.05 and m[wall].mean() > 0.9
+    assert m[other].mean() < 0.1
+    pick = MaskSpec.of(ColorRangeMask(samples=[(0.27, 0.25, 0.24)], tolerance=2, feather=1),
+                       smooth=0.012)
+    assert rasterize(pick, img)[wall].std() < 0.1
+
+
+def test_smooth_leaves_drawn_shapes_alone_and_tells_the_tiled_render_its_reach():
+    img = _noisy_wall()
+    shape = RadialGradientMask(cx=0.5, cy=0.5, rx=0.2, ry=0.2, feather=0.1)
+    np.testing.assert_array_equal(rasterize(MaskSpec.of(shape, smooth=0.01), img),
+                                  rasterize(MaskSpec.of(shape), img))
+    assert grow_px(_warm(0.002), 10000) >= 60
+    assert grow_px(_warm(0), 10000) == 0
+
+
+def test_a_smoothed_mask_is_the_same_in_tiles():
+    img = np.tile(_noisy_wall(), (3, 3, 1))
+    p = EditParams(local=[LocalAdjustment(mask=_warm(0.004), tone=ToneParams(exposure_ev=1))])
+    np.testing.assert_allclose(render(img, p, tile=256), render(img, p, tile=0), atol=2e-4)
+
+
+def test_a_smoothed_backdrop_mask_is_the_same_in_tiles():
+    img = np.tile(_noisy_wall(), (3, 3, 1))
+    img[::37] *= 6  # bright lines that a cut-off blur would miss
+    p = EditParams(backdrop=BackdropParams(amount=1, mask=_warm(0.02), detail_radius=0.001))
+    np.testing.assert_allclose(render(img, p, tile=256), render(img, p, tile=0), atol=2e-4)

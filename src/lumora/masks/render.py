@@ -141,9 +141,14 @@ def channel_range(img: np.ndarray, s: ChannelMask) -> np.ndarray:
 
 
 def grow_px(spec: MaskSpec | str, full_w: int) -> int:
-    """Pixels a mask's grow/contract reaches (the render halo it needs)."""
-    g = 0.0 if isinstance(spec, str) else spec.grow
-    return int(round(abs(g) * full_w))
+    """Pixels a mask's grow/contract and smoothing reach (the render halo it needs)."""
+    if isinstance(spec, str):
+        return 0
+    return _px(spec.grow, full_w) + int(np.ceil(4 * spec.smooth * full_w))
+
+
+def _px(share: float, full_w: int) -> int:
+    return int(round(abs(share) * full_w))
 
 
 def _grow(m: np.ndarray, px: int, expand: bool) -> np.ndarray:
@@ -196,6 +201,10 @@ def rasterize(spec: MaskSpec | str, img: np.ndarray,
     if isinstance(spec, str):
         return _named(spec, h, w, named)
     acc = np.zeros((h, w), np.float32)
+    if spec.smooth:
+        # each pixel's noise would decide for itself near a range's limit
+        img = cv2.GaussianBlur(np.asarray(img, np.float32), (0, 0),
+                               max(0.3, spec.smooth * current_region(h, w).full_w))
     for i, comp in enumerate(spec.components):
         m = rasterize_shape(comp.shape, img, named)
         if comp.invert:
@@ -208,7 +217,7 @@ def rasterize(spec: MaskSpec | str, img: np.ndarray,
         else:  # intersect
             acc = acc * m
     if spec.grow:
-        acc = _grow(acc, grow_px(spec, current_region(h, w).full_w), spec.grow > 0)
+        acc = _grow(acc, _px(spec.grow, current_region(h, w).full_w), spec.grow > 0)
     if spec.levels is not None:
         black, white, gamma = spec.levels
         acc = np.clip((acc - black) / max(white - black, 1e-6), 0, 1) ** max(gamma, 1e-3)

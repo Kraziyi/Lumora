@@ -252,7 +252,9 @@ scene.horizon_y. Otherwise use a parametric MaskSpec, for example
 available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); "channel" \
 channel, minus, lo, hi (red/green/blue/luminance 0..1, lab_a/lab_b /100; e.g. red minus blue \
 picks red blotches); coordinates are 0..1 from the top-left). A MaskSpec may add "grow" \
-(+-0.05 of the width) and "levels" [black, white, gamma]. Portrait masks (face, skin, eyes, \
+(+-0.05 of the width), "levels" [black, white, gamma] and "smooth" (0.0006 of the width: \
+always for a "color" or "channel" range in a dark or noisy area, or noise speckles the mask). \
+Portrait masks (face, skin, eyes, \
 brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) exist only when the photo \
 has a face: keep portrait edits natural, light and colour only. For any other area (a lake, \
 a ridge, one building) call the tool segment_object with points on it first; its name is \

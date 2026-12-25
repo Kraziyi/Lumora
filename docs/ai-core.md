@@ -86,7 +86,8 @@ The model writes only the fields it changes; everything else keeps its current v
 - `local[]` uses either a semantic `target` (sky, foreground, water, vegetation, subject, …,
   resolved from `compute_masks`; without a model the sky/ground split is a gradient at
   `horizon_y`), the name of a mask the AI cut out with `segment_object`, or a parametric `mask` (`MaskSpec`: gradients, radial, luminance/colour
-  range, brush, combined).
+  range, brush, combined). `smooth` judges the ranges on a slightly softened copy, so that
+  noise does not speckle the mask.
 - `stages` splits a plan into ordered steps, each a node with its own preview.
 - Field docs (ranges, meaning) are generated from the `EditParams` pydantic models.
 
