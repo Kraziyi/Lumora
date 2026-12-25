@@ -73,6 +73,8 @@ BG_BAND = 0.15  # more than this (log)
 FEATURES = ("eyes", "brows", "lips", "teeth")
 RED_HALO = 0.03
 TAIL, TAIL_VISIBLE = 0.08, 0.08  # of a mark's peak, and log off the skin's level
+HEAL_MAX_IOD = 0.08  # the largest blemish (12 % of the eye distance) and a margin
+GROW_MAX = 2.0  # a listed spot's heal is at most this many times its detected size
 HALO_GROW = 2.5  # a red halo reaches at most this many times the mark's own size
 REFINE_VISIBLE = 0.04  # log: ... and is at least this far off the skin's level
 REFINE_SEEN = 7.0  # a listed doubtful mark stands this far out of its window's texture
@@ -145,13 +147,15 @@ def _face_iod(face) -> tuple[np.ndarray, np.ndarray, float]:
     return el, er, float(np.hypot(*(er - el)))
 
 
-def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
+def refine_on_full(img: np.ndarray, b: Blemish, iod_px: float | None = None
+                   ) -> Blemish | None:
     """`b` re-centred and re-sized on the full-resolution image: the mark is the part of
     the window round it that stands out of the skin's smooth level (darker, or a bump's
     light and shade), taken where it is strongest near the given point. The work-scale
     centre can be a few pixels off at full size, and a heal half off a pimple leaves a
     crescent (round 9, 9369). None when nothing there stands out at full size; sets
-    `b.contrast` (how far the mark stands out of the window's own texture)."""
+    `b.contrast` (how far the mark stands out of the window's own texture). With the
+    face's eye distance `iod_px`, no heal is wider than the largest blemish needs."""
     if b.heal_radius is None:
         return b
     h, w = img.shape[:2]
@@ -211,12 +215,14 @@ def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
     cap = 1.3 * r
     # a bright head's glow fades out well below a third of its peak and still shows: a
     # heal that stops short leaves a bright crescent (round 11, 9369, pimple #1)
-    tail = (body >= max(TAIL * peak, TAIL_VISIBLE)) & (d <= 2.5 * r)
+    # A glow fades out near the head; lit skin or shine round it runs on, and growing
+    # into it gave heals far wider than the mark (round 12, 9369): only a closed glow
+    tail = (body >= max(TAIL * peak, TAIL_VISIBLE)) & near
     _, tl = cv2.connectedComponents((tail | keep).astype(np.uint8), connectivity=8)
     glow = tl == tl[ys[0], xs[0]]
     out_ = float(np.hypot(xx[glow] - nx_, yy[glow] - ny_).max())
-    if out_ > reach:
-        reach, cap = out_, 2.5 * r
+    if reach < out_ < GROW_MAX * r - 1.5:
+        reach, cap = out_, GROW_MAX * r
     # a pimple's red halo is part of it: a heal that stops at the head leaves a red
     # crescent (round 10, 9369)
     pix = np.maximum(np.asarray(img[y0:y1, x0:x1], np.float32), 1e-6)
@@ -226,7 +232,7 @@ def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
     rbase = cv2.medianBlur(rq, k_c).astype(np.float32) / 255 * (rq_hi - rq_lo) + rq_lo
     redder = cv2.GaussianBlur(lrg, (0, 0), max(0.8, r / 5)) - rbase
     halo = (redder >= RED_HALO) & (d <= 3.0 * r)
-    own = reach  # the mark itself: head, and a bump's shade
+    own = min(reach, cap)  # the mark itself: head, glow, a bump's shade
     mark = keep | side
     touch = cv2.dilate(mark.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
     if halo.any() and (halo & touch).any():
@@ -237,11 +243,12 @@ def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
         ids = np.unique(hl[halo & touch])
         ring = np.isin(hl, ids[ids > 0])
         out_ = float(np.hypot(xx[ring] - nx_, yy[ring] - ny_).max())
-        closed = out_ < 2.8 * r  # a flush runs on out of the window
-        if closed and out_ <= HALO_GROW * max(own, 0.5 * r):
-            reach = max(reach, out_)
-            cap = min(2.5 * r, HALO_GROW * max(own, 0.5 * r) + 1.5)
+        closed = out_ < 2.5 * r - 1.5  # a flush runs on well past the mark
+        if closed and own < out_ <= HALO_GROW * max(own, 0.5 * r):
+            reach, cap = out_, GROW_MAX * r
     rad = float(np.clip(reach + 1.5, 0.7 * r, cap))
+    if iod_px:
+        rad = min(rad, HEAL_MAX_IOD * iod_px)
     b.x, b.y = nx_ / w, ny_ / h
     b.heal_radius = rad / w
     return b
@@ -664,7 +671,8 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
     # each mark once
     listed: list[tuple[Blemish, str]] = []
     for b0, why in sorted(res.doubtful, key=lambda d: -d[0].score):
-        b = refine_on_full(img, b0)
+        iod_f = _face_iod(faces[b0.face])[2] * w_full if 0 <= b0.face < len(faces) else None
+        b = refine_on_full(img, b0, iod_f)
         if b is None:
             continue
         r = (b.heal_radius or 0.0) * w_full
