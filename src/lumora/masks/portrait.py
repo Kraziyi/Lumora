@@ -39,6 +39,8 @@ import numpy as np
 from lumora.core.color import luminance, rgb_to_lab
 from lumora.core.io import to_display
 
+LIT_TOWARD_WHITE = 0.9  # sunlit skin: at most this far from its colour toward white
+LIT_BODY = 0.08  # ... in areas at least this broad (IOD): not lit strands of hair
 PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "smile_lines", "nose", "lips",
                   "teeth", "cheekbones", "jaw", "forehead", "person", "background", "hair",
                   "clothes")
@@ -251,12 +253,19 @@ def _fill_holes(m: np.ndarray) -> np.ndarray:
     return (pad | (1 - flood))[1:-1, 1:-1].astype(np.uint8)
 
 
-def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
+def _skin_colour(img: np.ndarray, sample: np.ndarray, lit_zone: np.ndarray | None = None,
+                 lit_body: int = 3) -> np.ndarray | None:
     """Likelihood that each pixel has the sampled skin's colour.
 
     Compared in rg chromaticity (R, G over R + G + B in linear light), which does not change
     with shading, so the shadow side of a strongly lit face stays skin; only pixels more than
     about four stops darker than the sampled skin (hair, deep shadow) are left out.
+
+    Within `lit_zone` (round the face), skin in strong light counts too: much brighter
+    than the sample, its colour runs from the skin's toward white (a sunlit temple read
+    as near-white and fell out of the mask, so its acne was never looked at; 9369).
+    Only broad lit areas count, at least `lit_body` pixels across: lit strands of hair
+    and an eye's glint are as pale but thin (9390).
     """
     x = np.maximum(np.asarray(img, np.float32), 0)
     # Skin is red-dominant in any light a portrait is taken in; a sample reaching past the
@@ -279,8 +288,24 @@ def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
     m2 = np.einsum("ij,jk,ik->i", d, inv, d).reshape(rg.shape[:2])
     like = 1.0 - _smooth(np.sqrt(m2), 2.5, 4.0)
     y = luminance(x)
-    stops_below = np.log2(max(float(np.median(y[sample])), 1e-6) / np.maximum(y, 1e-6))
-    return (like * (1.0 - _smooth(stops_below, 3.5, 4.5))).astype(np.float32)
+    y_s = max(float(np.median(y[sample])), 1e-6)
+    stops_below = np.log2(y_s / np.maximum(y, 1e-6))
+    out = like * (1.0 - _smooth(stops_below, 3.5, 4.5))
+    if lit_zone is not None:
+        white = np.full(2, 1 / 3, np.float32)
+        v = (white - mu).astype(np.float32)
+        t = ((rg - mu.astype(np.float32)) @ v) / max(float(v @ v), 1e-9)
+        tc = np.clip(t, 0, LIT_TOWARD_WHITE)
+        dp = (rg - (mu.astype(np.float32) + tc[..., None] * v)).reshape(-1, 2)
+        m2p = np.einsum("ij,jk,ik->i", dp, inv, dp).reshape(rg.shape[:2])
+        lit = (1.0 - _smooth(np.sqrt(m2p), 2.5, 4.0)) * _smooth(-stops_below, 0.7, 1.2) \
+            * (t <= LIT_TOWARD_WHITE) * np.clip(lit_zone, 0, 1)
+        k = max(3, int(lit_body) | 1)
+        broad = cv2.morphologyEx((lit > 0.5).astype(np.uint8), cv2.MORPH_OPEN,
+                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        broad = cv2.dilate(broad, np.ones((3, 3), np.uint8)) > 0
+        out = np.maximum(out, lit * broad)
+    return out.astype(np.float32)
 
 
 def portrait_masks(img: np.ndarray, faces: list[Face],
@@ -310,7 +335,16 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
         feature = np.maximum.reduce([parts["eyes"], parts["brows"], parts["lips"]])
         core = _ellipse(lx, ly, 0.0, 0.3, 0.7, 0.9, 0.05)
         sample = (core > 0.5) & (feature < 0.05)
-        like = _skin_colour(small, sample)
+        # a turned head's near temple lies far out in the frontal frame (9369: lx -1.6)
+        lit_zone = (np.hypot(lx / 1.8, (ly - 0.4) / 1.6) < 1).astype(np.float32)
+        # not the eyes, lashes and lids included: a lit eye's white and glint are pale
+        # too, and healed as skin they turned pinkish grey (9390)
+        eye_k = max(3, int(round(0.25 * f.iod)) | 1)
+        lit_zone *= 1.0 - (cv2.dilate((parts["eyes"] > 0.05).astype(np.uint8),
+                                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
+                                                                (eye_k, eye_k))) > 0)
+        like = _skin_colour(small, sample, lit_zone,
+                            max(3, int(round(LIT_BODY * f.iod))))
         if like is not None:
             skin_c = np.maximum(skin_c, like)
         r = np.hypot(lx, (ly - 0.6) / 1.6)  # within a few face sizes (neck, hands)
