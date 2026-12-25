@@ -6,6 +6,8 @@ import cv2
 import numpy as np
 import pytest
 
+from lumora.core.color import srgb_to_work
+from lumora.core.image import srgb_to_linear
 from lumora.core.params import EditParams, PresenceParams
 from lumora.masks import sky as sky_masks
 from lumora.masks.segment import full_size
@@ -229,3 +231,71 @@ def test_texture_still_brings_out_fine_relief():
     out = render(img, EditParams(presence=PresenceParams(texture=0.6)))
     ref = render(img, EditParams())
     assert out[400:560].std() > 1.15 * ref[400:560].std()
+
+
+def _tree_line(land, noise, w=4200, h=1100):
+    """(linear photo, true sky mask, what the model finds on its small copy) of a wooded ridge
+    under a pale sky, with the noise of single pixels at full size."""
+    rng = np.random.default_rng(0)
+    x = np.arange(w)
+    trees = cv2.GaussianBlur(rng.normal(0, 1, (1, w)).astype(np.float32), (0, 0), 9)[0]
+    line = h * (.55 + .05 * np.sin(x / w * 7)) - np.clip(trees / trees.std(), -1, 3) * w * .0022
+    sky = np.clip(line[None] - np.arange(h)[:, None] + .5, 0, 1).astype(np.float32)
+    s = sky[..., None]
+    d = s * np.array([.62, .63, .68], np.float32) + (1 - s) * np.array(land, np.float32)
+    d = np.clip(d + rng.normal(0, noise, d.shape), 0, 1).astype(np.float32)
+    small = cv2.resize(sky, (1024, round(h * 1024 / w)), interpolation=cv2.INTER_AREA)
+    coarse = (cv2.GaussianBlur(small, (0, 0), 4) > .45).astype(np.float32)
+    return srgb_to_work(srgb_to_linear(d)).astype(np.float32), sky, coarse
+
+
+@pytest.mark.parametrize("land,noise,most", [
+    ((.40, .44, .50), .03, .5), ((.40, .44, .50), .08, 1.2), ((.56, .58, .63), .03, 2.0)])
+def test_the_sky_follows_the_trees_at_full_size_as_in_a_preview(land, noise, most):
+    """2026-12-25: a far ridge was cut along the trees on a 2600 px copy, but in coarse steps
+    above them at full size, which an export showed as a strip of snow."""
+    img, sky, coarse = _tree_line(land, noise)
+    h, w = sky.shape
+    full = full_size(coarse, img)
+    half = full_size(coarse, cv2.resize(img, (w // 2, h // 2), interpolation=cv2.INTER_AREA))
+    assert np.abs(full - sky).sum() / w < most  # wrong pixels per column
+    half = cv2.resize(half, (w, h), interpolation=cv2.INTER_LINEAR)
+    assert np.abs(full - half).sum() / w < 1.0
+
+
+def _edge_scene(land):
+    """A 1200 x 1600 sky down to row 600 over even land, with the noise of a real photo."""
+    img = np.full((1200, 1600, 3), 0.30, np.float32)
+    img[600:] = land
+    return np.clip(img + 0.01 * np.random.default_rng(1).normal(size=img.shape), 0, 1
+                   ).astype(np.float32)
+
+
+def test_a_placed_edge_that_is_still_some_pixels_off_reaches_the_ridge():
+    """A ridge seen for 3 px on the reduced photo lies 6 or 7 px off on the next size."""
+    from lumora.masks.segment import _place_edge
+
+    img, near = _edge_scene(0.15), np.zeros((1200, 1600), np.float32)
+    near[:593] = 1
+    out = _place_edge(near, img, placed=True)
+    assert out[593:598].mean() > 0.95 and out[603:].max() < 0.1
+
+
+def test_a_soft_edge_stays_soft_where_the_colours_do_not_tell():
+    """Fog over a hill: hardening the edge drew a grey rim and blobs there."""
+    from lumora.masks.segment import _place_edge
+
+    soft = np.clip((640 - np.arange(1200, dtype=np.float32)) / 80, 0, 1)
+    soft = np.repeat(soft[:, None], 1600, axis=1)
+    out = _place_edge(soft, _edge_scene(0.30), placed=True)
+    np.testing.assert_allclose(out, soft, atol=0.02)
+
+
+def test_an_edge_that_moved_leaves_no_faint_streak_behind():
+    from lumora.masks.segment import _place_edge
+
+    m = np.ones((1200, 1600), np.float32)
+    m[600:] = 0
+    m[540:544, 300:900] = 0.7
+    out = _place_edge(m, _edge_scene(0.15), placed=True)
+    assert out[530:560].min() > 0.99

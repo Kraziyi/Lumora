@@ -28,6 +28,7 @@ FILES = {  # part -> sha256
     "decoder": "e1afe46232c3bfa3470a6a81c7d3181836a94ea89528aff4e0f2d2c611989efd",
 }
 SIDE = 1024
+EDGE_SIDE = 1400  # px; the edge of a larger photo is first laid on a copy of this size
 Point = tuple[float, float]
 Box = tuple[float, float, float, float]
 
@@ -109,13 +110,31 @@ def _shrink(img: np.ndarray, side: int = SIDE) -> np.ndarray:
 def full_size(prob: np.ndarray, img: np.ndarray) -> np.ndarray:
     """A small mask at the size of linear `img`, its edge laid exactly on the photo's.
 
-    Segmentation edges are a pixel or two off, which shows as a bright or dark rim as soon as
-    one side is graded. In a narrow band along the edge every pixel is therefore placed
-    between the colours found just inside and just outside of the band."""
+    A large photo is done in steps from EDGE_SIDE up. At full size the noise of single pixels
+    hides a pale ridge, and the edge would stay the coarse one of the small mask there, unlike
+    in a preview; this way it keeps the edge found on the reduced photo and only gets finer
+    where the pixels show more."""
     img = np.asarray(img, np.float32)
     h, w = img.shape[:2]
+    m, scale = prob, EDGE_SIDE / max(h, w)
+    placed = False
+    while scale < 0.8:  # always from the same size, so that a preview and an export agree
+        at = cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))),
+                        interpolation=cv2.INTER_AREA)
+        m, placed, scale = _place_edge(m, at, placed), True, 2 * scale
+    return _place_edge(m, img, placed)
+
+
+def _place_edge(prob: np.ndarray, img: np.ndarray, placed: bool = False) -> np.ndarray:
+    """`prob` at the size of `img` with its edge on the photo's.
+
+    Segmentation edges are a pixel or two off, which shows as a bright or dark rim as soon as
+    one side is graded. In a narrow band along the edge every pixel is therefore placed
+    between the colours found just inside and just outside of the band. Where they do not tell,
+    the edge of `prob` is kept, softened unless it was `placed` on a smaller copy already."""
+    h, w = img.shape[:2]
     m = cv2.resize(prob.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
-    r = max(3, round(0.004 * max(h, w)))
+    r = 8 if placed else max(3, round(0.004 * max(h, w)))
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     hard = (m > 0.5).astype(np.uint8)
     inner, outer = cv2.erode(hard, k), 1 - cv2.dilate(hard, k)
@@ -147,16 +166,23 @@ def full_size(prob: np.ndarray, img: np.ndarray) -> np.ndarray:
     alpha = np.clip((alpha - grain) / (1 - 2 * grain), 0, 1)
     trust = np.maximum(trust, np.clip((clean - 2) / 2, 0, 1)
                        * np.clip((np.sqrt(dist) - 0.01) / 0.02, 0, 1)) * (has_fg & has_bg)
-    soft = cv2.GaussianBlur(m, (0, 0), max(0.7, 0.25 * r))
-    out = np.where(band, trust * alpha + (1 - trust) * soft, hard.astype(np.float32))
-    return _joined(out.astype(np.float32), inner, outer)
+    if placed:  # single noisy pixels must not fray an edge that is already good
+        trust *= np.clip((clean - 1.5) / 2, 0, 1)
+    soft = m if placed else cv2.GaussianBlur(m, (0, 0), max(0.7, 0.25 * r))
+    # a mask that was placed keeps the soft parts it has where the colours did not tell
+    out = np.where(band, trust * alpha + (1 - trust) * soft,
+                   m if placed else hard.astype(np.float32)).astype(np.float32)
+    out = _joined(out, inner, outer)
+    return _joined(out, inner, outer, 0.1) if placed else out
 
 
-def _joined(m: np.ndarray, inner: np.ndarray, outer: np.ndarray) -> np.ndarray:
+def _joined(m: np.ndarray, inner: np.ndarray, outer: np.ndarray, level: float = 0.5
+            ) -> np.ndarray:
     """`m` without islands along its edge: a stone on a ridge that has the sky's colour is
-    not sky, and what lies loose in the sky is not land."""
+    not sky, and what lies loose in the sky is not land. A low `level` also takes the faint
+    streaks an edge leaves behind when it moves."""
     for side, value in ((inner, 0.0), (outer, 1.0)):
-        on = (m > 0.5) if value == 0 else (m <= 0.5)
+        on = (m > level) if value == 0 else (m <= 1 - level)
         n, lab = cv2.connectedComponents(on.astype(np.uint8), connectivity=4)
         home = np.zeros(n, bool)
         home[np.unique(lab[side > 0])] = True
