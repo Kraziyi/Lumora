@@ -397,6 +397,16 @@ def test_one_guess_against_many_draws_no_ridge(monkeypatch):
     assert iou(sky.sky_model(img) > 0.5, smooth) > 0.97
 
 
+def test_a_low_cloud_that_most_guesses_call_sky_stays_there(monkeypatch):
+    """2026-12-25: a dark cloud on the hills covers so little of the sky that guesses with
+    and without it look alike, so both counted for the cut."""
+    img, _, smooth = hazy_hills("sharp")
+    low = smooth & (np.arange(300)[:, None] < 190)
+    img[190:200] *= 0.8  # the cloud, with a clear upper line
+    answers(monkeypatch, (smooth, 0.95), (smooth, 0.94), (smooth, 0.96), (low, 0.88))
+    assert iou(sky.sky_model(img) > 0.5, smooth) > 0.98
+
+
 def night_scene(h=400, w=300):
     """Stars over black hills and a lake, with a greenish airglow."""
     rng = np.random.default_rng(5)
