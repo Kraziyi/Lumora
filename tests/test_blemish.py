@@ -852,7 +852,7 @@ def test_a_listed_pimple_is_sized_to_its_red_halo():
     red = 0.15 * np.exp(-d2 / (2 * halo ** 2))
     img = img * np.stack([np.exp(red), np.exp(-0.5 * red), np.exp(-0.5 * red)], -1)
     b = Blemish(x=100 / n, y=100 / n, diameter_iod=0.03, kind="bump", score=8, face=0,
-                heal_radius=6 / n)
+                heal_radius=9 / n)  # the detector sees the redness too
     out = refine_on_full(img.astype(np.float32), b)
     assert out is not None
     assert out.heal_radius * n >= 1.5 * halo  # red still 0.04 log out there
@@ -908,3 +908,81 @@ def test_a_dot_on_a_flushed_cheek_keeps_its_size():
     out = refine_on_full(img.astype(np.float32), b)
     assert out is not None
     assert out.heal_radius * n <= 13
+
+
+
+def _sunlit_scene():
+    """A face whose image-left side is in hard sun: five stops brighter and nearly
+    white, with a dark spot on it (9369's lit temple), and a white shirt below."""
+    img, truth = portrait_scene(SIDE, SIDE, pores=0.03, light_ev=5.0)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
+    lit = (truth["skin"] & (xx < lm["nose"][0] * SIDE - 0.35 * iod))[..., None]
+    grey = luminance(img)[..., None]
+    img = np.where(lit, 0.2 * img + 0.8 * grey, img)  # colour runs toward white
+    shirt = yy > (lm["mouth_left"][1] + 0.9 * 0.2) * SIDE
+    img = np.where((shirt & ~truth["skin"])[..., None], np.float32(0.8), img)
+    sx, sy = lm["eye_left"][0] * SIDE - 0.05 * iod, lm["eye_left"][1] * SIDE + 0.55 * iod
+    sig = 0.015 * iod
+    img = img * (1 - 0.35 * np.exp(-((xx - sx) ** 2 + (yy - sy) ** 2) / (2 * sig * sig))
+                 )[..., None]
+    # the lit eye's white and highlight (9390): bright, near-white, not skin
+    ex, ey = lm["eye_left"][0] * SIDE, lm["eye_left"][1] * SIDE
+    white = truth["eyes"] & (np.hypot(xx - ex, yy - ey) > 0.09 * iod)
+    img = np.where(white[..., None], (0.8 * img.max() * np.array([1.0, 0.93, 0.88])
+                                      ).astype(np.float32), img)
+    # lit strands of hair over the cheek's edge (9390): thin, bright, warm
+    strands = np.zeros((SIDE, SIDE), np.uint8)
+    for k in range(3):
+        x_ = int(lm["eye_left"][0] * SIDE - (0.75 + 0.07 * k) * iod)
+        cv2.line(strands, (x_, int(ey - 0.4 * iod)), (x_ + 12, int(ey + 0.9 * iod)), 1, 2)
+    lit_px = img[int(sy) - int(0.06 * iod), int(sx)]
+    img = np.where(strands[..., None] > 0, lit_px * 1.05, img)
+    face = Face.from_landmarks(lm)
+    return img.astype(np.float32), truth, [face], (sx, sy), iod, white, strands > 0
+
+
+def test_sunlit_skin_is_skin_and_its_spots_are_found():
+    """Round 11 (9369): the sunlit side of the face read near-white, fell out of the skin
+    mask, sat above the detector's range of light and was not the face's colour, so its
+    acne was never looked at. It is skin, and a spot on it is found; a white shirt is
+    still not skin, and neither are the lit eye's white nor lit strands of hair (round
+    13, 9390: the eye white went pinkish grey)."""
+    img, truth, faces, (sx, sy), iod, white, strands = _sunlit_scene()
+    masks = portrait_masks(img, faces)
+    assert masks["skin"][white].max() < 0.3
+    assert np.percentile(masks["skin"][strands & ~truth["skin"]], 90) < 0.3
+    assert masks["skin"][int(sy) - int(0.06 * iod), int(sx)] > 0.6
+    lm = truth["landmarks"]
+    assert masks["skin"][int((lm["mouth_left"][1] + 0.3) * SIDE), int(0.5 * SIDE)] < 0.2
+    res = detect_blemishes(img, masks, faces, 0.5)
+    near = [b for b in res.found + [d for d, _ in res.doubtful]
+            if np.hypot(b.x * SIDE - sx, b.y * SIDE - sy) < 0.03 * iod]
+    assert near
+
+
+def test_a_listed_spots_heal_stays_near_its_size():
+    """Round 12 (9369): spots the AI left were listed with heals up to 3.5 times their
+    size, grown into the lit skin or flush round them; picked, they would heal as
+    discs. A listed heal is at most twice the detected size, and never wider than the
+    largest blemish needs (`HEAL_MAX_IOD` of the eye distance)."""
+    from lumora.single.blemish import GROW_MAX, HEAL_MAX_IOD, Blemish, refine_on_full
+
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    img = _skin_patch(n) * np.exp(0.08 * np.exp(-d2 / (2 * 6.0 ** 2)))[..., None]  # faint
+    flush = 0.1 * np.exp(-((xx - 103) ** 2 + (yy - 100) ** 2) / (2 * 12.0 ** 2))
+    img = img * np.stack([np.exp(flush), np.exp(-0.5 * flush), np.exp(-0.5 * flush)], -1)
+    img = img.astype(np.float32)
+
+    def listed(iod=None):
+        b = Blemish(x=0.5, y=0.5, diameter_iod=0.03, kind="bump", score=8, face=0,
+                    heal_radius=10 / n)
+        return refine_on_full(img, b, iod)
+
+    out = listed()
+    assert out is not None and out.heal_radius * n <= GROW_MAX * 10
+    out = listed(iod=150)
+    assert out is not None and out.heal_radius * n <= HEAL_MAX_IOD * 150 + 1e-3
