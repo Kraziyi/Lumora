@@ -35,6 +35,7 @@ RIDGE_SUPPORT = 0.8  # against the guesses for the larger shape
 RIDGE_SURER = 0.03  # by so much the model must prefer the shape without the hills
 CLOUD_RELIEF = 25.0  # Lab lightness from the shade to the light of a cloud; haze is even
 RIDGE_STEP = 2.0  # Lab difference that four fifths of the ridge line show
+RIDGE_FAR_SURER, RIDGE_FAINT = 0.15, 1.0  # so much surer guesses need only this difference
 
 
 def _step(x, lo, hi):
@@ -263,8 +264,10 @@ def _overlap(a: np.ndarray, b: np.ndarray) -> float:
     return float((a & b).sum()) / max(1, int((a | b).sum()))
 
 
-def _ends_at_a_line(sky: np.ndarray, rest: np.ndarray, lab: np.ndarray) -> bool:
-    """Whether the colour changes along the lower edge of `sky`, where `rest` follows."""
+def _ends_at_a_line(sky: np.ndarray, rest: np.ndarray, lab: np.ndarray,
+                    step: float = RIDGE_STEP) -> bool:
+    """Whether the colour changes by `step` along the lower edge of `sky`, where `rest`
+    follows."""
     h, w = sky.shape
     steps = []
     for x in np.where(sky.any(axis=0))[0]:
@@ -272,7 +275,7 @@ def _ends_at_a_line(sky: np.ndarray, rest: np.ndarray, lab: np.ndarray) -> bool:
         if low + 4 < h and low >= 2 and rest[low + 1:low + 4, x].sum() >= 2:
             steps.append(np.linalg.norm(lab[low - 2:low + 1, x].mean(axis=0)
                                         - lab[low + 2:low + 5, x].mean(axis=0)))
-    return len(steps) >= 0.1 * w and float(np.percentile(steps, 20)) > RIDGE_STEP
+    return len(steps) >= 0.1 * w and float(np.percentile(steps, 20)) > step
 
 
 def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
@@ -286,13 +289,18 @@ def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
     def support(shape: np.ndarray) -> float:
         return sum(r for _, low, r in lows if _overlap(low, shape) > 0.85)
 
-    def outvoted(part: np.ndarray, rest: np.ndarray) -> bool:
-        """Whether many more guesses have `rest` in the sky, and surer ones; when it has the
-        light and shade of a cloud, several that are about as sure are enough"""
+    def ratings(part: np.ndarray, rest: np.ndarray) -> tuple[list, list]:
+        """Of the guesses that show the one shape or the other: those with `rest` in the sky,
+        and those without"""
         keep, drop = [], []
         for _, low, r in lows:
             if max(_overlap(low, whole), _overlap(low, part)) > 0.85:
                 (keep if (low & rest).sum() > 0.5 * rest.sum() else drop).append(r)
+        return keep, drop
+
+    def outvoted(keep: list, drop: list, rest: np.ndarray) -> bool:
+        """Whether many more guesses have `rest` in the sky, and surer ones; when it has the
+        light and shade of a cloud, several that are about as sure are enough"""
         if len(keep) < AGREE or not drop:
             return False
         ahead = np.mean(keep) - np.mean(drop)
@@ -302,6 +310,7 @@ def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
 
     lab = cv2.cvtColor(d, cv2.COLOR_RGB2LAB)
     needed, best, cut = RIDGE_SUPPORT * support(whole), 0.0, None
+    clear = []
     for m, low, rating in lows:
         part = low & whole
         rest = whole & ~low
@@ -312,10 +321,23 @@ def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
         hangs = np.cumsum(part[::-1], axis=0)[::-1] > 0
         if (hangs & rest).sum() > 0.05 * rest.sum():
             continue  # it leaves out something in the sky, not under it
+        keep, drop = ratings(part, rest)
+        # snow in haze has nearly the colour of the sky, but there the model is not in doubt
+        far_surer = min(len(keep), len(drop)) >= AGREE and \
+            np.mean(drop) - np.mean(keep) > RIDGE_FAR_SURER
         votes = support(part)
-        if votes > max(needed, best) and not outvoted(part, rest) and \
-                _ends_at_a_line(part, rest, lab):
+        if not (far_surer or votes > max(needed, best)) or outvoted(keep, drop, rest) or \
+                not _ends_at_a_line(part, rest, lab, RIDGE_FAINT if far_surer else RIDGE_STEP):
+            continue
+        if far_surer:
+            clear.append((rating, m, part))
+        else:
             best, cut = votes, m
+    if clear:
+        # the highest ridge, however many guesses stop at a line further down; of the guesses
+        # that show it the surest
+        top = min((part for _, _, part in clear), key=np.sum)
+        cut = max((c for c in clear if _overlap(c[2], top) > 0.9), key=lambda c: c[0])[1]
     return taken if cut is None else taken & cut
 
 
