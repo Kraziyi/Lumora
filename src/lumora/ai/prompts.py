@@ -73,7 +73,8 @@ def parameter_guide() -> str:
                  "saturation 0.1-0.3 only when the photo is dull. Violet suits dusk, not a midday "
                  "sky. shade 0.5 when clouds in shadow are orange-brown: only sunlit ones stay "
                  "gold (1 mutes the gold of a dim photo too). White things in blue dusk light are "
-                 "blue and turn too: above 0.5 keep boats and glass clean with a local edit (color.saturation -0.5).")
+                 "blue and turn too: above 0.5 keep boats and glass clean with a "
+                 "local edit (color.saturation -0.5).")
     lines.append("selective_color.<family>.<ink>: Photoshop Selective Color (families reds, "
                  "yellows, greens, cyans, blues, magentas, whites, neutrals, blacks; inks "
                  "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "
