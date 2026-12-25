@@ -355,6 +355,7 @@ GROUND_SIDE = 1024
 GROUND_TEXTURE = 0.4  # log: how much more fine texture than the sky makes it ground
 GROUND_SPAN = 0.9  # share of the columns whose lowest part must be ground
 RIDGE_REACH = (24, 14)  # rows above and below the start of the texture to look for the ridge
+RIDGE_BESIDE = 65  # columns: a bump narrower than this is no ridge
 RIDGE_MOVE, RIDGE_COST = 12, 0.15  # rows the line may move per column, and the price of one
 GRAIN_LEFT = 0.15  # of white noise after the coarser band
 # How much rougher than the sky the cut part must be (`_relief`). On 336 labelled photos wrong
@@ -427,7 +428,11 @@ def _ridge_line(y: np.ndarray, near: np.ndarray, free: np.ndarray) -> np.ndarray
     step = cv2.blur(step, (9, 1))
     up, down = RIDGE_REACH
     rows = np.arange(sh)[:, None] - near[None]
-    inside = (rows >= -up) & (rows <= down)
+    # texture above the ridge (blown sand) starts higher: look down as far as beside it
+    beside = cv2.morphologyEx(near[None].astype(np.float32), cv2.MORPH_CLOSE,
+                              np.ones((1, RIDGE_BESIDE), np.uint8),
+                              borderType=cv2.BORDER_REPLICATE)
+    inside = (rows >= -up) & (np.arange(sh)[:, None] <= beside + down)
     # a step counts by how far it stands out from what is usual there
     worth = step / (step + 2 * float(np.median(step[inside])) + 1e-6)
     worth = np.where(inside, worth * free[None], -1.0).astype(np.float32)

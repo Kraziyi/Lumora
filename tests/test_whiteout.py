@@ -90,19 +90,30 @@ def test_white_ground_is_cut_from_the_sky():
     assert out[below].max() < 0.05
 
 
-@pytest.mark.parametrize("seed", range(3))
-def test_the_cut_follows_a_far_faint_ridge_without_steps(seed):
-    """The ground differs from the air by 1.5 % at the ridge; ripples show only nearer (#248)."""
+def _faint_ridge(seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Ground that differs from the air by 1.5 % at the ridge, with ripples only nearer;
+    its texture, and how far each pixel lies below the ridge."""
     rng = np.random.default_rng(seed)
     below = np.arange(H, dtype=np.float32)[:, None] - _ridge()[None].astype(np.float32)
     near = np.clip(below / 30, 0.25, 1)
     rough = cv2.GaussianBlur(rng.normal(0, 1, (H, W)).astype(np.float32), (0, 0), 1.2) * 0.05
     y = 0.6 * np.where(below > 0, 0.985 + near * rough, 1)
     y = y * (1 + rng.normal(0, 0.003, (H, W)))
-    img = np.repeat(y[..., None], 3, axis=2).astype(np.float32)
+    return np.repeat(y[..., None], 3, axis=2).astype(np.float32), rough, below
+
+
+@pytest.mark.parametrize("blown", [False, True])
+@pytest.mark.parametrize("seed", range(3))
+def test_the_cut_follows_a_far_faint_ridge_without_steps(seed, blown):
+    """Also where sand blown up above the ridge has the texture of ground (#248)."""
+    img, rough, below = _faint_ridge(seed)
+    if blown:
+        x = np.arange(W, dtype=np.float32)[None]
+        cloud = np.exp(-((x - 300) / 20) ** 2 - ((below + 16) / 13) ** 2) * (below <= 0)
+        img = img * (1 + rough * cloud)[..., None]
     out = sky_masks.without_ground(np.ones((H, W), np.float32), img)
     line = (out > 0.5).sum(axis=0)
-    assert np.abs(line - _ridge()).mean() < 2
+    assert np.abs(line - _ridge()).max() < 4
     assert np.abs(np.diff(line)).max() <= 2
 
 
