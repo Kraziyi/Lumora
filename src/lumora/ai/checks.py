@@ -64,6 +64,10 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "colour_gain_pct": (30.0, "much more colourful than the camera JPEG: +{v:.0f} % (> {t:g} %): "
                               "does it still look natural? edit_strength 0.5 or less warmth "
                               "and saturation"),
+    "colour_push_pct": (60.0, "more colourful than the photo by {v:.0f} % (> {t:g} %), like dye "
+                              "rather than light: lower the first of pushed_by"),
+    "white_cast": (8.0, "white things took on colour ({v:.0f} in CIELAB, > {t:g}): keep boats, "
+                        "houses and snow clean, with less grading or a mask on them"),
     "went_black_pct": (8.0, "{v:.0f} % of the picture went black (> {t:g} %) though the camera "
                              "JPEG shows shapes there: lift it locally"),
 }
@@ -413,6 +417,9 @@ def run_checks(metrics: dict[str, Any], skip: set[str] | frozenset[str] = frozen
     seen = dict(_walk(metrics))
     if "added_clipped_pct" in seen:
         seen.pop("highlights_clipped_pct", None)
+    if "colour_gain_pct" in seen and "colour_gain_pct" not in skip \
+            and run_check("colour_gain_pct", seen["colour_gain_pct"]):
+        seen.pop("colour_push_pct", None)  # the same fault, said once
     found = (run_check(name, seen[name]) for name in THRESHOLDS
              if name in seen and name not in skip)
     return [f for f in found if f]

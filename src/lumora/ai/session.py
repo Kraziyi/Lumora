@@ -1372,11 +1372,13 @@ class EditSession:
         fr = self.frame().data
         cam = self.camera_view(ANALYSIS_SIDE)
         bird = bird_checks(disp, self.masks(), g) if self.birds() else {}
+        colour: dict[str, Any] = {}
         damage = {} if n.parent is None else artifact_metrics(
             self.start_view(n.params, SIDE), self._display(n.params, SIDE))
         if n.parent is not None:
-            damage = {**damage, **blown_patch_metrics(disp, self.start_view(n.params,
-                                                                            ANALYSIS_SIDE))}
+            start = self.start_view(n.params, ANALYSIS_SIDE)
+            damage = {**damage, **blown_patch_metrics(disp, start)}
+            colour = self._colour(n.params, disp, start)
         skip = LOOK_CHECKS if self.finish(n.id) == "crafted" else frozenset()
         light = next((h for h in self.habits(n.id) if h["name"] == "light"), None)
         if light and light["value"] < 0 and light["now"] > light["low"] - 0.3:
@@ -1388,7 +1390,26 @@ class EditSession:
                        camera=camera_metrics(disp, cam, raw=is_raw(self.image),
                                              subject=self._subject(g))
                        if cam is not None else {},
-                       artifacts=damage, bird=bird)
+                       artifacts=damage, colour=colour, bird=bird)
+
+    def _colour(self, params: EditParams, display: np.ndarray, start: np.ndarray
+                ) -> dict[str, Any]:
+        """How far the colour went from the photo, and which sections pushed it when far."""
+        from lumora.ai.checks import run_checks
+        from lumora.ai.colour_checks import SIDE, colour_causes, colour_metrics
+        from lumora.core.params import GeometryParams
+        from lumora.single.lens import apply_geometry
+
+        sky = self.masks().get("sky")
+        if sky is not None:
+            sky = downscale(np.repeat(np.asarray(sky, np.float32)[..., None], 3, 2), SIDE)
+            if params.geometry != GeometryParams():
+                sky = apply_geometry(sky, params.geometry)
+            sky = sky[..., 0]
+        m = colour_metrics(display, start, sky)
+        if run_checks(m):
+            m["pushed_by"] = colour_causes(lambda p: self._display(p, SIDE), params, start)
+        return m
 
     def _subject(self, g) -> np.ndarray | None:
         """The person mask of the source frame when the photo has a face and the edit
