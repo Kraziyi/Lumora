@@ -27,10 +27,15 @@ _FROM_LAB = np.linalg.inv(_LMS_TO_LAB)
 
 WARM_AXIS = 55.0  # Oklab hue of warm light; the opposite is cool
 SPLIT = 0.05  # how far `balance` 1 moves the limit between warm and cool on that axis
-SOFT = 0.03  # half the width of the change from one to the other
+SOFT = 0.03  # half the width of the change from one to the other, for pale colours
+SOFT_HUE = 0.8  # the same for strong colours, as a share of their chroma: a pink cloud lies
+# on the limit, and a narrow change would split it into orange and violet along its noise
 PULL = 0.65  # share of the way at amount 1: pinks beside the gold stay pinks
-REACH = (60.0, 125.0)  # degrees from the target hue: all of the pull, none of it
-LEAVES = (85.0, 112.0)  # Oklab hues where yellow ends and leaves begin: they do not turn gold
+WARM_REACH = (30.0, 100.0)  # degrees from the target hue: all of the pull, none of it
+COOL_REACH = (60.0, 125.0)
+SHADE = (0.55, 0.95)  # Oklab lightness: what is darker is shade, what is lighter is lit
+SHADE_COOL = 0.6  # chroma of the cool colour that replaces the warm one there
+LEAVES = (80.0, 125.0)  # Oklab hues where yellow ends and leaves begin: they do not turn gold
 
 
 def to_oklab(img: np.ndarray) -> np.ndarray:
@@ -60,20 +65,30 @@ def apply_palette(img: np.ndarray, p: PaletteParams) -> np.ndarray:
         return img
     lab = to_oklab(np.maximum(img, 0).astype(np.float32, copy=False))
     split = -SPLIT * p.balance
-    warm = smoothstep(warmth(lab), split - SOFT, split + SOFT)
     chroma = np.hypot(lab[..., 1], lab[..., 2])
+    soft = np.sqrt(SOFT ** 2 + (SOFT_HUE * chroma) ** 2)
+    warm = smoothstep((warmth(lab) - split) / soft, -1.0, 1.0)
     hue = np.degrees(np.arctan2(lab[..., 2], lab[..., 1]))
     # past yellow, up to the hue opposite the warm axis
     leaf = smoothstep(hue, *LEAVES) + (hue < WARM_AXIS - 180.0)
     turn = np.zeros_like(chroma)
     gain = np.ones_like(chroma)
-    for target, share in ((p.warm_hue, warm * (1.0 - leaf)), (p.cool_hue, 1.0 - warm)):
+    further = 40.0 * max(p.balance, 0.0)  # what counts as warm is reached as well
+    sides = warm * (1.0 - leaf), 1.0 - warm
+    for target, share, reach in ((p.warm_hue, sides[0], [r + further for r in WARM_REACH]),
+                                 (p.cool_hue, sides[1], COOL_REACH)):
         d = (np.float32(oklab_hue(target)) - hue + 180.0) % 360.0 - 180.0
-        near = p.amount * share * (1.0 - smoothstep(np.abs(d), *REACH))
+        near = p.amount * share * (1.0 - smoothstep(np.abs(d), *reach))
         turn += PULL * near * d
         gain += p.saturation * near
     # one turn from both pulls: colours between warm and cool keep their strength
     h = np.radians(hue + turn)
     c = chroma * gain
-    out = from_oklab(np.stack([lab[..., 0], c * np.cos(h), c * np.sin(h)], axis=-1))
+    a, b = c * np.cos(h), c * np.sin(h)
+    if p.shade:  # less sun and more sky light: through grey, not round the hues
+        s = p.shade * p.amount * sides[0] * (1.0 - smoothstep(lab[..., 0], *SHADE))
+        cool = np.radians(oklab_hue(p.cool_hue))
+        a += s * (SHADE_COOL * c * np.float32(np.cos(cool)) - a)
+        b += s * (SHADE_COOL * c * np.float32(np.sin(cool)) - b)
+    out = from_oklab(np.stack([lab[..., 0], a, b], axis=-1))
     return out.astype(np.float32, copy=False)

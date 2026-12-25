@@ -7,7 +7,7 @@ import pytest
 from lumora.core.color import rgb_to_lab, srgb_to_work
 from lumora.core.image import srgb_to_linear
 from lumora.core.params import EditParams, PaletteParams
-from lumora.single.palette import apply_palette, oklab_hue, to_oklab
+from lumora.single.palette import apply_palette, from_oklab, oklab_hue, to_oklab
 from lumora.single.render import render, render_global_color
 
 
@@ -88,3 +88,46 @@ def test_highlights_above_white_and_tiles():
     small = _work([PINK, BLUE])
     assert np.abs(render_global_color(small, p) - render_global_color(small, EditParams())
                   ).max() > 0.01
+
+
+def test_a_noisy_pink_cloud_does_not_split():
+    """2026-12-25: at 0.7 a pink cloud broke into orange-red and violet along its noise."""
+    rng = np.random.default_rng(0)
+    t = np.linspace(0, 1, 20000)[:, None]
+    for hue in (-60, -35, -10, 15):
+        at = np.radians(hue)
+        lab = np.concatenate([np.full_like(t, .76), .10 * np.cos(at) + 0 * t,
+                              .10 * np.sin(at) + 0 * t], axis=1)
+        lab[:, 1:] += rng.normal(0, .008, (len(t), 2))
+        img = from_oklab(lab[None].astype(np.float32)).astype(np.float32)
+        a, b = to_oklab(img)[0], to_oklab(apply_palette(img, PaletteParams(amount=.7)))[0]
+        assert b[:, 1:].std(axis=0).max() < 1.6 * a[:, 1:].std(axis=0).max(), hue
+
+
+def test_pink_stays_pink_beside_the_gold():
+    pink = from_oklab(np.array([[[.76, .110, -.019]]], np.float32)).astype(np.float32)
+    assert _apart(_hue(apply_palette(pink, PaletteParams(amount=.7)))[0, 0], 0) < 10
+
+
+def test_shade_takes_the_orange_out_of_dark_cloud_and_keeps_the_lit_gold():
+    """2026-12-25: golden photos stayed orange-brown beside the violet dusk of the same set."""
+    def cloud(light):  # one orange, lit and in the shade
+        return from_oklab(np.array([[[light, .05, .08]]], np.float32)).astype(np.float32)
+
+    p = PaletteParams(amount=.7, shade=1)
+    lit, dark = (to_oklab(apply_palette(cloud(x), p))[0, 0] for x in (.96, .5))
+    was = np.hypot(.05, .08)
+    assert np.hypot(*lit[1:]) > .95 * was
+    assert np.hypot(*dark[1:]) < .5 * was
+    assert dark[2] < .3 * .08  # hardly yellow any more
+    assert dark[0] == pytest.approx(.5, abs=.01)
+    ramp = from_oklab(np.stack([np.linspace(.3, 1, 500), np.full(500, .05), np.full(500, .08)],
+                               axis=1)[None].astype(np.float32)).astype(np.float32)
+    steps = np.abs(np.diff(to_oklab(apply_palette(ramp, p))[0, :, 1:], axis=0))
+    assert steps.max() < .001
+
+
+def test_shade_leaves_blue_and_grey_alone():
+    img = _work([BLUE, GREY, LEAF])
+    np.testing.assert_allclose(apply_palette(img, PaletteParams(amount=1, shade=1)),
+                               apply_palette(img, PaletteParams(amount=1)), atol=.02)
