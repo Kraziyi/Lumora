@@ -5,11 +5,14 @@ started from. Two things tell the grades a person called unnatural from the one 
 (four versions of a dusk city, 2026-12-25), and work whatever the look is:
 
 - `colour_push_pct`: how much more colourful the whole picture became;
-- `white_cast`: how much colour the white things (boats, houses, snow) took on, in CIELAB.
+- `white_cast`: how much colour the white things (boats, houses, snow) took on, in CIELAB;
+- `white_scene_cast`: the same where most of the frame is white (sandstorm, snow, fog), sky
+  included. There the eye has nothing else to look at and sees a far smaller tint.
 
-Two others were tried on the same pictures and left out: the spread of hues (a blue hour photo
-has one hue before any edit) and sharp edges in the change of colour (the version with the
-visible patch had the lowest value). Those are found by looking.
+Three others were tried on the same pictures and left out: the spread of hues (a blue hour photo
+has one hue before any edit), sharp edges in the change of colour (the version with the visible
+patch had the lowest value) and how far hues turned (the same for the version that was liked and
+for one that was not). Those are found by looking.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from lumora.core.params import (
 SIDE = 384
 GREY = 0.03  # Oklab chroma below which a photo counts as nearly grey
 WHITE_L, WHITE_C = 65.0, 7.0  # CIELAB lightness and chroma of a white or pale grey thing
+WHITE_SCENE = 0.5  # share of the frame from which on it is a white scene
 WHITE_LEAST = 0.002  # share of the frame; fewer white pixels say nothing
 CAUSE = 0.2  # a section that made this share of the push is named
 
@@ -59,8 +63,9 @@ def _push(display: np.ndarray, start: float) -> float:
 
 def colour_metrics(display: np.ndarray, start: np.ndarray, sky: np.ndarray | None = None
                    ) -> dict[str, Any]:
-    """`colour_push_pct` and, when the photo has white things, `white_cast` of an edit against
-    its start. `sky` (0..1, in this framing) is left out of the whites: pale clouds may take the
+    """`colour_push_pct` and, when the photo has white things, `white_cast` (in a white scene
+    `white_scene_cast`) of an edit against its start. Outside white
+    scenes `sky` (0..1, in this framing) is left out of the whites: pale clouds may take the
     colour of the light. Empty when the framings differ."""
     from lumora.core.color import rgb_to_lab, srgb_to_work
     from lumora.core.image import srgb_to_linear
@@ -76,10 +81,11 @@ def colour_metrics(display: np.ndarray, start: np.ndarray, sky: np.ndarray | Non
     ld, la = (rgb_to_lab(srgb_to_work(srgb_to_linear(x)).astype(np.float32)) for x in (d, a))
     cd, ca = (np.hypot(x[..., 1], x[..., 2]) for x in (ld, la))
     white = (la[..., 0] > WHITE_L) & (ca < WHITE_C)
-    if sky is not None:
+    name = "white_scene_cast" if white.mean() >= WHITE_SCENE else "white_cast"
+    if sky is not None and name == "white_cast":
         white &= _fit(sky, size) < 0.5
     if white.mean() >= WHITE_LEAST:
-        out["white_cast"] = round(max(0.0, float(np.median(cd[white] - ca[white]))), 1)
+        out[name] = round(max(0.0, float(np.median(cd[white] - ca[white]))), 1)
     return out
 
 

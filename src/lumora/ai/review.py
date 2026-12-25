@@ -118,6 +118,7 @@ _KIND = {"halo": "halo", "banding_pct": "banding", "noise_gain": "noise",
          "contrast_loss_pct": "flat", "colour_loss_pct": "grey", "darker_by": "dark",
          "colour_gain_pct": "over_processed",
          "colour_push_pct": "over_processed", "white_cast": "over_processed",
+         "white_scene_cast": "over_processed",
          "went_black_pct": "dark",
          "tilt_deg": "tilt", "frame_lost_pct": "composition"}
 
