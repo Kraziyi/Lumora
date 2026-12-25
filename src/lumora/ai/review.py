@@ -114,6 +114,7 @@ Answer with one JSON object only:
 _KIND = {"halo": "halo", "banding_pct": "banding", "noise_gain": "noise",
          "highlights_clipped_pct": "clipping", "shadows_clipped_pct": "clipping",
          "added_clipped_pct": "clipping", "greyed_white_pct": "grey",
+         "blown_patch_pct": "clipping",
          "contrast_loss_pct": "flat", "colour_loss_pct": "grey", "darker_by": "dark",
          "colour_gain_pct": "over_processed", "went_black_pct": "dark",
          "tilt_deg": "tilt", "frame_lost_pct": "composition"}
@@ -205,7 +206,7 @@ def _repair(metric: str, now: dict[str, float]) -> dict[str, float]:
                 "detail.noise_luminance": 0.15}
     if metric == "banding_pct":
         return {**lower("presence.dehaze", "presence.clarity"), "effects.grain": 0.08}
-    if metric in ("highlights_clipped_pct", "added_clipped_pct"):
+    if metric in ("highlights_clipped_pct", "added_clipped_pct", "blown_patch_pct"):
         return {"tone.highlights": -0.2}
     if metric == "greyed_white_pct":  # a JPEG's burnt white has no detail: keep it white
         return {"tone.whites": 0.15}

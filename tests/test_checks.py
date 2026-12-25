@@ -194,6 +194,50 @@ def test_clipping_the_camera_already_had_is_no_warning():
                   "more than the camera")
 
 
+def _dust_glow(peak: float, size: float = 0.05) -> np.ndarray:
+    """A pale sandstorm with one soft glow in the air, `size` of the width in radius."""
+    yy, xx = np.mgrid[0:300, 0:400].astype(np.float32)
+    d2 = ((xx - 240) ** 2 + (yy - 120) ** 2) / (size * 400) ** 2
+    air = 0.72 + 0.03 * np.sin(yy / 40)
+    return np.repeat(np.clip(air + (peak - 0.72) * np.exp(-d2 / 2), 0, 1)[..., None], 3, 2)
+
+
+def test_a_small_patch_the_edit_burnt_white_is_reported_with_its_place():
+    """2026-12-25: a glow pushed to paper white went out; a little smaller and the share of
+    the whole frame would have stayed under its limit."""
+    from lumora.ai.checks import blown_patch_metrics
+
+    start, edit = _dust_glow(0.80), _dust_glow(1.12, 0.03)
+    assert tone_metrics(edit)["highlights_clipped_pct"] < 1.0
+    m = blown_patch_metrics(edit, start)
+    assert _fires(run_checks({"patch": m}), "flat white")
+    x, y = m["blown_patch_at"]
+    assert abs(x - 0.6) < 0.02 and abs(y - 0.4) < 0.02
+
+
+def test_a_burnt_patch_with_a_warm_tint_is_found_too():
+    """A cream grade keeps blue below white, yet the patch is as flat as a neutral one."""
+    from lumora.ai.checks import blown_patch_metrics
+
+    cream = _dust_glow(1.12, 0.03) * np.array([1.0, 0.995, 0.95], np.float32)
+    m = blown_patch_metrics(cream, _dust_glow(0.80))
+    assert _fires(run_checks({"patch": m}), "flat white")
+    lamp = _dust_glow(1.12, 0.03) * np.array([1.0, 0.9, 0.5], np.float32)
+    assert run_checks({"patch": blown_patch_metrics(lamp, _dust_glow(0.80))}) == []
+
+
+def test_white_the_photo_had_and_bright_dust_with_tone_are_no_blown_patch():
+    from lumora.ai.checks import blown_patch_metrics
+
+    white = _dust_glow(1.3)  # the sun itself, white before any edit
+    assert run_checks({"patch": blown_patch_metrics(white, white)}) == []
+    veiled = _dust_glow(0.94, 0.08)
+    assert run_checks({"patch": blown_patch_metrics(veiled, _dust_glow(0.8))}) == []
+    glints = _dust_glow(0.8).copy()
+    glints[200:290:9, 20:380:9] = 1.0  # single bright pixels on water
+    assert run_checks({"patch": blown_patch_metrics(glints, _dust_glow(0.8))}) == []
+
+
 def test_recovering_a_white_sky_is_not_called_flatter():
     """Pulling the camera's white sky down to grey lowered the spread of the whole frame, so
     "flatter than the camera" fired once the AI followed the clipping check (9393, 9411).
