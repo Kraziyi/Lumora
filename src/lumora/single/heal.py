@@ -85,9 +85,12 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
             # a mark with a soft edge, or one by an edge of light, is healed in place: a
             # patch copied from elsewhere puts that edge in another place (#8 on 9369, a
             # dark streak from the shade side)
-            if grown > r or _by_an_edge(out, s, grown):
+            edge = _by_an_edge(out, s, grown)
+            if grown > r or edge:
                 s = s.model_copy(update={"by": "blemish"})
             r = grown
+            if edge and abs(_light_change(out, s, r)) > AI_LIGHT_MAX:
+                continue  # it would move light, not take out a mark (see ai_heal_refused)
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
         for piece in _pieces(pts, 3 * r):
             holes.append((s, r, piece, _hole((h, w), piece, r)))
@@ -237,6 +240,44 @@ def _robust_plane(v: np.ndarray, fit: np.ndarray
         use = nxt
     plane = coef[0] * xx + coef[1] * yy + coef[2]
     return plane, e, use, mad
+
+
+AI_LIGHT_MAX = 0.12  # log: an AI heal by an edge changing its patch's mean more moves light
+
+
+def _light_change(out: np.ndarray, s: HealSpot, r: int) -> float:
+    """How far (log, mean over the hole) healing `s` in place at radius `r` would darken
+    it (negative: lighten). Round 12: by a light/shade or skin/hair boundary, spots on lit
+    bumps were rebuilt at the shade's level (9369 temple #2, #3: a dark disc, a mottle),
+    hair was pulled into the cheek (9390 #24, #32) and a pale disc was left in a shade
+    (9390 #25). A small mark changes its patch's mean little."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = 3 * r + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    box = np.array(out[y0:y1, x0:x1], np.float32, copy=True)
+    local = s.model_copy(update={"points": [((cx - x0) / box.shape[1],
+                                             (cy - y0) / box.shape[0])],
+                                 "radius": s.radius * w / box.shape[1]})
+    before = np.log(np.maximum(luminance(box), 1e-6))
+    _blend_spot(box, local, r)
+    after = np.log(np.maximum(luminance(box), 1e-6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    hole = np.hypot(xx - cx, yy - cy) <= r
+    return float((before - after)[hole].mean()) if hole.any() else 0.0
+
+
+def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
+    """Whether `heal` leaves AI spot `s` alone: by an edge of light (or of hair), healing
+    it would move the light (lit skin rebuilt at the shade's level, hair pulled in, a pale
+    disc in a shade), not take out a mark."""
+    if s.by != "ai" or s.type != "spot" or len(s.points) != 1:
+        return False
+    w = img.shape[1]
+    r = max(2, int(round(s.radius * w * 1.2)))
+    grown = _mark_reach(img, s, r)
+    return _by_an_edge(img, s, grown) and abs(_light_change(img, s, grown)) > AI_LIGHT_MAX
 
 
 def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
@@ -416,52 +457,12 @@ def _blend_spot(out: np.ndarray, s: HealSpot, r: int, dust: bool = False) -> Non
     t = np.clip((1.0 - d) / 0.35, 0, 1)
     alpha = (t * t * (3 - 2 * t))[..., None]
     lg = np.log(np.maximum(box, 1e-6)).astype(np.float32)
-    if not dust:
-        # hair over the ring is no skin to rebuild from, and stays where it is (9390: dark
-        # hair pulled into the cheek by heals beside it)
-        hair = _hair_by(lg, d, fit, r)
-        if hair is not None:
-            known, fit = known & ~hair, fit & ~hair
-            if fit.sum() < 12:
-                return
-            alpha = alpha * (~hair)[..., None]
     healed = lg
     if dust:
         healed = lg + _shade_by_distance(lg, d, known, fit, r)[..., None] * (d < 1)[..., None]
     for _ in range(DUST_PASSES if dust else 1):
         healed = healed + (_rebuilt(healed, known, fit, r) - healed) * alpha
     box[:] = np.exp(lg + (healed - lg) * np.float32(s.strength))
-
-
-HAIR_DARK = 0.15  # log: a strand this far below the ring's skin, at the least
-HAIR_HALF = 4.0  # px: no wider than twice this (a shade's dark side is broad)
-
-
-def _hair_by(lg: np.ndarray, d: np.ndarray, fit: np.ndarray, r: int) -> np.ndarray | None:
-    """Dark strands reaching into a heal's ring (hair), grown as far as the heal's blur
-    spreads them; None if none. A
-    dark part that lies mostly inside the hole is the mark itself, not hair."""
-    y = lg.mean(axis=2)
-    plane, e, use, mad = _robust_plane(y, fit)
-    res = y - plane
-    dark = (res < -max(HAIR_DARK, 5.0 * mad)).astype(np.uint8)
-    n, lab = cv2.connectedComponents(dark, connectivity=8)
-    if n <= 1:
-        return None
-    lab_f = lab.ravel()
-    total = np.bincount(lab_f, minlength=n)
-    out_ = np.bincount(lab_f, weights=(d > 1.0).ravel().astype(np.float64), minlength=n)
-    on_ring = np.bincount(lab_f, weights=fit.ravel().astype(np.float64), minlength=n)
-    # thin: a shade's dark side is broad
-    thick = np.zeros(n)
-    np.maximum.at(thick, lab_f, cv2.distanceTransform(dark, cv2.DIST_L2, 3).ravel())
-    keep = (on_ring > 0) & (out_ >= 0.5 * total) & (thick <= max(HAIR_HALF, 0.4 * r))
-    keep[0] = False
-    if not keep.any():
-        return None
-    k = 2 * int(np.ceil(max(2.0, r / 3))) + 1
-    return cv2.dilate(keep[lab].astype(np.uint8), cv2.getStructuringElement(
-        cv2.MORPH_ELLIPSE, (k, k))) > 0
 
 
 def _shade_by_distance(lg: np.ndarray, d: np.ndarray, known: np.ndarray, fit: np.ndarray,

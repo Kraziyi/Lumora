@@ -428,6 +428,7 @@ class EditSession:
             self._resolve_auto_heal(node)
         if any(hs.by == "ai" and hs.type == "spot" for hs in node.params.heal):
             self._refuse_ai_heals_off_skin(node)
+            self._report_ai_heals_left_undone(node)
         if node.params.deblur.amount > 0:
             self._resolve_deblur(node)
         g = node.params.ground
@@ -712,6 +713,20 @@ class EditSession:
             node.warnings = [*node.warnings, "heal: dropped AI spot(s) at "
                              + ", ".join(dropped) + ": the patch reaches from the skin onto "
                              "hair, and a heal there would pull hair into the skin"]
+
+    def _report_ai_heals_left_undone(self, node: Node) -> None:
+        """Say which AI heal spots the renderer will leave undone: by an edge of light or
+        hair, healing them would move the light, not take out a mark
+        (lumora.single.heal.ai_heal_refused)."""
+        from lumora.single.heal import ai_heal_refused
+
+        img = self.frame().data
+        undone = [f"({hs.points[0][0]:.4f}, {hs.points[0][1]:.4f})" for hs in node.params.heal
+                  if ai_heal_refused(img, hs)]
+        if undone:
+            node.warnings = [*node.warnings, "heal: AI spot(s) at " + ", ".join(undone)
+                             + " left undone: they lie by an edge of light or of hair, and "
+                             "a heal would move it (a dark or pale patch, hair pulled in)"]
 
     def _resolve_deblur(self, node: Node) -> None:
         """Measure the movement deblur.amount is to undo, once per edit; a blur that is too

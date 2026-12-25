@@ -1010,28 +1010,6 @@ def test_an_ai_heal_by_a_curved_edge_of_light_keeps_the_edge(bend, gap):
     assert np.abs(lo - lt)[d2 <= 30 ** 2].max() < 0.08
 
 
-@pytest.mark.parametrize("off, width", [(20, 2.0), (30, 2.0), (30, 4.0), (40, 4.0)])
-def test_a_heal_beside_hair_keeps_the_hair_out_of_the_skin(off, width):
-    """Round 12 (9390, AI heals #24 and #32): a heal whose ring reached a dark strand of
-    hair pulled a piece of it into the cheek. Hair over the ring is no skin to rebuild
-    from and stays where it is; the mark is still healed when the hair is clear of it."""
-    n = 300
-    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
-    c = n / 2
-    hair = np.exp(-((xx - c - off - 0.2 * (yy - c)) ** 2) / (2 * width ** 2))
-    clean = _skin_patch(n) * (1 - 0.85 * hair)[..., None]
-    d2 = (xx - c) ** 2 + (yy - c) ** 2
-    marked = clean * np.exp(-0.3 * np.exp(-d2 / (2 * 5.0 ** 2)))[..., None]
-    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=19 / n,
-                                                    by="ai")])
-    diff = np.log(luminance(out)) - np.log(luminance(clean))
-    assert diff[hair > 0.5].max() < 0.05, "the hair was healed away"
-    skin = (hair < 0.05) & (d2 > 12 ** 2)
-    assert diff[skin].min() > -0.08, "hair was pulled into the skin"
-    if off - 3 * width > 23:  # clear of the hole: the mark goes
-        assert abs(diff[d2 <= 4]).max() < 0.08
-
-
 def test_an_ai_heal_that_reaches_hair_is_refused(portrait_session):
     """Round 12 (9390, AI heals #24 and #32): heals placed on the cheek's edge against the
     hair cut a dark bite of hair into the cheek. An AI heal on the skin whose patch reaches
@@ -1055,3 +1033,34 @@ def test_an_ai_heal_that_reaches_hair_is_refused(portrait_session):
     kept = [hs["points"][0] for hs in res["params"]["heal"] if hs["by"] == "ai"]
     assert len(kept) == 1 and np.allclose(kept[0], cheek)
     assert any("hair" in x for x in res.get("warnings", []))
+
+
+def test_an_ai_heal_that_would_move_light_by_an_edge_is_refused():
+    """Round 12: AI heals by a light/shade or skin/hair boundary rebuilt lit bumps at the
+    shade's level (9369 temple #2, #3: a dark disc with a ring, a mottle of re-placed
+    bumps) and pulled hair into the cheek (9390 #24, #32). A heal by an edge that would
+    change its patch's mean light is left undone (refusing beats a visible patch); a
+    small dark mark there is still healed."""
+    from lumora.single.heal import ai_heal_refused
+
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    clean = _skin_patch(n) * (1 - 0.55 / (1 + np.exp(np.clip((xx - c - 6) / 1.5, -50,
+                                                             50))))[..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    # a patch of light (a lit ridge of bumps) on the shade side, most of the hole
+    lit_bump = (clean * np.exp(0.7 * np.exp(-d2 / (2 * 14.0 ** 2)))[..., None]).astype(
+        np.float32)
+    spot = HealSpot(points=[(0.5, 0.5)], radius=19 / n, by="ai")
+    assert ai_heal_refused(lit_bump, spot)
+    out = heal(lit_bump, [spot])
+    assert np.abs(out - lit_bump).max() == 0
+    dark_mark = (clean * np.exp(-0.3 * np.exp(-d2 / (2 * 5.0 ** 2)))[..., None]).astype(
+        np.float32)
+    assert not ai_heal_refused(dark_mark, spot)
+    assert np.abs(heal(dark_mark, [spot]) - dark_mark).max() > 0
+    # a plain straight edge heals cleanly, so it is not refused
+    plain = (_skin_patch(n) * (1 - 0.9 / (1 + np.exp(np.clip((c + 4 - xx) / 1.5, -50, 50))))[
+        ..., None]).astype(np.float32)
+    assert not ai_heal_refused(plain, spot)
