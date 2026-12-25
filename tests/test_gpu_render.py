@@ -31,6 +31,7 @@ def test_render_operation(op):
 
 CAMERA = {"base": {"profile": "camera", "per_channel": 0.7, "calm": 0.1,
                    "shift": [(0.1 * i - 0.4, 0.05 * i - 0.2, 0.3 - 0.07 * i) for i in range(9)],
+                   "shift_seen": [0.1 * (i % 5) for i in range(12)],
                    "curve": [(0, 0), (0.1, 0.06), (0.5, 0.6), (1, 1)],
                    "color": [(1.2, -0.1, -0.1), (-0.05, 1.1, -0.05), (0, -0.2, 1.2)]}}
 

@@ -33,10 +33,9 @@ GENERAL_CURVE = [(0.0, 0.0), (0.05, 0.025), (0.1, 0.06), (0.2, 0.165), (0.3, 0.3
 ROLL_KNEE = 0.5  # raised exposure: linear value from where white is approached softly
 TOE_CONTRAST = 0.08  # extra log-contrast around middle grey
 SHOULDER_KNEE = 0.6  # linear value where highlight compression starts
-# How far `shift` moves any channel at most, as a share of the brightest one (both encoded). The
-# fit does not see small things; without a limit in step with their light, dark strong colours
-# (a crane at dusk, a blue sign) turned grey or into another hue.
-MAX_SHIFT = 0.15
+MAX_SHIFT = 0.25  # of a channel, encoded: a fit never runs away on colours it did not see
+HUES = 12  # directions of BaseParams.shift_seen
+SEEN_FADE = (0.05, 0.2)  # beyond the strongest colour seen: from here to there `shift` ends
 CALM_RADIUS = 0.004  # of the image diagonal
 CALM_FIELD = "base:calm"
 _MID = 0.18
@@ -79,6 +78,25 @@ def colour_terms(e: np.ndarray) -> np.ndarray:
     u, v = e[..., 0] - e[..., 1], e[..., 2] - e[..., 1]
     t = np.stack([u, v, u * y, v * y, u * y * y, v * y * y, u * u, u * v, v * v], axis=-1)
     return t * (1 - _ramp(e.min(axis=-1, keepdims=True), 0.8, 0.97))
+
+
+def hue_strength(e: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(strength, hue) of colours encoded by square root: the distance from grey as a share of
+    the brightest channel, and the direction, 0..HUES. Dark and bright of one paint agree."""
+    m = np.maximum(e.max(axis=-1), 1e-3)
+    u, v = (e[..., 0] - e[..., 1]) / m, (e[..., 2] - e[..., 1]) / m
+    x, y = u - 0.5 * v, 0.87 * v
+    return np.hypot(x, y), np.arctan2(y, x) * (HUES / (2 * np.pi)) % HUES
+
+
+def _seen(e: np.ndarray, seen: list[float]) -> np.ndarray:
+    """1 for colours like those `shift` was fitted on, 0 for others (H x W x 1). For a hue or a
+    strength it never saw, the fitted formula is a guess: it turned a red crane olive."""
+    strength, hue = hue_strength(e)
+    table = np.asarray([*seen, seen[0], seen[0]], np.float32)
+    i = hue.astype(np.int32)
+    most = table[i] + (hue - i) * (table[i + 1] - table[i])
+    return (1 - _ramp(strength - most, *SEEN_FADE))[..., None]
 
 
 def calm_field(small: np.ndarray, calm: float) -> np.ndarray:
@@ -180,9 +198,9 @@ def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarr
     if p.shift:
         e = np.sqrt(np.clip(out, 0, 1))
         d = colour_terms(e) @ np.asarray(p.shift, np.float32)
-        most = MAX_SHIFT * e.max(axis=-1, keepdims=True)
-        d = d * np.minimum(1, most / np.maximum(np.abs(d).max(axis=-1, keepdims=True), 1e-6))
-        out = np.clip(e + d, 0, 1) ** 2
+        if p.shift_seen:
+            d = d * _seen(e, p.shift_seen)
+        out = np.clip(e + np.clip(d, -MAX_SHIFT, MAX_SHIFT), 0, 1) ** 2
     out = _no_mint(out)
     return out.astype(np.float32, copy=False)
 

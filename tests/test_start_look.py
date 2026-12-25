@@ -332,7 +332,33 @@ def test_small_dark_things_keep_their_colour(light):
     want = rgb_to_lab(srgb_to_work(srgb_to_linear(cam).astype(np.float32)))
     for name, x in at.items():
         a, b = (v[62:93, x, 1:].mean(axis=0) for v in (got, want))
-        assert a @ b > 0.4 * (b @ b), (name, a, b)  # blue was left with 0.26 and 0.12
+        assert a @ b > 0.8 * (b @ b), (name, a, b)  # blue was left with 0.26 and 0.12
+
+
+def test_the_colour_change_holds_for_the_colours_it_was_fitted_on():
+    """Without shift_seen (an edit from before it) the change applies everywhere, as it did."""
+    img = _low_sun([1, 0.42, 0.2], 0.8)
+    base, _ = fit_camera_look(img, _sunset_camera(img, pink=True))
+    assert len(base.shift_seen) == 12
+    old = base.model_copy(update={"shift_seen": []})
+    a, b = (rgb_to_lab(render(img, EditParams(base=x), meta=RAW)) for x in (base, old))
+    assert np.abs(a - b).mean() < 0.3
+    blue = np.full((8, 8, 3), srgb_to_work(np.float32([[[0.02, 0.05, 0.12]]]))[0, 0])
+    plain = base.model_copy(update={"shift": [], "shift_seen": []})
+    a, b, c = (render(blue, EditParams(base=x), meta=RAW) for x in (base, old, plain))
+    np.testing.assert_allclose(a, c, atol=1e-4)  # never seen: left as it is
+    assert np.abs(b - c).max() > 0.01
+
+
+def test_limits_of_the_colour_change_fade_between_keyframes():
+    def look(**kw):
+        return EditParams(base=BaseParams(profile="camera", **kw))
+
+    rows = [(0.1, 0.0, -0.1)] * 9
+    fitted, old, none = look(shift=rows, shift_seen=[0.2] * 12), look(shift=rows), look()
+    assert fitted.lerp(none, 0.5).base.shift_seen == [0.2] * 12
+    assert none.lerp(fitted, 0.5).base.shift_seen == [0.2] * 12
+    assert np.allclose(fitted.lerp(old, 0.5).base.shift_seen, 1.1)
 
 
 def test_the_colour_change_leaves_greys_alone():

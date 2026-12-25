@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import torch
 
@@ -10,8 +12,10 @@ from lumora.core.color import LUMA, WORK_TO_SRGB, relative_shift_matrix, white_b
 from lumora.core.image import _LUT_MIN_SIZE, _table
 from lumora.single.base import (
     CALM_FIELD,
+    HUES,
     MAX_SHIFT,
     ROLL_KNEE,
+    SEEN_FADE,
     SHOULDER_KNEE,
     TOE_CONTRAST,
     calm_field,
@@ -195,13 +199,23 @@ class TorchRender:
                                 -1)
             terms = terms * (1 - _smooth(e.amin(-1, keepdim=True), 0.8, 0.97))
             d = terms @ self.tensor(p.shift)
-            most = MAX_SHIFT * e.amax(-1, keepdim=True)
-            d = d * (most / d.abs().amax(-1, keepdim=True).clamp_min(1e-6)).clamp_max(1)
+            if p.shift_seen:
+                d = d * self.seen(e, u, v, p.shift_seen)
+            d = d.clamp(-MAX_SHIFT, MAX_SHIFT)
             out = (e + d).clamp(0, 1) ** 2
         r, g, b = out.unbind(-1)
         pale = 1 - _smooth((g - torch.minimum(r, b)) / g.clamp_min(1e-6), 0.35, 0.6)
         g = g - _smooth(g, 0.5, 0.75) * pale * (g - torch.maximum(r, b)).clamp_min(0)
         return torch.stack([r, g, b], -1)
+
+    def seen(self, e, u, v, seen):
+        m = e.amax(-1).clamp_min(1e-3)
+        x, y = (u - 0.5 * v) / m, 0.87 * v / m
+        hue = torch.remainder(torch.atan2(y, x) * (HUES / (2 * math.pi)), HUES)
+        table = self.tensor([*seen, seen[0], seen[0]])
+        i = hue.long()
+        most = table[i] + (hue - i) * (table[i + 1] - table[i])
+        return (1 - _smooth(torch.hypot(x, y) - most, *SEEN_FADE))[..., None]
 
     def calm(self, x, calm):
         h, w = x.shape[:2]

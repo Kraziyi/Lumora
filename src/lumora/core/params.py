@@ -41,6 +41,10 @@ class BaseParams(BaseModel):
         default_factory=list, description="profile 'camera': 9 x 3 weights of the colour "
                                           "change after the curve (lumora.single.base."
                                           "colour_terms), greys unchanged; empty = none")
+    shift_seen: list[float] = Field(
+        default_factory=list, max_length=12,
+        description="profile 'camera': strongest colour the fit of `shift` saw in each of 12 "
+                    "hue directions; `shift` fades out beyond it. Empty = no limit")
     calm: float = Field(
         0.0, ge=0, le=1, description="profile 'camera': fine colour differences up to about this "
                                      "size (share of the lightness) are smoothed before the "
@@ -529,6 +533,11 @@ def _mix_base(a: BaseParams, b: BaseParams, mixed: dict, t: float) -> dict:
         none = [(0.0, 0.0, 0.0)] * max(len(a.shift), len(b.shift))
         mixed["shift"] = [tuple(x + (y - x) * t for x, y in zip(r, s, strict=True))
                           for r, s in zip(a.shift or none, b.shift or none, strict=True)]
+    if a.shift_seen != b.shift_seen:
+        # a look without `shift` takes the other's; one from before `shift_seen` has no limit
+        seen = [p.shift_seen or [2.0] * 12 if p.shift else None for p in (a, b)]
+        lo, hi = seen[0] or seen[1] or [], seen[1] or seen[0] or []
+        mixed["shift_seen"] = [x + (y - x) * t for x, y in zip(lo, hi, strict=True)]
     if a.color != b.color:
         same = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
         mixed["color"] = [tuple(x + (y - x) * t for x, y in zip(r, s, strict=True))

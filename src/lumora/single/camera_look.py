@@ -23,7 +23,7 @@ import numpy as np
 from lumora.core.color import luminance, rgb_to_lab, srgb_to_work
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.core.params import BaseParams
-from lumora.single.base import GENERAL_CURVE, apply_base, colour_terms
+from lumora.single.base import GENERAL_CURVE, HUES, apply_base, colour_terms, hue_strength
 
 SIDE = 512
 GRID = (0.03, 0.06, 0.1, 0.15, 0.2, 0.28, 0.36, 0.45, 0.55, 0.65, 0.75, 0.85, 0.93)
@@ -36,6 +36,7 @@ MAX_MIX = 0.35
 # dusks grew; below 0.2, their pink stayed pale (35 landscapes, 2026-12-22).
 SHIFT_CARE = (0.001, 0.0003, 0.0001, 0.00003)
 SHIFT_REACH = 0.3
+SEEN_SHARE = 0.001  # of the patches makes a colour one the fit has seen
 MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
 GENERAL_MIX = 0.7
 # BaseParams.calm. Chosen at full size on a noisy dusk photo: at 0.06 the surf has the fine
@@ -171,6 +172,18 @@ def _shift(img: np.ndarray, cam: np.ndarray) -> list[tuple[float, ...]]:
     return [tuple(round(float(v), 4) for v in row) for row in k]
 
 
+def _seen(img: np.ndarray) -> list[float]:
+    """The strongest colour of the patches in each hue direction (BaseParams.shift_seen)."""
+    strength, hue = hue_strength(np.sqrt(_patches(img)))
+    k = np.round(hue).astype(int) % HUES
+    few = max(1, int(SEEN_SHARE * len(hue)))  # fewer patches than that prove nothing
+    out = []
+    for i in range(HUES):
+        s = np.sort(strength[k == i])[::-1]
+        out.append(round(float(s[few]), 3) if len(s) > few else 0.0)
+    return out
+
+
 def _tone(a: np.ndarray, want: np.ndarray, color: list, mix: float = 0.0) -> BaseParams:
     src = _light(a)
     curve = _curve(src, want)
@@ -206,7 +219,7 @@ def fit_camera_look(img: np.ndarray, camera: np.ndarray) -> tuple[BaseParams | N
                 base, error = tried, now
     out = apply_base(a, base)
     if shift := _shift(out, cam):
-        better = base.model_copy(update={"shift": shift})
+        better = base.model_copy(update={"shift": shift, "shift_seen": _seen(out)})
         now = _color_error(apply_base(a, better), cam)
         if now < 0.95 * error:
             base, error = better, now
