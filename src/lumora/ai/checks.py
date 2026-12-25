@@ -52,6 +52,9 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
                               "look at sky and skin"),
     "added_clipped_pct": (1.0, "highlights clipped {v:.1f} % more than the camera JPEG "
                                "(> {t:g} %)"),
+    "blown_patch_pct": (0.15, "the edit burnt a patch of {v:.1f} % of the frame to flat white "
+                              "(> {t:g} %) where the photo has tone: see blown_patch_at, bring "
+                              "the light there down"),
     "greyed_white_pct": (2.0, "white the camera clipped was pulled down to flat grey on "
                               "{v:.1f} % of the frame (> {t:g} %): a JPEG has no detail "
                               "there; keep it white"),
@@ -102,6 +105,46 @@ def tone_metrics(display: np.ndarray, parent: np.ndarray | None = None) -> dict[
         m["delta"] = {k: _r(m[k] - ref[k]) for k in ("p50", "p99", "highlights_clipped_pct",
                                                      "saturation")}
     return m
+
+
+PAPER = 0.975  # display luma from where a patch reads as bare paper, also with a light tint
+TINT = 0.90  # and its darkest channel: below this it is a colour (a lamp, a sunset), not white
+HAD_TONE = 0.95  # below this the photo itself was not white there
+PATCH_MOST = 0.05  # of the frame: a larger white area is a look (a white sky), not a hole
+AIR = 0.93  # luma round a hole at most: white among nearly white air is that look too
+
+
+def blown_patch_metrics(display: np.ndarray, start: np.ndarray) -> dict[str, Any]:
+    """The largest patch that is flat white in `display` though `start` (the photo before the
+    edit, same framing) has tone there: its share of the frame in % and its middle (x, y),
+    0..1. The eye sees one white hole long before 1 % of the frame is clipped. White the photo
+    had, a scene that is bright but keeps tone, scattered glints, and a sky or scene graded to
+    white as a whole do not count; `highlights_clipped_pct` still sees what is clipped."""
+    import cv2
+
+    d = _small(np.clip(display, 0, 1))
+    s = cv2.resize(np.clip(np.asarray(start, np.float32), 0, 1), (d.shape[1], d.shape[0]),
+                   interpolation=cv2.INTER_AREA)
+    luma = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    white = ((d @ luma >= PAPER) & (d.min(axis=-1) >= TINT)
+             & (s @ luma < HAD_TONE)).astype(np.uint8)
+    k = max(3, round(0.006 * max(d.shape[:2])) | 1)
+    white = cv2.morphologyEx(white, cv2.MORPH_OPEN,
+                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    n, lab, stats, mid = cv2.connectedComponentsWithStats(white)
+    y = d @ luma
+    for i in sorted(range(1, n), key=lambda i: -stats[i, cv2.CC_STAT_AREA]):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area > PATCH_MOST * white.size:
+            continue
+        away = cv2.distanceTransform((lab != i).astype(np.uint8), cv2.DIST_L2, 5)
+        r = max(4.0, float(np.sqrt(area / np.pi)))
+        if float(np.median(y[(away > 0.5 * r) & (away <= 1.5 * r)])) > AIR:
+            continue
+        return {"blown_patch_pct": _r(100 * area / white.size, 2),
+                "blown_patch_at": [_r((mid[i][0] + 0.5) / d.shape[1]),
+                                   _r((mid[i][1] + 0.5) / d.shape[0])]}
+    return {"blown_patch_pct": 0.0}
 
 
 def region_metrics(display: np.ndarray, sky: np.ndarray) -> dict[str, Any]:
