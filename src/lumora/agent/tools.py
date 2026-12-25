@@ -156,6 +156,7 @@ def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
 
 
 # ---- built-in tools -------------------------------------------------------------------
+from lumora.ai.looks import LookSpec  # noqa: E402
 from lumora.core.export import ExportOptions  # noqa: E402
 from lumora.core.params import EditParams  # noqa: E402
 from lumora.multi.frame_checks import FrameMask  # noqa: E402
@@ -311,7 +312,7 @@ class ImageInput(BaseModel):
     input_path: str
 
 
-@tool("edit_history", "The states from the start of a photo's edit to HEAD: who made each "
+@tool("edit_history", "States from start to HEAD: who made each "
       "one (AI, rules or the photographer by hand), prompt, intent, changed fields.",
       ImageInput, category="ai")
 def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
@@ -381,7 +382,7 @@ class PreviewInput(BaseModel):
         "to max_side, to check a detail (sky edge, faces) without the whole photo")
 
 
-@tool("edit_preview", "Show a state of a photo's edit (default HEAD) as an image.",
+@tool("edit_preview", "Show an edit state: an image of HEAD or of the given one.",
       PreviewInput, category="ai")
 def edit_preview_tool(inp: PreviewInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
@@ -440,6 +441,32 @@ def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
         return {"synced": sync(inp.source, inp.targets, inp.only, inp.exclude,
                                match_skin=inp.match_skin)}
     except (KeyError, ValueError) as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class LooksInput(BaseModel):
+    images: list[str] = Field(description="One photo, or several that become one set")
+    looks: list[str | LookSpec] = Field(["violet_gold"], description=(
+        "violet_gold, rose_blue, gold_teal, coral_blue, or your own two colours"))
+    strengths: list[float] = Field([0.4, 0.7], description=(
+        "0.3-0.5 natural, 0.7 bold; one column each, at most four"))
+    match_set: bool = Field(True, description=(
+        "Several photos: shift the hues a little per photo so that they read as one evening"))
+    from_node: str | None = Field(None, description="Start from this state, not HEAD; one photo")
+
+
+@tool("edit_looks", "Compare colour looks: for landscapes and cities, in several strengths "
+      "on one labelled sheet. Each becomes a state on top of the current edit, which stays "
+      "where it is. Look at the sheet, then edit_select one per photo; "
+      "edit_strength changes its dose later.",
+      LooksInput, category="ai")
+def edit_looks_tool(inp: LooksInput) -> dict[str, Any]:
+    from lumora.ai.looks import try_looks
+
+    try:
+        return try_looks(inp.images, inp.looks, inp.strengths, inp.match_set,
+                         inp.from_node)
+    except (KeyError, OSError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
 
 
