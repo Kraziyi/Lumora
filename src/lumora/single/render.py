@@ -353,10 +353,12 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = soften_under_eyes(out, masks, p.retouch.under_eye)
     out = soften_smile_lines(out, masks, p.retouch.smile_lines)
 
-    base = out
+    base, reg = out, _REGION.get()
+    analysing = reg is not None and reg.analysis
     for i, adj in enumerate(p.local):
         m = _resolve_mask(adj, base, masks)
-        if m is None or not m.any():
+        # the analysis pass still has to measure the fields of a mask it is too small to see
+        if m is None or not (m.any() or analysing):
             continue
         local = _apply_local(out, adj, f"local{i}", backend)
         local = band_limit(out, local, adj.band, adj.band_radius)
