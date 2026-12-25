@@ -229,6 +229,9 @@ class PaletteParams(BaseModel):
     balance: float = Field(0.0, ge=-1, le=1, description=(
         "Where warm begins: + counts more of a cool photo's faint warmth as warm light"))
     saturation: float = Field(0.0, ge=-1, le=1, description="Of the colours that move")
+    shade: float = Field(0.0, ge=0, le=1, description=(
+        "Turn warm colour in the shade cool, so that only what the sun lights stays warm "
+        "(orange-brown clouds)"))
 
     def is_identity(self) -> bool:
         return self.amount == 0

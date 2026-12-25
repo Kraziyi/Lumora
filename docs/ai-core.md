@@ -90,6 +90,8 @@ The model writes only the fields it changes; everything else keeps its current v
   noise does not speckle the mask.
 - `palette` draws the photo's own light together into two colours (warm toward one hue, cool
   toward another) by one smooth function of the colour. Greys, greens and lightness stay.
+  A white thing in blue light is blue to it and turns as well. `shade` turns warm colour in the
+  shade cool, so that only what the sun lights stays gold.
 - A plan's strength (and the way between timelapse keyframes) mixes hues the short way round,
   mixes curves, and fades a look in or out by its amount (`lumora.core.mix`).
 - `stages` splits a plan into ordered steps, each a node with its own preview.
