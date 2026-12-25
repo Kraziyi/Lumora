@@ -75,6 +75,7 @@ from lumora.single.features import (
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
 from lumora.single.light import apply_light, light_fields
+from lumora.single.palette import apply_palette
 from lumora.single.skin_colour import (
     apply_calibration,
     apply_selective_color,
@@ -157,6 +158,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_hsl(out, params.hsl)
     out = apply_mono(out, params.mono)
     out = apply_grading(out, params.grading)
+    out = apply_palette(out, params.palette)
     out = apply_gradient_map(out, params.gradient_map)
     out = apply_selective_color(out, params.selective_color)
     if params.film.stock or params.film.lut:
@@ -343,6 +345,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         out = backend.grading(backend.upload(out), p.grading).cpu().numpy()
     else:
         out = apply_grading(out, p.grading)
+    out = apply_palette(out, p.palette)
     out = apply_gradient_map(out, p.gradient_map)
     out = apply_selective_color(out, p.selective_color)
     out = protect_skin(looks_from, out, masks, p.protect.skin)

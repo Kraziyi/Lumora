@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from lumora.ai.task import TaskError, extract_json
 from lumora.core.image import srgb_to_linear
+from lumora.core.mix import mix_sections
 from lumora.core.params import BlendMode, EditParams, LocalAdjustment
 from lumora.masks.render import named_in, smoothstep
 from lumora.masks.spec import LinearGradientMask, LuminanceRangeMask, MaskComponent, MaskSpec
@@ -35,6 +36,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "color": None,
     "hsl": None,
     "grading": None,
+    "palette": None,
     "gradient_map": None,
     "selective_color": None,
     "calibration": None,
@@ -245,17 +247,6 @@ def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         else:
             out[k] = v
     return out
-
-
-def _scale_numbers(cur: Any, new: Any, s: float) -> Any:
-    """cur + (new - cur) * s for every number; other values switch to `new`."""
-    if isinstance(cur, dict) and isinstance(new, dict):
-        return {k: _scale_numbers(cur.get(k), v, s) for k, v in new.items()}
-    num = (int, float)
-    if (isinstance(cur, num) and isinstance(new, num)
-            and not isinstance(cur, bool) and not isinstance(new, bool)):
-        return cur + (new - cur) * s
-    return new
 
 
 def _resolve_deltas(current: dict[str, Any], deltas: Any, path: str,
@@ -519,7 +510,7 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
     base = current.model_dump()
     merged = _deep_merge(base, patch)
     if strength < 1.0:
-        merged = _deep_merge(base, _scale_numbers(base, {k: merged[k] for k in patch}, strength))
+        merged = {**merged, **mix_sections(base, {k: merged[k] for k in patch}, strength)}
 
     local = list(current.local)
     drop = set()
