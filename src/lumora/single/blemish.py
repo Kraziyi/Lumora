@@ -68,7 +68,9 @@ BUMP_SCALE = 0.01  # blur (IOD) before looking for bumps
 EDGE_STEP = 0.08  # max departure (log luminance) of the rim from a smooth fall-off of light
 BG_MEDIAN = 0.2  # window of the edge-keeping skin-level estimate, in IOD
 FEATURES = ("eyes", "brows", "lips", "teeth")
-RED_HALO = 0.03  # log R/G: redness round a pimple that still belongs to it
+RED_HALO = 0.03
+TAIL, TAIL_VISIBLE = 0.08, 0.08  # of a mark's peak, and log off the skin's level
+HALO_GROW = 2.5  # a red halo reaches at most this many times the mark's own size
 REFINE_VISIBLE = 0.04  # log: ... and is at least this far off the skin's level
 REFINE_SEEN = 7.0  # a listed doubtful mark stands this far out of its window's texture
 DOUBTFUL_LISTED = 40  # most doubtful spots listed, strongest first
@@ -204,6 +206,14 @@ def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
     elif side.any():
         reach = max(reach, float(np.hypot(xx[side] - nx_, yy[side] - ny_).max()))
     cap = 1.3 * r
+    # a bright head's glow fades out well below a third of its peak and still shows: a
+    # heal that stops short leaves a bright crescent (round 11, 9369, pimple #1)
+    tail = (body >= max(TAIL * peak, TAIL_VISIBLE)) & (d <= 2.5 * r)
+    _, tl = cv2.connectedComponents((tail | keep).astype(np.uint8), connectivity=8)
+    glow = tl == tl[ys[0], xs[0]]
+    out_ = float(np.hypot(xx[glow] - nx_, yy[glow] - ny_).max())
+    if out_ > reach:
+        reach, cap = out_, 2.5 * r
     # a pimple's red halo is part of it: a heal that stops at the head leaves a red
     # crescent (round 10, 9369)
     pix = np.maximum(np.asarray(img[y0:y1, x0:x1], np.float32), 1e-6)
@@ -213,15 +223,21 @@ def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
     rbase = cv2.medianBlur(rq, k_c).astype(np.float32) / 255 * (rq_hi - rq_lo) + rq_lo
     redder = cv2.GaussianBlur(lrg, (0, 0), max(0.8, r / 5)) - rbase
     halo = (redder >= RED_HALO) & (d <= 3.0 * r)
-    if halo.any():
+    own = reach  # the mark itself: head, and a bump's shade
+    mark = keep | side
+    touch = cv2.dilate(mark.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    if halo.any() and (halo & touch).any():
+        # the redness that touches the mark (a lit head is white, so not its centre); a
+        # halo is a ring round the mark, not a cheek's broad flush (round 11, 9369: a dot
+        # on a flushed cheek grew a disc six times its size)
         _, hl = cv2.connectedComponents(halo.astype(np.uint8), connectivity=8)
-        at = hl[int(round(ny_ - y0)), int(round(nx_ - x0))] if (
-            0 <= int(round(ny_ - y0)) < hl.shape[0] and 0 <= int(round(nx_ - x0))
-            < hl.shape[1]) else 0
-        if at:
-            ring = hl == at
-            reach = max(reach, float(np.hypot(xx[ring] - nx_, yy[ring] - ny_).max()))
-            cap = 2.5 * r
+        ids = np.unique(hl[halo & touch])
+        ring = np.isin(hl, ids[ids > 0])
+        out_ = float(np.hypot(xx[ring] - nx_, yy[ring] - ny_).max())
+        closed = out_ < 2.8 * r  # a flush runs on out of the window
+        if closed and out_ <= HALO_GROW * max(own, 0.5 * r):
+            reach = max(reach, out_)
+            cap = min(2.5 * r, HALO_GROW * max(own, 0.5 * r) + 1.5)
     rad = float(np.clip(reach + 1.5, 0.7 * r, cap))
     b.x, b.y = nx_ / w, ny_ / h
     b.heal_radius = rad / w

@@ -873,3 +873,38 @@ def test_a_heal_on_a_hard_edge_of_light_keeps_the_edge():
     lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
     disc = d2 <= 14 ** 2
     assert np.abs(lo - lt)[disc].max() < 0.06
+
+
+def test_a_bright_heads_glow_is_inside_its_heal():
+    """Round 11 (9369, pimple #1): a white pimple head's glow fades far below a third of
+    its peak and still shows; a heal sized to the head left a bright crescent."""
+    from lumora.single.blemish import Blemish, refine_on_full
+
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    img = _skin_patch(n) * np.exp(2.0 * np.exp(-d2 / (2 * 4.0 ** 2)))[..., None]
+    b = Blemish(x=0.5, y=0.5, diameter_iod=0.03, kind="bump", score=8, face=0,
+                heal_radius=9 / n)
+    out = refine_on_full(img.astype(np.float32), b)
+    assert out is not None
+    # the glow is still 0.1 log above the skin 4 * sqrt(2 ln 20) = 9.8 px out
+    assert out.heal_radius * n >= 10.5
+
+
+def test_a_dot_on_a_flushed_cheek_keeps_its_size():
+    """Round 11 (9369, #3): a small dark dot on a cheek's broad flush took the flush for
+    a red halo and grew a disc six times its size, with a visible round edge."""
+    from lumora.single.blemish import Blemish, refine_on_full
+
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    img = _skin_patch(n) * np.exp(-0.3 * np.exp(-d2 / (2 * 2.0 ** 2)))[..., None]
+    flush = 0.15 * np.exp(-((xx - 112) ** 2 + (yy - 100) ** 2) / (2 * 20.0 ** 2))
+    img = img * np.stack([np.exp(flush), np.exp(-0.5 * flush), np.exp(-0.5 * flush)], -1)
+    b = Blemish(x=0.5, y=0.5, diameter_iod=0.03, kind="spot", score=8, face=0,
+                heal_radius=10 / n)
+    out = refine_on_full(img.astype(np.float32), b)
+    assert out is not None
+    assert out.heal_radius * n <= 13
