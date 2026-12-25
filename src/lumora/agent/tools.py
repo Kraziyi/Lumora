@@ -452,6 +452,7 @@ class LooksInput(BaseModel):
         "0.3-0.5 natural, 0.7 bold; one column each, at most four"))
     match_set: bool = Field(True, description=(
         "Several photos: shift the hues a little per photo so that they read as one evening"))
+    from_node: str | None = Field(None, description="Start from this state, not HEAD; one photo")
 
 
 @tool("edit_looks", "Compare colour looks: for landscapes and cities, in several strengths "
@@ -463,8 +464,9 @@ def edit_looks_tool(inp: LooksInput) -> dict[str, Any]:
     from lumora.ai.looks import try_looks
 
     try:
-        return try_looks(inp.images, inp.looks, inp.strengths, inp.match_set)
-    except (OSError, ValueError) as e:
+        return try_looks(inp.images, inp.looks, inp.strengths, inp.match_set,
+                         inp.from_node)
+    except (KeyError, OSError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
 
 

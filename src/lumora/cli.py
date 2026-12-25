@@ -381,12 +381,15 @@ def ai_looks(
         help="Above 0 and up to 1 (repeatable): 0.3-0.5 natural, 0.7 bold")] = None,
     match: Annotated[bool, typer.Option(
         help="Fit several photos to each other, so that they read as one evening")] = True,
+    from_node: Annotated[str | None, typer.Option(
+        help="Start from this state instead of the current one (one photo)")] = None,
 ) -> None:
     """Try colour looks in several strengths on one labelled sheet. The current edit stays;
     pick a state with `lumora ai select`."""
     from lumora.ai.looks import STRENGTHS, try_looks
 
-    _echo_json(try_looks(images, look or ["violet_gold"], strength or STRENGTHS, match))
+    _echo_json(try_looks(images, look or ["violet_gold"], strength or STRENGTHS, match,
+                         from_node))
 
 
 @ai_app.command("export")

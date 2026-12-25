@@ -134,3 +134,37 @@ def test_a_dyed_variant_says_so(photo):
     r = REGISTRY["edit_looks"]({"images": [str(photo)], "strengths": [1.0], "looks": [
         {"name": "loud", "warm_hue": 28, "cool_hue": 276, "saturation": 1.0}]})
     assert any("colourful" in c for c in r["photos"][0]["variants"][0]["checks"])
+
+
+def test_looks_can_start_from_another_state(photo):
+    s = EditSession.open(photo)
+    root = s._ensure_root()
+    head = s.tweak({"tone.exposure_ev": .5}, lock=False)
+    r = REGISTRY["edit_looks"]({"images": [str(photo)], "strengths": [.4], "from_node": root.id})
+    s = EditSession.open(photo)
+    n = s.node(r["photos"][0]["variants"][0]["node"])
+    assert n.parent == root.id and n.params.tone.exposure_ev != .5
+    assert s.state.head == head.id
+    for bad in ({"from_node": "n99"}, {"images": [str(photo), str(photo) + "x"],
+                                       "from_node": root.id}):
+        assert "variants" not in str(REGISTRY["edit_looks"]({"images": [str(photo)], **bad}))
+
+
+def test_a_tall_crop_is_as_large_on_the_sheet_as_a_wide_one():
+    from lumora.ai.looks import SHEET_WIDTH, labelled_grid
+
+    def filled(sheet, colour):
+        return int((np.abs(sheet - colour).max(axis=2) < .02).sum())
+
+    red, blue = np.float32([.9, .1, .1]), np.float32([.1, .1, .9])
+    wide, tall = np.ones((600, 900, 1), np.float32) * red, np.ones((900, 450, 1), "f") * blue
+    sheet = labelled_grid([[("a", wide)] * 3, [("b", tall)] * 3])
+    assert sheet.shape[1] <= SHEET_WIDTH
+    assert filled(sheet, blue) == pytest.approx(filled(sheet, red), rel=.03)
+
+
+def test_labels_and_pictures_stay_on_the_sheet_when_they_are_small():
+    from lumora.ai.looks import labelled_grid
+
+    sheet = labelled_grid([[("a long label for a small picture", np.zeros((40, 30, 3), "f"))]])
+    assert sheet.shape[0] >= 40 and sheet.shape[1] >= 30

@@ -29,7 +29,9 @@ FAR = 30  # degrees a look's hue may move for one photo of a set
 STEP = 3
 LEAST_COLOUR = 0.004  # mean Oklab chroma of warm (or cool) light worth matching
 SHEET_WIDTH = 2400
+SHOT_SIDE = 900
 BAR = 34  # px above each picture for its label
+GAP = 8  # px between pictures
 
 
 @dataclass(frozen=True)
@@ -39,10 +41,14 @@ class Look:
 
 
 LOOKS: dict[str, Look] = {
-    "violet_gold": Look("dusk: violet shade, golden light", {"warm_hue": 28, "cool_hue": 276}),
-    "rose_blue": Look("soft pink light, blue shade", {"warm_hue": 335, "cool_hue": 225}),
-    "gold_teal": Look("golden light, teal shade", {"warm_hue": 28, "cool_hue": 192}),
-    "coral_blue": Look("coral light, clean blue shade", {"warm_hue": 12, "cool_hue": 225}),
+    "violet_gold": Look("dusk: violet shade, golden light", {
+        "warm_hue": 28, "cool_hue": 276, "shade": 0.5}),
+    "rose_blue": Look("soft pink light, blue shade", {
+        "warm_hue": 335, "cool_hue": 225, "shade": 0.5}),
+    "gold_teal": Look("golden light, teal shade", {
+        "warm_hue": 28, "cool_hue": 192, "shade": 0.5}),
+    "coral_blue": Look("coral light, clean blue shade", {
+        "warm_hue": 12, "cool_hue": 225, "shade": 0.5}),
 }
 
 
@@ -56,6 +62,7 @@ class LookSpec(BaseModel):
     cool_hue: float = Field(ge=0, le=360)
     balance: float = Field(0.0, ge=-1, le=1)
     saturation: float = Field(0.0, ge=-1, le=1)
+    shade: float = Field(0.5, ge=0, le=1)
 
 
 def _named(look: str | LookSpec) -> tuple[str, dict[str, float]]:
@@ -115,46 +122,66 @@ def match_set(pictures: Sequence[np.ndarray], look: PaletteParams) -> list[Palet
 # ---- the sheet ------------------------------------------------------------------------------
 
 def labelled_grid(rows: Sequence[Sequence[tuple[str, np.ndarray]]]) -> np.ndarray:
-    """Rows of (label, sRGB display picture) with each label above its picture. A picture keeps
-    its proportions; every column is as wide as the others."""
+    """Rows of (label, sRGB display picture) with each label above its picture. Every picture
+    keeps its proportions and gets the same area, so a tall crop is not shown smaller than a
+    wide one."""
     import cv2
 
-    cols = max(len(r) for r in rows)
-    width = min(max(im.shape[1] for r in rows for _, im in r), (SHEET_WIDTH - 8) // cols - 8)
-    lines = []
+    def fit(im: np.ndarray, area: float) -> tuple[int, int]:
+        h, w = im.shape[:2]
+        s = min(1.0, float(np.sqrt(area / (w * h))))
+        return max(1, round(w * s)), max(1, round(h * s))
+
+    def wide(row, area: float) -> int:
+        return sum(fit(im, area)[0] + GAP for _, im in row)
+
+    area = float(max(im.shape[0] * im.shape[1] for r in rows for _, im in r))
     for r in rows:
-        height = max(round(im.shape[0] * min(1.0, width / im.shape[1])) for _, im in r)
-        line = np.full((height + BAR + 8, 8 + cols * (width + 8), 3), 28, np.uint8)
-        for c, (label, im) in enumerate(r):
-            s = min(width / im.shape[1], height / im.shape[0])
-            small = cv2.resize(im, (max(1, round(im.shape[1] * s)), max(1, round(im.shape[0] * s))),
-                               interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
-            x = 8 + c * (width + 8)
-            line[BAR:BAR + small.shape[0], x:x + small.shape[1]] = np.round(
-                255 * np.clip(small, 0, 1)).astype(np.uint8)
+        while wide(r, area) > SHEET_WIDTH - GAP:
+            area *= 0.98
+
+    def draw(row) -> np.ndarray:
+        sizes = [fit(im, area) for _, im in row]
+        line = np.full((max(h for _, h in sizes) + BAR + GAP, wide(row, area), 3), 28, np.uint8)
+        x = 0
+        for (label, im), (w, h) in zip(row, sizes, strict=True):
+            small = cv2.resize(im, (w, h), interpolation=cv2.INTER_AREA)
+            line[BAR:BAR + h, x:x + w] = np.round(255 * np.clip(small, 0, 1)).astype(np.uint8)
             # the drawing font knows ASCII only
             text = label.encode("ascii", "replace").decode()
-            size = min(0.7, 0.7 * width / max(1, cv2.getTextSize(
+            size = min(0.7, 0.7 * w / max(1, cv2.getTextSize(
                 text, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 1)[0][0]))
             cv2.putText(line, text, (x, BAR - 11), cv2.FONT_HERSHEY_SIMPLEX, size,
                         (242, 242, 242), 1, cv2.LINE_AA)
-        lines.append(line)
-    return np.concatenate(lines).astype(np.float32) / 255
+            x += w + GAP
+        return line
+
+    lines = [draw(r) for r in rows]
+    sheet = np.full((sum(x.shape[0] for x in lines), GAP + max(x.shape[1] for x in lines), 3),
+                    28, np.uint8)
+    y = 0
+    for line in lines:
+        sheet[y:y + line.shape[0], GAP:GAP + line.shape[1]] = line
+        y += line.shape[0]
+    return sheet.astype(np.float32) / 255
 
 
 # ---- trying looks ---------------------------------------------------------------------------
 
-def _below(s) -> Any:
-    """The state a look goes on: HEAD, or the edit under it when HEAD is a look itself."""
-    n = s.node()
+def _below(s, node: str | None = None) -> Any:
+    """The state a look goes on: `node` (default HEAD), or the edit under it when that is a
+    look itself."""
+    n = s.node(node)
     while n.parent and "look" in n.extra:
         n = s.node(n.parent)
     return n
 
 
-def _check_input(images, looks, strengths) -> None:
+def _check_input(images, looks, strengths, from_node) -> None:
     if not images:
         raise ValueError("no photos given")
+    if from_node and len(images) > 1:
+        raise ValueError("from_node names a state of one photo; give one photo with it")
     if not looks:
         raise ValueError("no looks given; there are: " + ", ".join(LOOKS))
     if not 1 <= len(strengths) <= 4 or not all(0 < x <= 1 for x in strengths):
@@ -165,14 +192,18 @@ def _check_input(images, looks, strengths) -> None:
 
 
 def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("violet_gold",),
-              strengths: Sequence[float] = STRENGTHS, match: bool = True) -> dict[str, Any]:
+              strengths: Sequence[float] = STRENGTHS, match: bool = True,
+              from_node: str | None = None) -> dict[str, Any]:
     """Add each look at each strength as a `variant` state on every photo, without moving HEAD,
     and draw them on one sheet beside the photo as it is. With `match`, several photos are
-    fitted to each other. A photo whose palette is locked is skipped."""
+    fitted to each other. A photo whose palette is locked is skipped. `from_node` starts from
+    another state than HEAD, for one photo."""
+    import cv2
+
     from lumora.ai.checks import run_checks
     from lumora.ai.session import CHECK_SIDE, EditSession
 
-    _check_input(images, looks, strengths)
+    _check_input(images, looks, strengths, from_node)
     named = [_named(x) for x in looks]
     paths = list(dict.fromkeys(Path(p).resolve() for p in images))
     result: list[dict[str, Any]] = []
@@ -187,7 +218,7 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
             item["skipped"] = "the palette is locked on this photo"
             continue
         s._ensure_root()
-        open_.append((s, _below(s), item))
+        open_.append((s, _below(s, from_node), item))
     if not open_:
         return {"photos": result, "images": []}
 
@@ -207,14 +238,15 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
             (f"{name} {x:g}", {"palette": p.model_dump()}, {"look": name, "strength": x})
             for name, x, p in own])
         start = s.start_view(below.params, CHECK_SIDE)
-        now = s._display(below.params, CHECK_SIDE)
+        now = s._display(below.params, SHOT_SIDE)
         shots = []
         for (name, x, p), n in zip(own, nodes, strict=True):
-            shot = s._display(n.params, CHECK_SIDE)
+            shot = s._display(n.params, SHOT_SIDE)
             shots.append((f"{name} {x:g}  ({n.id})", shot))
             v: dict[str, Any] = {"node": n.id, "look": name, "strength": x,
                                  "warm_hue": p.warm_hue, "cool_hue": p.cool_hue}
-            colour = s._colour(n.params, shot, start)
+            colour = s._colour(n.params, cv2.resize(shot, start.shape[1::-1],
+                                                   interpolation=cv2.INTER_AREA), start)
             if found := run_checks(colour):
                 v["checks"], v["pushed_by"] = found, colour["pushed_by"]
             item["variants"].append(v)
