@@ -41,6 +41,9 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "banding_pct": (0.25, "visible steps in {v:.1f} % of the smooth areas (> {t:g} %): look at "
                           "the sky"),
     "noise_gain": (1.8, "smooth areas {v:.1f}x grainier than before (> {t:g}x)"),
+    "speckle": (3.0, "noise speckles the mask of a local edit ({v:.0f} levels, > {t:g}), seen "
+                     "only at full size: give local edit speckle_local a mask with `smooth` "
+                     "0.0006 to 0.002, and look at speckle_at"),
     "tilt_deg": (1.0, "horizon tilted {v:.1f} deg (> {t:g} deg)"),
     "frame_lost_pct": (30.0, "{v:.0f} % of the frame lost to rotate/crop (> {t:g} %)"),
     "mask_uncertain_pct": (5.0, "mask uncertain on {v:.1f} % of the image (> {t:g} %): "

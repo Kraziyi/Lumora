@@ -1370,6 +1370,7 @@ class EditSession:
             measure,
             tone_metrics,
         )
+        from lumora.ai.speckle import speckle_metrics
         from lumora.core.raw import is_raw
 
         n = self.node(node_id)
@@ -1385,6 +1386,9 @@ class EditSession:
         if n.parent is not None:
             damage = {**damage, **blown_patch_metrics(disp, self.start_view(n.params,
                                                                             ANALYSIS_SIDE))}
+        if n.params.local:
+            damage = {**damage, **speckle_metrics(fr, n.params, self._masks_for(n.params),
+                                                  self.frame().exif)}
         skip = LOOK_CHECKS if self.finish(n.id) == "crafted" else frozenset()
         light = next((h for h in self.habits(n.id) if h["name"] == "light"), None)
         if light and light["value"] < 0 and light["now"] > light["low"] - 0.3:
