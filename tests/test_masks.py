@@ -1,7 +1,7 @@
 import numpy as np
 
 from lumora.core.image import linear_to_srgb
-from lumora.core.params import EditParams, LocalAdjustment, ToneParams
+from lumora.core.params import BackdropParams, EditParams, LocalAdjustment, ToneParams
 from lumora.masks.render import grow_px, rasterize
 from lumora.masks.spec import (
     BrushMask,
@@ -134,4 +134,11 @@ def test_smooth_leaves_drawn_shapes_alone_and_tells_the_tiled_render_its_reach()
 def test_a_smoothed_mask_is_the_same_in_tiles():
     img = np.tile(_noisy_wall(), (3, 3, 1))
     p = EditParams(local=[LocalAdjustment(mask=_warm(0.004), tone=ToneParams(exposure_ev=1))])
+    np.testing.assert_allclose(render(img, p, tile=256), render(img, p, tile=0), atol=2e-4)
+
+
+def test_a_smoothed_backdrop_mask_is_the_same_in_tiles():
+    img = np.tile(_noisy_wall(), (3, 3, 1))
+    img[::37] *= 6  # bright lines that a cut-off blur would miss
+    p = EditParams(backdrop=BackdropParams(amount=1, mask=_warm(0.02), detail_radius=0.001))
     np.testing.assert_allclose(render(img, p, tile=256), render(img, p, tile=0), atol=2e-4)

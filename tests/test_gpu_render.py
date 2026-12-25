@@ -56,6 +56,20 @@ def test_tiled_render():
     np.testing.assert_allclose(tiled, full, atol=1e-5, rtol=0)
 
 
+def test_a_smoothed_range_mask():
+    """Masks are made on the CPU: the local edit must land on the same pixels."""
+    img = synthetic_frame(410, 305)
+    shape = {"type": "channel", "channel": "red", "minus": "blue", "lo": 0.02, "feather": 0.01}
+    p = EditParams.model_validate({"local": [{
+        "mask": {"components": [{"shape": shape}], "smooth": 0.004},
+        "tone": {"exposure_ev": 1}}]})
+    cpu = render(img, p, device="cpu")
+    assert np.abs(cpu - render(img, EditParams(), device="cpu")).max() > 0.01
+    for tile in (0, 128):
+        got = render(img, p, tile=tile, device=DEVICE)
+        np.testing.assert_allclose(got, cpu, atol=1e-4, rtol=0)
+
+
 def test_timelapse_sequence():
     from lumora.timelapse.deflicker import deflicker_gains
     from lumora.timelapse.keyframes import Keyframe, propagate
