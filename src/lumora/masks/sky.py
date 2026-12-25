@@ -20,6 +20,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from lumora.core.color import luminance
 from lumora.core.io import to_display
 
 SIDE = 256
@@ -346,3 +347,98 @@ def sky_model(img: np.ndarray) -> np.ndarray | None:
     taken = _above_ridge(taken, guesses, d)
     out = segment._tidy(taken.astype(np.uint8), [])
     return segment.full_size(out.astype(np.float32), img)
+
+
+# ---- white ground under a white sky ------------------------------------------------------
+
+GROUND_SIDE = 1024
+GROUND_TEXTURE = 0.4  # log: how much more fine texture than the sky makes it ground
+GROUND_SPAN = 0.9  # share of the columns whose lowest part must be ground
+GRAIN_LEFT = 0.15  # of white noise after the coarser band
+# How much rougher than the sky the cut part must be (`_relief`). On 336 labelled photos wrong
+# cuts had 1.1 and 3.1, right ones 4.4 and more, but for two (2.5 and 2.9).
+GROUND_RELIEF = 3.3
+
+
+def without_ground(mask: np.ndarray, img: np.ndarray) -> np.ndarray:
+    """`mask` cut off at the ground when it runs down to the bottom edge although the photo
+    shows ground there: snow in fog, sand in a sandstorm, a salt flat. Sky and ground then
+    have the same colour, and the model takes both as one piece.
+
+    What still tells them apart is fine texture: air has none beyond the sensor's noise.
+    The rough area that fills the bottom is the ground. A photo of nothing but sky (clouds, a
+    bird) has no such line across the frame
+    and keeps its mask, the same array."""
+    h, w = mask.shape
+    low = mask[-max(1, h // 50):] > 0.5
+    if low.mean() < 0.4:
+        return mask
+    s = min(1.0, GROUND_SIDE / max(h, w))
+    size = (max(32, round(w * s)), max(32, round(h * s)))
+    y = luminance(cv2.resize(np.asarray(img, np.float32), size, interpolation=cv2.INTER_AREA))
+    y = np.log(np.maximum(y, 1e-5)).astype(np.float32)
+    fine = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1.5))
+    t = np.log(cv2.GaussianBlur(fine, (0, 0), 4) + 1e-4)
+    sh, sw = t.shape
+    top = max(4, sh // 8)
+    # dark parts are noisier: that is no texture
+    t += 0.5 * np.minimum(cv2.GaussianBlur(y, (0, 0), 8) - float(np.median(y[:top])), 0)
+    rough = t > float(np.median(t[:top])) + GROUND_TEXTURE
+    # what hangs together with the ground at the bottom; dust and birds in the sky do not
+    rough = cv2.morphologyEx(rough.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8),
+                             borderType=cv2.BORDER_REPLICATE)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(rough)
+    if n < 2:
+        return mask
+    main = 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+    ground = lab == main
+    if ground[-max(1, sh // 50):].mean() < 0.5:
+        return mask
+    line = np.where(ground.any(axis=0), ground.argmax(axis=0), sh)
+    if (line < 0.95 * sh).mean() < GROUND_SPAN or (line < 0.05 * sh).mean() > 0.5:
+        return mask
+    # the blur starts the texture a little above the edge: go to the strongest step nearby
+    grad = np.abs(cv2.Sobel(cv2.GaussianBlur(y, (0, 0), 1.5), cv2.CV_32F, 0, 1))
+    reach = np.arange(sh)[:, None] - line[None]
+    grad[(reach < 0) | (reach > 14)] = -1
+    edge = np.where(line < sh, grad.argmax(axis=0), sh).astype(np.float32)
+    # things standing in front of the sky are cut out of `mask` already: behind them the
+    # ground goes on from one side to the other
+    things = cv2.dilate((cv2.resize(mask, size, interpolation=cv2.INTER_AREA) < 0.5
+                         ).astype(np.uint8), np.ones((45, 45), np.uint8)) > 0
+    x = np.arange(sw)
+    free = ~things[np.minimum(line, sh - 1), x] & (line < sh)
+    if free.mean() < 0.2:
+        return mask
+    edge = np.interp(x, x[free], edge[free])
+    pad = 10
+    e = np.pad(edge, pad, mode="edge")
+    edge = np.median(np.stack([e[i:i + sw] for i in range(2 * pad + 1)]), axis=0)
+    if _relief(y, edge) < GROUND_RELIEF:
+        return mask
+    edge = cv2.resize(edge[None].astype(np.float32), (w, 1),
+                      interpolation=cv2.INTER_LINEAR)[0] * (h / sh)
+    soft = max(1.0, 1.5 * h / sh)
+    air = np.clip((edge[None] - np.arange(h, dtype=np.float32)[:, None]) / soft + 0.5, 0, 1)
+    return np.minimum(mask, air).astype(np.float32)
+
+
+def _relief(y: np.ndarray, edge: np.ndarray) -> float:
+    """How much rougher the log lightness `y` is below the line `edge` than above it, at two
+    scales multiplied. Blue sky under a smooth cloud has more grain, but no relief; ground
+    has both."""
+    below = np.arange(y.shape[0])[:, None] - edge[None]
+    lower, upper = below > 6, below < -6
+    if lower.sum() < 100 or upper.sum() < 100:
+        return 0.0
+    fine = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1.5))
+    coarse = np.abs(cv2.GaussianBlur(y, (0, 0), 2) - cv2.GaussianBlur(y, (0, 0), 6))
+
+    def rough(where: np.ndarray) -> float:
+        grain, form = float(np.median(fine[where])), float(np.median(coarse[where]))
+        # white noise leaves GRAIN_LEFT of itself at the coarser scale: that is no relief
+        form = np.sqrt(max(form ** 2 - (GRAIN_LEFT * grain) ** 2, 0.0))
+        # form counts for more: grain differs with colour and light
+        return float(np.sqrt(grain + 1e-4) * (form + 1e-3))
+
+    return rough(lower) / rough(upper)

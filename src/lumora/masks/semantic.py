@@ -31,7 +31,7 @@ from lumora.core.image import linear_to_srgb
 from lumora.masks.bird import BIRD_NAMES, Bird, bird_masks, detect_birds
 from lumora.masks.milky_way import milky_way_mask
 from lumora.masks.portrait import PORTRAIT_NAMES, Face
-from lumora.masks.sky import sky_model, sky_rule
+from lumora.masks.sky import sky_model, sky_rule, without_ground
 
 # Names a plan may use. "depth" is continuous (0 near, 1 far); select ranges of it with
 # `DepthRangeMask`. "subject" needs the object detector's weights.
@@ -168,6 +168,8 @@ def compute_masks(img: np.ndarray, names: Iterable[str] | None = None,
             out.decided_by["subject"] = "model"
     for k, v in small.items():
         out.masks[k] = guided_upsample(np.asarray(v, np.float32), guide)
+    if "sky" in out.masks:
+        out.masks["sky"] = without_ground(out.masks["sky"], img)
     no_sky = "sky" in out.masks and not (out.masks["sky"] > 0.5).any()
     if no_sky:
         out.masks["sky"][:] = 0

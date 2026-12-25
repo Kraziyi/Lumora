@@ -47,6 +47,7 @@ def test_index_is_small():
     ("人像特写", "portrait/close-up"), ("close-up portrait", "portrait/close-up"),
     ("流星雨合成", "astro/meteor-shower"), ("把银河堆栈一下", "astro/milky-way"),
     ("海景慢门", "landscape/seascape"), ("环境人像", "portrait/environmental"),
+    ("白沙沙尘暴", "landscape/whiteout"), ("salt flat in a dust storm", "landscape/whiteout"),
     ("star trails over a lighthouse", "astro/star-trails"),
 ])
 def test_lookup_from_the_persons_words(query, want):

@@ -37,6 +37,13 @@ def _apply_log_luma_delta(img: np.ndarray, delta: np.ndarray) -> np.ndarray:
     return (img * gain).astype(np.float32, copy=False)
 
 
+TEXTURE_EDGE = 0.04  # log2 squared: steps well above 0.2 stops are edges, not texture
+
+
+def texture_radius(diag: float) -> int:
+    return max(2, int(0.01 * diag))
+
+
 def apply_presence(img: np.ndarray, p: PresenceParams, key: str = "global") -> np.ndarray:
     """KEY names this use of dehaze in a tiled render (its global field is kept per key)."""
     out = img
@@ -52,9 +59,10 @@ def apply_presence(img: np.ndarray, p: PresenceParams, key: str = "global") -> n
             mid = np.exp(-((ly - _LOG_MID) ** 2) / (2 * 3.0**2))
             delta += p.clarity * 0.8 * (ly - base) * mid
         if p.texture:
-            fine = gaussian(ly, max(0.7, 0.0015 * diag))
-            coarse = gaussian(ly, max(2.0, 0.008 * diag))
-            delta += p.texture * 1.2 * (fine - coarse)
+            # edge-aware, so that a dark hut on white sand gets no bright rim: a blur would
+            # spread the hut's edge, many times stronger than any texture, over the sand
+            base = guided_filter(ly, ly, texture_radius(diag), eps=TEXTURE_EDGE)
+            delta += p.texture * 1.2 * gaussian(ly - base, max(0.7, 0.0015 * diag))
         out = _apply_log_luma_delta(out, delta)
     return out
 

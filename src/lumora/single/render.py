@@ -54,7 +54,14 @@ from lumora.single.blend import (
 from lumora.single.cleanup import backdrop_halo, even_backdrop, whiten_sclera
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.defringe import defringe, defringe_halo
-from lumora.single.detail import apply_detail, apply_presence, dehaze, reduce_noise, sharpen
+from lumora.single.detail import (
+    apply_detail,
+    apply_presence,
+    dehaze,
+    reduce_noise,
+    sharpen,
+    texture_radius,
+)
 from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
 from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
@@ -188,8 +195,8 @@ def _presence_halo(pr, diag: float) -> float:
     if pr.clarity:
         h += 2 * max(2, int(0.015 * diag)) + 2
     if pr.texture:
-        sc = max(2.0, 0.008 * diag)
-        h += 3 * sc + 2 * (sc // 4) + 2
+        fine = max(0.7, 0.0015 * diag)
+        h += 2 * texture_radius(diag) + 4 * fine + 2 * (fine // 4) + 2
     return h
 
 

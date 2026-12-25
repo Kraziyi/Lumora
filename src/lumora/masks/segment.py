@@ -128,18 +128,41 @@ def full_size(prob: np.ndarray, img: np.ndarray) -> np.ndarray:
     def mean(where):
         weight = cv2.blur(where.astype(np.float32), size)
         total = cv2.blur(d * where[..., None].astype(np.float32), size)
-        return total / np.maximum(weight, 1e-6)[..., None], weight > 1e-4
+        total /= np.maximum(weight, 1e-6)[..., None]
+        square = cv2.blur((d * d).sum(axis=2) * where, size) / np.maximum(weight, 1e-6)
+        spread = np.maximum(square - (total * total).sum(axis=2), 0)
+        return total, weight > 1e-4, spread
 
-    fg, has_fg = mean(inner)
-    bg, has_bg = mean(outer)
+    fg, has_fg, var_fg = mean(inner)
+    bg, has_bg, var_bg = mean(outer)
     axis = fg - bg
     dist = (axis * axis).sum(axis=2)
     alpha = np.clip(((d - bg) * axis).sum(axis=2) / np.maximum(dist, 1e-6), 0, 1)
     # both sides alike (or one side missing): colour says nothing, keep the soft edge
-    trust = np.clip((np.sqrt(dist) - 0.05) / 0.1, 0, 1) * (has_fg & has_bg)
+    trust = np.clip((np.sqrt(dist) - 0.05) / 0.1, 0, 1)
+    # a pale ridge under a pale sky: a small step is as good when both sides are even
+    clean = np.sqrt(dist / (var_fg + var_bg + 1e-6))
+    # and what differs by no more than the noise lies wholly on its side
+    grain = np.clip(3 / np.maximum(clean, 1e-3), 0, 0.4)
+    alpha = np.clip((alpha - grain) / (1 - 2 * grain), 0, 1)
+    trust = np.maximum(trust, np.clip((clean - 2) / 2, 0, 1)
+                       * np.clip((np.sqrt(dist) - 0.01) / 0.02, 0, 1)) * (has_fg & has_bg)
     soft = cv2.GaussianBlur(m, (0, 0), max(0.7, 0.25 * r))
     out = np.where(band, trust * alpha + (1 - trust) * soft, hard.astype(np.float32))
-    return out.astype(np.float32)
+    return _joined(out.astype(np.float32), inner, outer)
+
+
+def _joined(m: np.ndarray, inner: np.ndarray, outer: np.ndarray) -> np.ndarray:
+    """`m` without islands along its edge: a stone on a ridge that has the sky's colour is
+    not sky, and what lies loose in the sky is not land."""
+    for side, value in ((inner, 0.0), (outer, 1.0)):
+        on = (m > 0.5) if value == 0 else (m <= 0.5)
+        n, lab = cv2.connectedComponents(on.astype(np.uint8), connectivity=4)
+        home = np.zeros(n, bool)
+        home[np.unique(lab[side > 0])] = True
+        home[0] = True
+        m = np.where(home[lab], m, np.float32(value))
+    return m
 
 
 def segment(img: np.ndarray, points: Sequence[Point] = (), exclude: Sequence[Point] = (),
