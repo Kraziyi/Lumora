@@ -105,8 +105,13 @@ def portrait_guide() -> str:
                  "the spot: a disc, a rim, a smear, a paler or flatter patch, hair cut "
                  "through, a heal on an eye corner, lip line, jewellery or fabric. Put its x, "
                  "y in retouch.heal_skip (keep blemish_removal); point heal at acne still "
-                 "left. Then edit_face_closeups at 100 % for seams from evening, folds or "
-                 "dodge and burn. Body skin only with retouch.blemish_body true.")
+                 "left, starting with detect_blemishes' doubtful spots (acne on a shadow's "
+                 "edge the rules leave alone; centred at full size, strongest contrast "
+                 "first): look at each and heal only real pimples, at its x, y with its "
+                 "heal_radius. Leave a field of tiny bumps: single heals in it read as flat "
+                 "patches. Then edit_face_closeups at 100 % for "
+                 "seams from evening, folds or dodge and burn. Body skin only with "
+                 "retouch.blemish_body true.")
     lines.append("Each turn: tone.exposure_ev is the total, not a step (send the parent's "
                  "value plus your change, or use deltas); local adjustments add up over "
                  "turns, so replace one with remove_local + a new one rather than stacking. "

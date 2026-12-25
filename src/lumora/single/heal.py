@@ -195,6 +195,7 @@ def _shows(result: np.ndarray, hole: np.ndarray, r: int) -> float:
 
 
 REACH_CALM = 1.0  # a band departing more than the outer skin's spread is still mark
+HEAL_STEP = 0.08  # log: a ring departing this far from a plane crosses an edge of light
 CAP_MARGIN = 0.03  # log: how far a heal may lift a mark above its ring's darker side
 
 
@@ -270,6 +271,75 @@ def _mark_reach(out: np.ndarray, s: HealSpot, r: int) -> int:
     return int(round(r * min(grow, 2.0)))
 
 
+def _erf(x: np.ndarray) -> np.ndarray:
+    """Abramowitz-Stegun 7.1.26 (|error| < 1.5e-7), so no SciPy is needed."""
+    t = 1 / (1 + 0.3275911 * np.abs(x))
+    p = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027
+             + t * 1.061405429))))
+    return np.sign(x) * (1 - p * np.exp(-x * x))
+
+
+def _edge_offset(ym: np.ndarray, fit: np.ndarray, xx: np.ndarray, yy: np.ndarray
+                 ) -> np.ndarray | None:
+    """Signed distance in pixels from a hard edge of light (positive on the lit side),
+    from the ring alone; the hole's own pixels (the mark) are not asked."""
+    v = ym[fit]
+    med = float(np.median(v))
+    lo, hi = float(np.median(v[v <= med])), float(np.median(v[v > med]))
+    a3 = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    c = np.linalg.lstsq(a3, v, rcond=None)[0]
+    g = float(np.hypot(c[0], c[1]))
+    if hi - lo < 1e-4 or g < 1e-6:
+        return None
+    # the plane gives the edge's direction; its place is the split along it that fits
+    # two flat sides best
+    u = (c[0] * xx + c[1] * yy) / g
+    p = u[fit]
+    order = np.argsort(p)
+    ps, vs = p[order], v[order]
+    n = len(vs)
+    cs, cs2 = np.cumsum(vs), np.cumsum(vs * vs)
+    best, at = np.inf, None
+    for i in range(max(4, n // 8), n - max(4, n // 8)):
+        a_, b_ = cs[i - 1], cs[-1] - cs[i - 1]
+        sse = (cs2[i - 1] - a_ * a_ / i) + (cs2[-1] - cs2[i - 1] - b_ * b_ / (n - i))
+        if sse < best:
+            best, at = sse, 0.5 * (ps[i - 1] + ps[i])
+    if at is None:
+        return None
+    return (u - at).astype(np.float32)
+
+
+def _clip_along(hf: np.ndarray, fit: np.ndarray, signed: np.ndarray) -> np.ndarray:
+    """`hf` clipped to the spread the ring shows at the same distance from an edge."""
+    band = np.round(signed * 2).astype(np.int32)  # half-pixel steps
+    calm = fit & (np.abs(signed) > 3)
+    spread = 2.0 * float(np.std(hf[calm if calm.sum() >= 12 else fit]))
+    lo, hi = np.full_like(hf, -spread), np.full_like(hf, spread)
+    for b_ in np.unique(band[fit & (np.abs(signed) <= 3)]):
+        near = fit & (np.abs(band - b_) <= 1)
+        here = band == b_
+        mid = float(np.median(hf[near]))
+        lo[here], hi[here] = mid - spread, mid + spread
+    return np.clip(hf, lo, hi)
+
+
+def _side(signed: np.ndarray, sig: float) -> np.ndarray:
+    """0 shade .. 1 lit: a sharp edge as soft as a Gaussian of `sig` makes it."""
+    return (0.5 * (1 + _erf(signed / (np.sqrt(2) * sig)))).astype(np.float32)
+
+
+def _two_sided_fill(v: np.ndarray, fit: np.ndarray, side: np.ndarray) -> np.ndarray:
+    """`v` rebuilt on each side of an edge from that side of the ring, a plane each,
+    joined as `side` says; the texture added back on top restores the edge's sharpness."""
+    out = []
+    for sel in (fit & (side < 0.1), fit & (side > 0.9)):  # the ramp itself left out
+        if int(sel.sum()) < 8:
+            return v
+        out.append(_robust_plane(v, sel)[0])
+    return (out[0] * (1 - side) + out[1] * side).astype(np.float32)
+
+
 def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
     """Heal a skin mark in place without pasting anything (yi 2026-12-22: a copied patch
     read as a flat skin-coloured disc). In log colour, the mark's smooth part is rebuilt
@@ -301,7 +371,26 @@ def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
         lim = 2.0 * float(np.std(hf[fit]))
         lows[..., k] = low
         fills[..., k] = _plane_fill(low, known, fit, max(2.0, float(r)))
-        new[..., k] = fills[..., k] + np.clip(hf, -lim, lim)
+    # across a hard edge of light no plane fits: rebuild from a median of the skin round
+    # each point, which keeps the edge where it was (round 10, 9369: a pale smear along
+    # the light/shade boundary)
+    ym = lows.mean(axis=2)
+    a3 = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    step = np.abs(ym[fit] - a3 @ np.linalg.lstsq(a3, ym[fit], rcond=None)[0])
+    signed = _edge_offset(ym, fit, xx, yy) if (
+        float(np.percentile(step, 90)) > HEAL_STEP) else None
+    if signed is not None:
+        side = _side(signed, sig)
+        for k in range(3):
+            fills[..., k] = _two_sided_fill(lows[..., k], fit, side)
+    for k in range(3):
+        hf = lg[..., k] - lows[..., k]
+        if signed is None:
+            lim = 2.0 * float(np.std(hf[fit]))
+            new[..., k] = fills[..., k] + np.clip(hf, -lim, lim)
+        else:  # an edge's own detail depends on the distance from it: allow what the ring
+            # shows at that distance, and no more
+            new[..., k] = fills[..., k] + _clip_along(hf, fit, signed)
     # Never lighten a mark above the shadow it sits in (round 7, 9362: a spot in the shade
     # beside a lit fingertip became a pale disc). The cap is a plane through the ring's
     # darker half: on a smooth fall-off it is the same plane, across a step it is the shade.
