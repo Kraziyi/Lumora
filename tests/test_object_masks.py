@@ -407,6 +407,17 @@ def test_a_low_cloud_that_most_guesses_call_sky_stays_there(monkeypatch):
     assert iou(sky.sky_model(img) > 0.5, smooth) > 0.98
 
 
+@pytest.mark.parametrize("sure,cut", [(0.88, False), (0.75, True)])
+def test_a_cloud_bank_with_even_votes_stays_in_the_sky(monkeypatch, sure, cut):
+    """2026-12-25: a bank of cloud along the horizon, half of the guesses for and against. In
+    front of hazy hills the model prefers the shape without them."""
+    img, above, smooth = hazy_hills("sharp")
+    puffs = 0.6 + 0.4 * np.sin(np.arange(450) / 9)[None, :, None]
+    img = np.where((smooth & ~above)[..., None], img * puffs, img).astype(np.float32)
+    answers(monkeypatch, *[(smooth, sure)] * 3, *[(above, 0.88)] * 3)
+    assert iou(sky.sky_model(img) > 0.5, above if cut else smooth) > 0.97
+
+
 def night_scene(h=400, w=300):
     """Stars over black hills and a lake, with a greenish airglow."""
     rng = np.random.default_rng(5)
