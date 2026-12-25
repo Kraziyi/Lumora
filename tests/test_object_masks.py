@@ -418,6 +418,31 @@ def test_a_cloud_bank_with_even_votes_stays_in_the_sky(monkeypatch, sure, cut):
     assert iou(sky.sky_model(img) > 0.5, above if cut else smooth) > 0.97
 
 
+@pytest.mark.parametrize("doubt,cut", [(0.6, True), (0.85, False)])
+def test_a_snowy_mountain_in_haze_is_not_sky(monkeypatch, doubt, cut):
+    """2026-12-25: snow with nearly the colour of the sky. Its ridge is a faint line, and only
+    a model that clearly prefers the shape without it makes that line count."""
+    _, above, smooth = hazy_hills("sharp")
+    img = np.full((300, 450, 3), 0.5, np.float32)
+    img[~above] = 0.485
+    img[~smooth] = 0.1
+    answers(monkeypatch, *[(smooth, doubt)] * 3, *[(above, 0.88)] * 3)
+    assert iou(sky.sky_model(lin(img)) > 0.5, above if cut else smooth) > 0.97
+
+
+def test_the_ridge_of_the_snow_wins_over_a_line_below_it(monkeypatch):
+    """Dark hills under the snow have the stronger line, and more guesses stop there."""
+    _, above, smooth = hazy_hills("sharp")
+    yy = np.arange(300)[:, None]
+    hills = smooth & (yy < 185)
+    img = np.full((300, 450, 3), 0.5, np.float32)
+    img[~above] = 0.485
+    img[~hills] = 0.4
+    img[~smooth] = 0.1
+    answers(monkeypatch, *[(smooth, 0.6)] * 3, *[(hills, 0.82)] * 5, *[(above, 0.92)] * 3)
+    assert iou(sky.sky_model(lin(img)) > 0.5, above) > 0.97
+
+
 def night_scene(h=400, w=300):
     """Stars over black hills and a lake, with a greenish airglow."""
     rng = np.random.default_rng(5)
