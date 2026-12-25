@@ -4,7 +4,7 @@ zh = "重度精修、光影重塑、参赛风格"
 aliases = ["crafted", "heavy finish", "heavily edited", "fine art", "competition", "reshape the light", "重度精修", "精修", "重度", "光影重塑", "重塑光影", "参赛", "风格化", "大片"]
 includes = ["landscape/general"]
 composes_with = ["landscape/sunset-backlit", "landscape/mountains", "landscape/city-blue-hour", "landscape/seascape", "landscape/forest", "landscape/fog", "landscape/snow", "astro/nightscape-single", "astro/milky-way"]
-grading = "One place to look at first; everything else darker, softer or less colourful. Hold the frame down, then open light where it already falls. Warm light against cool shade; mute colours that are not the subject."
+grading = "One place to look at first; everything else darker, softer or less colourful. Hold the frame down, then open light where it already falls. Warm light against cool shade; mute colours that are not the subject. A colour look goes on last, with palette; when it is right but too much, lower its amount, not the other settings."
 pitfalls = ["saturation instead of light: heavy work is mostly brightness, not colour", "a radial mask across the skyline lights the sky behind the mountain: intersect it with the object", "rays without haze or an opening look pasted on; keep them off the near foreground", "glow over the whole frame turns contrast into milk"]
 notes = "Contests differ: some forbid added light or composites, some want the entrant's own editing. States with sculpt, rays or glow are marked relit; keep a natural branch (prepare_edit from_node root, finish natural)."
 
