@@ -124,6 +124,46 @@ def test_white_ground_is_cut_from_the_sky():
     assert out[below].max() < 0.05
 
 
+def _faint_ridge(seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Ground that differs from the air by 1.5 % at the ridge, with ripples only nearer;
+    its texture, and how far each pixel lies below the ridge."""
+    rng = np.random.default_rng(seed)
+    below = np.arange(H, dtype=np.float32)[:, None] - _ridge()[None].astype(np.float32)
+    near = np.clip(below / 30, 0.25, 1)
+    rough = cv2.GaussianBlur(rng.normal(0, 1, (H, W)).astype(np.float32), (0, 0), 1.2) * 0.05
+    y = 0.6 * np.where(below > 0, 0.985 + near * rough, 1)
+    y = y * (1 + rng.normal(0, 0.003, (H, W)))
+    return np.repeat(y[..., None], 3, axis=2).astype(np.float32), rough, below
+
+
+@pytest.mark.parametrize("blown", [False, True])
+@pytest.mark.parametrize("seed", range(3))
+def test_the_cut_follows_a_far_faint_ridge_without_steps(seed, blown):
+    """Also where sand blown up above the ridge has the texture of ground (#248)."""
+    img, rough, below = _faint_ridge(seed)
+    if blown:
+        x = np.arange(W, dtype=np.float32)[None]
+        cloud = np.exp(-((x - 300) / 20) ** 2 - ((below + 16) / 13) ** 2) * (below <= 0)
+        img = img * (1 + rough * cloud)[..., None]
+    out = sky_masks.without_ground(np.ones((H, W), np.float32), img)
+    line = (out > 0.5).sum(axis=0)
+    assert np.abs(line - _ridge()).max() < 4
+    assert np.abs(np.diff(line)).max() <= 2
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_dust_that_hides_the_ridge_makes_no_bump(seed):
+    """Smooth dust as bright as the ground: the ridge is gone behind it, and only the upper
+    edge of the dust shows. The cut runs on beside it (a real sandstorm frame, #248)."""
+    img, _, below = _faint_ridge(seed)
+    x = np.arange(W)[None]
+    dust = ((np.abs(x - 300) < 13) & (below > -11) & (below <= 0)).astype(np.float32)
+    img = img * (1 - 0.02 * cv2.GaussianBlur(dust, (0, 0), 1.5))[..., None]
+    line = (sky_masks.without_ground(np.ones((H, W), np.float32), img) > 0.5).sum(axis=0)
+    assert (_ridge() - line).max() < 4  # was 11 rows up in the sky
+    assert np.abs(line - _ridge()).max() < 6
+
+
 @pytest.mark.parametrize("kind", ["fog", "clouds"])
 def test_a_photo_of_only_sky_keeps_its_mask(kind):
     rng = np.random.default_rng(3)
