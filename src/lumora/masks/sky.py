@@ -275,13 +275,22 @@ def _ends_at_a_line(sky: np.ndarray, rest: np.ndarray, lab: np.ndarray) -> bool:
 
 def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
     """`taken` without the hills under it: hazy or snowy, they look like sky, but guesses the
-    model is sure of stop at their ridge."""
+    model is sure of stop at their ridge. A dark cloud lying on the hills has a line above it
+    too; there most guesses keep it in the sky, and the model is surer of them."""
     h, w = d.shape[:2]
     whole = _small(taken, w, h)
     lows = [(m, _small(m, w, h), rating) for m, rating in guesses]
 
     def support(shape: np.ndarray) -> float:
         return sum(r for _, low, r in lows if _overlap(low, shape) > 0.85)
+
+    def outvoted(part: np.ndarray, rest: np.ndarray) -> bool:
+        """Whether the guesses that have `rest` in the sky are many more, and surer"""
+        keep, drop = [], []
+        for _, low, r in lows:
+            if max(_overlap(low, whole), _overlap(low, part)) > 0.85:
+                (keep if (low & rest).sum() > 0.5 * rest.sum() else drop).append(r)
+        return sum(keep) > 1.5 * sum(drop) and np.mean(keep) > np.mean(drop)
 
     lab = cv2.cvtColor(d, cv2.COLOR_RGB2LAB)
     needed, best, cut = RIDGE_SUPPORT * support(whole), 0.0, None
@@ -296,7 +305,8 @@ def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
         if (hangs & rest).sum() > 0.05 * rest.sum():
             continue  # it leaves out something in the sky, not under it
         votes = support(part)
-        if votes > max(needed, best) and _ends_at_a_line(part, rest, lab):
+        if votes > max(needed, best) and not outvoted(part, rest) and \
+                _ends_at_a_line(part, rest, lab):
             best, cut = votes, m
     return taken if cut is None else taken & cut
 
