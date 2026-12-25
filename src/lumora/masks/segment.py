@@ -134,7 +134,7 @@ def _place_edge(prob: np.ndarray, img: np.ndarray, placed: bool = False) -> np.n
     the edge of `prob` is kept, softened unless it was `placed` on a smaller copy already."""
     h, w = img.shape[:2]
     m = cv2.resize(prob.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
-    r = 4 if placed else max(3, round(0.004 * max(h, w)))
+    r = 8 if placed else max(3, round(0.004 * max(h, w)))
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     hard = (m > 0.5).astype(np.uint8)
     inner, outer = cv2.erode(hard, k), 1 - cv2.dilate(hard, k)
@@ -169,15 +169,20 @@ def _place_edge(prob: np.ndarray, img: np.ndarray, placed: bool = False) -> np.n
     if placed:  # single noisy pixels must not fray an edge that is already good
         trust *= np.clip((clean - 1.5) / 2, 0, 1)
     soft = m if placed else cv2.GaussianBlur(m, (0, 0), max(0.7, 0.25 * r))
-    out = np.where(band, trust * alpha + (1 - trust) * soft, hard.astype(np.float32))
-    return _joined(out.astype(np.float32), inner, outer)
+    # a mask that was placed keeps the soft parts it has where the colours did not tell
+    out = np.where(band, trust * alpha + (1 - trust) * soft,
+                   m if placed else hard.astype(np.float32)).astype(np.float32)
+    out = _joined(out, inner, outer)
+    return _joined(out, inner, outer, 0.1) if placed else out
 
 
-def _joined(m: np.ndarray, inner: np.ndarray, outer: np.ndarray) -> np.ndarray:
+def _joined(m: np.ndarray, inner: np.ndarray, outer: np.ndarray, level: float = 0.5
+            ) -> np.ndarray:
     """`m` without islands along its edge: a stone on a ridge that has the sky's colour is
-    not sky, and what lies loose in the sky is not land."""
+    not sky, and what lies loose in the sky is not land. A low `level` also takes the faint
+    streaks an edge leaves behind when it moves."""
     for side, value in ((inner, 0.0), (outer, 1.0)):
-        on = (m > 0.5) if value == 0 else (m <= 0.5)
+        on = (m > level) if value == 0 else (m <= 1 - level)
         n, lab = cv2.connectedComponents(on.astype(np.uint8), connectivity=4)
         home = np.zeros(n, bool)
         home[np.unique(lab[side > 0])] = True

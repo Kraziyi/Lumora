@@ -261,3 +261,41 @@ def test_the_sky_follows_the_trees_at_full_size_as_in_a_preview(land, noise, mos
     assert np.abs(full - sky).sum() / w < most  # wrong pixels per column
     half = cv2.resize(half, (w, h), interpolation=cv2.INTER_LINEAR)
     assert np.abs(full - half).sum() / w < 1.0
+
+
+def _edge_scene(land):
+    """A 1200 x 1600 sky down to row 600 over even land, with the noise of a real photo."""
+    img = np.full((1200, 1600, 3), 0.30, np.float32)
+    img[600:] = land
+    return np.clip(img + 0.01 * np.random.default_rng(1).normal(size=img.shape), 0, 1
+                   ).astype(np.float32)
+
+
+def test_a_placed_edge_that_is_still_some_pixels_off_reaches_the_ridge():
+    """A ridge seen for 3 px on the reduced photo lies 6 or 7 px off on the next size."""
+    from lumora.masks.segment import _place_edge
+
+    img, near = _edge_scene(0.15), np.zeros((1200, 1600), np.float32)
+    near[:593] = 1
+    out = _place_edge(near, img, placed=True)
+    assert out[593:598].mean() > 0.95 and out[603:].max() < 0.1
+
+
+def test_a_soft_edge_stays_soft_where_the_colours_do_not_tell():
+    """Fog over a hill: hardening the edge drew a grey rim and blobs there."""
+    from lumora.masks.segment import _place_edge
+
+    soft = np.clip((640 - np.arange(1200, dtype=np.float32)) / 80, 0, 1)
+    soft = np.repeat(soft[:, None], 1600, axis=1)
+    out = _place_edge(soft, _edge_scene(0.30), placed=True)
+    np.testing.assert_allclose(out, soft, atol=0.02)
+
+
+def test_an_edge_that_moved_leaves_no_faint_streak_behind():
+    from lumora.masks.segment import _place_edge
+
+    m = np.ones((1200, 1600), np.float32)
+    m[600:] = 0
+    m[540:544, 300:900] = 0.7
+    out = _place_edge(m, _edge_scene(0.15), placed=True)
+    assert out[530:560].min() > 0.99
