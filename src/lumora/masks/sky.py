@@ -356,11 +356,11 @@ GROUND_TEXTURE = 0.4  # log: how much more fine texture than the sky makes it gr
 GROUND_SPAN = 0.9  # share of the columns whose lowest part must be ground
 RIDGE_REACH = (24, 14)  # rows above and below the start of the texture to look for the ridge
 RIDGE_BESIDE = 65  # columns: a bump narrower than this is no ridge
-RIDGE_MOVE, RIDGE_COST = 12, 0.5  # rows the line may move per column, and the price of one
+RIDGE_MOVE, RIDGE_COST = 12, 0.8  # rows the line may move per column, and the price of one
 GRAIN_LEFT = 0.15  # of white noise after the coarser band
 # How much rougher than the sky the cut part must be (`_relief`). On 336 labelled photos wrong
-# cuts had 1.1 and 3.1, right ones 4.4 and more, but for two (2.5 and 2.9).
-GROUND_RELIEF = 3.3
+# cuts had 1.2 and 3.3, right ones 4.3 and more, but for two (2.4 and 2.8).
+GROUND_RELIEF = 3.7
 
 
 def without_ground(mask: np.ndarray, img: np.ndarray) -> np.ndarray:
@@ -460,7 +460,7 @@ def _relief(y: np.ndarray, edge: np.ndarray) -> float:
     scales multiplied. Blue sky under a smooth cloud has more grain, but no relief; ground
     has both."""
     below = np.arange(y.shape[0])[:, None] - edge[None]
-    lower, upper = below > 6, below < -6
+    lower, upper = below > 12, below < -12  # the line may cut a corner
     if lower.sum() < 100 or upper.sum() < 100:
         return 0.0
     fine = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1.5))
