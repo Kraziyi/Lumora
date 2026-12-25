@@ -4,7 +4,7 @@ zh = "城市、蓝调"
 aliases = ["city", "cityscape", "blue hour", "skyline", "urban", "城市", "城市风光", "蓝调", "夜景城市"]
 includes = ["landscape/general"]
 composes_with = ["landscape/hdr-bracket", "landscape/panorama"]
-grading = "Balance the blue sky against warm artificial lights; keep verticals straight; control clipped street lights locally. For a colour look use palette (amount 0.4 natural, 0.7 bold): whites and greys stay neutral."
+grading = "Balance the blue sky against warm artificial lights; keep verticals straight; control clipped street lights locally. For a colour look use palette (amount 0.4 natural, 0.7 bold): whites and greys stay neutral. edit_looks shows several looks and strengths on one sheet, and fits a set of photos to each other."
 pitfalls = ["mixed light sources: avoid one global white balance fix"]
 
 [[steps]]

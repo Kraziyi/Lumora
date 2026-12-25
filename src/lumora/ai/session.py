@@ -1590,6 +1590,22 @@ class EditSession:
         self.state.head = node.id
         return node
 
+    @_mutation
+    def add_variants(self, parent: str, variants: list[tuple[str, dict[str, Any], dict[str, Any]]],
+                     by: str = "tool") -> list[Node]:
+        """States beside each other on `parent`, from (label, adjustments, extra), with a plan
+        each so that `strength` works on them. HEAD stays where it is; `select` picks one."""
+        base = self.node(parent)
+        turn = self._next_turn()
+        out = []
+        for label, adjustments, extra in variants:
+            plan = EditPlan(intent=label, adjustments=adjustments)
+            params = apply_stages(base.params, plan, set(self.masks()), 1.0)[-1][1]
+            out.append(self._add(Node(
+                id="", parent=base.id, kind="variant", by=by, at=datetime.now(), params=params,
+                turn=turn, label=label, plan=plan, base=base.id, extra=extra)))
+        return out
+
     # ---- overview ---------------------------------------------------------------------
 
     def log(self) -> dict[str, Any]:

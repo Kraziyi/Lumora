@@ -410,6 +410,15 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     # skin matching says why it did nothing on photos without faces (#136)
     skin = cli("ai", "sync", files[0], files[1], "--only", "tone", "--match-skin").json()
     assert skin[0]["skin"]["matched"] is False and skin[0]["skin"]["note"]
+    # colour looks for the set on one sheet; one picked on a photo, its dose lowered later
+    looks = cli("ai", "looks", *files, "--look", "violet_gold", "--strength", "0.4",
+                "--strength", "0.7").json()
+    assert Path(looks["images"][0]).is_file()
+    assert [len(p["variants"]) for p in looks["photos"]] == [2, 2, 2]
+    bold = looks["photos"][0]["variants"][1]["node"]
+    cli("ai", "select", files[0], bold)
+    cli("ai", "strength", files[0], bold, "0.5")
+    assert cli("ai", "looks", files[0], "--look", "mauve", check=False).code != 0
     out = tmp_path / "export"
     r = cli("ai", "export", *files, "--out-dir", out, "--format", "jpg", "--max-side", "64",
             "--device", "cpu")

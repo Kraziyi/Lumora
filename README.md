@@ -44,6 +44,7 @@ lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # by hand; locked for later AI
 lumora ai compare photo.ARW n5       # before | after image (also: preview, strength, rate, lock)
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # sync settings (framing, lens, masks stay per photo)
+lumora ai looks a.ARW b.ARW --look violet_gold --strength 0.4 --strength 0.7   # colour looks on one labelled sheet, photos fitted to each other
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # export many; also: ai auto *.ARW --out-dir out
 lumora ai export *.ARW --out-dir out --recipe web --recipe print   # several versions: 2048 px sharpened JPEG + 16-bit Adobe RGB TIFF
 lumora ai layers photo.ARW photo.psd --region sky   # layered 16-bit PSD for Photoshop

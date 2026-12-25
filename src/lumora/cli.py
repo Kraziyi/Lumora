@@ -372,6 +372,23 @@ def ai_sync(
     _echo_json(sync(source, targets, split(only), split(exclude), match_skin=match_skin))
 
 
+@ai_app.command("looks")
+def ai_looks(
+    images: list[Path],
+    look: Annotated[list[str] | None, typer.Option(
+        help="violet_gold, rose_blue, gold_teal or coral_blue (repeatable)")] = None,
+    strength: Annotated[list[float] | None, typer.Option(
+        help="Above 0 and up to 1 (repeatable): 0.3-0.5 natural, 0.7 bold")] = None,
+    match: Annotated[bool, typer.Option(
+        help="Fit several photos to each other, so that they read as one evening")] = True,
+) -> None:
+    """Try colour looks in several strengths on one labelled sheet. The current edit stays;
+    pick a state with `lumora ai select`."""
+    from lumora.ai.looks import STRENGTHS, try_looks
+
+    _echo_json(try_looks(images, look or ["violet_gold"], strength or STRENGTHS, match))
+
+
 @ai_app.command("export")
 def ai_export(
     images: list[Path],
