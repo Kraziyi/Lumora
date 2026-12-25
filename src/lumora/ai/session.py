@@ -424,6 +424,11 @@ class EditSession:
             self._resolve_auto_heal(node)
         if node.params.deblur.amount > 0:
             self._resolve_deblur(node)
+        g = node.params.ground
+        if (g.clean or g.debris) and not (
+                node.parent and self.node(node.parent).params.ground == g):
+            node.warnings = [*node.warnings, "ground rebuilt: tracks and marks were replaced by "
+                             "made-up ground; tell the photographer (contests may forbid it)"]
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
@@ -704,7 +709,9 @@ class EditSession:
                 or params.protect.skin > 0 or params.protect.feathers > 0
                 or params.light.haze > 0
                 or any(r.mask is not None and named_in(r.mask) for r in params.light.rays)
-                or params.deblur.amount > 0 or params.lens.defringe_mask):
+                or params.deblur.amount > 0 or params.lens.defringe_mask
+                or ((params.ground.clean > 0 or params.ground.debris > 0)
+                    and named_in(params.ground.mask))):
             return self.masks()
         return None
 
@@ -768,6 +775,7 @@ class EditSession:
                      for k, v in masks.items() if v.shape == (hh, ww)}
             params = n.params.model_copy(update={
                 "heal": [], "deblur": type(n.params.deblur)(),
+                "ground": type(n.params.ground)(),
                 "geometry": type(n.params.geometry)(),
                 "lens": without_optics(n.params.lens).model_copy(update={
                     "defringe_mask": None})})

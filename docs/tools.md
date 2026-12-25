@@ -450,6 +450,22 @@ name `bird_eye` sets it by hand.
 - `prepare_framing` lists the bird's box, eye and gaze; `checks` tell when it has too little room
   in front. The rule crops only when the eye can go on a third with the whole bird in the frame.
 
+## Clean sand and snow (part of #123)
+
+`ground` takes tracks and marks off open ground that is too trodden to heal spot by spot.
+
+- `ground.clean` (0..1) removes tyre tracks, footprints, stains and broken crust. The light on
+  the ground, fine ripples, large dark things and their shadows stay, without a pale rim.
+- `ground.debris` (0..1) also fills small dark bits. It takes small plants too, so use it only
+  where there are none, or leave them out of the mask.
+- `ground.mask` is the bare ground: a mask name (default `foreground`) or a drawn mask. Dunes with
+  large ripples, plants and buildings are best left out. A plan may set the two strengths, not
+  the mask.
+- Photos over 2600 px are cleaned on a smaller copy and the change is carried over, so an export
+  matches its preview.
+- Real ground is replaced by made-up ground. The state's `warnings` say `ground rebuilt`: tell the
+  photographer, because many contests and all documentary work forbid it.
+
 ## Two finishes: natural and crafted (part of #125)
 
 The person says how far an edit goes; nothing guesses it from the photo.

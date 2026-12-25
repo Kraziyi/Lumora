@@ -48,6 +48,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "stars": None,
     "detail": None,
     "deblur": {"amount"},
+    "ground": {"clean", "debris"},
     "effects": None,
     "film": {"stock", "strength", "grain", "halation"},
 }
