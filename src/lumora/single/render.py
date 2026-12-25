@@ -229,18 +229,21 @@ def _late_halo(p: EditParams, h: int, w: int,
     global presence)."""
     diag = float(np.hypot(h, w))
     px = float(star_halo(p.stars.fwhm_px)) if p.stars.separate else 0.0
+    widest = 0.0  # every mask reads the picture from before the first local, so no sum
     for adj in p.local:
-        px += 3 * adj.feather_px + _presence_halo(adj.presence, diag)
+        px += _presence_halo(adj.presence, diag)
         px += _denoise_px(adj.detail) + _sharpen_px(adj.detail)
         if adj.band != "all":
             px += band_halo(adj.band_radius, diag)
         if adj.regrain:
             px += REGRAIN_HALO
-        px += grow_px(adj.mask, w)
+        around = 3 * adj.feather_px + grow_px(adj.mask, w)
         for comp in getattr(adj.mask, "components", []):
             for st in getattr(comp.shape, "strokes", []) or []:
                 sigma = st.feather * max(1.0, st.size * w) * 0.5
-                px += 3 * sigma + 2 * (sigma // 4) + 2
+                around += 3 * sigma + 2 * (sigma // 4) + 2
+        widest = max(widest, around)
+    px += widest
     if p.film.stock and p.film.halation > 0:
         px += 3 * 12 + 8
     px += _sharpen_px(p.detail)
@@ -353,7 +356,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     base = out
     for i, adj in enumerate(p.local):
         m = _resolve_mask(adj, base, masks)
-        if m is None:
+        if m is None or not m.any():
             continue
         local = _apply_local(out, adj, f"local{i}", backend)
         local = band_limit(out, local, adj.band, adj.band_radius)
