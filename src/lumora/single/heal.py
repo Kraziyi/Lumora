@@ -416,12 +416,52 @@ def _blend_spot(out: np.ndarray, s: HealSpot, r: int, dust: bool = False) -> Non
     t = np.clip((1.0 - d) / 0.35, 0, 1)
     alpha = (t * t * (3 - 2 * t))[..., None]
     lg = np.log(np.maximum(box, 1e-6)).astype(np.float32)
+    if not dust:
+        # hair over the ring is no skin to rebuild from, and stays where it is (9390: dark
+        # hair pulled into the cheek by heals beside it)
+        hair = _hair_by(lg, d, fit, r)
+        if hair is not None:
+            known, fit = known & ~hair, fit & ~hair
+            if fit.sum() < 12:
+                return
+            alpha = alpha * (~hair)[..., None]
     healed = lg
     if dust:
         healed = lg + _shade_by_distance(lg, d, known, fit, r)[..., None] * (d < 1)[..., None]
     for _ in range(DUST_PASSES if dust else 1):
         healed = healed + (_rebuilt(healed, known, fit, r) - healed) * alpha
     box[:] = np.exp(lg + (healed - lg) * np.float32(s.strength))
+
+
+HAIR_DARK = 0.15  # log: a strand this far below the ring's skin, at the least
+HAIR_HALF = 4.0  # px: no wider than twice this (a shade's dark side is broad)
+
+
+def _hair_by(lg: np.ndarray, d: np.ndarray, fit: np.ndarray, r: int) -> np.ndarray | None:
+    """Dark strands reaching into a heal's ring (hair), grown as far as the heal's blur
+    spreads them; None if none. A
+    dark part that lies mostly inside the hole is the mark itself, not hair."""
+    y = lg.mean(axis=2)
+    plane, e, use, mad = _robust_plane(y, fit)
+    res = y - plane
+    dark = (res < -max(HAIR_DARK, 5.0 * mad)).astype(np.uint8)
+    n, lab = cv2.connectedComponents(dark, connectivity=8)
+    if n <= 1:
+        return None
+    lab_f = lab.ravel()
+    total = np.bincount(lab_f, minlength=n)
+    out_ = np.bincount(lab_f, weights=(d > 1.0).ravel().astype(np.float64), minlength=n)
+    on_ring = np.bincount(lab_f, weights=fit.ravel().astype(np.float64), minlength=n)
+    # thin: a shade's dark side is broad
+    thick = np.zeros(n)
+    np.maximum.at(thick, lab_f, cv2.distanceTransform(dark, cv2.DIST_L2, 3).ravel())
+    keep = (on_ring > 0) & (out_ >= 0.5 * total) & (thick <= max(HAIR_HALF, 0.4 * r))
+    keep[0] = False
+    if not keep.any():
+        return None
+    k = 2 * int(np.ceil(max(2.0, r / 3))) + 1
+    return cv2.dilate(keep[lab].astype(np.uint8), cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (k, k))) > 0
 
 
 def _shade_by_distance(lg: np.ndarray, d: np.ndarray, known: np.ndarray, fit: np.ndarray,

@@ -746,7 +746,7 @@ def test_the_heals_view_shows_every_spot(portrait_session):
 
     s, _ = portrait_session
     spots = [HealSpot(points=[(0.3 + 0.012 * (i % 10), 0.3 + 0.05 * (i // 10))],
-                     radius=0.004, by="ai") for i in range(30)]
+                     radius=0.004, by="user") for i in range(30)]
     s.tweak({"heal": [sp.model_dump() for sp in spots]})
     out = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals",
                                           "max_side": 384})
@@ -1008,3 +1008,50 @@ def test_an_ai_heal_by_a_curved_edge_of_light_keeps_the_edge(bend, gap):
     lt = cv2.GaussianBlur(np.log(luminance(clean)), (0, 0), 1.5)
     lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
     assert np.abs(lo - lt)[d2 <= 30 ** 2].max() < 0.08
+
+
+@pytest.mark.parametrize("off, width", [(20, 2.0), (30, 2.0), (30, 4.0), (40, 4.0)])
+def test_a_heal_beside_hair_keeps_the_hair_out_of_the_skin(off, width):
+    """Round 12 (9390, AI heals #24 and #32): a heal whose ring reached a dark strand of
+    hair pulled a piece of it into the cheek. Hair over the ring is no skin to rebuild
+    from and stays where it is; the mark is still healed when the hair is clear of it."""
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    hair = np.exp(-((xx - c - off - 0.2 * (yy - c)) ** 2) / (2 * width ** 2))
+    clean = _skin_patch(n) * (1 - 0.85 * hair)[..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    marked = clean * np.exp(-0.3 * np.exp(-d2 / (2 * 5.0 ** 2)))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=19 / n,
+                                                    by="ai")])
+    diff = np.log(luminance(out)) - np.log(luminance(clean))
+    assert diff[hair > 0.5].max() < 0.05, "the hair was healed away"
+    skin = (hair < 0.05) & (d2 > 12 ** 2)
+    assert diff[skin].min() > -0.08, "hair was pulled into the skin"
+    if off - 3 * width > 23:  # clear of the hole: the mark goes
+        assert abs(diff[d2 <= 4]).max() < 0.08
+
+
+def test_an_ai_heal_that_reaches_hair_is_refused(portrait_session):
+    """Round 12 (9390, AI heals #24 and #32): heals placed on the cheek's edge against the
+    hair cut a dark bite of hair into the cheek. An AI heal on the skin whose patch reaches
+    hair is dropped with a warning; one on clear skin stays."""
+    from lumora.ai.edit import prepare_edit, submit_edit
+
+    s, truth = portrait_session
+    m = s.masks()
+    hair, skin = m["hair"] > 0.5, m["skin"] > 0.5
+    h, w = hair.shape
+    ys, xs = np.nonzero(skin & (cv2.dilate(hair.astype(np.uint8), np.ones((5, 5))) > 0))
+    assert len(ys), "the scene has skin beside hair"
+    on_edge = (xs[len(xs) // 2] / w, ys[len(ys) // 2] / h)
+    lm = truth["landmarks"]
+    cheek = (lm["eye_left"][0], lm["eye_left"][1] + 0.35 * abs(
+        lm["eye_right"][0] - lm["eye_left"][0]))
+    req = prepare_edit(s.image)
+    res = submit_edit(req, {"adjustments": {"heal": [
+        {"points": [list(on_edge)], "radius": 0.006},
+        {"points": [list(cheek)], "radius": 0.006}]}})
+    kept = [hs["points"][0] for hs in res["params"]["heal"] if hs["by"] == "ai"]
+    assert len(kept) == 1 and np.allclose(kept[0], cheek)
+    assert any("hair" in x for x in res.get("warnings", []))
