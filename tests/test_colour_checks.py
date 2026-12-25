@@ -88,6 +88,30 @@ def test_whites_that_lose_a_cast_do_not_count():
     assert colour_metrics(clean, start)["white_cast"] == 0.0
 
 
+def _white_sands() -> np.ndarray:
+    """A sandstorm: white air over white dunes, a few dark shrubs."""
+    img = np.full((240, 360, 3), .88, np.float32)
+    img[140:] = .82
+    img[200:210, 40:90] = [.30, .30, .26]
+    return img
+
+
+def test_a_white_scene_shows_a_tint_that_a_city_hides():
+    """2026-12-25: a white with a cast of 2 was called yellowish when it filled the frame."""
+    start, warm = _white_sands(), np.array([1.0, .995, .968], np.float32)
+    sky = np.zeros(start.shape[:2], np.float32)
+    sky[:140] = 1  # the white air is part of the white here
+    m = colour_metrics(start * warm, start, sky)
+    assert 1.5 < m["white_scene_cast"] < 4
+    found = run_checks({"colour": m})
+    assert len(found) == 1 and "white scene" in found[0]
+    assert run_checks({"colour": colour_metrics(start * .97, start, sky)}) == []
+    city = _dusk()
+    city[165:185, 60:150] *= warm
+    m = colour_metrics(city, _dusk())
+    assert "white_scene_cast" not in m and run_checks({"colour": m}) == []
+
+
 def test_other_framings_are_not_compared():
     assert colour_metrics(_dusk()[:100], _dusk()) == {}
 

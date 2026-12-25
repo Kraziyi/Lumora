@@ -496,7 +496,7 @@ contrast and colourfulness lost and middle tone darkened compared with the camer
 rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06; measured where the camera did not clip; clipping is then judged by what the edit adds to the camera's, > 1 %, and for a JPEG, white the camera clipped that was pulled to grey, > 2 %), `blown_patch_pct` (the largest hole of flat white, up to 5 % of the frame, that the edit burnt among darker tones, with its middle in `blown_patch_at`; fires at > 0.15 %; a sky or scene graded to white as a whole does not count), `colour` (`submit_edit`, against the
 start of the edit, on both finishes: `colour_push_pct`, how much more colourful the picture
 became, fires at > 60 %; `white_cast`, the colour that white things outside the sky took on, in
-CIELAB, fires at > 8; then `pushed_by` names the sections that did it, strongest first),
+CIELAB, fires at > 8, or `white_scene_cast` when most of the frame is white, at > 1.5; then `pushed_by` names the sections that did it, strongest first),
 `artifacts` (`submit_edit`, against the start of the edit: `halo`
 rims along edges in display levels, `banding_pct`, `noise_gain`, `cast` of neutral tones in
 CIELAB; ordinary tone, colour and moderate clarity edits score 0-2 for `halo`, limit 5). All thresholds live in

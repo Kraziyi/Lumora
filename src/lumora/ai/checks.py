@@ -68,6 +68,9 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
                               "rather than light: lower the first of pushed_by"),
     "white_cast": (8.0, "white things took on colour ({v:.0f} in CIELAB, > {t:g}): keep boats, "
                         "houses and snow clean, with less grading or a mask on them"),
+    "white_scene_cast": (1.5, "the white scene took on a tint ({v:.1f} in CIELAB, > {t:g}), which "
+                              "shows when most of the frame is white: neutral unless a warm or "
+                              "cold white was asked for"),
     "went_black_pct": (8.0, "{v:.0f} % of the picture went black (> {t:g} %) though the camera "
                              "JPEG shows shapes there: lift it locally"),
 }
