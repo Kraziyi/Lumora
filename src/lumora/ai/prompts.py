@@ -67,6 +67,11 @@ def parameter_guide() -> str:
                  "keep only the smooth tone/colour part of the change, high = only texture "
                  "(split at band_radius of the diagonal); regrain re-adds grain removed by "
                  "smoothing. gradient_map.stops are [position 0..1, [r, g, b] sRGB].")
+    lines.append("palette: the first choice for a big colour look (violet-gold dusk, teal and "
+                 "orange): it follows the photo's own warm and cool light without edges, where "
+                 "strong hsl hues leave patches in clouds. Start at amount 0.4; bold is 0.7. "
+                 "saturation 0.1-0.3 only when the photo is dull. Violet suits dusk, not a midday "
+                 "sky.")
     lines.append("selective_color.<family>.<ink>: Photoshop Selective Color (families reds, "
                  "yellows, greens, cyans, blues, magentas, whites, neutrals, blacks; inks "
                  "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "

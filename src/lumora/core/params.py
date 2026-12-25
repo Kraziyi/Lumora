@@ -215,6 +215,25 @@ class StarParams(BaseModel):
     fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
 
 
+class PaletteParams(BaseModel):
+    """Draw the photo's own light together into two colours: warm light toward `warm_hue`,
+    cool light toward `cool_hue`. Each colour moves the more the closer it is already, by a
+    smooth function of the colour, so no patch gets an edge. Greys stay grey, greens and
+    colours far from both stay as they are, and lightness does not change. Hues as in
+    `grading`."""
+
+    amount: float = Field(0.0, ge=0, le=1, description=(
+        "0 = the photo, 0.3-0.5 natural, 1 = strongest"))
+    warm_hue: float = Field(28.0, ge=0, le=360, description="28 gold, 12 coral, 335 rose")
+    cool_hue: float = Field(276.0, ge=0, le=360, description="276 violet, 225 blue, 192 teal")
+    balance: float = Field(0.0, ge=-1, le=1, description=(
+        "Where warm begins: + counts more of a cool photo's faint warmth as warm light"))
+    saturation: float = Field(0.0, ge=-1, le=1, description="Of the colours that move")
+
+    def is_identity(self) -> bool:
+        return self.amount == 0
+
+
 BlendMode = Literal["normal", "luminosity", "color", "soft_light", "overlay", "multiply",
                     "screen"]
 
@@ -547,6 +566,7 @@ class EditParams(BaseModel):
     color: ColorParams = ColorParams()
     hsl: HSLParams = HSLParams()
     grading: ColorGradingParams = ColorGradingParams()
+    palette: PaletteParams = PaletteParams()
     gradient_map: GradientMapParams = GradientMapParams()
     selective_color: SelectiveColorParams = SelectiveColorParams()
     mono: MonoParams = MonoParams()
@@ -565,22 +585,17 @@ class EditParams(BaseModel):
     version: Literal[1] = 1
 
     def lerp(self, other: EditParams, t: float) -> EditParams:
-        """Linear interpolation between two parameter sets (used for timelapse keyframes).
+        """Part `t` of the way to another parameter set (used for timelapse keyframes).
 
-        Numbers and the camera look (base) are interpolated; everything else (curves,
-        crops, masks, look ids) switches at t = 0.5.
+        Numbers, hues, curves and the camera look (base) are interpolated, a look that only
+        one side has fades in or out; everything else (crops, masks, look ids) switches at
+        t = 0.5.
         """
+        from lumora.core.mix import mix_sections
+
         a, b = self.model_dump(), other.model_dump()
-
-        def mix(x, y):
-            if isinstance(x, dict) and isinstance(y, dict):
-                return {k: mix(x[k], y[k]) for k in x}
-            if (isinstance(x, (int, float)) and not isinstance(x, bool)
-                    and isinstance(y, (int, float)) and not isinstance(y, bool)):
-                return x + (y - x) * t
-            return x if t < 0.5 else y
-
-        merged = {k: mix(a[k], b[k]) for k in a if k not in ("local", "version")}
+        merged = mix_sections(a, {k: v for k, v in b.items() if k not in ("local", "version")},
+                              t, switch=0.5)
         merged["base"] = _mix_base(self.base, other.base, merged["base"], t)
         merged["local"] = a["local"] if t < 0.5 else b["local"]
         return EditParams.model_validate(merged)
