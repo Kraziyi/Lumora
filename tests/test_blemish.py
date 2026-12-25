@@ -1039,8 +1039,8 @@ def test_an_ai_heal_that_would_move_light_by_an_edge_is_refused():
     """Round 12: AI heals by a light/shade or skin/hair boundary rebuilt lit bumps at the
     shade's level (9369 temple #2, #3: a dark disc with a ring, a mottle of re-placed
     bumps) and pulled hair into the cheek (9390 #24, #32). A heal by an edge that would
-    change its patch's mean light is left undone (refusing beats a visible patch); a
-    small dark mark there is still healed."""
+    darken its patch out to the rim is left undone (refusing beats a visible patch); a
+    small dark mark there, or a bright one, is still healed."""
     from lumora.single.heal import ai_heal_refused
 
     n = 300
@@ -1060,6 +1060,10 @@ def test_an_ai_heal_that_would_move_light_by_an_edge_is_refused():
         np.float32)
     assert not ai_heal_refused(dark_mark, spot)
     assert np.abs(heal(dark_mark, [spot]) - dark_mark).max() > 0
+    # a small bright bump (9369 #0): taking it out changes the middle, not the rim
+    small_bump = (clean * np.exp(0.6 * np.exp(-d2 / (2 * 4.0 ** 2)))[..., None]).astype(
+        np.float32)
+    assert not ai_heal_refused(small_bump, spot)
     # a plain straight edge heals cleanly, so it is not refused
     plain = (_skin_patch(n) * (1 - 0.9 / (1 + np.exp(np.clip((c + 4 - xx) / 1.5, -50, 50))))[
         ..., None]).astype(np.float32)

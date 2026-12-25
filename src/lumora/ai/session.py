@@ -726,7 +726,7 @@ class EditSession:
         if undone:
             node.warnings = [*node.warnings, "heal: AI spot(s) at " + ", ".join(undone)
                              + " left undone: they lie by an edge of light or of hair, and "
-                             "a heal would move it (a dark or pale patch, hair pulled in)"]
+                             "a heal would move it (a dark patch, hair pulled in)"]
 
     def _resolve_deblur(self, node: Node) -> None:
         """Measure the movement deblur.amount is to undo, once per edit; a blur that is too
