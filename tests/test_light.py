@@ -59,6 +59,19 @@ def test_sculpt_keeps_hue_and_leaves_no_rim_at_the_skyline():
     assert abs(ev[edge - 3, x] - ev[edge - 25, x]) < 0.15
 
 
+def test_sculpt_burns_no_hole_into_a_white_scene():
+    """Snow, fog, white sand: the brightest part had less room to white than sculpt gave it."""
+    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
+    mound = np.exp(-(((x - 0.5 * W) / (0.16 * W)) ** 2 + ((y - 0.5 * H) / (0.16 * H)) ** 2))
+    ripples = 1 + 0.03 * np.sin(x * 0.9)
+    img = np.repeat(((0.38 + 0.42 * mound) * ripples)[..., None], 3, 2).astype(np.float32)
+    out = render(img, _light(sculpt=1.0))
+    top = np.s_[int(0.45 * H):int(0.55 * H), int(0.44 * W):int(0.56 * W), 1]
+    assert img[top].max() < 0.85 and out[top].max() < 0.97
+    assert out[top].mean() > img[top].mean()  # still lifted
+    assert np.log(out[top]).std() > 0.35 * np.log(img[top]).std()  # the ripples are there
+
+
 def test_rays_fall_away_from_the_opening_and_nowhere_else():
     img = _gap()
     rays = LightRays(x=0.5, y=0.0, strength=0.8, length=0.7)

@@ -48,6 +48,7 @@ FAINT_DEPTH = 1.5  # how much deeper the colour of the faintest part of a beam i
 HAZE_MOST = 0.6  # share of the air's colour in the farthest land at most
 HAZE_FALL = 2.0  # how fast air clears towards the camera
 GLOW_IN_SHADE = 0.1  # share of the glow that reaches deep shade
+ROOM_USED = 0.5  # share of the distance to white sculpt may use up
 FLOOR = 2.0 ** -9  # deeper black than this is noise, not shade
 
 
@@ -135,8 +136,11 @@ def _sculpt(img: np.ndarray, amount: float) -> np.ndarray:
             around += share * sample_resized(np.ascontiguousarray(wide[..., i]), h, w)
     ev = SCULPT_EV * amount * np.tanh(SCULPT_GAIN * (near - around))
     # lifting fades out towards white, so nothing new clips
-    room = 1 - smoothstep(img.max(axis=-1), 0.5, 1.0)
-    ev = np.where(ev > 0, ev * room, ev)
+    top = img.max(axis=-1)
+    room = 1 - smoothstep(top, 0.5, 1.0)
+    # and never takes more than ROOM_USED of the way there: snow keeps its shapes
+    most = np.log2(1 + ROOM_USED * np.maximum(1 - top, 0) / np.maximum(top, FLOOR))
+    ev = np.where(ev > 0, np.minimum(ev * room, most), ev)
     return img * np.exp2(ev)[..., None]
 
 
