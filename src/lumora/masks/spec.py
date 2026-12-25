@@ -125,6 +125,10 @@ class MaskSpec(BaseModel):
     density: float = Field(1.0, ge=0, le=1)
     grow: float = Field(0.0, ge=-0.05, le=0.05, description=(
         "Expand (+) or contract (-) the combined mask, fraction of the image width"))
+    smooth: float = Field(0.0, ge=0, le=0.02, description=(
+        "Judge luminance, colour and channel ranges on a copy softened by this much "
+        "(fraction of the image width, e.g. 0.0006), so that noise does not speckle the "
+        "mask; drawn and named shapes stay as they are"))
     levels: tuple[float, float, float] | None = Field(None, description=(
         "(black, white, gamma) applied to the combined mask: clip((m - black) / "
         "(white - black)) ** gamma; tightens or softens a mask's edge"))
