@@ -772,3 +772,139 @@ def test_a_heal_smaller_than_the_mark_leaves_no_rim():
     y_out = cv2.GaussianBlur(np.log(luminance(out) + 1e-6), (0, 0), 3)
     near = d2 <= 18 ** 2
     assert np.abs(y_out - y_true)[near].max() < 0.045  # 0.12 at the radius given
+
+
+def test_spots_left_alone_are_listed_for_the_ai_to_judge():
+    """Round 8 (9369): acne all along the edge of the brow's shadow was left alone, and
+    the AI never heard of it. A spot the rules dare not heal is listed as doubtful with
+    why, so the AI can look at it and point a heal at it (round 10: such a heal keeps
+    the edge, see test_a_heal_on_a_hard_edge_of_light_keeps_the_edge)."""
+    img, truth, faces, masks = _scene(blemishes=12, pores=0.03)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
+    ex = lm["nose"][0] * SIDE - 0.3 * iod
+    step = 1 / (1 + np.exp(-(xx - ex) / 1.5))
+    img = img * (1 - 0.35 * step * truth["skin"])[..., None]
+    on_edge = [(ex, lm["eye_left"][1] * SIDE + f * iod) for f in (0.35, 0.5, 0.65)]
+    sig = 0.02 * iod
+    for x, y in on_edge:
+        img *= (1 - 0.25 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sig * sig)))[
+            ..., None]
+    res = detect_blemishes(img.astype(np.float32), masks, faces, 0.6)
+    js = res.to_json()
+    assert js["doubtful"] and all(d["why"] and d["heal_radius"] > 0 for d in js["doubtful"])
+    near = [d for d in js["doubtful"] if any(
+        np.hypot(d["x"] * SIDE - x, d["y"] * SIDE - y) < 0.06 * iod for x, y in on_edge)]
+    assert len(near) >= 2
+    assert all("shadow" in d["why"] for d in near)
+    assert not [b for b in res.found if any(np.hypot(b.x * SIDE - x, b.y * SIDE - y)
+                                            < 0.06 * iod for x, y in on_edge)]
+
+
+def test_doubtful_dense_acne_is_listed_bump_by_bump():
+    """Round 9 (9369): the doubtful list held the grid points of a dense patch (about
+    20 px apart, same size and score), so the AI's heals missed the pimples' centres and
+    two entries named the same pimple. Each doubtful bump is listed at its own centre,
+    once, with the radius to heal it."""
+    img, truth, faces, masks = _scene(pores=0.03)
+    lm = truth["landmarks"]
+    iod = _iod_px(truth)
+    cx, cy = lm["eye_left"][0] * SIDE + 0.15 * iod, lm["eye_left"][1] * SIDE - 0.64 * iod
+    centres = [(cx + i * 0.075 * iod, cy + j * 0.075 * iod + (i % 2) * 0.035 * iod)
+               for i in range(-3, 4) for j in (-1, 0, 1)]
+    centres = [p for p in centres if truth["skin"][int(p[1]), int(p[0])]]
+    img = _bumps(img, centres, iod)
+    yy, xx = np.mgrid[0:SIDE, 0:SIDE].astype(np.float32)
+    step = 1 / (1 + np.exp(-(xx - cx - 0.02 * iod) / 1.5))  # a shadow's edge through it
+    img = (img * (1 - 0.4 * step * truth["skin"])[..., None]).astype(np.float32)
+    res = detect_blemishes(img, masks, faces, 0.6)
+    js = res.to_json()["doubtful"]
+    near = [d for d in js if abs(d["x"] * SIDE - cx) < 0.25 * iod
+            and abs(d["y"] * SIDE - cy) < 0.12 * iod]  # on the patch
+    assert len(near) >= 3
+    for d in near:
+        off = min(np.hypot(d["x"] * SIDE - x, d["y"] * SIDE - y) for x, y in centres)
+        assert off < 0.035 * iod, (d, off / iod)  # within a bump's own radius
+        assert 0.02 * iod < d["heal_radius"] * SIDE < 0.08 * iod  # covers one bump
+    pts = np.array([(d["x"], d["y"]) for d in near]) * SIDE
+    gaps = np.hypot(*(pts[:, None] - pts[None]).transpose(2, 0, 1)) + np.eye(len(pts)) * 1e9
+    assert gaps.min() > 0.03 * iod
+
+
+def _skin_patch(n=200, seed=7):
+    rng = np.random.default_rng(seed)
+    skin = np.array([0.30, 0.17, 0.11], np.float32)
+    return (skin * rng.normal(1, 0.015, (n, n, 1))).astype(np.float32)
+
+
+def test_a_listed_pimple_is_sized_to_its_red_halo():
+    """Round 10 (9369): the bright pimple's heal_radius covered its head but not the red
+    halo round it, and the heal left a thin red crescent."""
+    from lumora.single.blemish import Blemish, refine_on_full
+
+    n = 200
+    img = _skin_patch(n)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    head, halo = 4.0, 9.0
+    img = img * np.exp(0.5 * np.exp(-d2 / (2 * head ** 2)))[..., None]  # the lit head
+    red = 0.15 * np.exp(-d2 / (2 * halo ** 2))
+    img = img * np.stack([np.exp(red), np.exp(-0.5 * red), np.exp(-0.5 * red)], -1)
+    b = Blemish(x=100 / n, y=100 / n, diameter_iod=0.03, kind="bump", score=8, face=0,
+                heal_radius=6 / n)
+    out = refine_on_full(img.astype(np.float32), b)
+    assert out is not None
+    assert out.heal_radius * n >= 1.5 * halo  # red still 0.04 log out there
+
+
+def test_a_heal_on_a_hard_edge_of_light_keeps_the_edge():
+    """Round 10 (9369): a bump on the light/shade boundary was healed, but a faint pale
+    smear followed the boundary. A heal across a hard edge rebuilds each side as it was
+    and keeps the edge where it was."""
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    clean = _skin_patch(n) * (1 - 0.5 / (1 + np.exp(-(xx - 101) / 0.8)))[..., None]
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    marked = clean * np.exp(0.35 * np.exp(-d2 / (2 * 3.0 ** 2)))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=8 / n,
+                                                    by="ai")])
+    lt = cv2.GaussianBlur(np.log(luminance(clean)), (0, 0), 1.5)
+    lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
+    disc = d2 <= 14 ** 2
+    assert np.abs(lo - lt)[disc].max() < 0.06
+
+
+def test_a_bright_heads_glow_is_inside_its_heal():
+    """Round 11 (9369, pimple #1): a white pimple head's glow fades far below a third of
+    its peak and still shows; a heal sized to the head left a bright crescent."""
+    from lumora.single.blemish import Blemish, refine_on_full
+
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    img = _skin_patch(n) * np.exp(2.0 * np.exp(-d2 / (2 * 4.0 ** 2)))[..., None]
+    b = Blemish(x=0.5, y=0.5, diameter_iod=0.03, kind="bump", score=8, face=0,
+                heal_radius=9 / n)
+    out = refine_on_full(img.astype(np.float32), b)
+    assert out is not None
+    # the glow is still 0.1 log above the skin 4 * sqrt(2 ln 20) = 9.8 px out
+    assert out.heal_radius * n >= 10.5
+
+
+def test_a_dot_on_a_flushed_cheek_keeps_its_size():
+    """Round 11 (9369, #3): a small dark dot on a cheek's broad flush took the flush for
+    a red halo and grew a disc six times its size, with a visible round edge."""
+    from lumora.single.blemish import Blemish, refine_on_full
+
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    img = _skin_patch(n) * np.exp(-0.3 * np.exp(-d2 / (2 * 2.0 ** 2)))[..., None]
+    flush = 0.15 * np.exp(-((xx - 112) ** 2 + (yy - 100) ** 2) / (2 * 20.0 ** 2))
+    img = img * np.stack([np.exp(flush), np.exp(-0.5 * flush), np.exp(-0.5 * flush)], -1)
+    b = Blemish(x=0.5, y=0.5, diameter_iod=0.03, kind="spot", score=8, face=0,
+                heal_radius=10 / n)
+    out = refine_on_full(img.astype(np.float32), b)
+    assert out is not None
+    assert out.heal_radius * n <= 13

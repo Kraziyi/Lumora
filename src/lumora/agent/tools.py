@@ -812,9 +812,11 @@ class BlemishInput(BaseModel):
 
 @tool("detect_blemishes", "Find blemishes (acne, red marks, small dark spots) on the skin of "
       "each face, per face at its own scale; moles are listed apart and kept. Returns the "
-      "spots and the heal entries that would remove them. To remove them in an edit, set "
-      "retouch.blemish_removal (the same detection, re-run when it changes) or list spots "
-      "in a plan's heal. Measurement only.", BlemishInput, category="single",
+      "spots and the heal entries that would remove them, and the doubtful spots left "
+      "alone with why (look at them; heal those that are acne with plan heal points). "
+      "To remove them in an edit, set retouch.blemish_removal (the same detection, "
+      "re-run when it changes) or list spots in a plan's heal. Measurement only.",
+      BlemishInput, category="single",
       decision=Decision("Which spots to heal: the AI's plan (retouch.blemish_removal "
                         "strength, keep_moles, extra heal spots) or the photographer.",
                         "edit", "nothing is removed unless a plan or the photographer "
