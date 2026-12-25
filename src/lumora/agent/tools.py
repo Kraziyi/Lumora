@@ -455,8 +455,9 @@ class LooksInput(BaseModel):
 
 
 @tool("edit_looks", "Compare colour looks: for landscapes and cities, in several strengths "
-      "on one labelled sheet. Each becomes a state on top of the current edit, which stays where it is. "
-      "Look at the sheet, then edit_select one per photo; edit_strength changes its dose later.",
+      "on one labelled sheet. Each becomes a state on top of the current edit, which stays "
+      "where it is. Look at the sheet, then edit_select one per photo; "
+      "edit_strength changes its dose later.",
       LooksInput, category="ai")
 def edit_looks_tool(inp: LooksInput) -> dict[str, Any]:
     from lumora.ai.looks import try_looks
