@@ -54,7 +54,7 @@ def apply_presence(img: np.ndarray, p: PresenceParams, key: str = "global") -> n
         ly = np.log2(np.maximum(luminance(out), 1e-6)).astype(np.float32, copy=False)
         delta = np.zeros_like(ly)
         if p.clarity:
-            r = max(2, int(0.009 * diag))
+            r = max(2, int(0.015 * diag))
             base = guided_filter(ly, ly, r, eps=0.15)
             mid = np.exp(-((ly - _LOG_MID) ** 2) / (2 * 3.0**2))
             delta += p.clarity * 0.8 * (ly - base) * mid

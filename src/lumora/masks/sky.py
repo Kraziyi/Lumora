@@ -354,6 +354,10 @@ def sky_model(img: np.ndarray) -> np.ndarray | None:
 GROUND_SIDE = 1024
 GROUND_TEXTURE = 0.4  # log: how much more fine texture than the sky makes it ground
 GROUND_SPAN = 0.9  # share of the columns whose lowest part must be ground
+GRAIN_LEFT = 0.15  # of white noise after the coarser band
+# How much rougher than the sky the cut part must be (`_relief`). On 336 labelled photos wrong
+# cuts had 1.1 and 3.1, right ones 4.4 and more, but for two (2.5 and 2.9).
+GROUND_RELIEF = 3.3
 
 
 def without_ground(mask: np.ndarray, img: np.ndarray) -> np.ndarray:
@@ -410,8 +414,31 @@ def without_ground(mask: np.ndarray, img: np.ndarray) -> np.ndarray:
     pad = 10
     e = np.pad(edge, pad, mode="edge")
     edge = np.median(np.stack([e[i:i + sw] for i in range(2 * pad + 1)]), axis=0)
+    if _relief(y, edge) < GROUND_RELIEF:
+        return mask
     edge = cv2.resize(edge[None].astype(np.float32), (w, 1),
                       interpolation=cv2.INTER_LINEAR)[0] * (h / sh)
     soft = max(1.0, 1.5 * h / sh)
     air = np.clip((edge[None] - np.arange(h, dtype=np.float32)[:, None]) / soft + 0.5, 0, 1)
     return np.minimum(mask, air).astype(np.float32)
+
+
+def _relief(y: np.ndarray, edge: np.ndarray) -> float:
+    """How much rougher the log lightness `y` is below the line `edge` than above it, at two
+    scales multiplied. Blue sky under a smooth cloud has more grain, but no relief; ground
+    has both."""
+    below = np.arange(y.shape[0])[:, None] - edge[None]
+    lower, upper = below > 6, below < -6
+    if lower.sum() < 100 or upper.sum() < 100:
+        return 0.0
+    fine = np.abs(y - cv2.GaussianBlur(y, (0, 0), 1.5))
+    coarse = np.abs(cv2.GaussianBlur(y, (0, 0), 2) - cv2.GaussianBlur(y, (0, 0), 6))
+
+    def rough(where: np.ndarray) -> float:
+        grain, form = float(np.median(fine[where])), float(np.median(coarse[where]))
+        # white noise leaves GRAIN_LEFT of itself at the coarser scale: that is no relief
+        form = np.sqrt(max(form ** 2 - (GRAIN_LEFT * grain) ** 2, 0.0))
+        # form counts for more: grain differs with colour and light
+        return float(np.sqrt(grain + 1e-4) * (form + 1e-3))
+
+    return rough(lower) / rough(upper)

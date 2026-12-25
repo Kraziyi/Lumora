@@ -102,6 +102,16 @@ def test_a_photo_of_only_sky_keeps_its_mask(kind):
     assert sky_masks.without_ground(mask, img) is mask
 
 
+def test_grainy_blue_sky_under_a_smooth_cloud_is_no_ground():
+    """A plane before a blue sky with a cloud above it (a labelled photo, 2026-12-25)."""
+    rng = np.random.default_rng(3)
+    cloud = np.clip((_ridge()[None] - np.arange(H)[:, None]) / 60 + 0.5, 0, 1)[..., None]
+    img = cloud * np.float32([0.6, 0.65, 0.75]) + (1 - cloud) * np.float32([0.1, 0.25, 0.7])
+    grain = rng.normal(0, 1, (H, W, 1)) * (0.004 + 0.014 * (1 - cloud))
+    mask = np.ones((H, W), np.float32)
+    assert sky_masks.without_ground(mask, (img * (1 + grain)).astype(np.float32)) is mask
+
+
 def test_a_mask_that_ends_above_the_ground_is_untouched():
     img, sky = _whiteout()
     assert sky_masks.without_ground(sky, img) is sky
