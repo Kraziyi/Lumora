@@ -375,6 +375,19 @@ class DeblurParams(BaseModel):
     deg: float = Field(0.0, ge=0, le=180, description="Measured direction, counter-clockwise")
 
 
+class GroundParams(BaseModel):
+    """Clean sand or snow (lumora.single.ground, issue #123). It replaces real ground, so
+    tell the photographer: contests often forbid it."""
+
+    clean: float = Field(0.0, ge=0, le=1, description=(
+        "Take tracks, stains and broken crust off sand or snow, keeping its light, ripples, "
+        "large things and their shadows. Only when asked for: the ground is rebuilt"))
+    debris: float = Field(0.0, ge=0, le=1, description=(
+        "Also take small dark bits off it; removes small plants too"))
+    mask: str | MaskSpec = Field("foreground", description=(
+        "The bare ground; leave plants and buildings out"))
+
+
 class BackdropParams(BaseModel):
     """Even a studio / seamless backdrop (issue #159): inside `mask`, everything coarser
     than `detail_radius` (wrinkles, scuffs, uneven light) is replaced by a smooth quadratic
@@ -556,6 +569,7 @@ class EditParams(BaseModel):
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     deblur: DeblurParams = DeblurParams()
+    ground: GroundParams = GroundParams()
     local: list[LocalAdjustment] = []
     light: LightParams = LightParams()
     heal: list[HealSpot] = []

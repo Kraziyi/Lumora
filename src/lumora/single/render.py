@@ -168,12 +168,22 @@ def render_global_color(img: np.ndarray, params: EditParams,
 
 def repair_source(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None
                   ) -> np.ndarray:
-    """What is done to the source frame as a whole, before any correction: healing, then
-    taking the movement out of the subject."""
+    """What is done to the source frame as a whole, before any correction: healing, cleaning
+    the ground, then taking the movement out of the subject."""
     if p.heal:
         from lumora.single.heal import heal
 
         img = heal(img, p.heal)
+    g = p.ground
+    if g.clean or g.debris:
+        from lumora.masks.render import named_in, rasterize
+        from lumora.single.ground import clean_ground
+
+        missing = [k for k in named_in(g.mask) if k not in (masks or {})]
+        if missing:
+            warnings.warn(f"ground.clean skipped: no mask {missing[0]!r}", stacklevel=3)
+        else:
+            img = clean_ground(img, rasterize(g.mask, img, masks), g.clean, g.debris)
     d = p.deblur
     if d.amount and d.length:
         from lumora.single.deblur import deblur
@@ -530,7 +540,8 @@ def render(img: np.ndarray, params: EditParams,
     if shift is not None:
         from lumora.timelapse.stabilise import shift_cpu
 
-        if (backend and not p.heal and not p.deblur.amount and not _needs_analysis(p)
+        if (backend and not p.heal and not p.deblur.amount
+                and not p.ground.clean and not p.ground.debris and not _needs_analysis(p)
                 and p.lens == type(p.lens)() and (not ctx.auto or p.tone.exposure_ev)):
             import torch
 
