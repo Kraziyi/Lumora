@@ -112,6 +112,7 @@ Answer with one JSON object only:
 
 # metric -> (kind of issue, repaired by rule)
 _KIND = {"halo": "halo", "banding_pct": "banding", "noise_gain": "noise",
+         "speckle": "noise",
          "highlights_clipped_pct": "clipping", "shadows_clipped_pct": "clipping",
          "added_clipped_pct": "clipping", "greyed_white_pct": "grey",
          "blown_patch_pct": "clipping",

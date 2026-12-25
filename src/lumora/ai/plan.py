@@ -17,10 +17,11 @@ from annotated_types import Ge, Gt, Le, Lt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from lumora.ai.task import TaskError, extract_json
+from lumora.core.image import srgb_to_linear
 from lumora.core.mix import mix_sections
 from lumora.core.params import BlendMode, EditParams, LocalAdjustment
-from lumora.masks.render import named_in
-from lumora.masks.spec import LinearGradientMask, MaskComponent, MaskSpec
+from lumora.masks.render import named_in, smoothstep
+from lumora.masks.spec import LinearGradientMask, LuminanceRangeMask, MaskComponent, MaskSpec
 
 PLAN_VERSION = "lumora.edit_plan/1"
 
@@ -307,6 +308,47 @@ def _clamp_skin_presence(clean: dict[str, Any], warnings: list[str], where: str
     return clean
 
 
+def _ordered_feather(edge: float, feather: float, ev: float, top: bool) -> float:
+    """The least feather, at least `feather`, with which `ev` stops inside a brightness range
+    do not turn tones round at its lower (or `top`) edge."""
+    y = np.linspace(0.004, 1.0, 1000)
+    stops = np.log2(srgb_to_linear(y))
+    limit = 1.0 if top else edge
+    f = feather
+    while True:
+        m = 1 - smoothstep(y, edge, edge + f) if top else smoothstep(y, edge - f, edge)
+        # a little contrast must be left as well: a flat band is an outline too
+        if (np.diff(stops + ev * m) >= 0.1 * np.diff(stops)).all() or f >= limit:
+            return f
+        f = min(limit, f * 1.1 + 0.005)
+
+
+def _keep_tone_order(mask: MaskSpec, ev: float, inverted: bool, warnings: list[str],
+                     where: str) -> MaskSpec:
+    """Widen the feather of brightness ranges through which `ev` stops would make bright
+    places darker than less bright ones: it draws a dark outline round bright clouds."""
+    components = []
+    for i, c in enumerate(mask.components):
+        s = c.shape
+        if isinstance(s, LuminanceRangeMask):
+            turned = c.invert ^ (i > 0 and c.op == "subtract") ^ inverted ^ mask.invert
+            e = (-ev if turned else ev) * c.opacity * mask.density
+            top = e > 0
+            edge = s.hi if top else s.lo
+            if 0 < edge < 1 and e:
+                start = max(s.feather, 1e-3)
+                f = round(_ordered_feather(edge, start, e, top) + 5e-4, 3)
+                if f > start + 1e-3:
+                    warnings.append(
+                        f"{where}.mask: luminance feather {s.feather:g} widened to {f:g}; "
+                        f"{ev:+g} EV through a narrower edge makes brighter places darker than "
+                        "their surroundings (an outline round clouds)")
+                    c = c.model_copy(update={"shape": s.model_copy(
+                        update={"feather": min(1.0, f)})})
+        components.append(c)
+    return mask.model_copy(update={"components": components})
+
+
 def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[str],
                   warnings: list[str], where: str) -> LocalAdjustment | None:
     adj = {k: v for k, v in edit.adjustments.items()}
@@ -339,6 +381,9 @@ def resolve_local(edit: LocalEdit, scene: SceneAnalysis, available_masks: set[st
             warnings.append(f"{where}: no mask for target '{name}'; local edit dropped "
                             f"(available masks: {have})")
             return None
+    ev = (clean.get("tone") or {}).get("exposure_ev", 0.0) * edit.amount
+    if ev and isinstance(mask, MaskSpec) and edit.blend == "normal" and edit.band == "all":
+        mask = _keep_tone_order(mask, ev, invert, warnings, where)
     if mask == "skin":
         clean = _clamp_skin_presence(clean, warnings, where)
     try:

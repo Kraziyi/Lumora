@@ -231,18 +231,21 @@ def _late_halo(p: EditParams, h: int, w: int,
     global presence)."""
     diag = float(np.hypot(h, w))
     px = float(star_halo(p.stars.fwhm_px)) if p.stars.separate else 0.0
+    widest = 0.0  # every mask reads the picture from before the first local, so no sum
     for adj in p.local:
-        px += 3 * adj.feather_px + _presence_halo(adj.presence, diag)
+        px += _presence_halo(adj.presence, diag)
         px += _denoise_px(adj.detail) + _sharpen_px(adj.detail)
         if adj.band != "all":
             px += band_halo(adj.band_radius, diag)
         if adj.regrain:
             px += REGRAIN_HALO
-        px += grow_px(adj.mask, w)
+        around = 3 * adj.feather_px + grow_px(adj.mask, w)
         for comp in getattr(adj.mask, "components", []):
             for st in getattr(comp.shape, "strokes", []) or []:
                 sigma = st.feather * max(1.0, st.size * w) * 0.5
-                px += 3 * sigma + 2 * (sigma // 4) + 2
+                around += 3 * sigma + 2 * (sigma // 4) + 2
+        widest = max(widest, around)
+    px += widest
     if p.film.stock and p.film.halation > 0:
         px += 3 * 12 + 8
     px += _sharpen_px(p.detail)
@@ -353,10 +356,12 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = soften_under_eyes(out, masks, p.retouch.under_eye)
     out = soften_smile_lines(out, masks, p.retouch.smile_lines)
 
-    base = out
+    base, reg = out, _REGION.get()
+    analysing = reg is not None and reg.analysis
     for i, adj in enumerate(p.local):
         m = _resolve_mask(adj, base, masks)
-        if m is None:
+        # the analysis pass still has to measure the fields of a mask it is too small to see
+        if m is None or not (m.any() or analysing):
             continue
         local = _apply_local(out, adj, f"local{i}", backend)
         local = band_limit(out, local, adj.band, adj.band_radius)
@@ -398,12 +403,32 @@ def _steps(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     return _late(out, p, masks, meta, seed)
 
 
-def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int) -> None:
+Rect = tuple[int, int, int, int]  # y0, y1, x0, x1
+
+
+def _kept(p: EditParams, h: int, w: int) -> Rect | None:
+    """The part of the frame a crop keeps, or None when all of it is needed: turning reads
+    from outside the crop, and star separation measures the noise of the whole frame."""
+    if p.geometry.crop is None or p.stars.separate:
+        return None
+    ch, cw, turned, (y0, x0), _ = _geometry_plan(p, h, w)
+    return None if turned is not None else (y0, y0 + ch, x0, x0 + cw)
+
+
+def _with_halo(only: Rect, size: int, pad: int, h: int, w: int) -> Rect:
+    """What the tiles that touch `only` read."""
+    y0, y1, x0, x1 = only
+    return (max(0, y0 // size * size - pad), min(h, -(-y1 // size) * size + pad),
+            max(0, x0 // size * size - pad), min(w, -(-x1 // size) * size + pad))
+
+
+def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int,
+           only: Rect | None = None) -> None:
     """dst = fn over src, tile by tile; fn(src, (y0, y1, x0, x1), (ty, ty1, tx, tx1))
     renders the rect (tile plus halo) and returns (result, row, col) where the result's
     origin is at (row, col) of the whole image; the tile's part is kept. dst may be src:
     a tile row is written back only once the next row has read its halo, so every tile
-    sees unprocessed input."""
+    sees unprocessed input. Tiles that do not touch `only` are left out."""
     h, w = src.shape[:2]
     inplace = dst is src
     pending: list = []
@@ -412,6 +437,8 @@ def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int) -> None:
         ty1 = min(h, ty + size)
         for tx in range(0, w, size):
             tx1 = min(w, tx + size)
+            if only and (ty1 <= only[0] or ty >= only[1] or tx1 <= only[2] or tx >= only[3]):
+                continue
             ry0, rx0 = max(0, ty - pad), max(0, tx - pad)
             ry1, rx1 = min(h, ty1 + pad), min(w, tx1 + pad)
             res, oy, ox = fn(src, (ry0, ry1, rx0, rx1), (ty, ty1, tx, tx1))
@@ -609,10 +636,11 @@ def render(img: np.ndarray, params: EditParams,
         return out, y0 + trim[0], x0 + trim[2]
 
     pre = np.empty((h, w, 3), np.float32)
-    _tiled(img, pre, early, pad1, size)
+    kept = _kept(p, h, w)
+    _tiled(img, pre, early, pad1, size, kept and _with_halo(kept, size, work_pad, h, w))
     shifted = None
     noise = star_noise(pre, p.stars.fwhm_px) if p.stars.separate else None
-    _tiled(pre, pre, late, work_pad, size)
+    _tiled(pre, pre, late, work_pad, size, kept)
 
     g, e = p.geometry, p.effects
     turned = bool(g.rotate_deg or g.perspective_v or g.perspective_h)

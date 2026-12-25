@@ -498,7 +498,9 @@ start of the edit, on both finishes: `colour_push_pct`, how much more colourful 
 became, fires at > 60 %; `white_cast`, the colour that white things outside the sky took on, in
 CIELAB, fires at > 8, or `white_scene_cast` when most of the frame is white, at > 1.5; then `pushed_by` names the sections that did it, strongest first),
 `artifacts` (`submit_edit`, against the start of the edit: `halo`
-rims along edges in display levels, `banding_pct`, `noise_gain`, `cast` of neutral tones in
+rims along edges in display levels, `speckle` (noise that decides for itself near the limit of
+a colour, channel or luminance mask without `smooth`, measured on full-size pixels; fires at > 3
+levels and names `speckle_local` and `speckle_at`), `banding_pct`, `noise_gain`, `cast` of neutral tones in
 CIELAB; ordinary tone, colour and moderate clarity edits score 0-2 for `halo`, limit 5). All thresholds live in
 one table, `THRESHOLDS` in `lumora/ai/checks.py`: e.g. highlight clipping > 1 %, star
 elongation > 1.3, alignment residual > 1 px, horizon tilt > 1°, crop loss > 30 %, mask
