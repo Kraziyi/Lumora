@@ -65,10 +65,10 @@ BUMP_REACH = 0.035  # a bump's highlight and shadow lie this close together (IOD
 BUMP_SEEN = 0.03  # and both are at least this strong (log luminance)
 BUMP_GAIN = 1.0  # weight of a bump against the pores' own light/shade pairs
 BUMP_SCALE = 0.01  # blur (IOD) before looking for bumps
-STEP_MARK = 0.05  # log: how far beyond both sides of a step a mark's core lies
 EDGE_STEP = 0.08  # max departure (log luminance) of the rim from a smooth fall-off of light
 BG_MEDIAN = 0.2  # window of the edge-keeping skin-level estimate, in IOD
 FEATURES = ("eyes", "brows", "lips", "teeth")
+RED_HALO = 0.03  # log R/G: redness round a pimple that still belongs to it
 REFINE_VISIBLE = 0.04  # log: ... and is at least this far off the skin's level
 REFINE_SEEN = 7.0  # a listed doubtful mark stands this far out of its window's texture
 DOUBTFUL_LISTED = 40  # most doubtful spots listed, strongest first
@@ -164,6 +164,7 @@ def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
     lo_, hi_ = float(y.min()), float(y.max())
     q = np.round((y - lo_) / max(hi_ - lo_, 1e-6) * 255).astype(np.uint8)
     k_ = min(255, max(3, int(3 * r) | 1))
+    k_c = min(255, max(3, int(6 * r) | 1))  # a red halo is wider than the head
     base = cv2.GaussianBlur(cv2.medianBlur(q, k_).astype(np.float32), (0, 0), max(1.0, r / 3))
     base = base / 255 * (hi_ - lo_) + lo_
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
@@ -202,8 +203,28 @@ def refine_on_full(img: np.ndarray, b: Blemish) -> Blemish | None:
         reach = float(np.hypot(xx[both] - nx_, yy[both] - ny_).max())
     elif side.any():
         reach = max(reach, float(np.hypot(xx[side] - nx_, yy[side] - ny_).max()))
+    cap = 1.3 * r
+    # a pimple's red halo is part of it: a heal that stops at the head leaves a red
+    # crescent (round 10, 9369)
+    pix = np.maximum(np.asarray(img[y0:y1, x0:x1], np.float32), 1e-6)
+    lrg = np.log(pix[..., 0] / pix[..., 1])
+    rq_lo, rq_hi = float(lrg.min()), float(lrg.max())
+    rq = np.round((lrg - rq_lo) / max(rq_hi - rq_lo, 1e-6) * 255).astype(np.uint8)
+    rbase = cv2.medianBlur(rq, k_c).astype(np.float32) / 255 * (rq_hi - rq_lo) + rq_lo
+    redder = cv2.GaussianBlur(lrg, (0, 0), max(0.8, r / 5)) - rbase
+    halo = (redder >= RED_HALO) & (d <= 3.0 * r)
+    if halo.any():
+        _, hl = cv2.connectedComponents(halo.astype(np.uint8), connectivity=8)
+        at = hl[int(round(ny_ - y0)), int(round(nx_ - x0))] if (
+            0 <= int(round(ny_ - y0)) < hl.shape[0] and 0 <= int(round(nx_ - x0))
+            < hl.shape[1]) else 0
+        if at:
+            ring = hl == at
+            reach = max(reach, float(np.hypot(xx[ring] - nx_, yy[ring] - ny_).max()))
+            cap = 2.5 * r
+    rad = float(np.clip(reach + 1.5, 0.7 * r, cap))
     b.x, b.y = nx_ / w, ny_ / h
-    b.heal_radius = float(np.clip(reach + 1.5, 0.7 * r, 1.3 * r) / w)
+    b.heal_radius = rad / w
     return b
 
 
@@ -223,26 +244,6 @@ def _at_peak(b: Blemish, lab: np.ndarray, i: int, z: np.ndarray, x0: int, y0: in
     b.y = float((y0 + (ys[k] + 0.5) / sy) / h)
     b.heal_radius = float(min(max((0.75 * diam + 1.0) / sx, 1.5) / w, 0.25))
     return b
-
-
-def _beyond_step(low_y, rw, xx, yy, cx, cy, r_w) -> bool:
-    """Whether a spot whose rim crosses a step of light lies beyond both of its sides:
-    its core darker than the shade, or brighter than the lit side, each continued to the
-    spot as a plane. A bare shadow edge lies between them (round 8, 9369: acne all along
-    the edge of the brow's shadow)."""
-    if int(rw.sum()) < 16:
-        return False
-    med = float(np.median(low_y[rw]))
-    core = np.hypot(xx - cx, yy - cy) <= max(1.0, 0.5 * r_w)
-    at = []
-    for side in (rw & (low_y <= med), rw & (low_y > med)):
-        if int(side.sum()) < 8:
-            return False
-        a = np.stack([xx[side], yy[side], np.ones(int(side.sum()), np.float32)], 1)
-        c = np.linalg.lstsq(a, low_y[side], rcond=None)[0]
-        at.append(float(c[0] * cx + c[1] * cy + c[2]))
-    return (float(low_y[core].min()) < min(at) - STEP_MARK
-            or float(low_y[core].max()) > max(at) + STEP_MARK)
 
 
 def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Sequence,
@@ -566,9 +567,7 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
                 step_ = np.abs(low_y[rw] - a @ coef)
                 sure = float(np.percentile(step_, 90)) <= EDGE_STEP
                 if not sure:
-                    why = ("on a shadow's edge, darker than both sides: likely a mark"
-                           if _beyond_step(low_y, rw, xx_, yy_, cx, cy, r_w)
-                           else "on a shadow's edge")
+                    why = "near a shadow's edge"
             if sure:
                 ty, trg = float(low_y[rim].mean()), float(low_rg[rim].mean())
                 best = np.inf

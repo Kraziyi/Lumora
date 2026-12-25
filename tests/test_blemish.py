@@ -777,10 +777,8 @@ def test_a_heal_smaller_than_the_mark_leaves_no_rim():
 def test_spots_left_alone_are_listed_for_the_ai_to_judge():
     """Round 8 (9369): acne all along the edge of the brow's shadow was left alone, and
     the AI never heard of it. A spot the rules dare not heal is listed as doubtful with
-    why, so the AI can look at it and point a heal at it; marks darker than both sides of
-    a shadow's edge are told apart from a bare edge."""
-    from lumora.agent.tools import run_tool  # noqa: F401  (tool output checked below)
-
+    why, so the AI can look at it and point a heal at it (round 10: such a heal keeps
+    the edge, see test_a_heal_on_a_hard_edge_of_light_keeps_the_edge)."""
     img, truth, faces, masks = _scene(blemishes=12, pores=0.03)
     lm = truth["landmarks"]
     iod = _iod_px(truth)
@@ -795,12 +793,11 @@ def test_spots_left_alone_are_listed_for_the_ai_to_judge():
             ..., None]
     res = detect_blemishes(img.astype(np.float32), masks, faces, 0.6)
     js = res.to_json()
-    assert "doubtful" in js
+    assert js["doubtful"] and all(d["why"] and d["heal_radius"] > 0 for d in js["doubtful"])
     near = [d for d in js["doubtful"] if any(
         np.hypot(d["x"] * SIDE - x, d["y"] * SIDE - y) < 0.06 * iod for x, y in on_edge)]
     assert len(near) >= 2
     assert all("shadow" in d["why"] for d in near)
-    assert sum("darker than both sides" in d["why"] for d in near) >= 2
     assert not [b for b in res.found if any(np.hypot(b.x * SIDE - x, b.y * SIDE - y)
                                             < 0.06 * iod for x, y in on_edge)]
 
@@ -833,3 +830,46 @@ def test_doubtful_dense_acne_is_listed_bump_by_bump():
     pts = np.array([(d["x"], d["y"]) for d in near]) * SIDE
     gaps = np.hypot(*(pts[:, None] - pts[None]).transpose(2, 0, 1)) + np.eye(len(pts)) * 1e9
     assert gaps.min() > 0.03 * iod
+
+
+def _skin_patch(n=200, seed=7):
+    rng = np.random.default_rng(seed)
+    skin = np.array([0.30, 0.17, 0.11], np.float32)
+    return (skin * rng.normal(1, 0.015, (n, n, 1))).astype(np.float32)
+
+
+def test_a_listed_pimple_is_sized_to_its_red_halo():
+    """Round 10 (9369): the bright pimple's heal_radius covered its head but not the red
+    halo round it, and the heal left a thin red crescent."""
+    from lumora.single.blemish import Blemish, refine_on_full
+
+    n = 200
+    img = _skin_patch(n)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    head, halo = 4.0, 9.0
+    img = img * np.exp(0.5 * np.exp(-d2 / (2 * head ** 2)))[..., None]  # the lit head
+    red = 0.15 * np.exp(-d2 / (2 * halo ** 2))
+    img = img * np.stack([np.exp(red), np.exp(-0.5 * red), np.exp(-0.5 * red)], -1)
+    b = Blemish(x=100 / n, y=100 / n, diameter_iod=0.03, kind="bump", score=8, face=0,
+                heal_radius=6 / n)
+    out = refine_on_full(img.astype(np.float32), b)
+    assert out is not None
+    assert out.heal_radius * n >= 1.5 * halo  # red still 0.04 log out there
+
+
+def test_a_heal_on_a_hard_edge_of_light_keeps_the_edge():
+    """Round 10 (9369): a bump on the light/shade boundary was healed, but a faint pale
+    smear followed the boundary. A heal across a hard edge rebuilds each side as it was
+    and keeps the edge where it was."""
+    n = 200
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    clean = _skin_patch(n) * (1 - 0.5 / (1 + np.exp(-(xx - 101) / 0.8)))[..., None]
+    d2 = (xx - 100) ** 2 + (yy - 100) ** 2
+    marked = clean * np.exp(0.35 * np.exp(-d2 / (2 * 3.0 ** 2)))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=8 / n,
+                                                    by="ai")])
+    lt = cv2.GaussianBlur(np.log(luminance(clean)), (0, 0), 1.5)
+    lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
+    disc = d2 <= 14 ** 2
+    assert np.abs(lo - lt)[disc].max() < 0.06
