@@ -493,7 +493,9 @@ rejected), `regions` and `mask` (`process_milky_way`: sky/ground L, a*, b*, nois
 clipping; mask coverage, edge ratio, confidence, uncertain band), `camera` (`submit_edit`:
 contrast and colourfulness lost and middle tone darkened compared with the camera's own
 rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06; measured where the camera did not clip; clipping is then judged by what the edit adds to the camera's, > 1 %, and for a JPEG, white the camera clipped that was pulled to grey, > 2 %), `blown_patch_pct` (the largest hole of flat white, up to 5 % of the frame, that the edit burnt among darker tones, with its middle in `blown_patch_at`; fires at > 0.15 %; a sky or scene graded to white as a whole does not count), `artifacts` (`submit_edit`, against the start of the edit: `halo`
-rims along edges in display levels, `banding_pct`, `noise_gain`, `cast` of neutral tones in
+rims along edges in display levels, `speckle` (noise that decides for itself near the limit of
+a colour, channel or luminance mask without `smooth`, measured on full-size pixels; fires at > 3
+levels and names `speckle_local` and `speckle_at`), `banding_pct`, `noise_gain`, `cast` of neutral tones in
 CIELAB; ordinary tone, colour and moderate clarity edits score 0-2 for `halo`, limit 5). All thresholds live in
 one table, `THRESHOLDS` in `lumora/ai/checks.py`: e.g. highlight clipping > 1 %, star
 elongation > 1.3, alignment residual > 1 px, horizon tilt > 1°, crop loss > 30 %, mask
