@@ -32,6 +32,8 @@ AGREE = 3  # guesses that must show the same shape
 # val2017): clouds are cut off by few, unsure guesses, along a soft or torn edge.
 RIDGE_RATING = 0.8
 RIDGE_SUPPORT = 0.8  # against the guesses for the larger shape
+RIDGE_SURER = 0.03  # by so much the model must prefer the shape without the hills
+CLOUD_RELIEF = 25.0  # Lab lightness from the shade to the light of a cloud; haze is even
 RIDGE_STEP = 2.0  # Lab difference that four fifths of the ridge line show
 
 
@@ -276,7 +278,7 @@ def _ends_at_a_line(sky: np.ndarray, rest: np.ndarray, lab: np.ndarray) -> bool:
 def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
     """`taken` without the hills under it: hazy or snowy, they look like sky, but guesses the
     model is sure of stop at their ridge. A dark cloud lying on the hills has a line above it
-    too; there most guesses keep it in the sky, and the model is surer of them."""
+    too, but there the guesses that keep it in the sky are not worse."""
     h, w = d.shape[:2]
     whole = _small(taken, w, h)
     lows = [(m, _small(m, w, h), rating) for m, rating in guesses]
@@ -285,12 +287,18 @@ def _above_ridge(taken: np.ndarray, guesses: list, d: np.ndarray) -> np.ndarray:
         return sum(r for _, low, r in lows if _overlap(low, shape) > 0.85)
 
     def outvoted(part: np.ndarray, rest: np.ndarray) -> bool:
-        """Whether the guesses that have `rest` in the sky are many more, and surer"""
+        """Whether many more guesses have `rest` in the sky, and surer ones; when it has the
+        light and shade of a cloud, several that are about as sure are enough"""
         keep, drop = [], []
         for _, low, r in lows:
             if max(_overlap(low, whole), _overlap(low, part)) > 0.85:
                 (keep if (low & rest).sum() > 0.5 * rest.sum() else drop).append(r)
-        return sum(keep) > 1.5 * sum(drop) and np.mean(keep) > np.mean(drop)
+        if len(keep) < AGREE or not drop:
+            return False
+        ahead = np.mean(keep) - np.mean(drop)
+        shade, light = np.percentile(lab[..., 0][rest], [5, 95])
+        return sum(keep) > 1.5 * sum(drop) and ahead > 0 or \
+            light - shade > CLOUD_RELIEF and ahead > -RIDGE_SURER
 
     lab = cv2.cvtColor(d, cv2.COLOR_RGB2LAB)
     needed, best, cut = RIDGE_SUPPORT * support(whole), 0.0, None
