@@ -9,6 +9,7 @@ tiled render (dust sits on the sensor, so before lens corrections), so tiles agr
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
 
 import cv2
@@ -96,6 +97,13 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
         if s.by == "blemish" and s.type == "spot":
             _blend_spot(out, s, r)
             continue
+        if s.by == "detect" and s.type == "spot":
+            calm, depth = _dust_here(out, s, r)
+            if calm:  # dust only took some light: nothing has to be pasted
+                _blend_spot(out, s, r)
+                continue
+            if depth < DUST_HIDDEN:  # on sand or leaves it does not show, a patch would
+                continue
         ys, xs = np.nonzero(hole)
         if not len(ys):
             continue
@@ -135,6 +143,35 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
         tgt = out[ty0:ty1, tx0:tx1]
         tgt[:] = result
     return out
+
+
+CALM_RING = 0.02  # log: spread round a spot of dust that lies on sky, fog or still water
+
+
+DUST_HIDDEN = 0.03  # log: dust fainter than this is not seen in a textured place
+
+
+def _dust_here(img: np.ndarray, s: HealSpot, r: int) -> tuple[bool, float]:
+    """(calm, depth) of a spot of dust in this photo. calm: most of what lies round it
+    follows one smooth plane of light (a ridge at its side does not matter, sand or leaves
+    all round do); depth: how far, in log light, its middle lies below that plane."""
+    h, w = img.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = int(2.2 * r) + 2
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    y = np.log(np.maximum(luminance(img[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    ring = (d > 1.0) & (d <= 2.2)
+    if ring.sum() < 12:
+        return False, 0.0
+    plane, _, use, mad = _robust_plane(y, ring)
+    depth = float(np.median((plane - y)[d <= 0.4]))
+    if depth > DUST_HIDDEN and ((plane - y)[ring] > 0.5 * depth).mean() > 0.12:
+        return False, 0.0  # as dark goes on beyond the spot: the edge of a thing, no dust
+    return mad < CALM_RING and use.mean() > 0.6, depth
 
 
 PATCH_STEP = 0.04  # log luminance a patch's smooth level may stand off the skin round it
@@ -278,42 +315,152 @@ def _blend_spot(out: np.ndarray, s: HealSpot, r: int) -> None:
     box[:] = np.exp(lg + (new - lg) * alpha)
 
 
-def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 640,
+DUST_FAINT = 0.003  # least depth (share of the light) of a spot many photos agree on
+DUST_ALONE = 0.25  # share of its depth that most of what lies round it may reach
+DUST_SIGMA = 6.0  # how far its middle depth must stand off the spread of the smooth areas
+
+
+def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 1024,
                        threshold: float = 0.06) -> list[HealSpot]:
     """Dark soft spots at the same place in (nearly) every frame of a folder.
 
     Scene content differs between frames, dust does not: a spot must be darker than its
-    smooth neighbourhood in all but at most one frame (all of them when there are fewer
-    than 4). Textured areas are ignored, as dust only shows (and only matters) where the
-    picture is smooth, e.g. the sky.
+    smooth neighbourhood in all but at most one of the frames that are smooth there (all of
+    them when there are fewer than 4), and at least half of the frames must be smooth.
+    Textured areas are ignored, as dust only shows (and only matters) where the picture is
+    smooth, e.g. the sky.
+
+    `threshold` is the depth that counts with few frames. With 5 or more, their median is
+    much quieter than one frame, so spots down to DUST_FAINT are found when they stand
+    clearly off its spread: they show as soon as fog or a pale sky gets more contrast.
+    A spot must be darker than what is round it on every side the frame has, so a dark
+    corner is none.
     """
     if not frames:
         return []
     h, w = frames[0].shape[:2]
     s = min(1.0, max_side / max(h, w))
     size = (max(1, round(w * s)), max(1, round(h * s)))
-    dark = []
+    px = max(1.0, max(size) / 640)  # sizes below are for 640 pixels
+    ys, smooth = [], []
     for f in frames:
-        y = luminance(np.asarray(f, np.float32))
+        y = np.asarray(f, np.float32)
+        if y.shape[:2] != (h, w):  # turned or cropped: another place on the sensor
+            continue
         if s < 1:
             y = cv2.resize(y, size, interpolation=cv2.INTER_AREA)
-        fine = cv2.GaussianBlur(y, (0, 0), 1.5)
-        bg = np.maximum(cv2.GaussianBlur(fine, (0, 0), 10), 1e-4)
-        texture = cv2.GaussianBlur(np.abs(y - fine) / bg, (0, 0), 4)
-        # only smooth areas count: in texture a soft spot cannot be told from the scene
-        dark.append(np.where(texture < 0.03, 1 - fine / bg, 0))
-    dark = np.stack(dark)
-    need = len(frames) - 1 if len(frames) >= 4 else len(frames)
-    hits = ((dark > threshold).sum(axis=0) >= need) & (np.median(dark, axis=0) > threshold)
-    n, _, stats, cents = cv2.connectedComponentsWithStats(hits.astype(np.uint8))
-    out = []
+        y = np.log(np.maximum(luminance(y), 1e-6)).astype(np.float32)
+        soft = cv2.GaussianBlur(y, (0, 0), 1.5)
+        ys.append(soft)
+        fine = np.abs(y - soft)
+        calm = np.percentile(cv2.GaussianBlur(fine, (0, 0), 4), 10)
+        # as calm as the calmest part of this photo, or nearly (sand and water are not);
+        # counted over an area, so that a deep spot does not hide itself
+        rough = (fine > np.clip(4 * calm, 0.004, 0.03)).astype(np.float32)
+        smooth.append(cv2.GaussianBlur(rough, (0, 0), 8 * px) < 0.5)
+    ok = np.stack(smooth)
+    n_ok = ok.sum(axis=0)
+    need = np.where(n_ok >= 4, n_ok - 1, np.maximum(n_ok, 1))
+    enough = n_ok >= max(1, (len(ys) + 1) // 2)
+    found: list[tuple[float, float, float, float]] = []  # depth, x, y, radius in pixels
+    for scale in (1.0, 2.0):
+        dark = np.stack([_around(y, 6 * scale * px) - y for y in ys])
+        # the middle one of the smooth frames, so that a bird in one of them does not count
+        depth = np.nan_to_num(_median(np.where(ok, dark, np.nan)))
+        shape = None
+        calm = depth[enough]
+        if calm.size < 100:
+            return []
+        spread = 1.4826 * float(np.median(np.abs(calm - np.median(calm)))) + 1e-6
+        thr = threshold
+        if len(ys) >= 5:
+            thr = float(np.clip(DUST_SIGMA * spread, DUST_FAINT, threshold))
+        hits = enough & (depth > thr) & (((dark > 0.4 * thr) & ok).sum(axis=0) >= need)
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(hits.astype(np.uint8))
+        for i in range(1, n):
+            if stats[i, cv2.CC_STAT_AREA] < 3:
+                continue
+            bw, bh = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]
+            if max(bw, bh) > 2.5 * min(bw, bh) + 2 or max(bw, bh) > 24 * scale * px:
+                continue
+            at = lab == i
+            py, px_ = np.unravel_index(np.where(at, depth, 0).argmax(), depth.shape)
+            peak = float(depth[py, px_])
+            # dust takes about the same share of the light in every photo, a scene does not
+            each = dark[ok[:, py, px_], py, px_] / peak
+            if ((each > 0.4) & (each < 2.0)).sum() < need[py, px_]:
+                continue
+            cy, cx = np.nonzero(at)
+            deep = np.maximum(depth[at] - 0.5 * peak, 0)
+            x, y0 = (float((c * deep).sum() / deep.sum()) for c in (cx, cy))
+            if shape is None:  # its steep flanks may count as texture: look at all frames
+                shape = np.median(dark, axis=0)
+            r = _spot_radius(shape, x, y0, peak, 14 * scale * px)
+            if _dark_all_round(shape, x, y0, r, peak) and _alone(shape, x, y0, r, peak):
+                found.append((peak, x, y0, 1.5 * r))
+    out: list[tuple[float, float, float, float]] = []
+    for d in found:  # the small scale first: it places and sizes a spot better
+        if all(np.hypot(d[1] - o[1], d[2] - o[2]) > max(d[3], o[3]) for o in out):
+            out.append(d)
     sw, sh = size
-    for i in range(1, n):
-        area = stats[i, cv2.CC_STAT_AREA]
-        if area < 3:
+    return [HealSpot(points=[((x + 0.5) / sw, (y + 0.5) / sh)], radius=min(r / sw, 0.25),
+                     by="detect") for _, x, y, r in out]
+
+
+def _median(stack: np.ndarray) -> np.ndarray:
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # places smooth in no frame
+        return np.nanmedian(stack, axis=0).astype(np.float32)
+
+
+def _around(y: np.ndarray, sigma: float) -> np.ndarray:
+    """`y` blurred, its slope carried on beyond the border: light that falls off toward a
+    corner is no dark spot there."""
+    pad = min(int(3 * sigma) + 1, min(y.shape) - 1)
+    wide = np.pad(y, pad, mode="reflect", reflect_type="odd")
+    return cv2.GaussianBlur(wide, (0, 0), sigma)[pad:-pad, pad:-pad]
+
+
+def _spot_radius(depth: np.ndarray, x: float, y: float, peak: float, most: float) -> float:
+    """Out to where the depth, in the middle of a ring, has fallen to a fifth of its peak."""
+    h, w = depth.shape
+    m = int(most) + 2
+    y0, y1 = max(0, int(y) - m), min(h, int(y) + m)
+    x0, x1 = max(0, int(x) - m), min(w, int(x) + m)
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - x, yy - y)
+    r = 2.0
+    while r < most:
+        ring = np.abs(d - r) <= 0.8
+        if ring.any() and float(np.median(depth[y0:y1, x0:x1][ring])) < 0.2 * peak:
+            break
+        r += 0.5
+    return r
+
+
+def _alone(depth: np.ndarray, x: float, y: float, r: float, peak: float) -> bool:
+    """Nothing round the spot is nearly as dark: among the ripples of sand, one more dark
+    dent is the scene, not dust."""
+    m = int(5 * r) + 1
+    y0, x0 = max(0, int(y) - m), max(0, int(x) - m)
+    box = depth[y0:int(y) + m, x0:int(x) + m]
+    yy, xx = np.mgrid[:box.shape[0], :box.shape[1]]
+    d = np.hypot(xx + x0 - x, yy + y0 - y)
+    ring = np.abs(box[(d > 2 * r) & (d <= 5 * r)])
+    return ring.size < 12 or float(np.percentile(ring, 80)) < DUST_ALONE * peak
+
+
+def _dark_all_round(depth: np.ndarray, x: float, y: float, r: float, peak: float) -> bool:
+    """The spot ends on every side that lies inside the frame, and most sides do."""
+    h, w = depth.shape
+    seen = open_ = 0
+    for k in range(8):
+        a = 2 * np.pi * k / 8
+        ray = [(int(round(y + q * r * np.sin(a))), int(round(x + q * r * np.cos(a))))
+               for q in (1.3, 1.6, 1.9)]
+        v = [depth[p] for p in ray if 0 <= p[0] < h and 0 <= p[1] < w]
+        if not v:
             continue
-        rad = 1.5 * np.sqrt(area / np.pi) / sw
-        out.append(HealSpot(points=[(float((cents[i][0] + 0.5) / sw),
-                                     float((cents[i][1] + 0.5) / sh))],
-                            radius=float(min(max(rad, 1.5 / sw), 0.25)), by="detect"))
-    return out
+        seen += 1
+        open_ += min(v) > 0.4 * peak
+    return seen >= 5 and open_ <= (seen == 8)  # one side may meet the land or a cloud

@@ -44,13 +44,14 @@ def measured(params, masks=None, img=None):
 @pytest.mark.parametrize("params", [
     EditParams(), EditParams(tone=ToneParams(exposure_ev=0.7, contrast=0.4)),
     EditParams(tone=ToneParams(highlights=-0.6, shadows=0.6)),
-    EditParams(presence=PresenceParams(clarity=0.3), color=ColorParams(saturation=0.3))])
+    EditParams(presence=PresenceParams(clarity=0.3), color=ColorParams(saturation=0.3)),
+    EditParams(presence=PresenceParams(texture=1.0))])  # edge-aware: no rims even at full
 def test_ordinary_edits_are_not_damage(params):
     assert run_checks(measured(params)) == []
 
 
 @pytest.mark.parametrize("params", [
-    EditParams(presence=PresenceParams(texture=1.0)),
+    EditParams(presence=PresenceParams(clarity=0.9, dehaze=1.0)),
     EditParams(presence=PresenceParams(clarity=1.0, dehaze=0.9))])
 def test_pushed_detail_shows_as_rims(params):
     assert measured(params)["halo"] > THRESHOLDS["halo"][0]
@@ -103,7 +104,7 @@ def session(path):
 
 def test_every_edit_reports_damage(photo):
     s = session(photo)
-    s.tweak({"presence.texture": 1.0})
+    s.tweak({"presence.clarity": 1.0, "presence.dehaze": 0.9})
     got = s.measure()
     assert got["metrics"]["artifacts"]["halo"] > 5
     assert any("rims" in c for c in got["checks"])

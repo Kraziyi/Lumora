@@ -345,6 +345,7 @@ class TorchRender:
         return self.transfer(y[..., None] + col, False) * peak
 
     def presence(self, img, p):
+        from lumora.single.detail import TEXTURE_EDGE, texture_radius
         from lumora.single.filters import image_scale
 
         if not (p.clarity or p.texture):
@@ -363,9 +364,8 @@ class TorchRender:
             mid = (-((y - float(np.log2(0.18))) ** 2) / 18).exp()
             delta = p.clarity * 0.8 * (y - base) * mid
         if p.texture:
-            fine = _gaussian(y, max(0.7, 0.0015 * diag))
-            coarse = _gaussian(y, max(2.0, 0.008 * diag))
-            delta = delta + p.texture * 1.2 * (fine - coarse)
+            base = _guided(y, texture_radius(diag), TEXTURE_EDGE)
+            delta = delta + p.texture * 1.2 * _gaussian(y - base, max(0.7, 0.0015 * diag))
         return (x * delta.exp2()[..., None]).cpu().numpy()
 
     def sharpen(self, img, d):

@@ -1,0 +1,147 @@
+"""White ground under a white sky (a sandstorm, snow in fog), shot on several frames: faint
+sensor dust, where the sky ends, the ridge of a pale dune, and texture next to dark things.
+Part of #123, #124 and #126."""
+
+import cv2
+import numpy as np
+import pytest
+
+from lumora.core.params import EditParams, PresenceParams
+from lumora.masks import sky as sky_masks
+from lumora.masks.segment import full_size
+from lumora.single.heal import HealSpot, detect_sensor_dust, heal
+from lumora.single.render import render
+
+H, W = 600, 800
+RIDGE = 330
+HUT = (slice(290, 390), slice(500, 600))
+
+
+def _ridge() -> np.ndarray:
+    return RIDGE + 18 * np.sin(np.arange(W) / 90)
+
+
+def _whiteout(seed: int = 0, hut: bool = True, turn: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """A pale sky over pale rippled sand, and the share of each pixel that is sky. TURN:
+    how far the camera had turned, in pixels: another frame of the same place."""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    sky = np.clip(_ridge()[None] - yy + 0.5, 0, 1).astype(np.float32)
+    # darker corners, as from a lens, and sand hardly darker than the air
+    air = 0.62 - 0.10 * (((xx - W / 2) / W) ** 2 + ((yy - H / 2) / H) ** 2)
+    ripples = np.sin(yy / 2.1 + 3 * np.sin((xx + turn) / 70)) * 0.035
+    rough = cv2.GaussianBlur(rng.normal(0, 1, (H, W)).astype(np.float32), (0, 0), 1.2) * 0.05
+    y = sky * air + (1 - sky) * air * (0.93 + ripples + rough)
+    if hut:
+        y[HUT[0], 500 - turn: 600 - turn] = 0.03
+    y *= 1 + rng.normal(0, 0.004, (H, W)).astype(np.float32)
+    return np.repeat(y[..., None], 3, axis=2).astype(np.float32), sky
+
+
+def _spot(img: np.ndarray, x: float, y: float, r: float, depth: float) -> np.ndarray:
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    d2 = (xx - x * W) ** 2 + (yy - y * H) ** 2
+    return img * (1 - depth * np.exp(-d2 / (2 * (r / 2) ** 2)))[..., None].astype(np.float32)
+
+
+# ---- dust ------------------------------------------------------------------------------
+
+
+def test_faint_dust_in_a_pale_sky_is_found_and_dark_corners_are_not():
+    dust = [(0.41, 0.15), (0.72, 0.3)]
+    frames = []
+    for i in range(6):
+        f = _whiteout(i, turn=70 * i)[0]
+        for x, y in dust:
+            f = _spot(f, x, y, 9, 0.03)
+        frames.append(f)
+    found = [s.points[0] for s in detect_sensor_dust(frames)]
+    assert len(found) == len(dust)
+    for x, y in dust:
+        assert any(abs(a - x) < 0.01 and abs(b - y) < 0.015 for a, b in found)
+
+
+def test_healing_found_dust_leaves_the_sky_smooth():
+    clean = _whiteout()[0]
+    img = _spot(clean, 0.41, 0.15, 9, 0.03)
+    out = heal(img, [HealSpot(points=[(0.41, 0.15)], radius=16 / W, by="detect")])
+    a, b = (cv2.GaussianBlur(v[..., 1], (0, 0), 3)[60:120, 298:358] for v in (out, clean))
+    assert np.abs(a - b).max() < 0.004  # the dust took 0.018 away
+
+
+def test_found_dust_hidden_by_texture_is_left_alone():
+    """Found in the sky of other frames; in this one the hut's edge lies there."""
+    img = _whiteout()[0]
+    out = heal(img, [HealSpot(points=[(500 / W, 340 / H)], radius=16 / W, by="detect")])
+    assert np.array_equal(out, img)
+
+
+# ---- where the sky ends ----------------------------------------------------------------
+
+
+def test_white_ground_is_cut_from_the_sky():
+    img, sky = _whiteout()
+    mask = np.ones((H, W), np.float32)  # what the model says: one white piece
+    mask[HUT] = 0
+    out = sky_masks.without_ground(mask, img)
+    yy = np.arange(H)[:, None]
+    above, below = yy < _ridge()[None] - 12, yy > _ridge()[None] + 12
+    assert out[above & (mask > 0)].min() > 0.95
+    assert out[below].max() < 0.05
+
+
+@pytest.mark.parametrize("kind", ["fog", "clouds"])
+def test_a_photo_of_only_sky_keeps_its_mask(kind):
+    rng = np.random.default_rng(3)
+    y = np.full((H, W), 0.6, np.float32) + rng.normal(0, 0.003, (H, W)).astype(np.float32)
+    if kind == "clouds":
+        big = cv2.GaussianBlur(rng.normal(0, 1, (H, W)).astype(np.float32), (0, 0), 40)
+        y += 0.15 * big / np.abs(big).max()
+    img = np.repeat(y[..., None], 3, axis=2)
+    mask = np.ones((H, W), np.float32)
+    assert sky_masks.without_ground(mask, img) is mask
+
+
+def test_a_mask_that_ends_above_the_ground_is_untouched():
+    img, sky = _whiteout()
+    assert sky_masks.without_ground(sky, img) is sky
+
+
+# ---- the ridge -------------------------------------------------------------------------
+
+
+def test_pale_ridge_edge_follows_the_ridge():
+    """The model's mask is coarse, and the smooth dune is only a little darker than the air:
+    the edge must still come from that small step, not from the coarse mask."""
+    h, w = 2 * H, 2 * W
+    line = np.interp(np.arange(w) / 2, np.arange(W), _ridge()) * 2
+    yy = np.arange(h)[:, None]
+    noise = np.random.default_rng(1).normal(0, 0.002, (h, w))
+    y = np.where(yy < line[None], 0.62, 0.62 * 0.93) * (1 + noise)
+    img = np.repeat(y[..., None], 3, axis=2).astype(np.float32)
+    coarse = cv2.resize((yy < line[None]).astype(np.float32), (w // 16, h // 16),
+                        interpolation=cv2.INTER_AREA)
+    out = full_size((coarse > 0.5).astype(np.float32), img)
+    off = np.abs((out > 0.5).sum(axis=0) - line)[24:-24]
+    assert off.mean() < 2
+    assert np.percentile(off, 90) < 4
+
+
+# ---- texture ---------------------------------------------------------------------------
+
+
+def test_texture_makes_no_bright_rim_round_a_dark_thing():
+    img = np.full((H, W, 3), 0.6, np.float32)
+    img[200:400, 300:500] = 0.03
+    out = render(img, EditParams(presence=PresenceParams(texture=0.6)))
+    ref = render(img, EditParams())
+    outside = np.ones((H, W), bool)
+    outside[196:404, 296:504] = False
+    assert np.abs(out - ref).max(axis=2)[outside].max() < 0.01
+
+
+def test_texture_still_brings_out_fine_relief():
+    img = _whiteout(hut=False)[0]
+    out = render(img, EditParams(presence=PresenceParams(texture=0.6)))
+    ref = render(img, EditParams())
+    assert out[400:560].std() > 1.15 * ref[400:560].std()

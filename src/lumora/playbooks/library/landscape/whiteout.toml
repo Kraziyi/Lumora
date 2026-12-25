@@ -1,0 +1,29 @@
+id = "landscape/whiteout"
+title = "Whiteout: white ground under a white sky"
+zh = "白天白地：沙尘暴、白沙、雪雾"
+aliases = ["whiteout", "white sands", "sandstorm", "dust storm", "salt flat", "high key landscape", "白沙", "沙尘暴", "沙暴", "白茫茫", "白天白地", "盐湖", "盐沼", "末世"]
+includes = ["landscape/general"]
+composes_with = ["landscape/fog", "landscape/snow", "landscape/crafted"]
+grading = "White on white is the picture, not a fault: no auto exposure, dehaze or colour correction toward a normal scene. Choose one direction. Pure white: lift the air until it nearly closes, keep a trace of tone in it (display 235 to 250, not 255), and let one dark thing carry the frame. Silver: hold exposure down and let side light draw the ripples with texture on the ground only. Storm: darken the top of the sky with a soft gradient, tone the whole frame in one colour family (amber, rust, cold grey) with a gradient map."
+pitfalls = ["more contrast in a pale sky brings out sensor dust and dark corners that were invisible: clean them before grading", "blown to 255 the air turns into bare paper: check the clipped share after grading", "a wide pale gradient bands: a little grain at the end", "a sky mask that reaches into the ground shifts half the sand: look at the mask before using it", "wires, signs and tyre tracks break the empty world: crop them out first, heal small ones"]
+
+[[steps]]
+id = "dust"
+need = "must"
+stage = 12
+tools = ["detect_sensor_dust"]
+why = "give it all frames of the outing (5 or more find faint spots); every pale area shows dust once it gets contrast"
+
+[[steps]]
+id = "recompose"
+need = "should"
+stage = 11
+tools = ["auto_framing"]
+why = "emptiness is the subject: one small dark thing in much air, a panoramic or a tall crop"
+
+[[steps]]
+id = "ground"
+need = "should"
+stage = 61
+tools = ["compute_masks"]
+why = "sky and foreground, to give texture to the sand and none to the air"
