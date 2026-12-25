@@ -395,12 +395,32 @@ def _steps(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     return _late(out, p, masks, meta, seed)
 
 
-def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int) -> None:
+Rect = tuple[int, int, int, int]  # y0, y1, x0, x1
+
+
+def _kept(p: EditParams, h: int, w: int) -> Rect | None:
+    """The part of the frame a crop keeps, or None when all of it is needed: turning reads
+    from outside the crop, and star separation measures the noise of the whole frame."""
+    if p.geometry.crop is None or p.stars.separate:
+        return None
+    ch, cw, turned, (y0, x0), _ = _geometry_plan(p, h, w)
+    return None if turned is not None else (y0, y0 + ch, x0, x0 + cw)
+
+
+def _with_halo(only: Rect, size: int, pad: int, h: int, w: int) -> Rect:
+    """What the tiles that touch `only` read."""
+    y0, y1, x0, x1 = only
+    return (max(0, y0 // size * size - pad), min(h, -(-y1 // size) * size + pad),
+            max(0, x0 // size * size - pad), min(w, -(-x1 // size) * size + pad))
+
+
+def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int,
+           only: Rect | None = None) -> None:
     """dst = fn over src, tile by tile; fn(src, (y0, y1, x0, x1), (ty, ty1, tx, tx1))
     renders the rect (tile plus halo) and returns (result, row, col) where the result's
     origin is at (row, col) of the whole image; the tile's part is kept. dst may be src:
     a tile row is written back only once the next row has read its halo, so every tile
-    sees unprocessed input."""
+    sees unprocessed input. Tiles that do not touch `only` are left out."""
     h, w = src.shape[:2]
     inplace = dst is src
     pending: list = []
@@ -409,6 +429,8 @@ def _tiled(src: np.ndarray, dst: np.ndarray, fn, pad: int, size: int) -> None:
         ty1 = min(h, ty + size)
         for tx in range(0, w, size):
             tx1 = min(w, tx + size)
+            if only and (ty1 <= only[0] or ty >= only[1] or tx1 <= only[2] or tx >= only[3]):
+                continue
             ry0, rx0 = max(0, ty - pad), max(0, tx - pad)
             ry1, rx1 = min(h, ty1 + pad), min(w, tx1 + pad)
             res, oy, ox = fn(src, (ry0, ry1, rx0, rx1), (ty, ty1, tx, tx1))
@@ -606,10 +628,11 @@ def render(img: np.ndarray, params: EditParams,
         return out, y0 + trim[0], x0 + trim[2]
 
     pre = np.empty((h, w, 3), np.float32)
-    _tiled(img, pre, early, pad1, size)
+    kept = _kept(p, h, w)
+    _tiled(img, pre, early, pad1, size, kept and _with_halo(kept, size, work_pad, h, w))
     shifted = None
     noise = star_noise(pre, p.stars.fwhm_px) if p.stars.separate else None
-    _tiled(pre, pre, late, work_pad, size)
+    _tiled(pre, pre, late, work_pad, size, kept)
 
     g, e = p.geometry, p.effects
     turned = bool(g.rotate_deg or g.perspective_v or g.perspective_h)
