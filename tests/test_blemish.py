@@ -746,7 +746,7 @@ def test_the_heals_view_shows_every_spot(portrait_session):
 
     s, _ = portrait_session
     spots = [HealSpot(points=[(0.3 + 0.012 * (i % 10), 0.3 + 0.05 * (i // 10))],
-                     radius=0.004, by="ai") for i in range(30)]
+                     radius=0.004, by="user") for i in range(30)]
     s.tweak({"heal": [sp.model_dump() for sp in spots]})
     out = run_tool("edit_face_closeups", {"input_path": str(s.image), "view": "heals",
                                           "max_side": 384})
@@ -1008,3 +1008,63 @@ def test_an_ai_heal_by_a_curved_edge_of_light_keeps_the_edge(bend, gap):
     lt = cv2.GaussianBlur(np.log(luminance(clean)), (0, 0), 1.5)
     lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
     assert np.abs(lo - lt)[d2 <= 30 ** 2].max() < 0.08
+
+
+def test_an_ai_heal_that_reaches_hair_is_refused(portrait_session):
+    """Round 12 (9390, AI heals #24 and #32): heals placed on the cheek's edge against the
+    hair cut a dark bite of hair into the cheek. An AI heal on the skin whose patch reaches
+    hair is dropped with a warning; one on clear skin stays."""
+    from lumora.ai.edit import prepare_edit, submit_edit
+
+    s, truth = portrait_session
+    m = s.masks()
+    hair, skin = m["hair"] > 0.5, m["skin"] > 0.5
+    h, w = hair.shape
+    ys, xs = np.nonzero(skin & (cv2.dilate(hair.astype(np.uint8), np.ones((5, 5))) > 0))
+    assert len(ys), "the scene has skin beside hair"
+    on_edge = (xs[len(xs) // 2] / w, ys[len(ys) // 2] / h)
+    lm = truth["landmarks"]
+    cheek = (lm["eye_left"][0], lm["eye_left"][1] + 0.35 * abs(
+        lm["eye_right"][0] - lm["eye_left"][0]))
+    req = prepare_edit(s.image)
+    res = submit_edit(req, {"adjustments": {"heal": [
+        {"points": [list(on_edge)], "radius": 0.006},
+        {"points": [list(cheek)], "radius": 0.006}]}})
+    kept = [hs["points"][0] for hs in res["params"]["heal"] if hs["by"] == "ai"]
+    assert len(kept) == 1 and np.allclose(kept[0], cheek)
+    assert any("hair" in x for x in res.get("warnings", []))
+
+
+def test_an_ai_heal_that_would_move_light_by_an_edge_is_refused():
+    """Round 12: AI heals by a light/shade or skin/hair boundary rebuilt lit bumps at the
+    shade's level (9369 temple #2, #3: a dark disc with a ring, a mottle of re-placed
+    bumps) and pulled hair into the cheek (9390 #24, #32). A heal by an edge that would
+    darken its patch out to the rim is left undone (refusing beats a visible patch); a
+    small dark mark there, or a bright one, is still healed."""
+    from lumora.single.heal import ai_heal_refused
+
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    clean = _skin_patch(n) * (1 - 0.55 / (1 + np.exp(np.clip((xx - c - 6) / 1.5, -50,
+                                                             50))))[..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    # a patch of light (a lit ridge of bumps) on the shade side, most of the hole
+    lit_bump = (clean * np.exp(0.7 * np.exp(-d2 / (2 * 14.0 ** 2)))[..., None]).astype(
+        np.float32)
+    spot = HealSpot(points=[(0.5, 0.5)], radius=19 / n, by="ai")
+    assert ai_heal_refused(lit_bump, spot)
+    out = heal(lit_bump, [spot])
+    assert np.abs(out - lit_bump).max() == 0
+    dark_mark = (clean * np.exp(-0.3 * np.exp(-d2 / (2 * 5.0 ** 2)))[..., None]).astype(
+        np.float32)
+    assert not ai_heal_refused(dark_mark, spot)
+    assert np.abs(heal(dark_mark, [spot]) - dark_mark).max() > 0
+    # a small bright bump (9369 #0): taking it out changes the middle, not the rim
+    small_bump = (clean * np.exp(0.6 * np.exp(-d2 / (2 * 4.0 ** 2)))[..., None]).astype(
+        np.float32)
+    assert not ai_heal_refused(small_bump, spot)
+    # a plain straight edge heals cleanly, so it is not refused
+    plain = (_skin_patch(n) * (1 - 0.9 / (1 + np.exp(np.clip((c + 4 - xx) / 1.5, -50, 50))))[
+        ..., None]).astype(np.float32)
+    assert not ai_heal_refused(plain, spot)

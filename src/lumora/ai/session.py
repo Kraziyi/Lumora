@@ -204,6 +204,10 @@ def _file_lock(path: Path, timeout: float = LOCK_TIMEOUT) -> Iterator[None]:
         path.unlink(missing_ok=True)
 
 
+AI_HEAL_REACH = 1.5  # heal radii an AI spot's patch reaches (hole 1.2, and its soft edge)
+AI_HEAL_HAIR = 0.05  # an AI spot on the skin whose patch has more hair than this is refused
+AI_HEAL_SKIN = 0.2  # "on the skin": more of its patch skin than this (a speck on the backdrop
+# or on the clothes is another matter)
 TASTE_FILE = "taste.md"
 TASTE_PROMPT_CHARS = 2000  # the newest notes are what a model sees
 
@@ -422,6 +426,9 @@ class EditSession:
         if r.blemish_removal > 0 or r.stray_hair_removal > 0 or any(
                 hs.by in ("blemish", "hair") for hs in node.params.heal):
             self._resolve_auto_heal(node)
+        if any(hs.by == "ai" and hs.type == "spot" for hs in node.params.heal):
+            self._refuse_ai_heals_off_skin(node)
+            self._report_ai_heals_left_undone(node)
         if node.params.deblur.amount > 0:
             self._resolve_deblur(node)
         g = node.params.ground
@@ -670,6 +677,56 @@ class EditSession:
             elif not found:
                 node.warnings = [*node.warnings, f"retouch.{field}: no {label} found at "
                                  "this strength"]
+
+    def _refuse_ai_heals_off_skin(self, node: Node) -> None:
+        """Drop AI heal spots on the skin whose patch reaches hair (round 12, 9390: heals on
+        the cheek's edge against the hair cut a dark bite of hair into the cheek). Without a
+        face there is no skin mask, and nothing is checked."""
+        if not self.faces():
+            return
+        m = self.masks()
+        skin, hair = m.get("skin"), m.get("hair")
+        if skin is None:
+            return
+        h, w = skin.shape
+        yy, xx = np.mgrid[0:h, 0:w]
+        keep, dropped = [], []
+        for hs in node.params.heal:
+            if hs.by != "ai" or hs.type != "spot":
+                keep.append(hs)
+                continue
+            (x, y), = hs.points[:1]
+            # the hole and the ring the heal rebuilds it from (lumora.single.heal)
+            r = max(1.5, AI_HEAL_REACH * hs.radius * w)
+            disc = np.hypot(xx - x * w, yy - y * h) <= r
+            if not disc.any():
+                keep.append(hs)
+                continue
+            on_hair = 0.0 if hair is None else float((hair[disc] > 0.5).mean())
+            on_skin = float((skin[disc] > 0.5).mean())
+            if on_skin > AI_HEAL_SKIN and on_hair > AI_HEAL_HAIR:
+                dropped.append(f"({x:.4f}, {y:.4f})")
+            else:
+                keep.append(hs)
+        if dropped:
+            node.params = node.params.model_copy(update={"heal": keep})
+            node.warnings = [*node.warnings, "heal: dropped AI spot(s) at "
+                             + ", ".join(dropped) + ": the patch reaches from the skin onto "
+                             "hair, and a heal there would pull hair into the skin"]
+
+    def _report_ai_heals_left_undone(self, node: Node) -> None:
+        """Say which AI heal spots the renderer will leave undone: by an edge of light or
+        hair, healing them would move the light, not take out a mark
+        (lumora.single.heal.ai_heal_refused)."""
+        from lumora.single.heal import ai_heal_refused
+
+        img = self.frame().data
+        undone = [f"({hs.points[0][0]:.4f}, {hs.points[0][1]:.4f})" for hs in node.params.heal
+                  if ai_heal_refused(img, hs)]
+        if undone:
+            node.warnings = [*node.warnings, "heal: AI spot(s) at " + ", ".join(undone)
+                             + " left undone: they lie by an edge of light or of hair, and "
+                             "a heal would move it (a dark patch, hair pulled in)"]
 
     def _resolve_deblur(self, node: Node) -> None:
         """Measure the movement deblur.amount is to undo, once per edit; a blur that is too

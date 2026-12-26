@@ -85,9 +85,12 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
             # a mark with a soft edge, or one by an edge of light, is healed in place: a
             # patch copied from elsewhere puts that edge in another place (#8 on 9369, a
             # dark streak from the shade side)
-            if grown > r or _by_an_edge(out, s, grown):
+            edge = _by_an_edge(out, s, grown)
+            if grown > r or edge:
                 s = s.model_copy(update={"by": "blemish"})
             r = grown
+            if edge and _rim_darkening(out, s, r) > AI_RIM_DARKEN_MAX:
+                continue  # it would move light, not take out a mark (see ai_heal_refused)
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
         for piece in _pieces(pts, 3 * r):
             holes.append((s, r, piece, _hole((h, w), piece, r)))
@@ -237,6 +240,47 @@ def _robust_plane(v: np.ndarray, fit: np.ndarray
         use = nxt
     plane = coef[0] * xx + coef[1] * yy + coef[2]
     return plane, e, use, mad
+
+
+AI_RIM_DARKEN_MAX = 0.1  # log: an AI heal by an edge darkening its patch's rim more moves light
+
+
+def _rim_darkening(out: np.ndarray, s: HealSpot, r: int) -> float:
+    """How far (log, mean over the outer part of the hole, 0.6-1 radii) healing `s` in
+    place at radius `r` would darken it. Taking out a bump or a mark changes the middle
+    of its patch; a heal that moves light changes it out to its rim. Round 12, all the
+    known cases on real crops: by a light/shade or skin/hair boundary, lit bumps rebuilt
+    at the shade's level (9369 temple #2, #3) and hair pulled into the cheek (9390 #24,
+    #32) darkened the rim by 0.13-0.36; good heals (9369 #0, 1, 22, 28, 30, 31, 32, 35,
+    13, old #8; 9390 #6, 9, 18, 20, 33, 36, 39) by 0.08 at most or lightened it."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = 3 * r + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    box = np.array(out[y0:y1, x0:x1], np.float32, copy=True)
+    local = s.model_copy(update={"points": [((cx - x0) / box.shape[1],
+                                             (cy - y0) / box.shape[0])],
+                                 "radius": s.radius * w / box.shape[1]})
+    before = np.log(np.maximum(luminance(box), 1e-6))
+    _blend_spot(box, local, r)
+    after = np.log(np.maximum(luminance(box), 1e-6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    rim = (d > 0.6) & (d <= 1.0)
+    return float((before - after)[rim].mean()) if rim.any() else 0.0
+
+
+def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
+    """Whether `heal` leaves AI spot `s` alone: by an edge of light (or of hair), healing
+    it would move the light (lit skin rebuilt at the shade's level, hair pulled in), not
+    take out a mark."""
+    if s.by != "ai" or s.type != "spot" or len(s.points) != 1:
+        return False
+    w = img.shape[1]
+    r = max(2, int(round(s.radius * w * 1.2)))
+    grown = _mark_reach(img, s, r)
+    return _by_an_edge(img, s, grown) and _rim_darkening(img, s, grown) > AI_RIM_DARKEN_MAX
 
 
 def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
