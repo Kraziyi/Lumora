@@ -140,11 +140,45 @@ def test_an_edge_of_light_is_kept():
     step0 = float(np.median(y0[rows, a] - y0[rows, b]))
     step1 = float(np.median(y1[rows, a] - y1[rows, b]))
     assert step1 == pytest.approx(step0, rel=0.1)
-    # and it stays a hard edge: the 2 px either side of it still carry most of the step
-    # (the guided filter lets about a pixel of it into the evened bands)
-    near0 = float(np.median(y0[rows, int(ex) - 2] - y0[rows, int(ex) + 2]))
-    near1 = float(np.median(y1[rows, int(ex) - 2] - y1[rows, int(ex) + 2]))
-    assert near1 >= 0.6 * near0
+    # and it stays as hard as it was, no glow beside it (coordinator, 9369 round 2: the
+    # cheek's light/shade edge came out wider and softer)
+    for d in (2, round(0.01 * FS), round(0.02 * FS)):
+        near0 = float(np.median(y0[rows, int(ex) - d] - y0[rows, int(ex) + d]))
+        near1 = float(np.median(y1[rows, int(ex) - d] - y1[rows, int(ex) + d]))
+        assert near1 == pytest.approx(near0, rel=0.1), (d, near0, near1)
+
+
+def test_brow_tail_and_short_hairs_stay_sharp():
+    """Coordinator, 9369 round 2: the brow's tail and the short hair at the temple came out
+    faded; the skin mask reaches over them. Thin dark hairs beside the brow and at the
+    hairline keep their contrast."""
+    img, truth, masks, *_ = _rough_scene()
+    lm, iod = truth["landmarks"], _iod(truth)
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    hairs = np.zeros((N, N), bool)
+    by, bx = np.nonzero(truth["brows"] & (xx < N / 2))
+    tx, ty = bx.min(), by[bx == bx.min()].mean()  # the brow's outer tail
+    rng = np.random.default_rng(7)
+    for i in range(8):  # strands of the brow's tail, out past the brow mask, side by side
+        x0, y0_ = tx + rng.uniform(-2, 2), ty + 4 * (i - 3.5)
+        t = np.linspace(0, 1, 40)
+        px, py = x0 - t * 0.12 * iod, y0_ + t * 0.03 * iod
+        hairs[np.clip(py.astype(int), 0, N - 1), np.clip(px.astype(int), 0, N - 1)] = True
+    hairs &= truth["skin"]
+    assert hairs.sum() > 40
+    img = (img * np.where(hairs, 0.45, 1.0)[..., None]).astype(np.float32)
+    masks = portrait_masks(img, [Face.from_landmarks(lm)])
+    out = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    base = render(img, EditParams(), masks=masks)
+    import cv2
+
+    ring = cv2.dilate(hairs.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
+    ring &= ~cv2.dilate(hairs.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+
+    def contrast(x):
+        y = np.log2(luminance(x) + 1e-6)
+        return float(np.median(y[ring]) - np.median(y[hairs]))
+    assert contrast(out) >= 0.85 * contrast(base)
 
 
 def test_tiled_matches_whole():

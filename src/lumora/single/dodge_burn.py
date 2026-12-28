@@ -80,13 +80,26 @@ def _range_blur(x: np.ndarray, m: np.ndarray, sigma: float, guide: np.ndarray,
         if not (wk * m).any():
             continue
         mw = m * wk
-        out += wk * _box3(x * mw, sigma) / np.maximum(_box3(mw, sigma), 1e-4)
+        # only where this level is (its lit or its shaded side) and 3 box radii past it:
+        # beyond, the weights are zero, so the cut's reflected border adds nothing
+        ys, xs = np.nonzero(mw > 0)
+        pad = 3 * _box3_radius(sigma) + 1
+        h, w = x.shape
+        y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + pad + 1)
+        x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + pad + 1)
+        cut = (slice(y0, y1), slice(x0, x1))
+        mc = mw[cut]
+        out[cut] += wk[cut] * _box3(x[cut] * mc, sigma) / np.maximum(_box3(mc, sigma), 1e-4)
     return out
+
+
+def _box3_radius(sigma: float) -> int:
+    return max(1, round((np.sqrt(4 * sigma * sigma + 1) - 1) / 2))
 
 
 def _box3(x: np.ndarray, sigma: float) -> np.ndarray:
     """Three box passes, close to a Gaussian of `sigma` and as fast for any size."""
-    r = max(1, round((np.sqrt(4 * sigma * sigma + 1) - 1) / 2))
+    r = _box3_radius(sigma)
     for _ in range(3):
         x = _box(x, r)
     return x
