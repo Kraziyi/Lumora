@@ -208,3 +208,33 @@ def test_compute_masks_tool_reports_faces(tmp_path, monkeypatch):
     monkeypatch.setattr(portrait, "yunet_path", lambda: tmp_path / "missing.onnx")
     res = run_tool("compute_masks", {"input_path": str(src), "output_dir": str(tmp_path / "n")})
     assert "skin" not in res["masks"] and res["faces"] == []
+
+
+@pytest.mark.parametrize("roll", [0.0, 20.0])
+def test_brow_mask_follows_the_real_brow_to_its_tail(roll):
+    """Mac round 5 (9369): the brow mask, an ellipse placed from the eyes, sat below the
+    real brow and covered only its inner part, so the faint outer tail was smoothed as
+    skin. The mask follows the brow the photo shows: higher, arched, out to the tail."""
+    import cv2
+
+    img, truth = portrait_scene(512, 512, roll_deg=roll, brow_arc=True)
+    m = portrait_masks(img, [_face(truth)])["brows"]
+    brows = truth["brows"]
+    assert m[brows].mean() > 0.75
+    lab, n = cv2.connectedComponents(brows.astype(np.uint8))[1], 2
+    for i in range(1, n + 1):  # each brow, its outer third too
+        ys, xs = np.nonzero(lab == i)
+        far = np.abs(xs - 256) > np.percentile(np.abs(xs - 256), 70)
+        assert m[ys[far], xs[far]].mean() > 0.6, i
+    near = cv2.dilate(brows.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    assert m[truth["skin"] & ~near].mean() < 0.01
+    assert m[truth["eyes"]].mean() < 0.05
+
+
+def test_brow_mask_keeps_its_place_without_a_clear_brow():
+    """No dark brow to follow (very fair brows, a shade edge across): the mask stays where
+    the eyes put it."""
+    img, truth = portrait_scene(512, 512, light_ev=1.5)
+    m = portrait_masks(img, [_face(truth)])["brows"]
+    assert m[truth["brows"]].mean() > 0.8
+    assert m[truth["skin"]].mean() < 0.05

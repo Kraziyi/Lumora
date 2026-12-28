@@ -133,7 +133,10 @@ def portrait_guide() -> str:
                  "metrics.portrait detail/modelling lost). Freckles, moles and folds "
                  "belong to the person: fade, never erase. Levels: portrait_looks "
                  "cleanup_natural / cleanup_commercial / cleanup_refined (high-end); when "
-                 "unsure, natural. "
+                 "unsure, natural. On softly lit faces keep micro_dodge_burn <= 0.15 and "
+                 "skin_color_evening <= 0.2 (they lift and warm the shade). A sunlit "
+                 "cluster of bumps is light, not texture: burn it with a small local "
+                 "exposure, as skin_refine only smooths it into a pale patch. "
                  "Judge the whole face at normal size too.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "

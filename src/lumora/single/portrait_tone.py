@@ -17,8 +17,8 @@ shaping it, as numbers for the AI and the rule checks. Measures only.
   on a bumpy, sunlit real face, under 2.5 once refined), what skin_refine evens;
 - skin_regions: per region (forehead, cheekbones, nose, jaw, under_eyes, smile_lines,
   brow_tail = skin by the brows, rest = skin in no region such as the temples) its
-  roughness against the face's typical (1 = as the face; above 1.3 rough, worth refining)
-  and its share of the face;
+  roughness (its roughest tenth against the whole face's; 1 = as the face, above 1.3 rough,
+  worth refining) and its share of the face;
 - separation_ev: skin vs. the background away from the face;
 - skin_colour (issue #136): median CIELAB hue angle, chroma and lightness of the skin and
   which way it leans ("green" or "magenta") when outside the usual skin hue range, as
@@ -182,10 +182,17 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
             area["brow_tail"] = near & ~brows & ~named
             named |= area["brow_tail"]
         area["rest"] = ~named  # temples, beside the ears
+        # the face's own skin only (the neck and hands are no region), and the roughest
+        # tenth of each region against the face's: a median hides a small rough patch
+        # (9369's temple read below 1)
+        on_face = inner & ~lines & face
+        top = max(float(np.percentile(full[on_face], REGION_TOP)), 1e-6) \
+            if on_face.sum() > 20 else 1.0
         for name, where in area.items():  # where the skin is rough, for skin_refine_regions
-            sel = inner & where & ~lines
+            sel = on_face & where
             if sel.sum() > 20:
-                regions[name] = {"roughness": round(float(np.median(full[sel])) / typical, 2),
+                rough = float(np.percentile(full[sel], REGION_TOP)) / top
+                regions[name] = {"roughness": round(rough, 2),
                                  "pct_of_face": round(100 * float(sel.sum()) / float(face.sum()),
                                                       1)}
     else:
@@ -241,6 +248,7 @@ def _feature_lines(ly: np.ndarray, fs: float) -> np.ndarray:
 
 
 LINE_STRENGTH = 0.25  # scale-normalised (log2): a lash, a crease
+REGION_TOP = 90  # skin_regions: the percentile of local roughness each region reports
 SKIN_REGIONS = ("forehead", "cheekbones", "nose", "jaw", "under_eyes", "smile_lines")
 FEATURE_REGIONS = ("eyes", "brows", "nose", "lips")
 DETAIL_BAND = (0.004, 0.02)  # of the face size: features' edges, creases, fine modelling

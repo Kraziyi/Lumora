@@ -50,8 +50,11 @@ DENT_SHARE = 0.6  # ... of that for a dark dent (a bump's shaded flank, a pit)
 HAIR_SIGMA = 1.2  # px: a hair's width
 HAIR_STRENGTH = 0.5  # line strength (log2) somewhere along a hair
 HAIR_LOW = 0.35  # ... all along it
+BROW_HAIR_STRENGTH = 0.2  # ... by the brows, where a faint tail hair runs on
+BROW_HAIR_LOW = 0.12
 HAIR_LENGTH = 0.015  # of the face size: shortest hair kept
-HAIR_ELONGATION = 5.0
+HAIR_ELONGATION = 3.0  # a broken faint hair is only a few times longer than wide
+HAIR_AREA = 4  # px: the smallest piece of a hair
 HAIR_NEAR = 0.06  # of the face size: hairs kept this close to the hair and brow masks
 HOLE = 0.015  # ... holes in the skin mask filled (a bump's sparkle, a pit)
 
@@ -89,7 +92,9 @@ def _bands(ly: np.ndarray, m: np.ndarray, fs: float
     return ly - base0, base0 - base1, base1
 
 
-def _hair_lines(ly: np.ndarray, near_hair: np.ndarray, fs: float) -> np.ndarray:
+def _hair_lines(ly: np.ndarray, near_hair: np.ndarray, fs: float,
+                body: np.ndarray | None = None, by_brow: np.ndarray | None = None
+                ) -> np.ndarray:
     """0..1 on thin, straight dark lines: the brow's tail, short hair at the temple and
     the hairline, stubble, which the colour-based skin mask reaches over. They keep their
     contrast; dots (pores, pits) and curved valleys between bumps are not lines. Only by
@@ -97,15 +102,23 @@ def _hair_lines(ly: np.ndarray, near_hair: np.ndarray, fs: float) -> np.ndarray:
     texture would be kept as a dark crack in the evened skin."""
     strength, sign = _hessian_line(ly, HAIR_SIGMA)
     dark = np.where(sign > 0, strength, 0)
-    line = (dark > HAIR_LOW).astype(np.uint8)  # hysteresis: a hair fades along its length
+    # by the brows (`by_brow`) fainter hairs count too: the brow's thinning tail (Mac
+    # round 5, 9369), where nothing else on the skin is a long straight dark line
+    faint = np.zeros(ly.shape, bool) if by_brow is None else by_brow.astype(bool)
+    low = np.where(faint, BROW_HAIR_LOW, HAIR_LOW)
+    line = (dark > low).astype(np.uint8)  # hysteresis: a hair fades along its length
+    if body is not None:  # strands leaving the brow or the hair are cut off from their mass
+        line[body] = 0
     n, lab, st, _ = cv2.connectedComponentsWithStats(line, 8)
     keep = np.zeros(n, bool)
     for i in range(1, n):
-        if st[i, cv2.CC_STAT_AREA] < 6:
+        if st[i, cv2.CC_STAT_AREA] < HAIR_AREA:
             continue
         x, y, w, h = st[i, 0], st[i, 1], st[i, 2], st[i, 3]
         sel = lab[y:y + h, x:x + w] == i
-        if dark[y:y + h, x:x + w][sel].max() < HAIR_STRENGTH:
+        need = BROW_HAIR_STRENGTH if faint[y:y + h, x:x + w][sel].mean() > 0.5 \
+            else HAIR_STRENGTH
+        if dark[y:y + h, x:x + w][sel].max() < need:
             continue
         ys, xs = np.nonzero(sel)
         ev = np.linalg.eigvalsh(np.cov(np.stack([xs, ys]).astype(np.float64)))
@@ -157,12 +170,12 @@ def _region_strength(regions: dict[str, float], get, masks: dict[str, np.ndarray
         return 1.0
     have: dict[str, np.ndarray] = {r: get(r) for r in NAMED_REGIONS if r in masks}
     if "brows" in masks:
-        k = 2 * max(1, round(HAIR_NEAR * fs)) + 1
         brows = get("brows")
-        near = cv2.dilate((brows > 0.3).astype(np.uint8),
-                          cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-        near = cv2.GaussianBlur(near.astype(np.float32), (0, 0), max(1.0, 0.1 * k))
-        have["brow_tail"] = np.clip(near - brows, 0, 1)
+        # full strength out to HAIR_NEAR of the brow, then a short fade
+        dist = cv2.distanceTransform((brows <= 0.3).astype(np.uint8), cv2.DIST_L2, 5)
+        r = max(1.0, HAIR_NEAR * fs)
+        near = np.clip(1 - (dist - r) / max(1.5, 0.1 * r), 0, 1)
+        have["brow_tail"] = near  # the brow itself is no skin: nothing refined there
     if "rest" in regions:
         named = np.maximum.reduce(list(have.values())) if have else 0.0
         have["rest"] = np.clip(1 - named, 0, 1)
@@ -190,7 +203,11 @@ def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
                        get("hair") if "hair" in masks else 0)
     hairy = (np.asarray(hairy) > 0.3).astype(np.uint8) * np.ones((h, w), np.uint8)
     near_hair = cv2.dilate(hairy, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    keep = 1 - _hair_lines(ly, near_hair, fs)
+    by_brow = None
+    if "brows" in masks:
+        by_brow = cv2.dilate((get("brows") > 0.3).astype(np.uint8),
+                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    keep = 1 - _hair_lines(ly, near_hair, fs, hairy > 0, by_brow)
     face = get("face")
     # the face only: hands, neck and shoulders keep their own texture (9362: knuckles)
     skin = _filled(get("skin"), face, ly, fs) * keep * face

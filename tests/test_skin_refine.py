@@ -335,7 +335,8 @@ def test_brow_tail_and_the_rest_of_the_skin_have_strengths():
     base = render(img, EditParams(), masks=masks)
     fs = FS
     k = 2 * round(0.06 * fs) + 1
-    near = cv2.dilate((masks["brows"] > 0.3).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    near = cv2.dilate((masks["brows"] > 0.3).astype(np.uint8),
+                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0
     tail = near & truth["skin"] & (masks["brows"] < 0.01)
     off = render(img, EditParams(retouch={"skin_refine": 0.9,
                                           "skin_refine_regions": {"brow_tail": 0.0}}),
@@ -372,3 +373,61 @@ def test_lashes_and_folds_do_not_read_as_rough_skin():
     img2 = (img * np.where(lash & truth["skin"], 0.4, 1.0)[..., None]).astype(np.float32)
     lashy = measure_portrait_tone(img2, masks)["skin_regions"]["under_eyes"]["roughness"]
     assert lashy < max(1.3, plain * 1.15), (plain, lashy)
+
+
+def test_a_small_rough_patch_shows_in_its_region():
+    """Mac round 5 (9369): every region read below 1 although the temple is the roughest
+    skin: a median hides a small rough patch. Shares count face skin only (9362's "rest"
+    read 149 % of the face)."""
+    img, truth, masks, *_ = _rough_scene()
+    plain = measure_portrait_tone(img, masks)["skin_regions"]
+    fh = (masks["forehead"] > 0.5) & truth["skin"]
+    ys, xs = np.nonzero(fh)
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    # a patch about a fifth of the forehead, at one end
+    cx, cy = np.percentile(xs, 25), np.median(ys)
+    r = 0.5 * np.sqrt(fh.sum() / np.pi)
+    patch = (np.hypot(xx - cx, yy - cy) < r) & fh
+    assert 0.1 < patch.sum() / fh.sum() < 0.3
+    rng = np.random.default_rng(5)
+    rough = np.exp(rng.normal(0, 0.15, (N, N)) * patch)[..., None]
+    regions = measure_portrait_tone((img * rough).astype(np.float32), masks)["skin_regions"]
+    assert regions["forehead"]["roughness"] > 1.3, regions["forehead"]
+    assert regions["forehead"]["roughness"] > 1.3 * plain["forehead"]["roughness"]
+    assert all(r["roughness"] < 1.3 for n, r in plain.items()), plain
+    assert sum(r["pct_of_face"] for r in plain.values()) <= 101, plain
+
+
+def test_a_fading_brow_tail_past_the_old_brow_mask_stays():
+    """Mac round 5 (9369, 300 %): the brow's faint outer tail, sparse hairs on skin, lay
+    past the brow mask (an ellipse placed from the eyes, below the real brow), and refine
+    wiped it; brow_tail 0 moved no pixel on it. The brow mask follows the brow the photo
+    shows, and the hairs past its end are kept as hairs."""
+    import cv2
+
+    img, truth = portrait_scene(N, N, light_ev=0.0, brow_arc=True)
+    rng = np.random.default_rng(3)
+    img = img * np.exp(rng.normal(0, 0.04, (N, N)) * truth["skin"])[..., None]
+    lm, iod = truth["landmarks"], _iod(truth)
+    hairs = np.zeros((N, N), bool)
+    ys, xs = np.nonzero(truth["brows"] & (np.arange(N)[None, :] < N / 2))
+    tx = xs.min()
+    ty = ys[xs < tx + 3].mean()
+    for i in range(6):  # sparse strands running on from the tail, along the brow
+        t = np.linspace(0, 1, 50)
+        y0_ = ty + 4 * (i - 2.5)
+        px, py = tx + 6 - t * 0.12 * iod, y0_ + t * (0.02 + 0.01 * i) * iod
+        hairs[np.clip(py.astype(int), 0, N - 1), np.clip(px.astype(int), 0, N - 1)] = True
+    hairs &= truth["skin"]
+    assert hairs.sum() > 50
+    img = (img * np.where(hairs, 0.7, 1.0)[..., None]).astype(np.float32)
+    masks = portrait_masks(img, [Face.from_landmarks(lm)])
+    out = render(img, EditParams(retouch={"skin_refine": 1.0}), masks=masks)
+    base = render(img, EditParams(), masks=masks)
+    ring = cv2.dilate(hairs.astype(np.uint8), np.ones((7, 7), np.uint8)).astype(bool)
+    ring &= ~cv2.dilate(hairs.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+
+    def contrast(x):
+        y = np.log2(luminance(x) + 1e-6)
+        return float(np.median(y[ring]) - np.median(y[hairs]))
+    assert contrast(out) >= 0.85 * contrast(base), (contrast(out), contrast(base))
