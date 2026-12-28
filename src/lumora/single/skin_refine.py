@@ -31,7 +31,13 @@ import cv2
 import numpy as np
 
 from lumora.core.color import luminance
-from lumora.single.dodge_burn import _nblur, _range_blur, face_size_px
+from lumora.single.dodge_burn import (
+    _nblur,
+    _range_blur,
+    _surfaces,
+    face_size_px,
+    outline_of,
+)
 from lumora.single.filters import _REGION, AnalysisDone, current_region, sample_resized
 from lumora.single.stray_hair import _hessian_line
 
@@ -82,13 +88,25 @@ def _filled(skin: np.ndarray, face: np.ndarray, ly: np.ndarray, fs: float) -> np
     return np.maximum(skin, holes * (face > 0.5))
 
 
-def _bands(ly: np.ndarray, m: np.ndarray, fs: float
+def _pblur(x: np.ndarray, m: np.ndarray, sig: float, parts: np.ndarray | None) -> np.ndarray:
+    """`_nblur` within each surface of `parts` (`_surfaces`)."""
+    if parts is None:
+        return _nblur(x, m, sig)
+    out = np.zeros_like(x)
+    for j in range(int(parts.max()) + 1):
+        on = parts == j
+        if on.any():
+            out += on * _nblur(x, m * on, sig)
+    return out
+
+
+def _bands(ly: np.ndarray, m: np.ndarray, fs: float, parts: np.ndarray | None = None
            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """fine (< SMALL), mid (SMALL..MID) and base, each blur averaged per light level so
     the lit and the shaded side of an edge of light never mix (no glow, no wider edge)."""
     guide = cv2.GaussianBlur(ly, (0, 0), max(0.6, SMALL * fs))
-    base0 = _range_blur(ly, m, max(0.6, SMALL * fs), guide)
-    base1 = _range_blur(ly, m, max(0.6, MID * fs), guide)
+    base0 = _range_blur(ly, m, max(0.6, SMALL * fs), guide, parts=parts)
+    base1 = _range_blur(ly, m, max(0.6, MID * fs), guide, parts=parts)
     return ly - base0, base0 - base1, base1
 
 
@@ -129,7 +147,8 @@ def _hair_lines(ly: np.ndarray, near_hair: np.ndarray, fs: float,
     return cv2.GaussianBlur(hair.astype(np.float32), (0, 0), 1.0)
 
 
-def _domes(ly: np.ndarray, base0: np.ndarray, m: np.ndarray, fs: float) -> np.ndarray:
+def _domes(ly: np.ndarray, base0: np.ndarray, m: np.ndarray, fs: float,
+           parts: np.ndarray | None = None) -> np.ndarray:
     """How far each raised bump's bright dome stands above the skin round it (log2, > 0),
     and (< 0, DENT_SHARE of it) each dark dent below it,
     where it is a compact bright blob: the claw-shaped bump clusters on 9369's temple, as
@@ -138,7 +157,7 @@ def _domes(ly: np.ndarray, base0: np.ndarray, m: np.ndarray, fs: float) -> np.nd
     long step of light does not), and only blobs (both curvatures down) count, never the
     edge's line."""
     around = _range_blur(ly, m, max(0.6, DOME_AROUND * fs),
-                         cv2.GaussianBlur(ly, (0, 0), max(0.6, DOME_AROUND * fs)))
+                         cv2.GaussianBlur(ly, (0, 0), max(0.6, DOME_AROUND * fs)), parts=parts)
     signed = base0 - around
     d = np.maximum(signed, 0)
     s = max(0.6, DOME * fs)
@@ -211,10 +230,11 @@ def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
     face = get("face")
     # the face only: hands, neck and shoulders keep their own texture (9362: knuckles)
     skin = _filled(get("skin"), face, ly, fs) * keep * face
-    fine, mid, base = _bands(ly, skin, fs)
+    parts = _surfaces(ly, skin, fs)  # never across a hard outline (a finger on the face)
+    fine, mid, base = _bands(ly, skin, fs, parts)
     sig_r = max(1.0, ROUGH * fs)
-    rms = np.sqrt(np.maximum(_nblur(fine * fine, skin, sig_r), 0))
-    rms_mid = np.sqrt(np.maximum(_nblur(mid * mid, skin, 2 * sig_r), 0))
+    rms = np.sqrt(np.maximum(_pblur(fine * fine, skin, sig_r, parts), 0))
+    rms_mid = np.sqrt(np.maximum(_pblur(mid * mid, skin, 2 * sig_r, parts), 0))
     reg = _REGION.get()
     typical = reg.fields.get("skin_refine") if reg is not None else None
     if typical is None:  # the face's typical texture: numbers for the whole image
@@ -234,13 +254,14 @@ def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
     gain_mid = np.maximum(1 - MID_MAX, np.minimum(1.0, t_mid / np.maximum(rms_mid, 1e-6))
                           ** a)
     new = base + gain_mid * mid + fine * gain
-    new -= DOME_MAX * np.minimum(1.0, a) * _domes(ly, base + mid, skin, fs)
+    new -= DOME_MAX * np.minimum(1.0, a) * _domes(ly, base + mid, skin, fs, parts)
+    skin = skin * (1 - outline_of(parts, fs))  # the outline itself stays as it is
     ev = (new - ly) * skin
     # colour finer than MID (a red dot, the pink rim of a pit) toward the skin's own colour
     # around it; the skin's hue and its larger shifts (flush, shade) stay
     lc = np.log2(np.maximum(img, 1e-6)).astype(np.float32) - ly[..., None]
     sig = max(0.6, MID * fs)
-    near = np.stack([_nblur(lc[..., k], skin, sig) for k in range(3)], axis=-1)
+    near = np.stack([_pblur(lc[..., k], skin, sig, parts) for k in range(3)], axis=-1)
     dc = (near - lc) * (CHROMA_MAX * a * skin)[..., None]
     out = img * np.exp2(ev[..., None] + dc)
     # the colour step leaves the light as evened

@@ -36,6 +36,8 @@ RANGE_LOG2 = 0.7  # light levels this far apart (log2) are not mixed: an edge of
 RANGE_SPAN = 20.0  # log2 luminance the levels cover
 FINE, COARSE = 0.02, 0.12  # of the face size (as skin_unevenness_ev in portrait_tone)
 PORE = 0.006  # ... finer than this is pores
+OUTLINE_STEP = 0.6  # log2 across 5 px: a hard outline (a finger over the face), not light
+SURFACE_MIN = 0.06  # of the face size: side of the least skin area kept apart by one
 CAP_EV = 0.5
 SIDE_FIELD = 256
 
@@ -63,13 +65,67 @@ def _box(x: np.ndarray, r: int) -> np.ndarray:
     return cv2.boxFilter(x, -1, (2 * r + 1, 2 * r + 1), borderType=cv2.BORDER_REFLECT)
 
 
+def _surfaces(ly: np.ndarray, m: np.ndarray, fs: float) -> np.ndarray | None:
+    """The skin split into the surfaces a hard outline separates (Mac round 6, 9362: a
+    finger resting on the shaded face got a grey rim and dark blotches; the face's
+    correction was carried across its outline). Labels 1.. per surface at least
+    SURFACE_MIN of the face across, the outline itself and small pieces given to the
+    surface beside them they match in light; None when the skin is one surface (no hard
+    outline: nothing changes)."""
+    k = np.ones((5, 5), np.uint8)
+    hard = (cv2.dilate(ly, k) - cv2.erode(ly, k)) > OUTLINE_STEP
+    skin = m > 0.3
+    n, lab, st, _ = cv2.connectedComponentsWithStats((skin & ~hard).astype(np.uint8), 4)
+    least = (SURFACE_MIN * fs) ** 2
+    big = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] >= least]
+    if len(big) < 2:
+        return None
+    parts = np.zeros(ly.shape, np.int32)
+    for j, i in enumerate(big, 1):
+        parts[lab == i] = j
+    # the rest (the outline, small pieces): the surface nearby whose light it matches
+    sig = max(1.0, 0.01 * fs)
+    best = np.full(ly.shape, np.inf, np.float32)
+    pick = np.zeros(ly.shape, np.int32)
+    for j in range(1, len(big) + 1):
+        wj = (parts == j).astype(np.float32)
+        den = cv2.GaussianBlur(wj, (0, 0), 3 * sig)
+        mean = cv2.GaussianBlur(ly * wj, (0, 0), 3 * sig) / np.maximum(den, 1e-6)
+        d = np.where(den > 0.02, np.abs(ly - mean), np.inf)
+        better = d < best
+        best, pick = np.where(better, d, best), np.where(better, j, pick)
+    rest = (parts == 0) & np.isfinite(best)
+    parts[rest] = pick[rest]
+    return parts
+
+
+def outline_of(parts: np.ndarray | None, fs: float) -> np.ndarray | float:
+    """0..1 on the outline between two surfaces: it is left as it is (moved toward
+    either side it would sharpen or soften the outline); 0 without surfaces."""
+    if parts is None:
+        return 0.0
+    k = np.ones((5, 5), np.uint8)
+    touch = sum((cv2.dilate((parts == j).astype(np.uint8), k) > 0).astype(np.uint8)
+                for j in range(1, int(parts.max()) + 1))
+    edge = (touch >= 2).astype(np.float32)
+    return np.clip(cv2.GaussianBlur(edge, (0, 0), 1.0) * 2, 0, 1)
+
+
 def _range_blur(x: np.ndarray, m: np.ndarray, sigma: float, guide: np.ndarray,
-                sr: float = RANGE_LOG2) -> np.ndarray:
+                sr: float = RANGE_LOG2, parts: np.ndarray | None = None) -> np.ndarray:
     """`_nblur` that does not mix across a step of light (Durand & Dorsey 2002, piecewise
     linear bilateral): the skin is split into levels of `guide` `sr` apart (hat weights),
     each level blurred on its own, and every pixel reads the levels next to its own guide
     value. Blotches smaller than `sr` stay in one level and are averaged; the lit and the
-    shaded side of an edge of light are kept apart."""
+    shaded side of an edge of light are kept apart. With `parts` (`_surfaces`), each
+    surface is blurred on its own too, and every pixel reads its own surface's."""
+    if parts is not None:
+        out = np.zeros_like(x)
+        for j in range(int(parts.max()) + 1):
+            on = parts == j
+            if on.any():
+                out += on * _range_blur(x, m * on, sigma, guide, sr)
+        return out
     t = np.clip(guide, -RANGE_SPAN, RANGE_SPAN) / sr  # fixed levels: every tile agrees
     out = np.zeros_like(x)
     on = m > 0
@@ -160,9 +216,10 @@ def apply_dodge_burn(img: np.ndarray, masks: dict[str, np.ndarray] | None,
             ly = np.log2(np.maximum(luminance(img), 1e-6)).astype(np.float32)
             reg = _REGION.get()
             coarse = reg.fields.get("micro_db") if reg is not None else None
+            parts = _surfaces(ly, skin, fs)
             if coarse is None:  # whole image: a field, so every tile sees the same values
                 coarse = _range_blur(ly, skin, max(1.5, COARSE * fs),
-                                     _nblur(ly, skin, max(0.6, FINE * fs)))
+                                     _nblur(ly, skin, max(0.6, FINE * fs)), parts=parts)
                 if reg is not None and reg.analysis:
                     reg.fields["micro_db"] = coarse
                     if reg.wanted <= reg.fields.keys():
@@ -170,8 +227,8 @@ def apply_dodge_burn(img: np.ndarray, masks: dict[str, np.ndarray] | None,
             else:
                 coarse = sample_resized(coarse, h, w)
             guide = _blur(ly, max(0.6, PORE * fs))  # pores do not pick the level
-            mid = _range_blur(ly, skin, max(0.6, FINE * fs), guide) - coarse
-            ev -= MICRO_MAX * p.micro_dodge_burn * mid * skin
+            mid = _range_blur(ly, skin, max(0.6, FINE * fs), guide, parts=parts) - coarse
+            ev -= MICRO_MAX * p.micro_dodge_burn * mid * skin * (1 - outline_of(parts, fs))
     if p.dodge_burn:
         macro = np.zeros((h, w), np.float32)
         side = None
