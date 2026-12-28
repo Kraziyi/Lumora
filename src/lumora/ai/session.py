@@ -50,7 +50,7 @@ from lumora.ai.plan import (
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
-from lumora.core.params import EditParams, RetouchParams, ToneParams
+from lumora.core.params import EditParams, GeometryParams, RetouchParams, ToneParams
 
 SESSION_VERSION = "lumora.session/2"
 PREVIEW_SIDE = 1024
@@ -1445,6 +1445,16 @@ class EditSession:
             start = self.start_view(n.params, ANALYSIS_SIDE)
             damage = {**damage, **blown_patch_metrics(disp, start)}
             colour = self._colour(n.params, disp, start)
+        portrait: dict[str, Any] = {}
+        masks = self.masks()
+        if (n.parent is not None and masks and "face" in masks
+                and n.params.geometry == GeometryParams()):  # masks are in the photo's frame
+            from lumora.single.portrait_tone import portrait_kept
+
+            # what the edit keeps of the features and the face's modelling against the
+            # photo (yi 2026-12-28): the pair of every "smoother" number
+            portrait = portrait_kept(self.start_view(n.params, SIDE),
+                                     self._display(n.params, SIDE), masks)
         if n.params.local:
             damage = {**damage, **speckle_metrics(fr, n.params, self._masks_for(n.params),
                                                   self.frame().exif)}
@@ -1459,7 +1469,7 @@ class EditSession:
                        camera=camera_metrics(disp, cam, raw=is_raw(self.image),
                                              subject=self._subject(g))
                        if cam is not None else {},
-                       artifacts=damage, colour=colour, bird=bird)
+                       artifacts=damage, colour=colour, bird=bird, portrait=portrait)
 
     def _colour(self, params: EditParams, display: np.ndarray, start: np.ndarray
                 ) -> dict[str, Any]:

@@ -11,6 +11,8 @@ Inside the "skin" mask, in log luminance:
   it is rougher than the face's typical texture, is scaled down toward it;
 - the bumps' domes and small blotches, between SMALL and MID, are reduced by up to
   MID_MAX;
+- raised bumps' bright domes (compact bright blobs about DOME across), however bright,
+  are lowered toward the skin round them by up to DOME_MAX;
 - colour finer than MID (red dots, a pit's pink rim) is faded by up to CHROMA_MAX toward
   the skin's colour around it; the skin's hue, a flush and the colour of shade stay.
 
@@ -37,7 +39,13 @@ SMALL = 0.006  # of the face size: finer than a bump (pores, sparkle, pits)
 MID = 0.02  # ... bumps' domes, small blotches
 ROUGH = 0.02  # ... the neighbourhood whose texture is compared with the face's
 MID_MAX = 0.85
+ROUGH_OK = 1.15  # texture up to this much over the face's typical counts as even
 CHROMA_MAX = 0.7  # small colour marks (red dots, a pit's pink rim) faded by up to this
+DOME = 0.008  # of the face size: a raised bump's dome
+DOME_AROUND = 0.03  # ... the skin round it
+DOME_CURVE = 0.05  # scale-normalised curvature (log2) of a clear dome
+DOME_LIFT = 0.3  # log2: a dome this far above the skin round it counts fully
+DOME_MAX = 0.9
 HAIR_SIGMA = 1.2  # px: a hair's width
 HAIR_STRENGTH = 0.5  # line strength (log2) somewhere along a hair
 HAIR_LOW = 0.35  # ... all along it
@@ -51,7 +59,8 @@ def refine_halo(masks: dict[str, np.ndarray] | None, full_w: int) -> float:
     fs = face_size_px(masks, full_w)
     if fs is None:
         return 0.0
-    return (2 * (SMALL + MID) + 3 * ROUGH + 2 * HOLE + 4 * HAIR_LENGTH + 2 * HAIR_NEAR) * fs + 12
+    return (2 * (SMALL + MID) + 3 * ROUGH + 2 * HOLE + 4 * HAIR_LENGTH + 2 * HAIR_NEAR
+            + 7 * DOME_AROUND) * fs + 12
 
 
 def _filled(skin: np.ndarray, face: np.ndarray, ly: np.ndarray, fs: float) -> np.ndarray:
@@ -106,8 +115,40 @@ def _hair_lines(ly: np.ndarray, near_hair: np.ndarray, fs: float) -> np.ndarray:
     return cv2.GaussianBlur(hair.astype(np.float32), (0, 0), 1.0)
 
 
+def _domes(ly: np.ndarray, base0: np.ndarray, m: np.ndarray, fs: float) -> np.ndarray:
+    """How far each raised bump's bright dome stands above the skin round it (log2, >= 0),
+    where it is a compact bright blob: the claw-shaped bump clusters on 9369's temple, as
+    bright as an edge of light, so the per-level bands keep them. The skin round a dome is
+    averaged per light level of a wider blur (a dome falls into its surroundings' level, a
+    long step of light does not), and only blobs (both curvatures down) count, never the
+    edge's line."""
+    around = _range_blur(ly, m, max(0.6, DOME_AROUND * fs),
+                         cv2.GaussianBlur(ly, (0, 0), max(0.6, DOME_AROUND * fs)))
+    d = np.maximum(base0 - around, 0)
+    s = max(0.6, DOME * fs)
+    b = cv2.GaussianBlur(ly, (0, 0), s)
+    dxx = cv2.Sobel(b, cv2.CV_32F, 2, 0, ksize=3)
+    dyy = cv2.Sobel(b, cv2.CV_32F, 0, 2, ksize=3)
+    dxy = cv2.Sobel(b, cv2.CV_32F, 1, 1, ksize=3)
+    root = np.sqrt(np.maximum((dxx - dyy) ** 2 + 4 * dxy * dxy, 0))
+    upper = (dxx + dyy + root) / 2  # the larger curvature: < 0 on a bright blob only
+    blob = np.clip(-upper * s * s / DOME_CURVE, 0, 1)
+    blob = cv2.GaussianBlur(blob, (0, 0), max(0.6, 0.5 * s))
+    return d * np.clip(d / DOME_LIFT, 0, 1) * blob
+
+
+def _region_strength(regions: dict[str, float], get, masks: dict[str, np.ndarray],
+                     h: int, w: int) -> np.ndarray | float:
+    """1, or each named region's own strength inside its mask (soft edges blend)."""
+    out: np.ndarray | float = 1.0
+    for name, k in regions.items():
+        if name in masks:
+            out = out * (1 + (k - 1) * get(name))
+    return out
+
+
 def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
-                      amount: float) -> np.ndarray:
+                      amount: float, regions: dict[str, float] | None = None) -> np.ndarray:
     if amount <= 0:
         return img
     h, w = img.shape[:2]
@@ -124,27 +165,40 @@ def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
     hairy = (np.asarray(hairy) > 0.3).astype(np.uint8) * np.ones((h, w), np.uint8)
     near_hair = cv2.dilate(hairy, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     keep = 1 - _hair_lines(ly, near_hair, fs)
-    skin = _filled(get("skin"), get("face"), ly, fs) * keep
+    face = get("face")
+    # the face only: hands, neck and shoulders keep their own texture (9362: knuckles)
+    skin = _filled(get("skin"), face, ly, fs) * keep * face
     fine, mid, base = _bands(ly, skin, fs)
-    rms = np.sqrt(np.maximum(_nblur(fine * fine, skin, max(1.0, ROUGH * fs)), 0))
+    sig_r = max(1.0, ROUGH * fs)
+    rms = np.sqrt(np.maximum(_nblur(fine * fine, skin, sig_r), 0))
+    rms_mid = np.sqrt(np.maximum(_nblur(mid * mid, skin, 2 * sig_r), 0))
     reg = _REGION.get()
     typical = reg.fields.get("skin_refine") if reg is not None else None
-    if typical is None:  # the face's typical texture: one number for the whole image
+    if typical is None:  # the face's typical texture: numbers for the whole image
         sel = skin > 0.5
-        typical = float(np.median(rms[sel])) if sel.any() else 0.0
+        typical = ((float(np.median(rms[sel])), float(np.median(rms_mid[sel])))
+                   if sel.any() else (0.0, 0.0))
         if reg is not None and reg.analysis:
             reg.fields["skin_refine"] = typical
             if reg.wanted <= reg.fields.keys():
                 raise AnalysisDone
-    gain = np.minimum(1.0, typical / np.maximum(rms, 1e-6)) ** amount
-    new = base + (1 - MID_MAX * amount) * mid + fine * gain
+    # how hard, here: the amount, times the region's own strength (the AI's choice)
+    a = amount * _region_strength(regions or {}, get, masks, h, w)
+    # only where the skin is rougher than the face's typical (with some slack): even skin
+    # keeps its pores and its light and shade
+    t_fine, t_mid = typical[0] * ROUGH_OK, typical[1] * ROUGH_OK
+    gain = np.minimum(1.0, t_fine / np.maximum(rms, 1e-6)) ** a
+    gain_mid = np.maximum(1 - MID_MAX, np.minimum(1.0, t_mid / np.maximum(rms_mid, 1e-6))
+                          ** a)
+    new = base + gain_mid * mid + fine * gain
+    new -= DOME_MAX * np.minimum(1.0, a) * _domes(ly, base + mid, skin, fs)
     ev = (new - ly) * skin
     # colour finer than MID (a red dot, the pink rim of a pit) toward the skin's own colour
     # around it; the skin's hue and its larger shifts (flush, shade) stay
     lc = np.log2(np.maximum(img, 1e-6)).astype(np.float32) - ly[..., None]
     sig = max(0.6, MID * fs)
     near = np.stack([_nblur(lc[..., k], skin, sig) for k in range(3)], axis=-1)
-    dc = (near - lc) * (CHROMA_MAX * amount) * skin[..., None]
+    dc = (near - lc) * (CHROMA_MAX * a * skin)[..., None]
     out = img * np.exp2(ev[..., None] + dc)
     # the colour step leaves the light as evened
     out *= (luminance(img) * np.exp2(ev) / np.maximum(luminance(out), 1e-9))[..., None]

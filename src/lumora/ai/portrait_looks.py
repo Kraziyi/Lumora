@@ -75,12 +75,15 @@ RECIPES: dict[str, Recipe] = {
                      "micro_dodge_burn": 0.45, "skin_color_evening": 0.45,
                      "under_eye": 0.5, "skin_refine": 0.35}}),
     "cleanup_refined": Recipe(
-        "high-end beauty retouch: commercial cleanup plus refined skin, rough and bumpy "
-        "texture evened toward the face's own so cheeks and temples read smooth at normal "
-        "size; pores and the edges of light kept, nothing reshaped",
-        {"retouch": {"blemish_removal": 0.9, "freckles": 0.9, "smile_lines": 0.9,
-                     "micro_dodge_burn": 0.5, "skin_color_evening": 0.55,
-                     "under_eye": 0.55, "skin_refine": 0.85}}),
+        "high-end beauty retouch: commercial spot cleanup plus refined skin where it is "
+        "rough (bumps, a rough lit cheek or temple), even skin left as it is; the nose, the "
+        "lower lids and round the mouth only lightly, so features stay distinct and the "
+        "face keeps its modelling; nothing reshaped",
+        {"retouch": {"blemish_removal": 0.9, "freckles": 0.85, "smile_lines": 0.6,
+                     "micro_dodge_burn": 0.3, "skin_color_evening": 0.45,
+                     "under_eye": 0.45, "skin_refine": 0.9,
+                     "skin_refine_regions": {"nose": 0.3, "under_eyes": 0.3,
+                                             "smile_lines": 0.4}}}),
 }
 
 

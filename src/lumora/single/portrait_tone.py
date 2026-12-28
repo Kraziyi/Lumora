@@ -15,6 +15,9 @@ shaping it, as numbers for the AI and the rule checks. Measures only.
 - skin_roughness: how many times rougher the roughest skin is than the typical (the local
   level of texture finer than 1 % of the face, 95th percentile over median; about 3.4
   on a bumpy, sunlit real face, under 2.5 once refined), what skin_refine evens;
+- skin_regions: per region (forehead, cheekbones, nose, jaw, under_eyes, smile_lines) its
+  roughness against the face's typical (1 = as the face; above 1.3 rough, worth refining)
+  and its share of the face;
 - separation_ev: skin vs. the background away from the face;
 - skin_colour (issue #136): median CIELAB hue angle, chroma and lightness of the skin and
   which way it leans ("green" or "magenta") when outside the usual skin hue range, as
@@ -140,6 +143,7 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
     hotspot_pct = 100.0 * largest / max(float(face.sum()), 1.0)
 
     ly = np.log2(np.maximum(y, 1e-6))
+    regions: dict[str, dict[str, float]] = {}
     r = max(1, int(round(0.04 * fs)))
     inner = cv2.erode(skin.astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
     m = skin.astype(np.float32)
@@ -153,7 +157,16 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
         # skin), what skin_refine evens
         grain = ly - _nblur(ly, m, max(0.6, 0.01 * fs))
         local = np.sqrt(np.maximum(_nblur(grain * grain, m, max(1.0, 0.03 * fs)), 0))[inner]
-        roughness = float(np.percentile(local, 95) / max(float(np.median(local)), 1e-6))
+        typical = max(float(np.median(local)), 1e-6)
+        roughness = float(np.percentile(local, 95) / typical)
+        full = np.zeros(skin.shape, np.float32)
+        full[inner] = local
+        for name in SKIN_REGIONS:  # where the skin is rough, for skin_refine_regions
+            sel = inner & (get(name) > 0.5)
+            if sel.sum() > 20:
+                regions[name] = {"roughness": round(float(np.median(full[sel])) / typical, 2),
+                                 "pct_of_face": round(100 * float(sel.sum()) / float(face.sum()),
+                                                      1)}
     else:
         uneven = texture = 0.0
         roughness = 1.0
@@ -188,7 +201,66 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
         "skin_unevenness_ev": round(uneven, 4),
         "skin_texture_ev": round(texture, 4),
         "skin_roughness": round(roughness, 4),
+        "skin_regions": regions,
         "separation_ev": round(separation, 3),
         "skin_colour": colour,
         "warnings": warnings,
     }
+
+
+SKIN_REGIONS = ("forehead", "cheekbones", "nose", "jaw", "under_eyes", "smile_lines")
+FEATURE_REGIONS = ("eyes", "brows", "nose", "lips")
+DETAIL_BAND = (0.004, 0.02)  # of the face size: features' edges, creases, fine modelling
+MODELLING_BAND = (0.02, 0.1)  # ... the light and shade that shape the face
+FADED_ON_PURPOSE = ("smile_lines", "under_eyes")
+
+
+def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.ndarray]
+                  ) -> dict[str, Any]:
+    """How much of the features' definition and of the face's modelling `after` keeps
+    against `before` (yi 2026-12-28: refined skin ran the features together; roughness
+    alone rewards over-smoothing). Per region: the light's contrast in DETAIL_BAND round
+    the eyes, brows, nose and lips, and in MODELLING_BAND over the face, after / before;
+    the worst loss in percent. {} without a face."""
+    if not masks or "face" not in masks:
+        return {}
+    b = np.asarray(before, np.float32)
+    h, w = b.shape[:2]
+
+    def get(k):
+        m = np.asarray(masks[k], np.float32)
+        return m if m.shape == (h, w) else cv2.resize(m, (w, h), interpolation=cv2.INTER_AREA)
+    face = get("face") > 0.5
+    if face.sum() < 50:
+        return {}
+    fs = float(np.sqrt(face.sum()))
+    y0 = np.log2(np.maximum(luminance(b), 1e-6))
+    y1 = np.log2(np.maximum(luminance(np.asarray(after, np.float32)), 1e-6))
+
+    def band(y, lo, hi):
+        return (cv2.GaussianBlur(y, (0, 0), max(0.5, lo * fs))
+                - cv2.GaussianBlur(y, (0, 0), max(1.0, hi * fs)))
+    near = max(1, round(0.04 * fs))
+    kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * near + 1,) * 2)
+    out: dict[str, Any] = {"detail": {}, "modelling": {}}
+    d0, d1 = band(y0, *DETAIL_BAND), band(y1, *DETAIL_BAND)
+    for name in FEATURE_REGIONS:
+        if name not in masks:
+            continue
+        sel = (cv2.dilate((get(name) > 0.5).astype(np.uint8), kern) > 0) & face
+        if sel.sum() > 20 and d0[sel].std() > 1e-4:
+            out["detail"][name] = round(float(d1[sel].std() / d0[sel].std()), 3)
+    m0, m1 = band(y0, *MODELLING_BAND), band(y1, *MODELLING_BAND)
+    for name in ("face", *SKIN_REGIONS):
+        if name not in masks:
+            continue
+        sel = (get(name) > 0.5) & face
+        if sel.sum() > 20 and m0[sel].std() > 1e-4:
+            out["modelling"][name] = round(float(m1[sel].std() / m0[sel].std()), 3)
+    out["detail_lost_pct"] = round(100 * max([0.0, *(1 - v for v in out["detail"].values())]),
+                                   1)
+    # folds and dark circles are what smile_lines / under_eye are asked to fade: their
+    # regions are listed, but their loss is the edit, not damage
+    shaping = [v for k, v in out["modelling"].items() if k not in FADED_ON_PURPOSE]
+    out["modelling_lost_pct"] = round(100 * max([0.0, *(1 - v for v in shaping)]), 1)
+    return out

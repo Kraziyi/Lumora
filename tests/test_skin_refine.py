@@ -211,6 +211,114 @@ def test_refined_cleanup_is_the_strongest_level():
     com, ref = RECIPES["cleanup_commercial"], RECIPES["cleanup_refined"]
     c, r = com.adjustments["retouch"], ref.adjustments["retouch"]
     assert set(c) <= set(r) and r["skin_refine"] >= 0.7
-    assert all(r[k] >= c[k] for k in c if isinstance(c[k], float))
+    assert r["skin_refine"] > c["skin_refine"]
+    assert r["blemish_removal"] >= c["blemish_removal"]
+    # where it works: rough lit cheeks and temples most, the nose (its edges shape the
+    # face) and the area round the mouth little
+    regions = r["skin_refine_regions"]
+    assert regions["nose"] < regions.get("cheekbones", 1.0) and regions["nose"] <= 0.5
+    assert regions["under_eyes"] <= 0.5  # the lower lids shape the eyes (9390)
     assert RECIPES["cleanup_natural"].adjustments["retouch"].get("skin_refine", 0) == 0
     ref.params()
+
+
+def test_smooth_skin_is_left_alone():
+    """yi 2026-12-28 (round 3): refined was one strength over the whole face and features
+    ran together. Work only where the skin needs it: plain skin, as even as the face's
+    own, keeps both its pores and its light and shade."""
+    img, truth, masks, patch, _, iod = _rough_scene()
+    out = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    base = render(img, EditParams(), masks=masks)
+    y0, y1 = np.log2(luminance(base) + 1e-6), np.log2(luminance(out) + 1e-6)
+    lm = truth["landmarks"]
+    yy, xx = np.mgrid[0:N, 0:N]
+    plain = (np.hypot(xx - lm["eye_right"][0] * N, yy - (lm["eye_right"][1] * N
+                                                          + 0.55 * iod)) < 0.15 * iod)
+    plain &= truth["skin"]
+    import cv2
+
+    for a, b in ((0.0, 0.006), (0.006, 0.02), (0.02, 0.08)):
+        def band(y, a=a, b=b):
+            lo = cv2.GaussianBlur(y, (0, 0), b * FS)
+            return (y if a == 0 else cv2.GaussianBlur(y, (0, 0), a * FS)) - lo
+        assert float(band(y1)[plain].std()) == pytest.approx(float(band(y0)[plain].std()),
+                                                            rel=0.08), (a, b)
+
+
+def test_strength_by_region():
+    """The AI (or a recipe) sets the strength per region: 0 leaves a region as it is."""
+    img, truth, masks, patch, *_ = _rough_scene()
+    base = render(img, EditParams(), masks=masks)
+    on = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    off = render(img, EditParams(retouch={"skin_refine": 0.9,
+                                          "skin_refine_regions": {"cheekbones": 0.0}}),
+                 masks=masks)
+    cheek = (masks["cheekbones"] > 0.999) & patch
+    assert cheek.sum() > 50
+    assert np.abs(on[cheek] - base[cheek]).max() > 0.01
+    np.testing.assert_allclose(off[cheek], base[cheek], atol=2e-3)
+    elsewhere = patch & (masks["cheekbones"] < 1e-3)
+    if elsewhere.any():
+        np.testing.assert_allclose(off[elsewhere], on[elsewhere], atol=2e-4)
+
+
+def test_rough_regions_are_measured():
+    """stats.portrait says where the skin is rough, so the AI can choose regions."""
+    img, truth, masks, patch, *_ = _rough_scene()
+    m = measure_portrait_tone(img, masks)
+    regions = m["skin_regions"]
+    assert {"forehead", "cheekbones", "nose", "jaw"} <= set(regions)
+    rough = regions["cheekbones"]["roughness"]
+    assert rough > regions["forehead"]["roughness"]
+
+
+def test_features_kept_is_measured_and_warns():
+    """A second number against over-smoothing: how much of the features' definition and
+    the face's modelling an edit keeps against the original (roughness alone rewards
+    plastic skin)."""
+    import cv2
+
+    from lumora.ai.checks import run_checks
+    from lumora.single.portrait_tone import portrait_kept
+
+    img, truth, masks, *_ = _rough_scene()
+    same = portrait_kept(img, img, masks)
+    assert same["detail_lost_pct"] == pytest.approx(0, abs=0.5)
+    assert same["modelling_lost_pct"] == pytest.approx(0, abs=0.5)
+    soft = np.stack([cv2.GaussianBlur(img[..., k], (0, 0), 0.012 * FS) for k in range(3)], -1)
+    soft = np.where(truth["skin"][..., None], soft, img).astype(np.float32)
+    lost = portrait_kept(img, soft, masks)
+    assert lost["detail_lost_pct"] > 40
+    assert any("definition" in w for w in run_checks({"portrait": lost}))
+    assert not run_checks({"portrait": same})
+
+
+def test_raised_bumps_on_an_edge_of_light_flatten():
+    """Mac, 9369 round 3: the claw-shaped cluster of raised bumps on the temple's
+    light/shade edge stayed plainly visible; heals refuse spots on that edge. Their
+    bright domes flatten, the edge stays."""
+    img, truth, masks, _, ex, iod = _rough_scene(edge=True)
+    lm = truth["landmarks"]
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    rng = np.random.default_rng(11)
+    cy = lm["eye_right"][1] * N + 0.55 * iod
+    dome = np.zeros((N, N), np.float32)
+    centres = [(ex - rng.uniform(0.01, 0.06) * iod, cy + rng.uniform(-0.15, 0.15) * iod)
+               for _ in range(10)]
+    for bx, by in centres:  # bright, raised, lit side right by the edge
+        dome = np.maximum(dome, np.exp(-((xx - bx) ** 2 + (yy - by) ** 2)
+                                       / (2 * (0.012 * FS) ** 2)))
+    img = (img * np.exp2(0.8 * dome * truth["skin"])[..., None]).astype(np.float32)
+    base = render(img, EditParams(), masks=masks)
+    out = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    y0, y1 = np.log2(luminance(base) + 1e-6), np.log2(luminance(out) + 1e-6)
+    top = dome > 0.7
+    ring = (dome > 0.05) & (dome < 0.2) & (xx < ex - 3)
+    lift0 = float(np.median(y0[top]) - np.median(y0[ring]))
+    lift1 = float(np.median(y1[top]) - np.median(y1[ring]))
+    assert lift1 < 0.6 * lift0, (lift0, lift1)
+    rows = slice(int(cy + 0.25 * iod), int(cy + 0.4 * iod))  # below the bumps
+    a, b = int(ex - 0.08 * iod), int(ex + 0.08 * iod)
+    s0 = float(np.median(y0[rows, a] - y0[rows, b]))
+    s1 = float(np.median(y1[rows, a] - y1[rows, b]))
+    assert s1 == pytest.approx(s0, rel=0.1)
