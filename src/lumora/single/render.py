@@ -83,6 +83,7 @@ from lumora.single.skin_colour import (
     even_skin_colour,
     protect_skin,
 )
+from lumora.single.skin_refine import apply_skin_refine, refine_halo
 from lumora.single.stars import separate_stars, star_halo, star_noise
 from lumora.single.tone import apply_curve, apply_tone, expose, exposed_white
 
@@ -263,6 +264,8 @@ def _late_halo(p: EditParams, h: int, w: int,
         px += even_halo(diag)
     if p.retouch.micro_dodge_burn > 0:
         px += micro_halo(masks, w)
+    if p.retouch.skin_refine > 0:
+        px += refine_halo(masks, w)
     if p.retouch.shine_reduction > 0:
         px += shine_halo(masks, w)
     px += backdrop_halo(p.backdrop, diag)
@@ -280,6 +283,7 @@ def _calms(p: EditParams) -> bool:
 def _needs_analysis(p: EditParams) -> bool:
     return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
             or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0
+            or p.retouch.skin_refine > 0
             or p.retouch.under_eye > 0 or p.retouch.smile_lines > 0
             or p.backdrop.amount > 0 or not p.light.is_identity() or _calms(p))
 
@@ -378,6 +382,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         local = regrain(out, local, adj.regrain, salt=1000 + i)
         local = blend(out, local, adj.blend)
         out = out + (local - out) * m[..., None]
+    out = apply_skin_refine(out, masks, p.retouch.skin_refine)
     out = apply_dodge_burn(out, masks, p.retouch)
     out = apply_editorial(out, masks, p.retouch)
     out = whiten_sclera(out, masks, p.retouch.sclera_whitening)
@@ -480,6 +485,8 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
         wanted |= {"skin_even"}
     if p.retouch.micro_dodge_burn > 0 and masks and {"skin", "face"} <= set(masks):
         wanted |= {"micro_db"}
+    if p.retouch.skin_refine > 0 and masks and {"skin", "face"} <= set(masks):
+        wanted |= {"skin_refine"}
     if p.backdrop.amount > 0:
         wanted |= {"backdrop"}
     if p.retouch.under_eye > 0 and masks and {"under_eyes", "skin", "face"} <= set(masks):

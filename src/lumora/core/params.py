@@ -357,6 +357,11 @@ class RetouchParams(BaseModel):
     skin_color_evening: float = Field(0.0, ge=0, le=1, description=(
         "Pull blotchy red/yellow patches of skin toward the surrounding skin colour; "
         "lightness and texture are kept. Needs the 'skin' mask"))
+    skin_refine: float = Field(0.0, ge=0, le=1, description=(
+        "Refine the skin: texture rougher than the face's own (bumps, a rough lit cheek) "
+        "evened toward it and bumps' small domes flattened, pores and edges of light kept "
+        "(luminance only). 0.3-0.5 polished, 0.7-0.9 high-end beauty. Needs the 'skin' "
+        "and 'face' masks"))
     micro_dodge_burn: float = Field(0.0, ge=0, le=1, description=(
         "Even small light/dark patches and creases of the skin (luminance only, pores "
         "kept); 1 removes most of them. Needs the 'skin' and 'face' masks"))

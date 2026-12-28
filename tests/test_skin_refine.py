@@ -1,0 +1,182 @@
+"""yi 2026-12-28: skin was not refined enough; commercial cleanup was hard to tell from the
+original. retouch.skin_refine evens rough, bumpy texture toward the face's own, keeping
+pores and edges of light (luminance only)."""
+
+import numpy as np
+import pytest
+
+from lumora.core.color import luminance
+from lumora.core.params import EditParams, RetouchParams
+from lumora.masks.portrait import Face, portrait_masks
+from lumora.single.portrait_tone import measure_portrait_tone
+from lumora.single.render import render
+from tests.synthetic import portrait_scene
+
+N = 640
+FS = 0.4 * N  # the scene's face size, sqrt(face area)
+
+
+def _chromaticity(x):
+    return x / np.maximum(x.sum(axis=2, keepdims=True), 1e-6)
+
+
+def _iod(truth):
+    lm = truth["landmarks"]
+    return np.hypot(lm["eye_right"][0] - lm["eye_left"][0],
+                    lm["eye_right"][1] - lm["eye_left"][1]) * N
+
+
+def _rough_scene(edge=False):
+    """Pores all over the skin, a dense field of raised bumps (a highlight and a shadow
+    each, as on 9369's temple) on the left cheek and, with `edge`, a hard light/shade
+    boundary down the right cheek."""
+    img, truth = portrait_scene(N, N, light_ev=0.0)
+    rng = np.random.default_rng(3)
+    img = img * np.exp(rng.normal(0, 0.04, (N, N)) * truth["skin"])[..., None]
+    lm, iod = truth["landmarks"], _iod(truth)
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    cx, cy = lm["eye_left"][0] * N, lm["eye_left"][1] * N + 0.55 * iod
+    patch = np.hypot(xx - cx, yy - cy) < 0.22 * iod
+    sig = 0.006 * FS  # real bumps: about 0.4-1.5 % of the face across
+    shade = np.zeros((N, N), np.float32)
+    for _ in range(120):
+        bx, by = cx + rng.uniform(-0.2, 0.2) * iod, cy + rng.uniform(-0.2, 0.2) * iod
+        g = np.exp(-((xx - bx) ** 2 + (yy - by) ** 2) / (2 * sig * sig))
+        shade += -((xx - bx) + (yy - by)) / sig * g * 0.25
+    img = img * np.exp(shade * truth["skin"])[..., None]
+    ex = None
+    if edge:
+        ex = lm["eye_right"][0] * N
+        step = 1 / (1 + np.exp(-(xx - ex) / 1.0))
+        img = img * (1 - 0.6 * step * truth["skin"])[..., None]
+    img = img.astype(np.float32)
+    masks = portrait_masks(img, [Face.from_landmarks(lm)])
+    return img, truth, masks, patch & truth["skin"], ex, iod
+
+
+def _local_rms(ly, sel):
+    import cv2
+
+    hf = ly - cv2.GaussianBlur(ly, (0, 0), 1.5)
+    return float(np.sqrt((hf[sel] ** 2).mean()))
+
+
+def test_default_is_identity():
+    img, _, masks, *_ = _rough_scene()
+    assert RetouchParams().skin_refine == 0
+    np.testing.assert_array_equal(render(img, EditParams(retouch={"skin_refine": 0.0}),
+                                         masks=masks), render(img, EditParams(), masks=masks))
+
+
+def test_bumps_are_evened_and_pores_kept():
+    img, truth, masks, patch, _, iod = _rough_scene()
+    out = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    base = render(img, EditParams(), masks=masks)
+    y0, y1 = np.log2(luminance(base) + 1e-6), np.log2(luminance(out) + 1e-6)
+    lm = truth["landmarks"]
+    yy, xx = np.mgrid[0:N, 0:N]
+    plain = (np.hypot(xx - lm["eye_right"][0] * N, yy - (lm["eye_right"][1] * N
+                                                          + 0.55 * iod)) < 0.15 * iod)
+    plain &= truth["skin"]
+    import cv2
+
+    def bumps(y):  # the bumps' light and shade, coarser than pores
+        band = cv2.GaussianBlur(y, (0, 0), 0.006 * FS) - cv2.GaussianBlur(y, (0, 0), 0.05 * FS)
+        return float(band[patch].std())
+    assert bumps(y1) < 0.5 * bumps(y0), "the bump field is still rough"
+    # pores on plain skin stay (fine texture within 15 %)
+    assert _local_rms(y1, plain) == pytest.approx(_local_rms(y0, plain), rel=0.15)
+    # the skin keeps its colour (only small marks change), nothing outside the skin moves
+    np.testing.assert_allclose(_chromaticity(out)[truth["skin"]].mean(0),
+                               _chromaticity(base)[truth["skin"]].mean(0), atol=2e-3)
+    np.testing.assert_allclose(out[truth["background"]], base[truth["background"]],
+                               atol=1e-5)
+
+
+def test_small_red_dots_fade_and_flush_stays():
+    """The reddish dots left on a refined cheek (9369) fade toward the skin around them;
+    a broad flush (larger than a bump) keeps its colour."""
+    img, truth, masks, *_ = _rough_scene()
+    lm, iod = truth["landmarks"], _iod(truth)
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    cx, cy = lm["eye_right"][0] * N, lm["eye_right"][1] * N + 0.55 * iod
+    red = np.zeros((N, N), np.float32)
+    for dx in (-0.1, 0.0, 0.1):
+        red = np.maximum(red, np.exp(-((xx - cx - dx * iod) ** 2 + (yy - cy) ** 2)
+                                     / (2 * (0.004 * FS) ** 2)))
+    fx, fy = lm["eye_left"][0] * N, lm["eye_left"][1] * N + 0.9 * iod
+    flush = np.exp(-((xx - fx) ** 2 + (yy - fy) ** 2) / (2 * (0.12 * FS) ** 2))
+    tint = 1 + (0.35 * red + 0.15 * flush)[..., None] * np.array([1, -0.3, -0.3])
+    img = (img * np.where(truth["skin"][..., None], tint, 1)).astype(np.float32)
+    out = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    base = render(img, EditParams(), masks=masks)
+
+    def redness(x, sel):
+        return float(np.log(x[..., 0] / x[..., 1])[sel].mean())
+    ring = (np.abs(yy - cy) < 0.1 * iod) & (np.abs(xx - cx) < 0.3 * iod) & (red < 0.05)
+    dots = red > 0.6
+    before = redness(base, dots) - redness(base, ring & truth["skin"])
+    after = redness(out, dots) - redness(out, ring & truth["skin"])
+    assert after < 0.5 * before
+    core = (flush > 0.8) & truth["skin"]
+    assert redness(out, core) == pytest.approx(redness(base, core), abs=0.02)
+    # the light was evened, not changed by the colour step
+    assert float(np.log2(luminance(out)[dots]).mean()) == pytest.approx(
+        float(np.log2(luminance(base)[dots]).mean()), abs=0.1)
+
+
+def test_an_edge_of_light_is_kept():
+    """The light/shade boundary (round 12, 9369's temple) stays where and as hard as it
+    was; only the texture on either side is evened."""
+    img, truth, masks, _, ex, iod = _rough_scene(edge=True)
+    out = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    base = render(img, EditParams(), masks=masks)
+    y0, y1 = np.log2(luminance(base) + 1e-6), np.log2(luminance(out) + 1e-6)
+    lm = truth["landmarks"]
+    rows = slice(int(lm["eye_right"][1] * N + 0.4 * iod), int(lm["eye_right"][1] * N
+                                                               + 0.7 * iod))
+    a, b = int(ex - 0.08 * iod), int(ex + 0.08 * iod)
+    assert truth["skin"][rows, a].all() and truth["skin"][rows, b].all()
+    step0 = float(np.median(y0[rows, a] - y0[rows, b]))
+    step1 = float(np.median(y1[rows, a] - y1[rows, b]))
+    assert step1 == pytest.approx(step0, rel=0.1)
+    # and it stays a hard edge: the 2 px either side of it still carry most of the step
+    # (the guided filter lets about a pixel of it into the evened bands)
+    near0 = float(np.median(y0[rows, int(ex) - 2] - y0[rows, int(ex) + 2]))
+    near1 = float(np.median(y1[rows, int(ex) - 2] - y1[rows, int(ex) + 2]))
+    assert near1 >= 0.6 * near0
+
+
+def test_tiled_matches_whole():
+    img, _, masks, *_ = _rough_scene(edge=True)
+    p = EditParams(retouch={"skin_refine": 0.8})
+    np.testing.assert_allclose(render(img, p, masks=masks, tile=160),
+                               render(img, p, masks=masks, tile=0), atol=2e-4)
+
+
+def test_missing_masks_warn_and_skip():
+    img, *_ = _rough_scene()
+    with pytest.warns(UserWarning):
+        out = render(img, EditParams(retouch={"skin_refine": 0.8}))
+    np.testing.assert_array_equal(out, render(img, EditParams()))
+
+
+def test_roughness_is_measured_and_falls():
+    img, _, masks, *_ = _rough_scene()
+    before = measure_portrait_tone(img, masks)
+    out = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    after = measure_portrait_tone(out, masks)
+    assert "skin_roughness" in before
+    assert after["skin_roughness"] < before["skin_roughness"]
+
+
+def test_refined_cleanup_is_the_strongest_level():
+    """yi 2026-12-28: a very polished, high-end level; natural and commercial stay."""
+    from lumora.ai.portrait_looks import RECIPES
+
+    com, ref = RECIPES["cleanup_commercial"], RECIPES["cleanup_refined"]
+    c, r = com.adjustments["retouch"], ref.adjustments["retouch"]
+    assert set(c) <= set(r) and r["skin_refine"] >= 0.7
+    assert all(r[k] >= c[k] for k in c if isinstance(c[k], float))
+    assert RECIPES["cleanup_natural"].adjustments["retouch"].get("skin_refine", 0) == 0
+    ref.params()

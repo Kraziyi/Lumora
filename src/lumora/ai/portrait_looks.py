@@ -67,13 +67,20 @@ RECIPES: dict[str, Recipe] = {
         "natural cleanup: acne and marks healed, freckles and folds only faded, pores kept",
         {"retouch": {"blemish_removal": 0.5, "freckles": 0.3, "smile_lines": 0.6,
                      "micro_dodge_burn": 0.3, "skin_color_evening": 0.3,
-                     "under_eye": 0.4}}),
+                     "under_eye": 0.4, "skin_refine": 0.0}}),
     "cleanup_commercial": Recipe(
         "commercial beauty cleanup: fainter marks too, freckles and folds clearly lighter, "
         "evener skin; texture still kept, nothing reshaped",
         {"retouch": {"blemish_removal": 0.8, "freckles": 0.85, "smile_lines": 0.9,
                      "micro_dodge_burn": 0.45, "skin_color_evening": 0.45,
-                     "under_eye": 0.5}}),
+                     "under_eye": 0.5, "skin_refine": 0.35}}),
+    "cleanup_refined": Recipe(
+        "high-end beauty retouch: commercial cleanup plus refined skin, rough and bumpy "
+        "texture evened toward the face's own so cheeks and temples read smooth at normal "
+        "size; pores and the edges of light kept, nothing reshaped",
+        {"retouch": {"blemish_removal": 0.9, "freckles": 0.9, "smile_lines": 0.9,
+                     "micro_dodge_burn": 0.5, "skin_color_evening": 0.55,
+                     "under_eye": 0.55, "skin_refine": 0.85}}),
 }
 
 

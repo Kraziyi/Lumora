@@ -3,7 +3,9 @@
 - micro: inside the "skin" mask, the mid-frequency part of log luminance (blotches, small
   creases, uneven patches, between about 2 % and 12 % of the face size) is reduced by up to
   85 %, so skin keeps some natural variation; finer detail (pores) and coarser modelling
-  (the shape of the face) are untouched.
+  (the shape of the face) are untouched. Both levels are averaged per light level (a
+  piecewise bilateral), so an edge of light (a sunlit half face's light/shade boundary)
+  is not taken for a blotch and flattened (yi 2026-12-28).
 - macro: each `DodgeBurn` multiplies luminance by 2**ev inside a portrait region mask
   (cheekbones, under_eyes, jaw, ...), optionally on one side of each face only, the total
   capped at +-0.5 EV.
@@ -30,7 +32,10 @@ from lumora.single.filters import (
 )
 
 MICRO_MAX = 0.85
+RANGE_LOG2 = 0.7  # light levels this far apart (log2) are not mixed: an edge of light
+RANGE_SPAN = 20.0  # log2 luminance the levels cover
 FINE, COARSE = 0.02, 0.12  # of the face size (as skin_unevenness_ev in portrait_tone)
+PORE = 0.006  # ... finer than this is pores
 CAP_EV = 0.5
 SIDE_FIELD = 256
 
@@ -51,7 +56,40 @@ def micro_halo(masks: dict[str, np.ndarray] | None, full_w: int) -> float:
     fs = face_size_px(masks, full_w)
     if fs is None:
         return 0.0
-    return 4 * max(0.6, FINE * fs) + 2
+    return 6 * max(0.6, FINE * fs) + 4
+
+
+def _box(x: np.ndarray, r: int) -> np.ndarray:
+    return cv2.boxFilter(x, -1, (2 * r + 1, 2 * r + 1), borderType=cv2.BORDER_REFLECT)
+
+
+def _range_blur(x: np.ndarray, m: np.ndarray, sigma: float, guide: np.ndarray,
+                sr: float = RANGE_LOG2) -> np.ndarray:
+    """`_nblur` that does not mix across a step of light (Durand & Dorsey 2002, piecewise
+    linear bilateral): the skin is split into levels of `guide` `sr` apart (hat weights),
+    each level blurred on its own, and every pixel reads the levels next to its own guide
+    value. Blotches smaller than `sr` stay in one level and are averaged; the lit and the
+    shaded side of an edge of light are kept apart."""
+    t = np.clip(guide, -RANGE_SPAN, RANGE_SPAN) / sr  # fixed levels: every tile agrees
+    out = np.zeros_like(x)
+    on = m > 0
+    if not on.any():
+        return out
+    for k in range(int(np.floor(t[on].min())), int(np.ceil(t[on].max())) + 1):
+        wk = np.maximum(0, 1 - np.abs(t - k)).astype(np.float32)
+        if not (wk * m).any():
+            continue
+        mw = m * wk
+        out += wk * _box3(x * mw, sigma) / np.maximum(_box3(mw, sigma), 1e-4)
+    return out
+
+
+def _box3(x: np.ndarray, sigma: float) -> np.ndarray:
+    """Three box passes, close to a Gaussian of `sigma` and as fast for any size."""
+    r = max(1, round((np.sqrt(4 * sigma * sigma + 1) - 1) / 2))
+    for _ in range(3):
+        x = _box(x, r)
+    return x
 
 
 def _blur(x: np.ndarray, sigma: float) -> np.ndarray:
@@ -110,14 +148,16 @@ def apply_dodge_burn(img: np.ndarray, masks: dict[str, np.ndarray] | None,
             reg = _REGION.get()
             coarse = reg.fields.get("micro_db") if reg is not None else None
             if coarse is None:  # whole image: a field, so every tile sees the same values
-                coarse = _nblur(ly, skin, max(1.5, COARSE * fs))
+                coarse = _range_blur(ly, skin, max(1.5, COARSE * fs),
+                                     _nblur(ly, skin, max(0.6, FINE * fs)))
                 if reg is not None and reg.analysis:
                     reg.fields["micro_db"] = coarse
                     if reg.wanted <= reg.fields.keys():
                         raise AnalysisDone
             else:
                 coarse = sample_resized(coarse, h, w)
-            mid = _nblur(ly, skin, max(0.6, FINE * fs)) - coarse
+            guide = _blur(ly, max(0.6, PORE * fs))  # pores do not pick the level
+            mid = _range_blur(ly, skin, max(0.6, FINE * fs), guide) - coarse
             ev -= MICRO_MAX * p.micro_dodge_burn * mid * skin
     if p.dodge_burn:
         macro = np.zeros((h, w), np.float32)

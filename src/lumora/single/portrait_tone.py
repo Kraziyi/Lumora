@@ -12,6 +12,9 @@ shaping it, as numbers for the AI and the rule checks. Measures only.
 - skin_unevenness_ev (mid-frequency blotches, what dodge & burn evens) and skin_texture_ev
   (fine detail such as pores, which retouching should keep), both scaled to the face so a
   preview and the full image agree;
+- skin_roughness: how many times rougher the roughest skin is than the typical (the local
+  level of texture finer than 1 % of the face, 95th percentile over median; about 3.4
+  on a bumpy, sunlit real face, under 2.5 once refined), what skin_refine evens;
 - separation_ev: skin vs. the background away from the face;
 - skin_colour (issue #136): median CIELAB hue angle, chroma and lightness of the skin and
   which way it leans ("green" or "magenta") when outside the usual skin hue range, as
@@ -145,8 +148,15 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
     if inner.sum() > 20:
         uneven = float((fine - coarse)[inner].std())
         texture = float((ly - fine)[inner].std())
+        # how unevenly rough the skin is: the roughest skin's fine-texture level (finer
+        # than 1 % of the face) over the typical one (bumpy or rough patches beside smooth
+        # skin), what skin_refine evens
+        grain = ly - _nblur(ly, m, max(0.6, 0.01 * fs))
+        local = np.sqrt(np.maximum(_nblur(grain * grain, m, max(1.0, 0.03 * fs)), 0))[inner]
+        roughness = float(np.percentile(local, 95) / max(float(np.median(local)), 1e-6))
     else:
         uneven = texture = 0.0
+        roughness = 1.0
 
     near = cv2.dilate((face | skin).astype(np.uint8),
                       cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
@@ -177,6 +187,7 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
         "largest_hotspot_pct_of_face": round(hotspot_pct, 2),
         "skin_unevenness_ev": round(uneven, 4),
         "skin_texture_ev": round(texture, 4),
+        "skin_roughness": round(roughness, 4),
         "separation_ev": round(separation, 3),
         "skin_colour": colour,
         "warnings": warnings,
