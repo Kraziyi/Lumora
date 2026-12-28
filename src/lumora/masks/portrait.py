@@ -45,7 +45,7 @@ LIT_TOWARD_WHITE = 0.9  # sunlit skin: at most this far from its colour toward w
 LIT_BODY = 0.08  # ... in areas at least this broad (IOD): not lit strands of hair
 PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "smile_lines", "nose", "lips",
                   "teeth", "cheekbones", "jaw", "forehead", "person", "background", "hair",
-                  "clothes")
+                  "clothes", "hands")
 LANDMARKS = ("eye_left", "eye_right", "nose", "mouth_left", "mouth_right")  # image left/right
 
 Backend = Literal["auto", "rule", "model"]
@@ -383,6 +383,56 @@ def _fit_brows(ly_img: np.ndarray, skin_like: np.ndarray, f: _Frame, turn: float
     return out if found else None
 
 
+HAND_EDGE = 0.5  # log2 step across 3 px (mask scale): a hand's outline over the face
+HAND_IN_FACE = 0.15  # IOD: side of the least hand area over the face
+HAND_OUTSIDE = 0.2  # share of it that runs on past the face: a hand comes from outside
+HAND_ELONGATION = 2.2  # fingers are long ...
+HAND_WIDTH = 0.5  # IOD: ... and narrow
+HAND_RIM = 0.06  # IOD: the mask reaches this far past its outline
+
+
+def _hands(ly_img: np.ndarray, skin_c: np.ndarray, face: np.ndarray, iod: float
+           ) -> np.ndarray:
+    """Fingers resting on the face (Mac round 6, 9362: the face steps spread the face's
+    shade correction onto a thumb, a grey rim round its nail). Skin-coloured, but cut off
+    from the face's own skin by a hard outline, running on past the face, long and
+    narrow where it lies over it. The face's light/shade edges also cut the skin, but
+    what lies beyond them is broad (a lit cheek, the neck), not a finger."""
+    h, w = ly_img.shape
+    out = np.zeros((h, w), np.float32)
+    mg = cv2.dilate(ly_img, np.ones((3, 3), np.uint8)) - cv2.erode(ly_img, np.ones((3, 3),
+                                                                              np.uint8))
+    edge = cv2.dilate((mg > HAND_EDGE).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    cut = (skin_c > 0.35) & ~edge
+    n, lab, st, _ = cv2.connectedComponentsWithStats(cut.astype(np.uint8), 4)
+    if n < 3:
+        return out
+    inside = face > 0.5
+    over = np.bincount(lab[inside], minlength=n)
+    over[0] = 0
+    main = int(over.argmax())
+    least = (HAND_IN_FACE * iod) ** 2
+    for i in range(1, n):
+        if i == main or over[i] < least:
+            continue
+        x, y, bw, bh = st[i, :4]
+        sel = lab[y:y + bh, x:x + bw] == i
+        past = (sel & (face[y:y + bh, x:x + bw] < 0.2)).sum()
+        if past < HAND_OUTSIDE * sel.sum():
+            continue
+        ys, xs = np.nonzero(sel & inside[y:y + bh, x:x + bw])
+        ev = np.linalg.eigvalsh(np.cov(np.stack([xs, ys]).astype(np.float64)))
+        length, width = 4 * np.sqrt(max(ev[1], 1e-6)), 4 * np.sqrt(max(ev[0], 1e-6))
+        if length < HAND_ELONGATION * width or width > HAND_WIDTH * iod:
+            continue
+        out[y:y + bh, x:x + bw][sel] = 1.0
+    if out.any():  # over its outline too: the rim is where the face steps showed
+        k = max(5, int(round(HAND_RIM * iod)) | 1)
+        out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        out = np.maximum(out, cv2.GaussianBlur(out, (0, 0), max(0.6, 0.01 * iod)))
+    return out
+
+
 # ---- masks ---------------------------------------------------------------------------------
 
 def _fill_holes(m: np.ndarray) -> np.ndarray:
@@ -522,6 +572,14 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
         for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes",
                    "smile_lines", "eyes", "brows", "lips", "teeth"):
             acc[k_] = acc[k_] * support
+        # a hand over the face is no face: face steps and their skin leave it alone
+        acc["hands"] = _hands(ly_small, skin_c, acc["face"], iod)
+        if acc["hands"].any():
+            keep = 1.0 - acc["hands"]
+            for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes",
+                       "smile_lines", "eyes", "brows", "lips", "teeth"):
+                acc[k_] = acc[k_] * keep
+            acc["skin"] = acc["skin"] * keep
     guide = cv2.cvtColor(to_display(np.asarray(img, np.float32)), cv2.COLOR_RGB2GRAY) \
         if s < 1 else None
     out = {}
