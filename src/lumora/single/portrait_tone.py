@@ -15,7 +15,8 @@ shaping it, as numbers for the AI and the rule checks. Measures only.
 - skin_roughness: how many times rougher the roughest skin is than the typical (the local
   level of texture finer than 1 % of the face, 95th percentile over median; about 3.4
   on a bumpy, sunlit real face, under 2.5 once refined), what skin_refine evens;
-- skin_regions: per region (forehead, cheekbones, nose, jaw, under_eyes, smile_lines) its
+- skin_regions: per region (forehead, cheekbones, nose, jaw, under_eyes, smile_lines,
+  brow_tail = skin by the brows, rest = skin in no region such as the temples) its
   roughness against the face's typical (1 = as the face; above 1.3 rough, worth refining)
   and its share of the face;
 - separation_ev: skin vs. the background away from the face;
@@ -159,10 +160,30 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
         local = np.sqrt(np.maximum(_nblur(grain * grain, m, max(1.0, 0.03 * fs)), 0))[inner]
         typical = max(float(np.median(local)), 1e-6)
         roughness = float(np.percentile(local, 95) / typical)
-        full = np.zeros(skin.shape, np.float32)
-        full[inner] = local
-        for name in SKIN_REGIONS:  # where the skin is rough, for skin_refine_regions
-            sel = inner & (get(name) > 0.5)
+        # per region, without the lines that belong to the face (lashes, the folds' and
+        # the lids' creases, stray hairs) and the skin right by the eyes: they are not
+        # rough skin, and counting them would have the lower lids smoothed hardest
+        lines = _feature_lines(ly, fs)
+        eyes = get("eyes") > 0.3
+        if eyes.any():
+            k = 2 * max(1, round(0.03 * fs)) + 1
+            lines |= cv2.dilate(eyes.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+        mm = m * ~lines
+        clean = np.sqrt(np.maximum(_nblur(grain * grain * mm, np.maximum(mm, 1e-6),
+                                          max(1.0, 0.03 * fs)), 0))
+        full = np.where(inner, clean, 0).astype(np.float32)
+        area = {name: get(name) > 0.5 for name in SKIN_REGIONS}
+        named = np.logical_or.reduce(list(area.values()))
+        brows = get("brows") > 0.3
+        if brows.any():
+            k = 2 * max(1, round(0.06 * fs)) + 1
+            near = cv2.dilate(brows.astype(np.uint8),
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0
+            area["brow_tail"] = near & ~brows & ~named
+            named |= area["brow_tail"]
+        area["rest"] = ~named  # temples, beside the ears
+        for name, where in area.items():  # where the skin is rough, for skin_refine_regions
+            sel = inner & where & ~lines
             if sel.sum() > 20:
                 regions[name] = {"roughness": round(float(np.median(full[sel])) / typical, 2),
                                  "pct_of_face": round(100 * float(sel.sum()) / float(face.sum()),
@@ -208,6 +229,18 @@ def measure_portrait_tone(img: np.ndarray, masks: dict[str, np.ndarray]
     }
 
 
+def _feature_lines(ly: np.ndarray, fs: float) -> np.ndarray:
+    """Thin or crease-like dark lines (lashes, lid and fold creases, hairs), dilated."""
+    from lumora.single.stray_hair import _hessian_line
+
+    out = np.zeros(ly.shape, bool)
+    for sig in (max(0.8, 0.0015 * fs), max(1.2, 0.005 * fs)):
+        strength, sign = _hessian_line(ly.astype(np.float32), sig)
+        out |= (strength > LINE_STRENGTH) & (sign > 0)
+    return cv2.dilate(out.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+
+
+LINE_STRENGTH = 0.25  # scale-normalised (log2): a lash, a crease
 SKIN_REGIONS = ("forehead", "cheekbones", "nose", "jaw", "under_eyes", "smile_lines")
 FEATURE_REGIONS = ("eyes", "brows", "nose", "lips")
 DETAIL_BAND = (0.004, 0.02)  # of the face size: features' edges, creases, fine modelling

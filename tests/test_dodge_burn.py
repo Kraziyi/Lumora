@@ -170,3 +170,30 @@ def test_micro_keeps_a_hard_edge_of_light():
         s0 = float(np.median(y0[rows, a] - y0[rows, b]))
         s1 = float(np.median(y1[rows, a] - y1[rows, b]))
         assert s1 == pytest.approx(s0, rel=0.1), f"step at +-{d} iod: {s0:.2f} -> {s1:.2f}"
+
+
+def test_micro_keeps_the_lighting_ratio():
+    """Coordinator, round 4 (9390, 9362): commercial and refined lifted the shaded side of
+    a softly lit face, so it read flatter than the original. Evening blotches must keep the
+    light's fall-off across the face."""
+    n = 320
+    img, truth, masks = _scene(light_ev=0.0, blotches=0.15, h=n, w=n)
+    lm = truth["landmarks"]
+    cx = (lm["eye_left"][0] + lm["eye_right"][0]) / 2 * n
+    fs = float(np.sqrt(truth["face"].sum()))
+    xx = np.mgrid[0:n, 0:n][1].astype(np.float32)
+    fall = 1 / (1 + np.exp(-(xx - cx) / (0.06 * fs)))  # the face turning from the light
+    img = (img * np.exp2(-1.2 * fall * truth["skin"])[..., None]).astype(np.float32)
+    out = render(img, EditParams(retouch={"micro_dodge_burn": 0.45}), masks=masks)
+    before = measure_portrait_tone(img, masks)["lighting_ratio_ev"]
+    after = measure_portrait_tone(out, masks)["lighting_ratio_ev"]
+    assert after == pytest.approx(before, rel=0.05), (before, after)
+    # and the fall-off itself: the shaded side next to it is not lifted, the lit side not
+    # lowered (columns' median over the skin)
+    y0, y1 = np.log2(luminance(img) + 1e-6), np.log2(luminance(out) + 1e-6)
+    sk = truth["skin"] & (masks["eyes"] < 0.1) & (masks["brows"] < 0.1)
+    for d in (-0.15, -0.08, 0.08, 0.15):
+        c = int(cx + d * fs)
+        col = sk[:, c - 1:c + 2]
+        lift = float(np.median((y1 - y0)[:, c - 1:c + 2][col]))
+        assert abs(lift) < 0.04, (d, lift)

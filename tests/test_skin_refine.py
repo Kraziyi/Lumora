@@ -322,3 +322,53 @@ def test_raised_bumps_on_an_edge_of_light_flatten():
     s0 = float(np.median(y0[rows, a] - y0[rows, b]))
     s1 = float(np.median(y1[rows, a] - y1[rows, b]))
     assert s1 == pytest.approx(s0, rel=0.1)
+
+
+def test_brow_tail_and_the_rest_of_the_skin_have_strengths():
+    """Mac round 4 (9369): lowering forehead changed no pixel, as the temple and the brow's
+    tail are in no region; the AI could not spare the brow tail without the temple. Regions
+    "brow_tail" (skin by the brows) and "rest" (skin in no other region) have their own."""
+    img, truth, masks, *_ = _rough_scene()
+    import cv2
+
+    on = render(img, EditParams(retouch={"skin_refine": 0.9}), masks=masks)
+    base = render(img, EditParams(), masks=masks)
+    fs = FS
+    k = 2 * round(0.06 * fs) + 1
+    near = cv2.dilate((masks["brows"] > 0.3).astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    tail = near & truth["skin"] & (masks["brows"] < 0.01)
+    off = render(img, EditParams(retouch={"skin_refine": 0.9,
+                                          "skin_refine_regions": {"brow_tail": 0.0}}),
+                 masks=masks)
+    inner = cv2.erode(tail.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    assert np.abs(on[inner] - base[inner]).max() > 1e-3
+    np.testing.assert_allclose(off[inner], base[inner], atol=3e-3)
+    named = np.maximum.reduce([masks[r] for r in ("forehead", "cheekbones", "nose", "jaw",
+                                                  "under_eyes", "smile_lines")])
+    rest = truth["skin"] & (named < 1e-3) & ~near
+    rest = cv2.erode(rest.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    off = render(img, EditParams(retouch={"skin_refine": 0.9,
+                                          "skin_refine_regions": {"rest": 0.0}}),
+                 masks=masks)
+    assert rest.sum() > 30
+    np.testing.assert_allclose(off[rest], base[rest], atol=3e-3)
+
+
+def test_lashes_and_folds_do_not_read_as_rough_skin():
+    """Mac round 4 (9390): skin_regions read lashes and folds as roughness (under_eyes
+    1.74), which would have the AI smooth the lower lids hardest."""
+    img, truth, masks, *_ = _rough_scene()
+    plain = measure_portrait_tone(img, masks)["skin_regions"]["under_eyes"]["roughness"]
+    lm, iod = truth["landmarks"], _iod(truth)
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    lash = np.zeros((N, N), bool)
+    for e in ("eye_left", "eye_right"):  # lower lashes: short dark strokes under each eye
+        ex, ey = lm[e][0] * N, lm[e][1] * N
+        for i in range(14):
+            x0 = ex + (i - 6.5) * 0.03 * iod
+            t = np.linspace(0, 1, 8)
+            lash[np.clip((ey + 0.1 * iod + t * 0.05 * iod).astype(int), 0, N - 1),
+                 np.clip((x0 + t * 0.01 * iod).astype(int), 0, N - 1)] = True
+    img2 = (img * np.where(lash & truth["skin"], 0.4, 1.0)[..., None]).astype(np.float32)
+    lashy = measure_portrait_tone(img2, masks)["skin_regions"]["under_eyes"]["roughness"]
+    assert lashy < max(1.3, plain * 1.15), (plain, lashy)

@@ -46,6 +46,7 @@ DOME_AROUND = 0.03  # ... the skin round it
 DOME_CURVE = 0.05  # scale-normalised curvature (log2) of a clear dome
 DOME_LIFT = 0.3  # log2: a dome this far above the skin round it counts fully
 DOME_MAX = 0.9
+DENT_SHARE = 0.6  # ... of that for a dark dent (a bump's shaded flank, a pit)
 HAIR_SIGMA = 1.2  # px: a hair's width
 HAIR_STRENGTH = 0.5  # line strength (log2) somewhere along a hair
 HAIR_LOW = 0.35  # ... all along it
@@ -116,7 +117,8 @@ def _hair_lines(ly: np.ndarray, near_hair: np.ndarray, fs: float) -> np.ndarray:
 
 
 def _domes(ly: np.ndarray, base0: np.ndarray, m: np.ndarray, fs: float) -> np.ndarray:
-    """How far each raised bump's bright dome stands above the skin round it (log2, >= 0),
+    """How far each raised bump's bright dome stands above the skin round it (log2, > 0),
+    and (< 0, DENT_SHARE of it) each dark dent below it,
     where it is a compact bright blob: the claw-shaped bump clusters on 9369's temple, as
     bright as an edge of light, so the per-level bands keep them. The skin round a dome is
     averaged per light level of a wider blur (a dome falls into its surroundings' level, a
@@ -124,7 +126,8 @@ def _domes(ly: np.ndarray, base0: np.ndarray, m: np.ndarray, fs: float) -> np.nd
     edge's line."""
     around = _range_blur(ly, m, max(0.6, DOME_AROUND * fs),
                          cv2.GaussianBlur(ly, (0, 0), max(0.6, DOME_AROUND * fs)))
-    d = np.maximum(base0 - around, 0)
+    signed = base0 - around
+    d = np.maximum(signed, 0)
     s = max(0.6, DOME * fs)
     b = cv2.GaussianBlur(ly, (0, 0), s)
     dxx = cv2.Sobel(b, cv2.CV_32F, 2, 0, ksize=3)
@@ -134,16 +137,39 @@ def _domes(ly: np.ndarray, base0: np.ndarray, m: np.ndarray, fs: float) -> np.nd
     upper = (dxx + dyy + root) / 2  # the larger curvature: < 0 on a bright blob only
     blob = np.clip(-upper * s * s / DOME_CURVE, 0, 1)
     blob = cv2.GaussianBlur(blob, (0, 0), max(0.6, 0.5 * s))
-    return d * np.clip(d / DOME_LIFT, 0, 1) * blob
+    lower = (dxx + dyy - root) / 2  # the smaller curvature: > 0 on a dark blob only
+    dent = np.clip(lower * s * s / DOME_CURVE, 0, 1)
+    dent = cv2.GaussianBlur(dent, (0, 0), max(0.6, 0.5 * s))
+    pit = np.maximum(-signed, 0)
+    # a raised bump's shaded flank and the pits between bumps, lifted less than domes
+    return (d * np.clip(d / DOME_LIFT, 0, 1) * blob
+            - DENT_SHARE * pit * np.clip(pit / DOME_LIFT, 0, 1) * dent)
+
+
+NAMED_REGIONS = ("forehead", "cheekbones", "nose", "jaw", "under_eyes", "smile_lines")
 
 
 def _region_strength(regions: dict[str, float], get, masks: dict[str, np.ndarray],
-                     h: int, w: int) -> np.ndarray | float:
-    """1, or each named region's own strength inside its mask (soft edges blend)."""
+                     fs: float) -> np.ndarray | float:
+    """1, or each named region's own strength inside its mask (soft edges blend).
+    "brow_tail": the skin within HAIR_NEAR of the brows; "rest": the skin in no region."""
+    if not regions:
+        return 1.0
+    have: dict[str, np.ndarray] = {r: get(r) for r in NAMED_REGIONS if r in masks}
+    if "brows" in masks:
+        k = 2 * max(1, round(HAIR_NEAR * fs)) + 1
+        brows = get("brows")
+        near = cv2.dilate((brows > 0.3).astype(np.uint8),
+                          cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        near = cv2.GaussianBlur(near.astype(np.float32), (0, 0), max(1.0, 0.1 * k))
+        have["brow_tail"] = np.clip(near - brows, 0, 1)
+    if "rest" in regions:
+        named = np.maximum.reduce(list(have.values())) if have else 0.0
+        have["rest"] = np.clip(1 - named, 0, 1)
     out: np.ndarray | float = 1.0
     for name, k in regions.items():
-        if name in masks:
-            out = out * (1 + (k - 1) * get(name))
+        if name in have:
+            out = out * (1 + (k - 1) * have[name])
     return out
 
 
@@ -183,7 +209,7 @@ def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
             if reg.wanted <= reg.fields.keys():
                 raise AnalysisDone
     # how hard, here: the amount, times the region's own strength (the AI's choice)
-    a = amount * _region_strength(regions or {}, get, masks, h, w)
+    a = amount * _region_strength(regions or {}, get, masks, fs)
     # only where the skin is rougher than the face's typical (with some slack): even skin
     # keeps its pores and its light and shade
     t_fine, t_mid = typical[0] * ROUGH_OK, typical[1] * ROUGH_OK

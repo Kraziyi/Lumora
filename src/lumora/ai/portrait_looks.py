@@ -79,11 +79,15 @@ RECIPES: dict[str, Recipe] = {
         "rough (bumps, a rough lit cheek or temple), even skin left as it is; the nose, the "
         "lower lids and round the mouth only lightly, so features stay distinct and the "
         "face keeps its modelling; nothing reshaped",
+        # Round 4 (Mac): micro D&B pulls the shaded and the lit side together and colour
+        # evening warmed the lifted shade (9390, 9362), so both stay low here; the brow's
+        # fine tail hairs need a lighter touch than the temple beside them.
         {"retouch": {"blemish_removal": 0.9, "freckles": 0.85, "smile_lines": 0.6,
-                     "micro_dodge_burn": 0.3, "skin_color_evening": 0.45,
-                     "under_eye": 0.45, "skin_refine": 0.9,
-                     "skin_refine_regions": {"nose": 0.3, "under_eyes": 0.3,
-                                             "smile_lines": 0.4}}}),
+                     "micro_dodge_burn": 0.2, "skin_color_evening": 0.3,
+                     "under_eye": 0.45, "skin_refine": 0.85,
+                     "skin_refine_regions": {"nose": 0.3, "under_eyes": 0.25,
+                                             "smile_lines": 0.35, "jaw": 0.6,
+                                             "brow_tail": 0.6}}}),
 }
 
 

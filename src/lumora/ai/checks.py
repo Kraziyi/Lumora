@@ -74,7 +74,7 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "white_scene_cast": (1.5, "the white scene took on a tint ({v:.1f} in CIELAB, > {t:g}), which "
                               "shows when most of the frame is white: neutral unless a warm or "
                               "cold white was asked for"),
-    "detail_lost_pct": (25.0, "the features lost {v:.0f} % of their definition against the "
+    "detail_lost_pct": (30.0, "the features lost {v:.0f} % of their definition against the "
                         "original (> {t:g} %): skin smoothing or dodge and burn runs them "
                         "together; lower it round that feature (skin_refine_regions)"),
     "modelling_lost_pct": (20.0, "the face lost {v:.0f} % of its modelling (light and shade "

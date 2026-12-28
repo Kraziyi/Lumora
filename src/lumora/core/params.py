@@ -306,7 +306,8 @@ DodgeBurnRegion = Literal["forehead", "brows", "eyes", "under_eyes", "smile_line
                           "lips", "jaw", "face", "skin"]
 
 
-SkinRegion = Literal["forehead", "under_eyes", "smile_lines", "nose", "cheekbones", "jaw"]
+SkinRegion = Literal["forehead", "under_eyes", "smile_lines", "nose", "cheekbones", "jaw",
+                     "brow_tail", "rest"]
 RegionStrength = Annotated[float, Field(ge=0, le=1.5)]
 
 
@@ -370,7 +371,9 @@ class RetouchParams(BaseModel):
         default_factory=dict, description=(
         "skin_refine's strength per region, 0..1.5 (1 = as skin_refine): strongest where "
         "the skin is rough (stats.portrait.skin_regions roughness > 1.3), light on the "
-        "nose, round the mouth and on even skin, so features stay distinct"))
+        "nose, round the mouth and on even skin, so features stay distinct. 'brow_tail' "
+        "is the skin by the brows (their fine tail hairs), 'rest' the skin in no other "
+        "region (temples, beside the ears)"))
     micro_dodge_burn: float = Field(0.0, ge=0, le=1, description=(
         "Even small light/dark patches and creases of the skin (luminance only, pores "
         "kept); 1 removes most of them. Needs the 'skin' and 'face' masks"))
