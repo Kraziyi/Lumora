@@ -27,11 +27,13 @@ def _bt709(size: str = "") -> list[str]:
     in ffmpeg 4 takes them from the options. Without setparams a video from JPEG frames can
     keep the BT.601 tag of the JPEGs.
 
-    Flags: without accurate_rnd, JPEG frames that need no resizing get a faint tint on greys
-    in 8-bit video. bicubic is the default that setting any flag would switch off.
+    Flags: without accurate_rnd (and on ffmpeg 6.1 without full chroma too), JPEG frames get a
+    faint tint on greys in 8-bit video. bicubic is the default that setting any flag would
+    switch off.
     """
     scale = [size] if size else []
-    scale += ["out_color_matrix=bt709", "out_range=tv", "flags=bicubic+accurate_rnd"]
+    scale += ["out_color_matrix=bt709", "out_range=tv",
+              "flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp"]
     tags = {"colorspace": "bt709", "color_primaries": "bt709", "color_trc": "iec61966-2-1"}
     on_frames = ":".join(f"{k}={v}" for k, v in tags.items())
     return ["-vf", f"scale={':'.join(scale)},setparams={on_frames}:range=tv",
