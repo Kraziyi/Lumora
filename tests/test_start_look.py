@@ -19,7 +19,14 @@ from lumora.core.params import (
 )
 from lumora.single.base import colour_terms
 from lumora.single.camera_look import fit_camera_look, start_look
-from lumora.single.grading import FACE_EV_MAX, face_exposure
+from lumora.single.grading import (
+    FACE_EV_MAX,
+    FACE_LARGE,
+    FACE_SMALL,
+    auto_tone,
+    face_exposure,
+    face_say,
+)
 from lumora.single.render import render
 from tests.synthetic import portrait_scene
 
@@ -180,6 +187,25 @@ def test_people_in_a_scene_do_not_set_its_exposure(tmp_path, monkeypatch, name):
     scene = start(0)
     assert abs(start(50) - scene) < 0.1
     assert start(400) > scene + 0.3
+
+
+def test_a_face_in_deep_shade_does_not_outweigh_its_size():
+    """The say of a small face counts after the limit: a face 4 stops too dark still moved
+    the picture by the full 1 EV when only a third of it was to count (same photo)."""
+    from types import SimpleNamespace
+
+    skin = np.zeros((60, 60), np.float32)
+    skin[20:40, 20:40] = 1
+    dark = np.full((60, 60, 3), 0.18 * 2 ** 0.7 / 32, np.float32)
+    third = FACE_SMALL + (FACE_LARGE - FACE_SMALL) / 3
+    # an upright picture: heights are fractions of the long side there
+    say = face_say([SimpleNamespace(box=(0.4, 0.5, 0.05, third / 1.5))], (600, 400))
+    assert say == pytest.approx(1 / 3, abs=0.01)
+    assert face_exposure(dark, skin) == FACE_EV_MAX
+    assert face_exposure(dark, skin, say) == pytest.approx(FACE_EV_MAX / 3, abs=0.01)
+    whole, some, none = (auto_tone(dark, skin=skin, say=x).tone.exposure_ev for x in (1, say, 0))
+    assert none == auto_tone(dark).tone.exposure_ev
+    assert some == pytest.approx(none + (whole - none) / 3, abs=0.01)
 
 
 def test_old_sessions_keep_their_white_balance():

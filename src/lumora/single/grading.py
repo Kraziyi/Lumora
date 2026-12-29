@@ -38,7 +38,7 @@ CLIP_ROOM = 0.005
 SKIN_WEIGHT = 0.8  # how much the skin, rather than the whole scene, sets exposure
 # Height of the largest face, of the picture's short side: below the first, people are part
 # of a scene and its light is what the photo is about; from the second on it is a portrait.
-FACE_SMALL, FACE_LARGE = 0.06, 0.12
+FACE_SMALL, FACE_LARGE = 0.08, 0.14
 
 
 def face_say(faces, shape: tuple[int, ...]) -> float:
@@ -78,7 +78,10 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
         if m.sum() >= 50:
             skin_y = float(np.median(y[m]))
             ev_skin = float(np.log2(0.18 * 2 ** (SKIN_ZONE_TARGET - 5) / max(skin_y, 1e-6)))
-            ev = say * SKIN_WEIGHT * ev_skin + (1 - say * SKIN_WEIGHT) * ev
+            for_skin = SKIN_WEIGHT * ev_skin + (1 - SKIN_WEIGHT) * ev
+            # both limited first: a face in deep shade must not outweigh a small say
+            scene, face = np.clip([ev, for_skin], EV_MIN, EV_MAX)
+            ev = float(scene + say * (face - scene))
             # Only the person's highlights decide the pull: pulling a bright sky or window
             # behind a portrait turns it grey (real-photo finding, 2026-12-21); a
             # background that goes to white is the usual backlit/high-key portrait look.
@@ -113,7 +116,7 @@ def face_exposure(img: np.ndarray, skin: np.ndarray, say: float = 1.0) -> float:
     if m.sum() < 50:
         return 0.0
     want = 0.18 * 2 ** (SKIN_ZONE_TARGET - 5)
-    ev = say * SKIN_WEIGHT * float(np.log2(want / max(float(np.median(y[m])), 1e-6)))
+    ev = SKIN_WEIGHT * float(np.log2(want / max(float(np.median(y[m])), 1e-6)))
     if abs(ev) < FACE_EV_OK:
         return 0.0
     if ev > 0:
@@ -121,7 +124,7 @@ def face_exposure(img: np.ndarray, skin: np.ndarray, say: float = 1.0) -> float:
         left = 1 - float((top >= 0.99).mean()) - CLIP_ROOM
         room = np.log2(0.99 / max(float(np.quantile(top, left)), 1e-6)) if left > 0 else 0.0
         ev = min(ev, max(float(room), 0.0))
-    return float(np.clip(ev, -FACE_EV_MAX, FACE_EV_MAX))
+    return say * float(np.clip(ev, -FACE_EV_MAX, FACE_EV_MAX))
 
 
 def auto_base(img: np.ndarray, target_mid: float = 0.18) -> EditParams:
