@@ -33,6 +33,7 @@ import numpy as np
 from lumora.core.color import luminance
 from lumora.single.dodge_burn import (
     _nblur,
+    _part_cuts,
     _range_blur,
     _surfaces,
     face_size_px,
@@ -94,10 +95,9 @@ def _pblur(x: np.ndarray, m: np.ndarray, sig: float, parts: np.ndarray | None) -
     if parts is None:
         return _nblur(x, m, sig)
     out = np.zeros_like(x)
-    for j in range(int(parts.max()) + 1):
-        on = parts == j
-        if on.any():
-            out += on * _nblur(x, m * on, sig)
+    for j, cut in _part_cuts(parts, int(np.ceil(4 * sig)) + 2):  # the Gaussian's reach
+        on = parts[cut] == j
+        out[cut] += on * _nblur(x[cut], m[cut] * on, sig)
     return out
 
 
