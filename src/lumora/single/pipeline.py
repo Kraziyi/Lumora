@@ -37,8 +37,8 @@ def render_file(src: Path | str, params: EditParams, dst: Path | str,
                             device=device)["output"])
 
 
-def _load_sized(src: Path, max_side: int | None):
-    frame = load(src)
+def _load_sized(src: Path, max_side: int | None, old_area: bool = False):
+    frame = load(src, old_area=old_area)
     img = frame.data
     if max_side:
         h, w = img.shape[:2]
@@ -77,9 +77,10 @@ def export_layers(src: Path | str, params: EditParams, dst: Path | str,
                   masks: dict[str, np.ndarray] | None = None,
                   regions: dict[str, np.ndarray] | None = None,
                   caption: dict[str, Any] | None = None, private_words: list[str] | None = None,
-                  config: ExportConfig | None = None, device=None) -> dict[str, Any]:
+                  config: ExportConfig | None = None, device=None,
+                  old_area: bool = False) -> dict[str, Any]:
     """The edit as a layered 16-bit PSD (lumora.single.layers), with the same colour space,
-    size, credit and position rules as `export_file`."""
+    size, credit, position and `old_area` rules as `export_file`."""
     from lumora.core.psd import PsdLayer, write_layered_psd
     from lumora.single.layers import edit_layers
 
@@ -90,7 +91,7 @@ def export_layers(src: Path | str, params: EditParams, dst: Path | str,
     if src.resolve() == dst.resolve():
         raise ValueError("refusing to overwrite the source image")
     config = load_export_config(src.parent) if config is None else config
-    frame, img = _load_sized(src, opts.max_side)
+    frame, img = _load_sized(src, opts.max_side, old_area)
     final = render(img, params, masks=masks, meta=frame.exif, device=device)
     credit, strip, why = _credit(src, params, opts, config, caption, private_words)
     names: list[dict[str, Any]] = []
@@ -113,13 +114,15 @@ def export_file(src: Path | str, params: EditParams, dst: Path | str,
                 opts: ExportOptions | None = None, *,
                 masks: dict[str, np.ndarray] | None = None, auto: bool = False,
                 caption: dict[str, Any] | None = None, private_words: list[str] | None = None,
-                config: ExportConfig | None = None, device=None) -> dict[str, Any]:
+                config: ExportConfig | None = None, device=None,
+                old_area: bool = False) -> dict[str, Any]:
     """Load, render and write an export: .tif = 16-bit, .jpg/.png = 8-bit, with the profile of
     its colour space, the source's capture metadata, `caption` (title, caption, keywords the
     user confirmed) and the author and copyright from the config. auto=True fills tone fields
     the params leave at 0 with per-image values from `auto_tone`.
 
     private_words: more text to look for sensitive places in; never written.
+    old_area: the RAW crop an edit from before 2026-12-29 was made on (`lumora.core.raw`).
     Returns {"output", "size", "color_space", ...} and "notes" on anything decided here.
     """
     opts = opts or ExportOptions()
@@ -130,7 +133,7 @@ def export_file(src: Path | str, params: EditParams, dst: Path | str,
     if opts.hdr and not jpeg:
         raise ValueError("hdr writes a gain map into a JPEG; use a .jpg output")
     config = load_export_config(src.parent) if config is None else config
-    frame, img = _load_sized(src, opts.max_side)
+    frame, img = _load_sized(src, opts.max_side, old_area)
     if auto:
         from lumora.single.grading import auto_tone, merge_auto_tone
 
