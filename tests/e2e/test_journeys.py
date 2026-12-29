@@ -553,7 +553,7 @@ def test_j13_compute_device(cli, tmp_path):
     from tests.synthetic import night_sequence
 
     doc = cli("doctor", extra_env={"LUMORA_DEVICE": "cpu"}).json()
-    assert doc["device"]["default_device"] == "cpu"
+    assert doc["device"]["default_device"] == "cpu" and "torch" in doc["device"]
     assert isinstance(doc["onnx_providers"], list)
     frames, _ = night_sequence(n=4)
     files = [str(write_linear_tiff(f, tmp_path / f"n{i}.tif")) for i, f in enumerate(frames)]

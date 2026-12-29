@@ -64,6 +64,22 @@ def test_describe_shows_the_default(monkeypatch):
     assert dv.describe()["default_device"] == "cpu"
 
 
+def test_describe_tells_a_missing_torch_from_a_missing_gpu(no_torch):
+    d = dv.describe()
+    assert d["torch"] is None and d["torch_device"] == "cpu"
+
+
+def test_describe_names_the_installed_torch(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    off = SimpleNamespace(is_available=lambda: False)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        __version__="2.9.0", cuda=off, backends=SimpleNamespace(mps=off)))
+    d = dv.describe()
+    assert d["torch"] == "2.9.0" and d["torch_device"] == "cpu"
+
+
 def test_stacking_uses_the_default_device(monkeypatch):
     from lumora.multi import astro_stack
 
