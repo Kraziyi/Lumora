@@ -289,7 +289,9 @@ def _skin_edges(y: np.ndarray, face: np.ndarray, fs: float, get, masks
     if "skin" in masks:  # on the skin: eyes, brows and lips are checked on their own
         inside &= cv2.erode((get("skin") > 0.5).astype(np.uint8),
                             np.ones((k, k), np.uint8)) > 0
-    for name in ("eyes", "brows", "lips", "hair"):
+    # ... and off the folds and lower lids: fading them is what smile_lines / under_eye
+    # are for, and under-eye glitter is no edge (9477: 28 % of the edges lay there)
+    for name in ("eyes", "brows", "lips", "hair", *FADED_ON_PURPOSE):
         if name in masks:
             inside &= cv2.dilate((get(name) > 0.3).astype(np.uint8),
                                  np.ones((k, k), np.uint8)) == 0
@@ -344,7 +346,9 @@ def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.nda
         sel, sig = g
         e0, e1 = _edge_strength(y0, sig), _edge_strength(y1, sig)
         if float(e0[sel].mean()) > 1e-4:
-            out["detail"]["edges"] = round(float(e1[sel].mean() / e0[sel].mean()), 3)
+            kept = float(e1[sel].mean() / e0[sel].mean())
+            out["edges_kept"] = round(kept, 3)
+            out["edges_lost_pct"] = round(100 * max(0.0, 1 - kept), 1)
     m0, m1 = band(y0, *MODELLING_BAND), band(y1, *MODELLING_BAND)
     for name in ("face", *SKIN_REGIONS):
         if name not in masks:

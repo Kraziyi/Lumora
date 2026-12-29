@@ -81,9 +81,10 @@ def test_a_smoothed_nose_edge_is_lost_detail_without_feature_masks():
     soft = np.stack([cv2.GaussianBlur(img[..., k], (0, 0), 0.05 * iod) for k in range(3)], -1)
     soft = np.where(truth["skin"][..., None], soft, img).astype(np.float32)
     lost = portrait_kept(img, soft, hand)
-    assert lost["detail"]["edges"] < 0.7 and lost["detail_lost_pct"] > 30
-    assert any("definition" in w for w in run_checks({"portrait": lost}))
+    assert lost["edges_kept"] < 0.7 and lost["edges_lost_pct"] > 30
+    assert any("edges" in w for w in run_checks({"portrait": lost}))
     x, y, _ = _cheek(truth)
     spotted = _spot(img, x, y, 0.04 * iod, -0.35)
-    assert portrait_kept(spotted, img, hand)["detail"].get("edges", 1.0) > 0.9
-    assert portrait_kept(img, img, hand)["detail"]["edges"] == 1.0
+    assert portrait_kept(spotted, img, hand).get("edges_kept", 1.0) > 0.9
+    same = portrait_kept(img, img, hand)
+    assert same["edges_kept"] == 1.0 and not run_checks({"portrait": same})
