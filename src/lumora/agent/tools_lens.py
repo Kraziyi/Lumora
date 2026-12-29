@@ -6,7 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import Decision, ImageInput, tool
+from lumora.agent.registry import Decision, tool
+from lumora.agent.tools_common import ImageInput
 
 
 class LensProfileInput(BaseModel):

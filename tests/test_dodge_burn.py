@@ -143,3 +143,57 @@ def test_session_drops_shadow_side_dodge_and_renders_retouch(tmp_path, monkeypat
     kept = res["params"]["retouch"]["dodge_burn"]
     assert [d["side"] for d in kept] == ["left"]
     assert any("shadow side" in c["reason"] for c in res["clamped"])
+
+
+def test_micro_keeps_a_hard_edge_of_light():
+    """yi 2026-12-28 (9369, commercial): a sunlit half face's light/shade boundary came out
+    uneven and harder-shaped. micro evens blotches against a coarse blur of the skin, and
+    that blur mixes the lit and the shaded side, so the lit side by the edge was darkened
+    and the shaded side lifted, along a band shaped by the mask. The step stays."""
+    n = 400
+    img, truth, masks = _scene(light_ev=0.0, blotches=0.15, h=n, w=n)
+    lm = truth["landmarks"]
+    iod = np.hypot(lm["eye_right"][0] - lm["eye_left"][0],
+                   lm["eye_right"][1] - lm["eye_left"][1]) * n
+    ex = lm["eye_right"][0] * n
+    xx = np.mgrid[0:n, 0:n][1].astype(np.float32)
+    step = 1 / (1 + np.exp(-(xx - ex) / 1.0))
+    img = (img * (1 - 0.6 * step * truth["skin"])[..., None]).astype(np.float32)
+    out = render(img, EditParams(retouch={"micro_dodge_burn": 0.45}), masks=masks)
+    y0 = np.log2(luminance(img) + 1e-6)
+    y1 = np.log2(luminance(out) + 1e-6)
+    rows = slice(int(lm["eye_right"][1] * n + 0.4 * iod), int(lm["eye_right"][1] * n
+                                                               + 0.7 * iod))
+    for d in (0.05, 0.15, 0.3):
+        a, b = int(ex - d * iod), int(ex + d * iod)
+        assert truth["skin"][rows, a].all() and truth["skin"][rows, b].all()
+        s0 = float(np.median(y0[rows, a] - y0[rows, b]))
+        s1 = float(np.median(y1[rows, a] - y1[rows, b]))
+        assert s1 == pytest.approx(s0, rel=0.1), f"step at +-{d} iod: {s0:.2f} -> {s1:.2f}"
+
+
+def test_micro_keeps_the_lighting_ratio():
+    """Coordinator, round 4 (9390, 9362): commercial and refined lifted the shaded side of
+    a softly lit face, so it read flatter than the original. Evening blotches must keep the
+    light's fall-off across the face."""
+    n = 320
+    img, truth, masks = _scene(light_ev=0.0, blotches=0.15, h=n, w=n)
+    lm = truth["landmarks"]
+    cx = (lm["eye_left"][0] + lm["eye_right"][0]) / 2 * n
+    fs = float(np.sqrt(truth["face"].sum()))
+    xx = np.mgrid[0:n, 0:n][1].astype(np.float32)
+    fall = 1 / (1 + np.exp(-(xx - cx) / (0.06 * fs)))  # the face turning from the light
+    img = (img * np.exp2(-1.2 * fall * truth["skin"])[..., None]).astype(np.float32)
+    out = render(img, EditParams(retouch={"micro_dodge_burn": 0.45}), masks=masks)
+    before = measure_portrait_tone(img, masks)["lighting_ratio_ev"]
+    after = measure_portrait_tone(out, masks)["lighting_ratio_ev"]
+    assert after == pytest.approx(before, rel=0.05), (before, after)
+    # and the fall-off itself: the shaded side next to it is not lifted, the lit side not
+    # lowered (columns' median over the skin)
+    y0, y1 = np.log2(luminance(img) + 1e-6), np.log2(luminance(out) + 1e-6)
+    sk = truth["skin"] & (masks["eyes"] < 0.1) & (masks["brows"] < 0.1)
+    for d in (-0.15, -0.08, 0.08, 0.15):
+        c = int(cx + d * fs)
+        col = sk[:, c - 1:c + 2]
+        lift = float(np.median((y1 - y0)[:, c - 1:c + 2][col]))
+        assert abs(lift) < 0.04, (d, lift)

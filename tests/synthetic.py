@@ -735,7 +735,8 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
                    wrinkle: bool = False, pores: float = 0.0, under_eye: float = 0.0,
                    stray_hairs: int = 0, freckles: int = 0, long_hair: bool = False,
                    backdrop: tuple[float, float, float] | None = None,
-                   smile_lines: float = 0.0) -> tuple[np.ndarray, dict]:
+                   smile_lines: float = 0.0, brow_arc: bool = False
+                   ) -> tuple[np.ndarray, dict]:
     """A head-and-shoulders "portrait": grey-blue wall, dark hair, skin-coloured face and neck,
     darker shirt, eyes (white sclera, dark iris), brows, red lips and, with `open_mouth`,
     white teeth. The face may be rolled by `roll_deg` (clockwise in the image).
@@ -753,6 +754,8 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     sRGB colour instead of grey-blue (e.g. a bright warm sky behind a backlit head).
     `smile_lines`: depth of the nasolabial folds, a soft shadow from each nose wing to
     beyond the mouth corner with a darker crease line in it (truth "smile_lines").
+    `brow_arc`: real brows instead of the default ellipses: higher, arched, thinning and
+    fading toward the outer tail (truth "brows" is where any of it is drawn).
 
     Returns the linear working-space image and a truth dict: boolean masks "skin", "face",
     "eyes", "brows", "lips", "teeth" and "background", and "landmarks" (normalised (x, y) of
@@ -789,6 +792,13 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     eyes = ell(-0.5, 0, 0.22, 0.1) | ell(0.5, 0, 0.22, 0.1)
     iris = ell(-0.5, 0, 0.08, 0.08) | ell(0.5, 0, 0.08, 0.08)
     brows = ell(-0.5, -0.3, 0.27, 0.06) | ell(0.5, -0.3, 0.27, 0.06)
+    brow_alpha = None
+    if brow_arc:
+        ax_ = np.abs(lx)
+        centre = -0.5 + 0.3 * (ax_ - 0.4) ** 2
+        half = np.where(ax_ < 0.5, 0.055, 0.055 - 0.12 * (ax_ - 0.5))
+        brows = (np.abs(ly - centre) < half) & (ax_ > 0.12) & (ax_ < 0.68)
+        brow_alpha = np.where(ax_ < 0.5, 1.0, 1.0 - 2.8 * (ax_ - 0.5)).astype(np.float32)
     lips = ell(0, 1.05, 0.38, 0.14)
     teeth = ell(0, 1.05, 0.28, 0.06) if open_mouth else np.zeros_like(lips)
 
@@ -919,7 +929,11 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
             cv2.polylines(hair_mask, [pts_px], False, 1.0, 1, cv2.LINE_AA)
         hair_mask = np.clip(hair_mask, 0, 1) * 0.75
         img = img + (col(0.18, 0.12, 0.08)[None, None] - img) * hair_mask[..., None]
-    img[brows] = col(0.25, 0.17, 0.12)
+    if brow_alpha is None:
+        img[brows] = col(0.25, 0.17, 0.12)
+    else:
+        al = (brows * brow_alpha)[..., None]
+        img = img * (1 - al) + col(0.25, 0.17, 0.12)[None, None] * al
     img[eyes] = col(0.92, 0.92, 0.9)
     img[iris] = col(0.25, 0.18, 0.12)
     img[lips] = col(0.72, 0.32, 0.34)

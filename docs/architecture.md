@@ -14,7 +14,7 @@ Brain          Claude in a chat, Claude Code or another agent, a future app + cl
 (not in repo)  built-in providers for batch runs, rule fallback
      │         via the CLI (lumora ai …, lumora tool …) or MCP (lumora mcp)
      ▼
-Tool registry  lumora/agent/tools.py: every capability is a Tool (JSON in, JSON out,
+Tool registry  lumora/agent: every capability is a Tool (JSON in, JSON out,
                category, optional Decision = AI task + rule fallback); served unchanged by
                the CLI, MCP (lumora/agent/mcp_server.py) and Python (run_tool)
      │
@@ -88,7 +88,7 @@ lands in the same session tree and records who made it.
 | `ai/<task>.py` | one module per AI task (astro, hdr, focus, panorama, milky_way, meteor, timelapse, framing, …) |
 | `ai/providers/` | optional built-in providers: Claude, OpenAI-compatible, rule, scripted |
 | `ai/config.py`, `ai/checks.py` | model chain and AI mode; metrics and check thresholds |
-| `agent/tools.py`, `agent/mcp_server.py` | tool registry and MCP server |
+| `agent/registry.py`, `agent/tools_*.py`, `agent/mcp_server.py` | tool registry, the tools by kind of work (`agent/tools.py` imports them all) and the MCP server |
 | `cli.py` | `lumora ai …`, `lumora tool …`, `lumora mcp`, `doctor`, `cull`, `edit`, … |
 
 ## Cross-platform

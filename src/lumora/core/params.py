@@ -8,7 +8,7 @@ Every default value is an identity: `render(img, EditParams())` returns `img` un
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -306,6 +306,11 @@ DodgeBurnRegion = Literal["forehead", "brows", "eyes", "under_eyes", "smile_line
                           "lips", "jaw", "face", "skin"]
 
 
+SkinRegion = Literal["forehead", "under_eyes", "smile_lines", "nose", "cheekbones", "jaw",
+                     "brow_tail", "rest"]
+RegionStrength = Annotated[float, Field(ge=0, le=1.5)]
+
+
 class DodgeBurn(BaseModel):
     """One macro dodge (+) or burn (-) on a portrait region, in stops (issue #154).
 
@@ -357,6 +362,18 @@ class RetouchParams(BaseModel):
     skin_color_evening: float = Field(0.0, ge=0, le=1, description=(
         "Pull blotchy red/yellow patches of skin toward the surrounding skin colour; "
         "lightness and texture are kept. Needs the 'skin' mask"))
+    skin_refine: float = Field(0.0, ge=0, le=1, description=(
+        "Refine the skin: texture rougher than the face's own (bumps, a rough lit cheek) "
+        "evened toward it and bumps' small domes flattened, pores and edges of light kept "
+        "(luminance only). 0.3-0.5 polished, 0.7-0.9 high-end beauty. Needs the 'skin' "
+        "and 'face' masks"))
+    skin_refine_regions: dict[SkinRegion, RegionStrength] = Field(
+        default_factory=dict, description=(
+        "skin_refine's strength per region, 0..1.5 (1 = as skin_refine): strongest where "
+        "the skin is rough (stats.portrait.skin_regions roughness > 1.3), light on the "
+        "nose, round the mouth and on even skin, so features stay distinct. 'brow_tail' "
+        "is the skin by the brows (their fine tail hairs), 'rest' the skin in no other "
+        "region (temples, beside the ears)"))
     micro_dodge_burn: float = Field(0.0, ge=0, le=1, description=(
         "Even small light/dark patches and creases of the skin (luminance only, pores "
         "kept); 1 removes most of them. Needs the 'skin' and 'face' masks"))

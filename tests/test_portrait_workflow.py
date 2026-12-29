@@ -330,3 +330,39 @@ def test_face_mask_reaches_the_near_temple_of_a_turned_head():
     far = (np.abs(xx - (0.5 + 0.12)) < 0.01) & (np.abs(yy - 0.43) < 0.01)
     assert float(m[near].mean()) > 0.5
     assert float(m[far].mean()) < 0.2
+
+
+def _wide_head(n=400, cx=0.5):
+    yy, xx = (np.mgrid[0:n, 0:n] + 0.5) / n
+    img = np.empty((n, n, 3), np.float32)
+    img[:] = _col(0.75, 0.82, 0.95)
+    head = ((xx - cx) / 0.3) ** 2 + ((yy - 0.5) / 0.3) ** 2 <= 1  # skin well past the face
+    img[head] = _col(0.86, 0.66, 0.54)
+    img *= np.random.default_rng(4).normal(1, 0.01, (n, n, 1)).astype(np.float32)
+    return img, xx, yy
+
+
+def _at(m, xx, yy, x, y):
+    return float(m[(np.abs(xx - x) < 0.008) & (np.abs(yy - y) < 0.008)].mean())
+
+
+@pytest.mark.parametrize("turn", [0.0, 0.02])
+def test_face_mask_covers_the_whole_temple(turn):
+    """Mac round 5 (9369, 6000 px): the face mask faded out across the temple, so the
+    bump cluster there got a third of the refine strength and the lit temple almost none.
+    The face reaches over both temples, on a frontal face and on the near side of a
+    turned one, and still not the ear beside the eyes nor the neck."""
+    img, xx, yy = _wide_head()
+    # eyes 0.1 apart (iod 40 px) at y 0.45; a turned head's nose sits toward the far eye
+    marks = {"eye_left": (0.45, 0.45), "eye_right": (0.55, 0.45),
+             "nose": (0.5 + turn, 0.52), "mouth_left": (0.47 + turn / 2, 0.58),
+             "mouth_right": (0.53 + turn / 2, 0.58)}
+    m = portrait_masks(img, [Face.from_landmarks(marks)])["face"]
+    for side in (-1, 1):  # the temples: beside the brow's tail, 1 iod out, above the eyes
+        assert _at(m, xx, yy, 0.5 + side * 0.1, 0.43) > 0.8, side
+        assert _at(m, xx, yy, 0.5 + side * 0.1, 0.405) > 0.8, side
+    # the ear: 1.6 iod out at the eyes (on a turned head the near ear sits further out)
+    if not turn:
+        assert _at(m, xx, yy, 0.5 - 0.16, 0.48) < 0.1
+    assert _at(m, xx, yy, 0.5 + 0.16, 0.48) < 0.1
+    assert _at(m, xx, yy, 0.5, 0.78) < 0.1  # the neck

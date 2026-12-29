@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import Decision, tool
+from lumora.agent.registry import Decision, tool
 from lumora.core.export import ColorSpace, ExportOptions
 
 _CAPTION = Decision("Title, caption and keywords for the file; nothing is written before the "

@@ -2,13 +2,54 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import tool
+from lumora.agent.registry import tool
 
 Point = tuple[float, float]
+
+
+class MasksInput(BaseModel):
+    input_path: str
+    output_dir: str = Field(..., description="Folder for one 16-bit PNG per mask")
+    names: list[str] | None = Field(None, description="Default: every mask available")
+    models: bool = Field(False, description="Use (and on first use download) the mask "
+                                            "models of lumora[masks] and the face detector; "
+                                            "default rules or already-downloaded models")
+
+
+@tool("compute_masks", "Inspect the image only for nonempty checks or final review. "
+      "Semantic masks of a photo (sky, water, vegetation, mountain, "
+      "foreground, subject), depth (0 near, 1 far) and, when it has faces, portrait masks "
+      "(face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead), "
+      "as PNGs, with what decided each and the faces found. Plans use them as local targets "
+      "or {type: named|depth}.",
+      MasksInput, category="single")
+def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
+    import cv2
+    import numpy as np
+
+    from lumora.core.raw import load
+    from lumora.masks.semantic import compute_masks
+
+    ms = compute_masks(load(Path(inp.input_path), half_size=True).data, inp.names,
+                       backend="model" if inp.models else "auto")
+    out = Path(inp.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for k, m in ms.masks.items():
+        p = out / f"{k}.png"
+        cv2.imwrite(str(p), (np.clip(m, 0, 1) * 65535 + 0.5).astype(np.uint16))
+        paths[k] = str(p)
+    faces = [{"box": [round(v, 4) for v in f.box], "score": round(f.score, 3)}
+             for f in ms.faces]
+    from lumora.ai.checks import mask_report
+
+    return {**mask_report(ms.masks), "masks": paths, "decided_by": ms.decided_by, "faces": faces,
+            "face_detection": ms.face_detection}
 
 
 class DetectInput(BaseModel):
