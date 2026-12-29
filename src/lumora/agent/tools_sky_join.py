@@ -7,14 +7,13 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import (
-    Decision,
+from lumora.agent.registry import Decision, tool
+from lumora.agent.tools_common import (
     PreviewOpts,
     _decide,
     _from_request,
     _sky_mask_arg,
     _with_preview,
-    tool,
 )
 
 _DECISION = ("Where the sky sits, its brightness and colour against the land, the skyline when "

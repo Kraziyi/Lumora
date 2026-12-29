@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import Decision, tool
+from lumora.agent.registry import Decision, tool
 
 _DECISION = Decision("Is the result better than the camera's picture, what is damaged, and "
                      "which small corrections repair it.", "qa_review",

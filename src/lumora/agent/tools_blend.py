@@ -8,14 +8,13 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import (
-    Decision,
+from lumora.agent.registry import Decision, tool
+from lumora.agent.tools_common import (
     PrepareFramesInput,
     PreviewOpts,
     _decide,
     _from_request,
     _with_preview,
-    tool,
 )
 
 _DECISION = ("Which frame or combination (mean, max, median, the light of some frames with the "

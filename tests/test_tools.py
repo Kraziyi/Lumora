@@ -165,3 +165,17 @@ def test_mcp_lists_core_tools_with_index(monkeypatch):
         assert any(ln.startswith(f"{n}: ") or ln.endswith(f"-> {n}") for ln in lines), n
     monkeypatch.setenv("LUMORA_MCP_TOOLS", "all")
     assert {t.name for t in tool_list()} == set(REGISTRY)
+
+
+def test_every_tool_module_is_loaded():
+    """`lumora.agent.tools` must import each tools_* module: a forgotten one would drop its
+    tools without any error."""
+    from pathlib import Path
+
+    from lumora import agent
+    from lumora.agent import tools
+
+    files = {p.stem for p in Path(agent.__file__).parent.glob("tools_*.py")}
+    assert files == {n for n in vars(tools) if n.startswith("tools_")}
+    assert {t.fn.__module__.rsplit(".", 1)[1] for t in REGISTRY.values()} == \
+        files - {"tools_common"}

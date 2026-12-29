@@ -472,7 +472,7 @@ def test_the_result_stays_short_for_a_long_sequence():
     ({"focal_length": 10.0}, {"sensor_width_mm": 24.0}, 15.0),
 ])
 def test_the_lens_from_exif_knows_the_sensor(exif, given, full_frame_mm):
-    from lumora.agent.tools import LensInput, _lens
+    from lumora.agent.tools_common import LensInput, _lens
 
     lens = _lens(LensInput(**given), exif, (H, W))
     assert lens.focal_px == pytest.approx(full_frame_mm / 36 * W)
