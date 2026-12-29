@@ -1,8 +1,10 @@
 """Rule-based default grading: used when no model is configured or every model failed.
 
 Deterministic and offline. It does not understand the scene; it only applies per-image
-statistics (auto exposure / highlights / shadows) and a mild white-balance nudge, and
-handles simple prompt keywords so prompt mode still does something sensible.
+statistics (exposure when it is too dark) and handles simple prompt keywords so prompt mode
+still does something sensible. It leaves the colour of the light alone: an average that is
+not grey is mostly the scene (dusk, sunset, sea), and taking part of it out moved 4 of 5 real
+photos away from the photographer's finished version (64 photos, 2026-12-29).
 """
 
 from __future__ import annotations
@@ -49,17 +51,8 @@ class RuleBasedProvider(GradingProvider):
 
     def _auto(self, request: GradingRequest) -> EditPlan:
         y_med = request.stats["luma_percentiles"]["p50"]
-        _, a, b = request.stats["mean_lab"]
         genre = "night" if y_med < 0.12 else "other"
         adjustments: dict = {}
-        # Gentle cast correction on the preview mean; never on night scenes, where a
-        # colour mean says more about light pollution than about the illuminant.
-        if genre != "night":
-            temp = float(np.clip(-b / 60.0, -0.25, 0.25))
-            tint = float(np.clip(-a / 60.0, -0.25, 0.25))
-            cur = request.current.color
-            adjustments["color"] = {"temperature_shift": round(cur.temperature_shift + temp, 3),
-                                    "tint_shift": round(cur.tint_shift + tint, 3)}
         # The start keeps the photographer's exposure; lift it only when the brightest parts
         # say that the photo is underexposed rather than dark on purpose.
         top = request.stats["luma_percentiles"]["p99"]
@@ -72,7 +65,7 @@ class RuleBasedProvider(GradingProvider):
             adjustments["tone"] = {"exposure_ev": round(float(np.clip(light["value"], -0.7,
                                                                       0.7)), 2)}
         # A touch of vibrance and clarity, the usual landscape starting point.
-        adjustments.setdefault("color", {})["vibrance"] = 0.1
+        adjustments["color"] = {"vibrance": 0.1}
         adjustments["presence"] = {"clarity": 0.1}
         # Portraits (#155): only heal obvious shine; no smoothing or sculpting by rule.
         portrait = request.stats.get("portrait") or {}
@@ -85,7 +78,8 @@ class RuleBasedProvider(GradingProvider):
             scene=SceneAnalysis(genre=genre, description="rule-based: no scene understanding"),
             intent="neutral base grade from image statistics",
             adjustments=adjustments, local=local,
-            rationale="exposure from the histogram when too dark, mild cast correction",
+            rationale="exposure from the histogram when too dark, a touch of vibrance and "
+                      "clarity; the colour of the light is kept",
             confidence=0.3)
 
     def _prompt(self, request: GradingRequest) -> EditPlan:

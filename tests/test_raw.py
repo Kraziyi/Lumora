@@ -59,6 +59,46 @@ def test_dng_default_crop_removes_black_border(tmp_path):
     assert f.data[:, 0].mean() > 0.1 and f.data[0].mean() > 0.1
 
 
+@pytest.mark.parametrize("half", [False, True])
+@pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+def test_crop_starts_where_the_camera_says(tmp_path, orientation, half):
+    """The crop is counted from the sensor's edge, the decoded picture starts at its lit area.
+    Mixing them up cut a strip off two sides of Canon photos and showed one on the others."""
+    needs_rawpy()
+    p = tmp_path / "canon.dng"
+    write_synthetic_dng(p, np.ones((120, 160, 3)) * D65 * 0.4, CAM_REC2020,
+                        active=(24, 12, 132, 104), crop=(6, 4, 120, 96), orientation=orientation)
+    data = load(p, half_size=half).data
+    size = (120, 96) if orientation in (6, 8) else (96, 120)
+    assert data.shape[:2] == tuple(v // (2 if half else 1) for v in size)
+    edges = [data[0], data[-1], data[:, 0], data[:, -1]]
+    assert min(float(e.mean()) for e in edges) > 0.1  # nothing black came in
+    old = load(p, half_size=half, old_area=True).data
+    assert old.shape != data.shape or old[0].mean() < 0.01  # upside down: moved, same size
+
+
+def test_old_edits_keep_the_crop_they_were_placed_on(tmp_path):
+    """Spots and masks are positions on the frame: a moved frame would move them."""
+    needs_rawpy()
+    from lumora.ai.session import SESSION_VERSION, EditSession
+
+    p = tmp_path / "canon.dng"
+    write_synthetic_dng(p, np.ones((120, 160, 3)) * D65 * 0.4, CAM_REC2020,
+                        active=(24, 12, 132, 104), crop=(6, 4, 120, 96))
+    s = EditSession.open(p)
+    s.tweak({"tone.exposure_ev": 0.2})
+    assert s.frame().data.shape[:2] == (48, 60)
+    f = s.save()
+    f.write_text(f.read_text("utf-8").replace(SESSION_VERSION, "lumora.session/2"), "utf-8")
+    old = EditSession.open(p)
+    before = load(p, old_area=True).data.shape[:2]
+    assert old.frame().data.shape == load(p, half_size=True, old_area=True).data.shape
+    old.tweak({"tone.exposure_ev": 0.3})  # saved as the new version, still on the old crop
+    again = EditSession.open(p)
+    assert again.state.version == SESSION_VERSION
+    assert again.export(tmp_path / "old.jpg")["size"] == [before[1], before[0]]
+
+
 # ---- 3. CR3 metadata ---------------------------------------------------------------------
 
 def test_cr3_exif(tmp_path):

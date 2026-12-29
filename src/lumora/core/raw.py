@@ -72,12 +72,18 @@ def as_shot_white(rgb_cam: np.ndarray, daylight_mult, as_shot_mult) -> tuple[flo
     return xy_to_temperature_tint(xyz[0] / s, xyz[1] / s)
 
 
-def _crop_box(sizes, shape: tuple[int, int], half: bool) -> tuple[int, int, int, int] | None:
-    """Default crop (left, top, width, height) in output orientation, or None."""
+def _crop_box(sizes, shape: tuple[int, int], half: bool, old: bool = False
+              ) -> tuple[int, int, int, int] | None:
+    """Default crop (left, top, width, height) in output orientation, or None.
+
+    LibRaw counts the crop from the edge of the sensor, but decodes only the lit area, which
+    starts `left_margin`, `top_margin` further in. old: without that, as before 2026-12-29."""
     cw, ch = getattr(sizes, "crop_width", 0), getattr(sizes, "crop_height", 0)
     if not cw or not ch:
         return None
     cl, ct = sizes.crop_left_margin, sizes.crop_top_margin
+    if not old:
+        cl, ct = max(0, cl - sizes.left_margin), max(0, ct - sizes.top_margin)
     if half:
         cl, ct, cw, ch = cl // 2, ct // 2, cw // 2, ch // 2
     full_w, full_h = (sizes.iwidth, sizes.iheight) if half else (sizes.width, sizes.height)
@@ -98,9 +104,11 @@ def _crop_box(sizes, shape: tuple[int, int], half: bool) -> tuple[int, int, int,
 
 
 def decode(path: Path, half_size: bool = False, highlight: Highlight = "clip",
-           demosaic: Demosaic = "ahd", calibration: Calibration | None = None) -> Frame:
+           demosaic: Demosaic = "ahd", calibration: Calibration | None = None,
+           old_area: bool = False) -> Frame:
     """Decode a RAW file to linear float32 in the working space with camera white balance.
-    `calibration`: dark and flat frames, applied to the sensor data first."""
+    `calibration`: dark and flat frames, applied to the sensor data first. `old_area`: the
+    crop that edits made before 2026-12-29 were placed on (see `_crop_box`)."""
     import rawpy  # optional dependency
 
     from lumora.core.color import SRGB_TO_WORK
@@ -134,7 +142,7 @@ def decode(path: Path, half_size: bool = False, highlight: Highlight = "clip",
             white = as_shot_white(rgb_cam, raw.daylight_whitebalance, raw.camera_whitebalance)
         except Exception:  # noqa: BLE001 - metadata is best effort
             white = None
-        box = _crop_box(raw.sizes, cam.shape[:2], half_size)
+        box = _crop_box(raw.sizes, cam.shape[:2], half_size, old_area)
     if box is not None:
         x, y, w, h = box
         cam = cam[y:y + h, x:x + w]
@@ -155,6 +163,7 @@ def load(path: Path, half_size: bool = False, **kw) -> Frame:
         return decode(path, half_size=half_size, **kw)
     from lumora.core.io import read_image
 
+    kw.pop("old_area", None)
     if kw.pop("calibration", None):
         from lumora.core.calibrate import CalibrationError
 
