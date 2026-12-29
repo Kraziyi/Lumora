@@ -1068,3 +1068,18 @@ def test_an_ai_heal_that_would_move_light_by_an_edge_is_refused():
     plain = (_skin_patch(n) * (1 - 0.9 / (1 + np.exp(np.clip((c + 4 - xx) / 1.5, -50, 50))))[
         ..., None]).astype(np.float32)
     assert not ai_heal_refused(plain, spot)
+
+
+def test_session_measures_what_the_face_keeps(portrait_session):
+    """yi 2026-12-28: every "smoother" number needs a "don't lose" pair. A state's metrics
+    say how much of the features' definition and the face's modelling it keeps against
+    the photo, and warn when a smoothing ran the features together."""
+    s, truth = portrait_session
+    n = s.tweak({"retouch.skin_refine": 0.9})
+    kept = s.measure(n.id)["metrics"]["portrait"]
+    assert kept["detail_lost_pct"] < 25 and kept["modelling_lost_pct"] < 20
+    assert not any("definition" in c for c in s.measure(n.id)["checks"])
+    blur = s.tweak({"local": [{"mask": "face", "presence": {"texture": -1.0, "clarity": -1.0}}]})
+    m = s.measure(blur.id)
+    assert m["metrics"]["portrait"]["detail_lost_pct"] > 25
+    assert any("definition" in c for c in m["checks"])

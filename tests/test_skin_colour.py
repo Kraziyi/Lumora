@@ -154,3 +154,25 @@ def test_plan_sets_the_new_sections():
     assert params.calibration.red_hue == 0.2
     assert params.retouch.skin_color_evening == 0.5
     assert params.local[0].selective_color.reds.magenta == -0.2
+
+
+def test_skin_colour_evening_keeps_sunlit_and_shaded_skin_apart():
+    """yi 2026-12-28 (9369, commercial): a pink-orange band ran along the light/shade
+    boundary of a sunlit half face. Evening pulled each side toward a colour mixed from
+    both, though sunlit skin is warmer than skin lit by the sky. Each side keeps its own
+    colour, right up to the edge."""
+    h, w = 160, 320
+    rng = np.random.default_rng(1)
+    lit, shade = col(0.95, 0.76, 0.6), col(0.4, 0.35, 0.4)  # sun vs. blue sky
+    xx = np.mgrid[0:h, 0:w][1]
+    img = np.where((xx < w // 2)[..., None], lit, shade).astype(np.float32)
+    img = (img * rng.normal(1, 0.02, (h, w, 1))).astype(np.float32)
+    masks = {"skin": np.ones((h, w), np.float32)}
+    out = render(img, EditParams(retouch={"skin_color_evening": 0.45}), masks=masks)
+
+    def rg(x):
+        return np.log(x[..., 0] / x[..., 1])
+    for d in (3, 8, 20):
+        for x in (w // 2 - 1 - d, w // 2 + d):
+            assert float(np.median(rg(out)[:, x])) == pytest.approx(
+                float(np.median(rg(img)[:, x])), abs=0.01), (x, d)

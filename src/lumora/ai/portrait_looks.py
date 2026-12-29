@@ -67,13 +67,29 @@ RECIPES: dict[str, Recipe] = {
         "natural cleanup: acne and marks healed, freckles and folds only faded, pores kept",
         {"retouch": {"blemish_removal": 0.5, "freckles": 0.3, "smile_lines": 0.6,
                      "micro_dodge_burn": 0.3, "skin_color_evening": 0.3,
-                     "under_eye": 0.4}}),
+                     "under_eye": 0.4, "skin_refine": 0.0}}),
     "cleanup_commercial": Recipe(
         "commercial beauty cleanup: fainter marks too, freckles and folds clearly lighter, "
         "evener skin; texture still kept, nothing reshaped",
         {"retouch": {"blemish_removal": 0.8, "freckles": 0.85, "smile_lines": 0.9,
                      "micro_dodge_burn": 0.45, "skin_color_evening": 0.45,
-                     "under_eye": 0.5}}),
+                     "under_eye": 0.5, "skin_refine": 0.35}}),
+    "cleanup_refined": Recipe(
+        "high-end beauty retouch: commercial spot cleanup plus refined skin where it is "
+        "rough (bumps, a rough lit cheek or temple), even skin left as it is; the nose, the "
+        "lower lids and round the mouth only lightly, so features stay distinct and the "
+        "face keeps its modelling; nothing reshaped",
+        # Round 4 (Mac): micro D&B pulls the shaded and the lit side together and colour
+        # evening warmed the lifted shade (9390, 9362), so both stay low here; the brow's
+        # fine tail hairs need a lighter touch than the temple beside them. Round 5: 9362
+        # was finished only at micro 0.1 / colour 0.15; the face now reaches over the lit
+        # temples, where full strength smooths sunlit skin flat ("rest" lower).
+        {"retouch": {"blemish_removal": 0.9, "freckles": 0.85, "smile_lines": 0.5,
+                     "micro_dodge_burn": 0.15, "skin_color_evening": 0.2,
+                     "under_eye": 0.4, "skin_refine": 0.85,
+                     "skin_refine_regions": {"nose": 0.3, "under_eyes": 0.25,
+                                             "smile_lines": 0.35, "jaw": 0.6,
+                                             "brow_tail": 0.6, "rest": 0.7}}}),
 }
 
 

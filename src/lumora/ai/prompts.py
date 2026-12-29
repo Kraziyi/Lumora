@@ -127,9 +127,17 @@ def portrait_guide() -> str:
     lines.append("Face cleanup comes first, it matters more than eyes or colour: heal acne "
                  "and spots (blemish_removal), even red/brown marks (skin_color_evening), "
                  "fade folds (retouch.smile_lines) and uneven light (micro_dodge_burn), "
-                 "keep pores. Freckles, moles and folds belong to the person: fade, never "
-                 "erase. Levels: portrait_looks cleanup_natural / cleanup_commercial; when "
-                 "unsure, natural.")
+                 "even rough, bumpy skin (skin_refine works only where skin is rougher than "
+                 "the face's own; set skin_refine_regions from stats.portrait.skin_regions, "
+                 "light on nose, lower lids, mouth), keep pores and features (heed "
+                 "metrics.portrait detail/modelling lost). Freckles, moles and folds "
+                 "belong to the person: fade, never erase. Levels: portrait_looks "
+                 "cleanup_natural / cleanup_commercial / cleanup_refined (high-end); when "
+                 "unsure, natural. On softly lit faces keep micro_dodge_burn <= 0.15 and "
+                 "skin_color_evening <= 0.2 (they lift and warm the shade). A sunlit "
+                 "cluster of bumps is light, not texture: burn it with a small local "
+                 "exposure, as skin_refine only smooths it into a pale patch. "
+                 "Judge the whole face at normal size too.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")
@@ -145,7 +153,7 @@ def portrait_guide() -> str:
                  "cheekbones|lips|jaw|face|skin, ev: -0.5..0.5, side: both|left|right}] "
                  "sculpts with light; dodge only on the side the key light comes from "
                  "(stats.portrait.key_side), never reshape. Portrait stats: skin_zone, "
-                 "lighting_ratio_ev, skin_unevenness_ev, separation_ev.")
+                 "lighting_ratio_ev, skin_unevenness_ev, skin_roughness, separation_ev.")
     lines.append("retouch.shine_reduction tames oily hotspots; retouch.skin_highlight_rolloff "
                  "softens bright skin; mono.enabled with per-hue weights (red/orange lift "
                  "skin) makes B&W. Keep skin presence.clarity >= -0.3, texture >= -0.5.")

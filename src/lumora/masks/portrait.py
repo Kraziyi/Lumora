@@ -12,7 +12,9 @@ five landmarks
 (eyes, nose tip, mouth corners) and the photo's own colours, so it follows head roll and
 needs no segmentation model:
 
-- "face": soft ellipse from hairline to chin; "skin": pixels whose colour matches skin
+- "face": soft ellipse from hairline to chin, widened over the temples; "brows": the
+  brows the photo shows (a dark band above each eye, followed out to its fading tail),
+  else ellipses from the eyes; "skin": pixels whose colour matches skin
   sampled from the face (so neck, ears and hands are included), near a face, without eyes,
   brows and lips;
 - parts placed in the face's own frame (x along the eyes, y down the face, unit = the
@@ -200,6 +202,7 @@ def _ellipse(lx, ly, x0, y0, rx, ry, soft=0.25):
     return 1.0 - _smooth(d, 1.0 - soft, 1.0 + soft)
 
 
+TEMPLE_Y, TEMPLE_RX, TEMPLE_RY = -0.35, 1.12, 0.65  # IOD: the head across the temples
 TURN_GROW = 2.5  # how far the near side of a turned face reaches, per unit of nose offset
 
 
@@ -214,6 +217,10 @@ def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
     rx = np.where(lx * turn < 0, 1.0 + TURN_GROW * abs(turn), 1.0).astype(np.float32)
     face = _ellipse(lx, ly, 0.0, fy0, rx, fry, 0.12)
     both = np.maximum
+    # the temples: a head is wider above the eyes than the ellipse down to the chin, and
+    # the face faded out across them (Mac round 5, 9369: the bump cluster there got a third
+    # of the refine strength); not down to the ears, beside and below the eyes
+    face = both(face, _ellipse(lx, ly, 0.0, TEMPLE_Y, TEMPLE_RX * rx, TEMPLE_RY, 0.12))
     m = {
         "face": face,
         "eyes": both(_ellipse(lx, ly, -0.5, 0, 0.27, 0.15), _ellipse(lx, ly, 0.5, 0, 0.27, 0.15)),
@@ -241,6 +248,139 @@ def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
     inner = _ellipse(lx, ly, 0.0, fy0, 0.78, fry * 0.8, 0.12)
     m["jaw"] = face * (1 - inner) * _smooth(ly, my - 0.1, my + 0.25)
     return m
+
+
+BROW_SEARCH = (-0.9, -0.16)  # IOD, along the face: where a brow can lie above the eye
+BROW_DARK = 0.12  # log2 darker than the skin round it: a brow's hair, not skin
+BROW_SEED = 0.25  # ... clearly darker: the brow's body, where the search starts
+BROW_FIT = 0.07  # IOD: a column's darkest point this close to the arc is the brow
+BROW_TAIL_AROUND = 0.06  # IOD: the skin round a tail's thin band
+BROW_TAIL_DARK = 0.04  # log2 darker than that: still the brow
+
+
+def _fit_brows(ly_img: np.ndarray, skin_like: np.ndarray, f: _Frame, turn: float
+               ) -> np.ndarray | None:
+    """The brows the photo shows (Mac round 5, 9369: the ellipse placed from the eyes sat
+    below the real brow and covered only its inner part, so the faint tail was smoothed as
+    skin). Per column of the face above each eye, the first clearly dark band against the
+    skin round it (the hair above can be darker); a line fitted through the brow's body,
+    robustly, then followed column by column out to the tail and in to the head while a
+    thin faint band stays on it. None when no clear brow is found (fair brows): the
+    ellipses stay."""
+    iod = f.iod
+    # against the skin round it only: dark hair beyond the temple would make it look bright
+    sig = max(1.0, 0.2 * iod)
+    wgt = np.clip(skin_like, 0, 1).astype(np.float32)
+    ref = cv2.GaussianBlur(ly_img * wgt, (0, 0), sig) / np.maximum(
+        cv2.GaussianBlur(wgt, (0, 0), sig), 1e-3)
+    d = np.where(cv2.GaussianBlur(wgt, (0, 0), sig) > 0.05, ly_img - ref, 0.0)
+    d = cv2.GaussianBlur(d, (0, 0), max(0.6, 0.025 * iod))
+    # a fading tail is a thin, faint band: darker than the skin just round it
+    sig_t = max(1.0, BROW_TAIL_AROUND * iod)
+    fine = ly_img - cv2.GaussianBlur(ly_img * wgt, (0, 0), sig_t) / np.maximum(
+        cv2.GaussianBlur(wgt, (0, 0), sig_t), 1e-3)
+    fine = np.where(cv2.GaussianBlur(wgt, (0, 0), sig_t) > 0.05, fine, 0.0)
+    fine = cv2.GaussianBlur(fine, (0, 0), max(0.6, 0.012 * iod))
+    h, w = d.shape
+    out = np.zeros((h, w), np.float32)
+    rows = np.linspace(*BROW_SEARCH, 49)
+    found = 0
+    for sg in (-1, 1):
+        reach = 1.15 * ((1.0 + TURN_GROW * abs(turn)) if sg * turn < 0 else 1.0)
+        cols = sg * np.linspace(0.1, reach, 40)
+        gx, gy = np.meshgrid(cols, rows)
+        px = f.cx + iod * (gx * f.ux - gy * f.uy)
+        py = f.cy + iod * (gx * f.uy + gy * f.ux)
+        inside = (px >= 0) & (px < w) & (py >= 0) & (py < h)
+        prof = cv2.remap(d, px.astype(np.float32), py.astype(np.float32), cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+        prof = np.where(inside, prof, 0.0)
+        tail = np.where(inside, cv2.remap(fine, px.astype(np.float32), py.astype(np.float32),
+                                          cv2.INTER_LINEAR), 0.0)
+        # per column the first clear valley above the eye: the hair above the brow can be
+        # darker still, but the brow comes first
+        valley = (prof[1:-1] < prof[:-2]) & (prof[1:-1] <= prof[2:]) & (-prof[1:-1] > BROW_SEED)
+        valley = np.vstack([np.zeros((1, len(cols)), bool), valley,
+                            np.zeros((1, len(cols)), bool)])
+        last = len(rows) - 1 - np.argmax(valley[::-1], 0)
+        at = np.where(valley.any(0), last, prof.argmin(0))
+        depth = np.where(valley.any(0), -prof[at, np.arange(len(cols))], 0.0)
+        # seed: the brow's body above the eye, the darkest band there
+        body = np.nonzero((np.abs(cols) >= 0.25) & (np.abs(cols) <= 0.6)
+                          & (depth > BROW_DARK))[0]
+        if len(body) < 6:
+            continue
+        x, y, dw = cols[body], rows[at[body]], depth[body]
+        keep = np.ones(len(x), bool)
+        for _ in range(4):  # robust: columns off the arc drop out
+            c = np.polyfit(x[keep], y[keep], 1, w=dw[keep])
+            keep = np.abs(np.polyval(c, x) - y) < BROW_FIT
+            if keep.sum() < 5:
+                break
+        if keep.sum() < 5:
+            continue
+        on = np.zeros(len(cols), bool)
+        yat = np.full(len(cols), np.nan)
+        on[body[keep]] = True
+        yat[body[keep]] = y[keep]
+        step = rows[1] - rows[0]
+        win = max(1, int(round(BROW_FIT / step)))
+        # follow the arc out to the tail and in to the head, column by column: the darkest
+        # valley near where the brow so far points (hair beyond the temple is darker, but
+        # off the arc; a fading tail is only a shallow valley)
+        for order in (range(int(body[keep].max()) + 1, len(cols)),
+                      range(int(body[keep].min()) - 1, -1, -1)):
+            miss = 0
+            for i in order:
+                sel = on.copy()
+                deg = 2 if sel.sum() >= 10 else 1
+                c = np.polyfit(cols[sel], yat[sel], deg)
+                r0 = int(round((np.polyval(c, cols[i]) - rows[0]) / step))
+                lo_r, hi_r = max(1, r0 - win), min(len(rows) - 1, r0 + win + 1)
+                if lo_r >= hi_r:
+                    break
+                k = lo_r + int(np.argmin(tail[lo_r:hi_r, i]))
+                v = tail[k, i]
+                a_ = tail[max(0, k - win - 1), i]
+                b_ = tail[min(len(rows) - 1, k + win + 1), i]
+                # a thin valley across the column, not an edge running on into the hair
+                if -v > BROW_TAIL_DARK and v < a_ - 0.5 * BROW_TAIL_DARK \
+                        and v < b_ - 0.5 * BROW_TAIL_DARK:
+                    on[i], yat[i], at[i], miss = True, rows[k], k, 0
+                else:
+                    miss += 1
+                    if miss > 2:
+                        break
+        idx = np.nonzero(on)[0]
+        lo, hi = int(idx.min()), int(idx.max())
+        if hi - lo < 6:
+            continue
+        c = np.polyfit(cols[on], yat[on], 2)
+        # thickness: how far each column stays darker than half its darkest, round it
+        half = []
+        for i in idx:
+            k, v = at[i], prof[at[i], i]
+            if v > -BROW_DARK:
+                continue
+            up = k
+            while up > 0 and prof[up - 1, i] < 0.5 * v:
+                up -= 1
+            dn = k
+            while dn < len(rows) - 1 and prof[dn + 1, i] < 0.5 * v:
+                dn += 1
+            half.append((dn - up + 1) * step / 2)
+        th = float(np.clip(np.median(half), 0.035, 0.12)) if half else 0.06
+        inner, outer = sorted((abs(float(cols[lo])), abs(float(cols[hi]))))
+        lx, lyy = f.local(*np.meshgrid(np.arange(w) + 0.5, np.arange(h) + 0.5))
+        al = np.abs(lx)
+        along = np.clip((al - inner) / max(outer - inner, 1e-6), 0, 1)
+        thick = th * (1.25 - 0.5 * np.clip((along - 0.6) / 0.4, 0, 1))
+        dist = np.abs(lyy - np.polyval(c, lx)) / thick
+        span = _smooth(al, inner - 0.04, inner + 0.02) * (1 - _smooth(al, outer - 0.02,
+                                                                       outer + 0.05))
+        out = np.maximum(out, (1 - _smooth(dist, 0.8, 1.3)) * span * (sg * lx > 0))
+        found += 1
+    return out if found else None
 
 
 # ---- masks ---------------------------------------------------------------------------------
@@ -326,12 +466,15 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     near = np.zeros((sh, sw), np.float32)
     lab = rgb_to_lab(np.asarray(small, np.float32))
     skin_c = np.zeros((sh, sw), np.float32)
+    ly_small = np.log2(np.maximum(luminance(small), 1e-6)).astype(np.float32)
     for face in faces:
         f = _frame(face.landmarks, sw, sh)
         lx, ly = f.local(xx, yy)
         parts = _parts(f, lx, ly)
         for k, v in parts.items():
-            acc[k] = np.maximum(acc[k], v)
+            if k != "brows":  # below: the brow the photo shows, where there is one
+                acc[k] = np.maximum(acc[k], v)
+        brows = parts["brows"]
         feature = np.maximum.reduce([parts["eyes"], parts["brows"], parts["lips"]])
         core = _ellipse(lx, ly, 0.0, 0.3, 0.7, 0.9, 0.05)
         sample = (core > 0.5) & (feature < 0.05)
@@ -347,6 +490,10 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
                             max(3, int(round(LIT_BODY * f.iod))))
         if like is not None:
             skin_c = np.maximum(skin_c, like)
+            fitted = _fit_brows(ly_small, like, f, float(np.clip(f.nose[0], -0.4, 0.4)))
+            if fitted is not None:
+                brows = fitted
+        acc["brows"] = np.maximum(acc["brows"], brows)
         r = np.hypot(lx, (ly - 0.6) / 1.6)  # within a few face sizes (neck, hands)
         near = np.maximum(near, 1.0 - _smooth(r, 3.0, 5.0))
     mouth = acc["lips"]
