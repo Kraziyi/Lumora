@@ -9,6 +9,7 @@ A new task fails `test_every_task_has_an_example` until an example request is ad
 """
 
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -308,7 +309,9 @@ def test_external_round_trip(example, tmp_path):
     assert t2.dump(req2)[0] == task.dump(req)[0]
     assert t2.dump(req2)[1] == task.dump(req)[1]
     info = external.describe(d)
-    assert info["task"] == task.name and len(info["images"]) == len(task.dump(req)[1])
+    # the folder shows exactly what a built-in provider sees; what else `load` needs stays aside
+    shown = [Path(p).read_bytes() for p in info["images"]]
+    assert info["task"] == task.name and shown == task.message(req)[1]
 
 
 def test_any_vlm_can_answer_with_one_repair_round(example):

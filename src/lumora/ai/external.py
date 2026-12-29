@@ -7,6 +7,7 @@ cloud model uses Lumora. `prepare` writes everything the AI needs into a request
     message.md        this request: statistics, current parameters, photographer's prompt
     schema.json       JSON schema of the answer
     image_0.jpg ...   the downscaled preview(s) to look at
+    original_0.jpg .. what they were made from, when the task shows them on a sheet
     request.json      serialised request (for validation on submit)
 
 `submit` parses and validates the answer with the task's own `parse`/`check`, exactly as for
@@ -60,17 +61,23 @@ def prepare(task: AITask | str, req: Any, root: Path,
     task = get_task(task) if isinstance(task, str) else task
     from lumora.ai.privacy import note_once, outgoing
 
-    data, images = task.dump(req)
+    data, kept = task.dump(req)
+    text, images = task.message(req)
+    same = kept == images
     images = outgoing(images)  # whoever answers may be anywhere
     note = note_once(images)
     d = Path(root) / _new_id(task.name)
     d.mkdir(parents=True)
-    names = []
-    for i, img in enumerate(images):
-        name = f"image_{i}.jpg"
-        (d / name).write_bytes(img)
-        names.append(name)
-    text, _ = task.message(req)
+
+    def write(prefix: str, pictures: list[bytes]) -> list[str]:
+        for i, img in enumerate(pictures):
+            (d / f"{prefix}_{i}.jpg").write_bytes(img)
+        return [f"{prefix}_{i}.jpg" for i in range(len(pictures))]
+
+    names = write("image", images)
+    # A task may show its pictures in another form than it needs to load the request again
+    # (many crops as one sheet): then the originals stay beside it, for `load` only.
+    archived = {} if same else {"original_images": write("original", outgoing(kept))}
     (d / "instructions.md").write_text(task.system(), encoding="utf-8")
     # Hash the same newline-normalised snapshot that describe() reads back.
     instructions = (d / "instructions.md").read_text(encoding="utf-8")
@@ -84,7 +91,7 @@ def prepare(task: AITask | str, req: Any, root: Path,
     (d / "schema.full.json").write_text(json.dumps(schema, indent=2), encoding="utf-8")
     (d / "request.json").write_text(json.dumps({
         "task": task.name, "created": datetime.now().isoformat(timespec="seconds"),
-        "images": names, "request": data, "context": context or {},
+        **archived, "images": names, "request": data, "context": context or {},
         **({"privacy_note": note} if note else {}),
     }, indent=2, default=str), encoding="utf-8")
     return d
@@ -94,7 +101,7 @@ def load(request_dir: Path) -> tuple[AITask, Any, dict[str, Any]]:
     d = Path(request_dir)
     meta = json.loads((d / "request.json").read_text(encoding="utf-8"))
     task = get_task(meta["task"])
-    images = [(d / n).read_bytes() for n in meta["images"]]
+    images = [(d / n).read_bytes() for n in meta.get("original_images", meta["images"])]
     return task, task.load(meta["request"], images), meta.get("context", {})
 
 

@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import pytest
 
-from tests.e2e.conftest import jpeg_with_exif, scene_rgb, write_dng
+from tests.e2e.conftest import jpeg_with_exif, plan_answer, scene_rgb, write_dng
 
 pytestmark = pytest.mark.e2e
 
@@ -793,3 +793,20 @@ def test_j18_star_trails_drawn_on_to_a_chosen_angle(cli, tmp_path):
     assert short["extended"]["rejected"] and "already" in short["extended"]["reason"]
     assert (tmp_path / "again.tif").is_file()
     assert not list(tmp_path.glob("again_extended*"))
+
+
+def test_j19_one_edit_for_a_scene(cli, tmp_path):
+    """Three photos of one scene: one request, one plan, all three edited and on one sheet."""
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import detail_scene
+
+    img = detail_scene()
+    files = [str(write_linear_tiff(img * gain, tmp_path / f"photo{i}.tif"))
+             for i, gain in enumerate((.5, .6, .7))]
+    args = {"files": files}
+    start = cli("tool", "run", "edit_batch", json.dumps(args)).json()
+    assert len(start["requests"]) == 1
+    args["answers"] = [{"request": start["requests"][0]["request"],
+                        "answer": plan_answer({"tone": {"contrast": .25}})}]
+    result = cli("tool", "run", "edit_batch", json.dumps(args)).json()
+    assert len(result["photos"]) == 3 and Path(result["images"][0]).is_file()

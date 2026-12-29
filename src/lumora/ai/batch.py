@@ -88,6 +88,26 @@ def sync_heal(src: EditSession, target: EditSession, scene: bool
     return own + new, info
 
 
+def carried_locals(src: EditSession, target: EditSession) -> tuple[list, list[int]]:
+    """The source's local adjustments that find their place on the target by themselves (sky,
+    foreground, a brightness range, a gradient), and the indices of those that do not: areas
+    drawn, circled or cut out on the source photo."""
+    from lumora.masks.render import named_in
+    from lumora.masks.spec import BrushMask, RadialGradientMask
+
+    own, there = src._own_masks(), target.masks()
+    take, left = [], []
+    for i, x in enumerate(src.current().local):
+        placed = not isinstance(x.mask, str) and any(
+            isinstance(c.shape, (BrushMask, RadialGradientMask)) for c in x.mask.components)
+        names = named_in(x.mask)
+        if placed or names & own.keys() or names - there.keys():
+            left.append(i)
+        else:
+            take.append(x)
+    return take, left
+
+
 def _sections(only: list[str] | None, exclude: list[str] | None) -> list[str]:
     for s in (only or []) + (exclude or []):
         if s not in SECTIONS:
@@ -170,16 +190,22 @@ def match_skin_colour(session: EditSession, params: EditParams,
 
 
 def sync(source: Path | str, targets: list[Path | str], only: list[str] | None = None,
-         exclude: list[str] | None = None, match_skin: bool = False
+         exclude: list[str] | None = None, match_skin: bool = False, *, match_look: bool = False
          ) -> list[dict[str, Any]]:
     """Copy the chosen sections of SOURCE's HEAD onto each target as a `sync` state;
-    with `match_skin`, then match each target's skin colour to the source's."""
+    with `match_skin`, then match each target's skin colour to the source's, with
+    `match_look` its brightness and white balance, and take the local adjustments that find
+    their place by themselves (photos of one scene)."""
     sections = _sections(only, exclude)
     src = EditSession.open(source)
     if src.state.head is None:
         raise ValueError(f"{Path(source).name} has no edits to sync")
     src_params = src.current().model_dump(mode="json")
     ref = skin_ab(src, src.current()) if match_skin else None
+    if match_look:
+        from lumora.ai.scenes import match_scene, signature
+
+        look = signature(src, src.current())
     out = []
     for target in targets:
         if Path(target).resolve() == Path(source).resolve():
@@ -196,6 +222,11 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
             if "heal" in sections:
                 spots, healed = sync_heal(src, t, scene="heal" in (only or []))
                 d["heal"] = [s.model_dump(mode="json") for s in spots]
+            left: list[int] = []
+            if match_look and "local" not in sections:
+                take, left = carried_locals(src, t)
+                if take:
+                    d["local"] = [x.model_dump(mode="json") for x in take]
             params = EditParams.model_validate(d)
             kept = [p for p in changed_paths(before, params) if is_locked(p, t.state.locks)]
             if kept:  # restore locked fields from the target
@@ -208,6 +239,8 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
                         a, b = a[k], b[k]
                     a[leaf] = b[leaf]
                 params = EditParams.model_validate(tmp)
+            if match_look:
+                params = match_scene(t, params, look)
             skin_info = None
             if match_skin:
                 if ref is None:
@@ -221,6 +254,8 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
             node.changed = changed_paths(before, params)
         item = {"image": str(target), "node": node.id, "changed": node.changed[:20],
                 "kept_locked": kept}
+        if left:
+            item["local_left_out"] = left
         if healed:
             if "heal" in kept:
                 healed = {"added": 0, "notes": ["heal is locked on this photo"]}
