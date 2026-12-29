@@ -1,8 +1,9 @@
 """Mac rounds 6-8 (9362): a finger lying across the face counted as face and as skin, so
 the face's retouch ran over it (a greyish nail tip, the check flagged it). Telling a hand
 from the face by rule failed twice (a missed thumb, a false strip on a lit cheek), so the
-model, which sees the photo, points at it: retouch.not_face. The skin surface under each
-point, up to its hard outline, leaves the face, the skin and the face's parts."""
+model, which sees the photo, outlines it: retouch.not_face. A split by light could not
+follow it either (the finger's outline is broken where it meets the face), so the drawn
+outline is snapped to the hand's edge; what it holds leaves the face, skin and parts."""
 
 import cv2
 import numpy as np
@@ -29,16 +30,21 @@ def _finger_scene():
     bar |= (xx - x0) ** 2 + (yy - end) ** 2 < half ** 2
     out = img.copy()
     out[bar] = img[bar] * np.float32(2.6)
-    return out, masks, bar, (x0 / N, (tip + 1.5 * half) / N), lm
+    # drawn loosely round it, as a model would from a preview
+    m = 1.35 * half
+    loose = [((x0 + dx) / N, (yv) / N) for dx, yv in
+             ((-m, tip - m), (m, tip - m), (m, end + m), (-m, end + m))]
+    return out, masks, bar, loose, lm
 
 
 def test_the_skin_under_a_not_face_point_leaves_the_face_masks():
     img, masks, bar, at, lm = _finger_scene()
     assert masks["face"][bar].mean() > 0.5  # the rule masks take it for face
     cut = without_not_face(img, masks, [at])
+    core = cv2.erode(bar.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     for k in ("face", "skin", "cheekbones"):
         if k in masks:
-            assert cut[k][bar].max() < 0.05, k
+            assert cut[k][core].max() < 0.05, k
     away = masks["face"] > 0.5
     ys, xs = np.nonzero(bar)
     away[ys.min() - 30:ys.max() + 30, xs.min() - 30:xs.max() + 30] = False  # clear of it
@@ -46,11 +52,14 @@ def test_the_skin_under_a_not_face_point_leaves_the_face_masks():
     assert cut["background"] is masks["background"]  # other masks untouched
 
 
-def test_a_point_on_the_face_itself_changes_nothing():
+def test_the_outline_drawn_is_snapped_to_the_finger():
     img, masks, bar, at, lm = _finger_scene()
-    cheek = (lm["eye_left"][0], lm["eye_left"][1] + 0.12)
-    cut = without_not_face(img, masks, [cheek])
-    assert all(cut[k] is masks[k] for k in masks)
+    cut = without_not_face(img, masks, [at])
+    inside = np.zeros((N, N), np.uint8)
+    cv2.fillPoly(inside, [np.round(np.array(at) * N).astype(np.int32)], 1)
+    beside = (inside > 0) & (cv2.dilate(bar.astype(np.uint8), np.ones((9, 9), np.uint8)) == 0)
+    assert beside.sum() > 200  # face skin the loose outline holds beside the finger
+    assert cut["face"][beside].mean() > 0.9  # it stays face
 
 
 def test_the_face_retouch_leaves_a_finger_marked_not_face_alone():

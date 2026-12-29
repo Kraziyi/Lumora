@@ -462,12 +462,12 @@ most 0.06 of the width, optional `strength`).
 ## A hand on the face
 
 The face and skin masks take a hand or finger lying over the face for face, so the face's
-retouch would run over it (a greyish nail tip on 9362). A plan puts a point on it in
-`retouch.not_face` (up to 8 points, x, y in 0..1).
+retouch would run over it (a greyish nail tip on 9362). A plan draws an outline round the part
+on the face in `retouch.not_face` (up to 4 outlines of 3-16 points, x, y in 0..1).
 
-- The skin under each point is followed up to its hard outline, the same split the dodge and
-  burn uses. That surface leaves the face, the skin and the face's parts, nails included.
-- A point whose surface covers most of the face changes nothing.
+- The outline is snapped to the hand's own edge, within 3 % of the face size of the line
+  drawn (GrabCut on the area round it, at most 512 px, so previews and the full size agree).
+- What it holds, nails included, leaves the face, the skin and the face's parts.
 
 ## Birds (#118-#121)
 
