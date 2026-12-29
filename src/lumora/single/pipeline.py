@@ -48,16 +48,24 @@ def _load_sized(src: Path, max_side: int | None):
     return frame, img
 
 
-def _credit(src: Path, opts: ExportOptions, config: ExportConfig,
+def _relit(params: EditParams) -> str:
+    """Names what was done to the light: some competitions restrict it (issue #125)."""
+    done = sorted(params.light.model_dump(exclude_defaults=True).keys()
+                  & {"sculpt", "haze", "rays", "glow"})
+    return f"Light reshaped: {', '.join(done)}" if done else ""
+
+
+def _credit(src: Path, params: EditParams, opts: ExportOptions, config: ExportConfig,
             caption: dict[str, Any] | None, private_words: list[str] | None
             ) -> tuple[Credit, bool, str | None]:
     """What to write about the photo, whether to leave its position out, and why."""
     cap = caption or {}
-    notes = [read_note(src), f"Enlarged {opts.upscale}x (Lanczos)" if opts.upscale > 1 else ""]
+    notes = [*read_note(src).split("; "), _relit(params),
+             f"Enlarged {opts.upscale}x (Lanczos)" if opts.upscale > 1 else ""]
     credit = Credit(title=cap.get("title", ""), caption=cap.get("caption", ""),
                     keywords=clean_keywords(cap.get("keywords", [])), author=config.author,
                     copyright=config.copyright, contact=config.contact,
-                    note="; ".join(n for n in notes if n))
+                    note="; ".join(dict.fromkeys(n for n in notes if n)))
     strip, why = gps_decision(
         read_gps(src), opts.strip_gps,
         [credit.title, credit.caption, *credit.keywords, *(private_words or [])], config)
@@ -84,7 +92,7 @@ def export_layers(src: Path | str, params: EditParams, dst: Path | str,
     config = load_export_config(src.parent) if config is None else config
     frame, img = _load_sized(src, opts.max_side)
     final = render(img, params, masks=masks, meta=frame.exif, device=device)
-    credit, strip, why = _credit(src, opts, config, caption, private_words)
+    credit, strip, why = _credit(src, params, opts, config, caption, private_words)
     names: list[dict[str, Any]] = []
 
     def noted(layers: Iterable[PsdLayer]) -> Iterator[PsdLayer]:
@@ -143,7 +151,7 @@ def export_file(src: Path | str, params: EditParams, dst: Path | str,
     if jpeg and max(out.shape[:2]) > MAX_JPEG_SIDE:
         raise ValueError(f"a JPEG side can be at most {MAX_JPEG_SIDE} pixels; use .tif")
 
-    credit, strip, why = _credit(src, opts, config, caption, private_words)
+    credit, strip, why = _credit(src, params, opts, config, caption, private_words)
     if why:
         notes.append(why)
     dst.parent.mkdir(parents=True, exist_ok=True)
