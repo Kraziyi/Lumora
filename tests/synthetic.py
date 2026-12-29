@@ -6,6 +6,8 @@ unit tests (they are not committed).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import cv2
 import numpy as np
 
@@ -60,13 +62,15 @@ def star_field(h: int = 128, w: int = 128, n: int = 60, fwhm: float = 2.5,
 
 def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
                         neutral=(1.0, 1.0, 1.0), crop=None, black: int = 512,
-                        white: int = 16383) -> None:
+                        white: int = 16383, sensor=None, exif: dict | None = None) -> None:
     """Write a minimal Bayer (RGGB) DNG that LibRaw can decode.
 
     scene_xyz: H x W x 3 scene colours in CIE XYZ (D65-relative, Y of white = 1).
     cam_from_xyz: 3x3 camera matrix (DNG ColorMatrix1, calibrated for D65).
     neutral: AsShotNeutral, the camera's raw response to the scene white.
     crop: (left, top, width, height) DefaultCrop; pixels outside it are written black.
+    sensor: function(raw counts, float) -> raw counts, to add what a real sensor and lens do.
+    exif: exposure_time, f_number, focal_length (numbers), iso, when ("Y:m:d H:M:S").
     """
     import tifffile
 
@@ -82,7 +86,10 @@ def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
     cfa[0::2, 1::2] = cam[0::2, 1::2, 1]
     cfa[1::2, 0::2] = cam[1::2, 0::2, 1]
     cfa[1::2, 1::2] = cam[1::2, 1::2, 2]
-    data = (black + cfa * (white - black)).astype(np.uint16)
+    data = black + cfa * (white - black)
+    if sensor is not None:
+        data = np.clip(sensor(data), 0, white)
+    data = data.astype(np.uint16)
 
     def srat(vals, den=10000):
         return tuple(v for x in vals for v in (int(round(x * den)), den))
@@ -106,15 +113,47 @@ def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
         mask[y:y + ch, x:x + cw] = False
         data[mask] = black
         tags += [(50719, "2I", 2, (x, 1, y, 1), True), (50720, "2I", 2, (cw, 1, ch, 1), True)]
+    if exif:
+        tags.append((34666, "I", 1, 0, True))  # stands in for ExifIFD, see _append_exif
     tifffile.imwrite(str(path), data, photometric=32803, extratags=tags, subfiletype=0)
+    if exif:
+        _append_exif(path, exif)
 
 
-def _tiff_ifd(entries: list[tuple[int, int, object]]) -> bytes:
-    """Little-endian TIFF with one IFD. entries: (tag, type, value); types 2, 3, 5 only."""
+def _append_exif(path, exif: dict) -> None:
+    """Write an EXIF block at the end of a TIFF whose tag 34666 keeps the place of
+    ExifIFD (34665), which tifffile does not write."""
+    import struct
+
+    import tifffile
+
+    def ratio(v):
+        return round(v * 1000), 1000
+
+    entries = [(tag, typ, ratio(exif[k]) if typ == 5 else exif[k]) for tag, typ, k in (
+        (0x829A, 5, "exposure_time"), (0x829D, 5, "f_number"), (0x8827, 3, "iso"),
+        (0x9003, 2, "when"), (0x920A, 5, "focal_length")) if k in exif]
+    with tifffile.TiffFile(str(path)) as tif:
+        tag = tif.pages[0].tags[34666]
+        entry, at = tag.offset, tag.valueoffset
+    with open(path, "r+b") as fh:
+        start = fh.seek(0, 2)
+        start += start % 2
+        fh.seek(start)
+        fh.write(_tiff_ifd(entries, start)[8:])  # without the file header
+        fh.seek(at)
+        fh.write(struct.pack("<I", start))
+        fh.seek(entry)
+        fh.write(struct.pack("<H", 34665))
+
+
+def _tiff_ifd(entries: list[tuple[int, int, object]], start: int = 8) -> bytes:
+    """Little-endian TIFF with one IFD. entries: (tag, type, value); types 2, 3, 5 only.
+    start: where in the file the IFD will stand."""
     import struct
 
     n = len(entries)
-    data_off = 8 + 2 + 12 * n + 4
+    data_off = start + 2 + 12 * n + 4
     head, tail = b"", b""
     for tag, typ, val in sorted(entries):
         if typ == 2:
@@ -341,6 +380,26 @@ def night_sequence(n: int = 6, h: int = 120, w: int = 160, n_stars: int = 120,
         rgb = np.clip(img, 0, None)[..., None] * np.array([0.9, 1.0, 1.1], np.float32)
         frames.append(rgb.astype(np.float32))
     return frames, mask
+
+
+def night_arch(n: int = 8, h: int = 240, w: int = 320, n_stars: int = 1500, noise: float = 0.002,
+               seed: int = 0) -> tuple[list[np.ndarray], np.ndarray]:
+    """Stars turning behind a brown rock wall that rises on the right and has an opening with
+    sky in it. Returns (frames, true sky 0/1)."""
+    sky, _ = night_sequence(n, h, w, n_stars, fwhm=2.0, rot_deg=1.0, shift=(3.0, 1.5),
+                            noise=noise, sky=0.03, seed=seed, horizon=False)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    edge = h * (0.45 - 0.3 * np.clip((xx - 0.7 * w) / (0.3 * w), 0, 1) ** 2)
+    hole = ((xx - 0.4 * w) / (0.16 * w)) ** 2 + ((yy - 0.7 * h) / (0.13 * h)) ** 2 < 1
+    mask = ((yy < edge) | hole).astype(np.float32)
+    rng = np.random.default_rng(seed + 1)
+    tex = cv2.GaussianBlur(rng.uniform(0.5, 1.5, (h, w)).astype(np.float32), (0, 0), 1.5)
+    rock = tex[..., None] * np.array([0.036, 0.026, 0.016], np.float32)
+    out = []
+    for f in sky:
+        grain = rng.normal(0, noise, f.shape).astype(np.float32)
+        out.append(np.where(mask[..., None] > 0, f, np.clip(rock + grain, 0, None)))
+    return out, mask
 
 
 def add_streak(frame: np.ndarray, p0: tuple[float, float], p1: tuple[float, float],
@@ -674,7 +733,9 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
                    seed: int = 0, light_ev: float | None = None, blotches: float = 0.0,
                    hotspot: bool = False, blemishes: int = 0, mole: bool = False,
                    wrinkle: bool = False, pores: float = 0.0, under_eye: float = 0.0,
-                   stray_hairs: int = 0) -> tuple[np.ndarray, dict]:
+                   stray_hairs: int = 0, freckles: int = 0, long_hair: bool = False,
+                   backdrop: tuple[float, float, float] | None = None,
+                   smile_lines: float = 0.0) -> tuple[np.ndarray, dict]:
     """A head-and-shoulders "portrait": grey-blue wall, dark hair, skin-coloured face and neck,
     darker shirt, eyes (white sclera, dark iris), brows, red lips and, with `open_mouth`,
     white teeth. The face may be rolled by `roll_deg` (clockwise in the image).
@@ -686,7 +747,12 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     on the forehead; `pores`: amplitude of fine skin texture (relative). `under_eye`:
     depth of bluish dark circles under the eyes (0.25 = a quarter darker at the centre);
     `stray_hairs`: that many thin dark hair strands, alternately over the backdrop beside
-    the head and across the face.
+    the head and across the face. `freckles`: that many small brown freckles in a cluster
+    across the nose and upper cheeks (as dark as a mole's edge, but small and many).
+    `long_hair`: hair also falls beside the neck over the shoulders; `backdrop`: the wall's
+    sRGB colour instead of grey-blue (e.g. a bright warm sky behind a backlit head).
+    `smile_lines`: depth of the nasolabial folds, a soft shadow from each nose wing to
+    beyond the mouth corner with a darker crease line in it (truth "smile_lines").
 
     Returns the linear working-space image and a truth dict: boolean masks "skin", "face",
     "eyes", "brows", "lips", "teeth" and "background", and "landmarks" (normalised (x, y) of
@@ -727,9 +793,13 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     teeth = ell(0, 1.05, 0.28, 0.06) if open_mouth else np.zeros_like(lips)
 
     img = np.empty((h, w, 3), np.float32)
-    img[:] = col(0.55, 0.6, 0.66)
+    img[:] = col(*(backdrop or (0.55, 0.6, 0.66)))
     img[hair] = col(0.18, 0.12, 0.08)
     img[shirt] = col(0.2, 0.25, 0.35)
+    if long_hair:
+        hair = hair | ((np.abs(lx) > 0.85) & (np.abs(lx) < 1.6) & (ly > -0.3) & (ly < 3.4)
+                       & ~face & ~neck)
+        img[hair] = col(0.18, 0.12, 0.08)
     skin = (face | neck) & ~shirt
     shade = 1.0 - 0.08 * np.clip(lx / 1.2, -1, 1)  # light from the left
     if light_ev is not None:
@@ -766,6 +836,26 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
         else:
             gain = np.stack([1 - 0.05 * bump, 1 - 0.25 * bump, 1 - 0.2 * bump], -1)
         img = np.where(skin[..., None], img * gain, img)
+    freckle_at: list[tuple[float, float]] = []
+    tries = 0
+    while len(freckle_at) < freckles and tries < 4000:
+        tries += 1
+        x0, y0 = rng2.uniform(-0.55, 0.55), rng2.uniform(0.25, 0.65)
+        if abs(x0) < 0.16 and y0 > 0.5:  # not on the nostrils
+            continue
+        px, py = pt(x0, y0)
+        ix, iy = int(px * w), int(py * h)
+        if not (0 <= ix < w and 0 <= iy < h) or not free[iy, ix]:
+            continue
+        if any(np.hypot(px - q[0], py - q[1]) * w < 0.09 * iod
+               for q in freckle_at + [(a, b) for a, b, *_ in spots]):
+            continue
+        freckle_at.append((px, py))
+    for px, py in freckle_at:
+        sig = 0.011 * iod
+        bump = np.exp(-((xx - px * w) ** 2 + (yy - py * h) ** 2) / (2 * sig * sig))
+        gain = np.stack([1 - 0.42 * bump, 1 - 0.48 * bump, 1 - 0.52 * bump], -1)
+        img = np.where(skin[..., None], img * gain, img)
     mole_at = None
     if mole:
         mole_at = pt(-0.62, 0.55)
@@ -775,6 +865,19 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     if wrinkle:
         crease = (np.abs(ly + 0.62) < 0.75 / iod) & (np.abs(lx) < 0.35)
         img[crease] = img[crease] * 0.8
+    folds = np.zeros((h, w), np.float32)
+    if smile_lines:
+        for sg in (-1, 1):
+            # segment from the nose wing (0.3, 0.68) to past the mouth corner (0.5, 1.2)
+            ax_, ay_, bx_, by_ = sg * 0.3, 0.68, sg * 0.5, 1.2
+            vx_, vy_ = bx_ - ax_, by_ - ay_
+            t = np.clip(((lx - ax_) * vx_ + (ly - ay_) * vy_) / (vx_ * vx_ + vy_ * vy_), 0, 1)
+            dist = np.hypot(lx - (ax_ + t * vx_), ly - (ay_ + t * vy_))
+            band = np.exp(-(dist / 0.05) ** 2) * np.sin(np.pi * np.clip(t * 1.1, 0, 1))
+            line = np.exp(-(dist / 0.012) ** 2) * (t < 0.9)
+            folds = np.maximum(folds, np.clip(0.7 * band + 0.3 * line, 0, 1))
+        folds *= skin
+        img = img * (1 - smile_lines * folds)[..., None].astype(np.float32)
     circles = np.zeros((h, w), np.float32)
     if under_eye:
         for sx_ in (-0.5, 0.5):
@@ -830,8 +933,9 @@ def portrait_scene(h: int = 256, w: int = 256, roll_deg: float = 0.0, open_mouth
     return np.clip(img, 0, None).astype(np.float32), {
         "skin": skin_t, "face": face, "eyes": eyes, "brows": brows, "lips": lips & ~teeth,
         "teeth": teeth, "background": ~(face | hair | neck | shirt), "landmarks": marks,
-        "shine": shine, "blemishes": spots, "mole": mole_at, "wrinkle": crease,
-        "under_eye": circles > 0.3, "hairs": strands}
+        "shine": shine, "hair": hair, "blemishes": spots, "freckles": freckle_at,
+        "mole": mole_at, "wrinkle": crease,
+        "under_eye": circles > 0.3, "hairs": strands, "smile_lines": folds > 0.3}
 
 
 def bird_scene(h: int = 480, w: int = 720, seed: int = 0, eye: bool = True, right: bool = True,
@@ -873,3 +977,298 @@ def bird_scene(h: int = 480, w: int = 720, seed: int = 0, eye: bool = True, righ
     box = (on_x.min() / w, on_y.min() / h, np.ptp(on_x) / w, np.ptp(on_y) / h)
     return img.astype(np.float32), {"body": body, "head": head, "bird": bird,
                                     "eye": (ex, ey, er), "box": tuple(map(float, box))}
+
+
+def night_with_band(h: int = 480, w: int = 640, seed: int = 0, band: float = 0.35,
+                    noise: float = 0.0015, clouds: bool = False
+                    ) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Stars over black land, a gradient, and a Milky Way `band` stops above the sky with a
+    dust lane along its middle. `clouds`: no stars, a bright cloud bank instead of the band.
+    Returns (image, {"sky", "bright", "lane", "plain"} as bool masks)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    x, y = xx / w, yy / h
+    off = (x - 0.62 + 0.35 * y) / np.hypot(1, 0.35)  # from the axis, leaning to the left
+    light = np.exp(-0.5 * (off / 0.09) ** 2)
+    lane = np.exp(-0.5 * (off / 0.018) ** 2)
+    level = 0.03 * np.exp2(1.2 * y + 0.4 * x)
+    sky = level * np.exp2((0 if clouds else band) * light - 1.2 * band * lane * (not clouds))
+    if clouds:
+        sky = sky * np.exp2(3 * np.exp(-0.5 * ((y - 0.3 - 0.1 * x) / 0.06) ** 2))
+    img = np.dstack([sky, sky, sky * 1.1])
+    if not clouds:
+        spots = np.zeros((h, w), np.float32)
+        n = h * w // 90
+        spots[rng.integers(0, h, n), rng.integers(0, w, n)] = rng.uniform(0.1, 1.5, n)
+        img += cv2.GaussianBlur(spots, (0, 0), 0.8)[..., None]
+    img += rng.normal(0, noise, img.shape)
+    land = y > 0.75 + 0.05 * np.sin(x * 9)
+    img[land] = 0.001 + np.abs(rng.normal(0, noise / 3, (int(land.sum()), 3)))
+    return np.maximum(img, 0).astype(np.float32), {
+        "sky": ~land, "bright": (light > 0.7) & (lane < 0.05) & ~land,
+        "lane": (lane > 0.8) & ~land, "plain": (light < 0.05) & ~land}
+
+
+def sky_and_foreground(h: int = 400, w: int = 600, seed: int = 0, move: tuple[int, int] = (0, 0),
+                       land: float = 0.012, ground_gain: float = 3.0, twilight: float = 0.0,
+                       smear_px: float = 8.0, noise: float = 4e-4,
+                       texture: float = 0.5) -> dict[str, np.ndarray]:
+    """A tracked sky stack (round stars, smeared land) and a foreground of the same place
+    shot on its own (sharp land, trailed stars, `ground_gain` times the light). `move`: how
+    far the camera pointed elsewhere for the sky, in px (right, down). `twilight`: extra glow
+    at the horizon behind the foreground only. `truth` is the foreground with the round-star
+    sky at the foreground's exposure; `rough` a sky mask that is off by some pixels."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    pad = 120
+    hh, ww = h + 2 * pad, w + 2 * pad
+    x = np.arange(ww, dtype=np.float32)
+    ridge = pad + 0.62 * h + 26 * np.sin(x / 47) + 14 * np.sin(x / 19 + 1) - 45 * np.exp(
+        -((x - ww * 0.55) / 30) ** 2)
+    for tree in (0.3, 0.33, 0.72):
+        ridge = ridge - 24 * (np.abs(x - tree * ww) < 1.6)
+    rows = np.arange(hh, dtype=np.float32)[:, None]
+    sky_at = (rows < ridge[None]).astype(np.float32)
+    rock = cv2.GaussianBlur(rng.normal(0, 1, (hh, ww)).astype(np.float32), (0, 0), 1.2)
+    rock = land * np.clip(1 + texture * rock / rock.std(), 0.1, 3)[..., None] * np.float32(
+        [1.0, 0.85, 0.7])
+    glow = 0.02 + 0.03 * np.exp((rows - ridge.mean()) / (0.35 * h)).clip(0, 1.5)
+    band = 0.02 * np.exp(-(((x[None] - 0.5 * ww) - 0.3 * (rows - pad)) / 60) ** 2)
+    clear = (glow + band)[..., None] * np.float32([0.95, 1.0, 1.1])
+    stars = np.zeros((hh, ww), np.float32)
+    ys, xs = rng.integers(0, hh, 700), rng.integers(0, ww, 700)
+    stars[ys, xs] = rng.pareto(1.5, 700).clip(0, 15) + 0.5
+    stars = cv2.GaussianBlur(stars, (0, 0), 1.1)
+    stars *= 0.25 / stars.max()
+    clear = (clear + stars[..., None]).astype(np.float32)
+
+    def slide(img: np.ndarray, d: float) -> np.ndarray:
+        return cv2.warpAffine(img, np.float32([[1, 0, d], [0, 1, 0.25 * d]]), (ww, hh),
+                              borderMode=cv2.BORDER_REFLECT)
+
+    steps = np.linspace(-smear_px, smear_px, 33)
+    dark = rock * (1 - sky_at[..., None])
+    tracked = np.mean([clear * slide(sky_at, d)[..., None] + slide(dark, d) for d in steps],
+                      axis=0)
+    trails = np.mean([slide(clear, d) for d in steps], axis=0)
+    dusk = twilight * np.exp((rows - ridge.mean()) / (0.2 * h)).clip(0, 2)[..., None]
+    ground = (trails + dusk) * sky_at[..., None] + dark
+
+    def cut(img: np.ndarray, dx: int = 0, dy: int = 0) -> np.ndarray:
+        return img[pad - dy:pad - dy + h, pad - dx:pad - dx + w]
+
+    def grain(img: np.ndarray) -> np.ndarray:
+        return np.maximum(img + rng.normal(0, noise, img.shape), 0).astype(np.float32)
+
+    rough = (rows < cv2.GaussianBlur(ridge[None], (0, 0), 12) + 3).astype(np.float32)
+    return {"sky": grain(cut(tracked, *move)), "ground": grain(cut(ground)) * ground_gain,
+            "truth": (cut(clear * sky_at[..., None] + dark) * ground_gain).astype(np.float32),
+            "mask": cut(sky_at), "rough": np.ascontiguousarray(cut(rough))}
+
+
+def night_shoot(folder, h: int = 400, w: int = 600, subs: int = 8, move=(24, -10),
+                seed: int = 0) -> dict:
+    """One evening at one place, as RAW files with capture data, in shooting order: tracked sky
+    frames (60 s, ISO 1600; the land drifts through them), then, with the camera pointed
+    slightly elsewhere and the tracker off, the land at two focus distances with three
+    exposures each (ISO 800), then darks of the sky frames and flats. The sensor has glow and
+    hot pixels, the lens dark corners.
+
+    {'sky', 'foreground' [[near focus...], [far focus...]], 'darks', 'flats': paths, 'truth':
+    the land all sharp under the round-star sky, 'mask': its sky}."""
+    from datetime import datetime, timedelta
+    from pathlib import Path
+
+    import cv2
+
+    from lumora.core.color import REC2020_TO_XYZ
+
+    folder = Path(folder)
+    rng = np.random.default_rng(seed)
+    pad = 60
+    big = sky_and_foreground(h + 2 * pad, w + 2 * pad, seed=seed, noise=0, smear_px=0.0,
+                             ground_gain=1.0)
+    world, up = big["truth"], big["mask"]
+    ridge = np.argmax(up < 0.5, axis=0).astype(np.float32)
+    rows = np.arange(world.shape[0], dtype=np.float32)[:, None]
+    near = np.clip((rows - ridge[None]) / (0.1 * h) - 0.7, 0, 1)[..., None]  # 0 at the ridge
+    soft = cv2.GaussianBlur(world, (0, 0), 2.5)
+
+    def slid(img, d):
+        return cv2.warpAffine(img, np.float32([[1, 0, d], [0, 1, 0.25 * d]]),
+                              img.shape[1::-1], borderMode=cv2.BORDER_REFLECT)
+
+    def cut(img, dx=0, dy=0):
+        return img[pad - dy:pad - dy + h, pad - dx:pad - dx + w]
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    lens = 1 - 0.35 * (((yy - h / 2) / (h / 2)) ** 2 + ((xx - w / 2) / (w / 2)) ** 2) / 2
+    glow = 30 + 120 * np.exp(-(w - xx) / 40)
+    hot = np.zeros((h, w), np.float32)
+    hot[rng.integers(4, h - 4, 120), rng.integers(4, w - 4, 120)] = 5000
+    clock = datetime(2026, 12, 12, 22, 0, 0)
+
+    def shoot(name, light, seconds, iso, shade=True):
+        nonlocal clock
+        dark = (glow + hot) * seconds / 60 * iso / 1600
+
+        def sensor(data):
+            x = (data - 512) * (lens if shade else 1) + dark
+            return 512 + x + rng.normal(0, 4, x.shape)
+
+        path = folder / f"{name}.dng"
+        write_synthetic_dng(path, light @ REC2020_TO_XYZ.T, np.linalg.inv(REC2020_TO_XYZ),
+                            sensor=sensor, exif={
+                                "exposure_time": float(seconds), "f_number": 2.8, "iso": iso,
+                                "focal_length": 20.0, "when": clock.strftime(
+                                    "%Y:%m:%d %H:%M:%S")})
+        clock += timedelta(seconds=float(seconds) + 2)
+        return str(path)
+
+    out: dict = {"sky": [], "foreground": [], "darks": [], "flats": []}
+    stars = _round_star_sky(big)
+    for i, d in enumerate(np.linspace(-8, 8, subs)):
+        land, seen = slid(world * (up[..., None] < 0.5), d), slid(up, d)[..., None]
+        out["sky"].append(shoot(f"IMG_{100 + i}", cut(stars * seen + land, *move), 60, 1600))
+    clock += timedelta(minutes=5)
+    trails = np.mean([slid(stars, d) for d in np.linspace(-6, 6, 25)], axis=0)
+    n = 200
+    for share in (near, 1 - near):  # first focused on the ridge, then on the near ground
+        frames = []
+        land = world * (1 - share) + soft * share
+        view = np.where(up[..., None] > 0.5, trails, land)
+        for seconds in (30, 120, 480):
+            frames.append(shoot(f"IMG_{n}", cut(view) * seconds / 120, seconds, 800))
+            n += 1
+        out["foreground"].append(frames)
+    black = np.zeros((h, w, 3), np.float32)
+    out["darks"] = [shoot(f"IMG_{300 + i}", black, 60, 1600) for i in range(6)]
+    grey = np.full((h, w, 3), 0.5, np.float32)
+    out["flats"] = [shoot(f"IMG_{400 + i}", grey, 0.02, 100) for i in range(6)]
+    return {**out, "truth": np.ascontiguousarray(cut(np.where(up[..., None] > 0.5, stars,
+                                                              world))),
+            "mask": np.ascontiguousarray(cut(up))}
+
+
+def _round_star_sky(t: dict) -> np.ndarray:
+    """The sky of `sky_and_foreground`, continued behind the land."""
+    from lumora.multi.panorama import _fill_holes
+
+    return _fill_holes(t["truth"].astype(np.float32), t["mask"] > 0.5)
+
+
+def lamp_burst(n: int = 24, h: int = 160, w: int = 240, seed: int = 0, noise: float = 1.0,
+               figure: dict[int, tuple[int, int]] | None = None, dark: Sequence[int] = ()
+               ) -> tuple[list[np.ndarray], list[np.ndarray], np.ndarray]:
+    """A tripod burst of rough rock while somebody moves a lamp: every frame shows the same
+    rock under another light (the lamp also changes which side of each bump is lit).
+
+    figure: {frame: (y, x)} puts a dark standing person (40 x 14 px) there. dark: frames
+    without the lamp. Returns (noisy frames, the same frames without noise, H x W texture)."""
+    import cv2
+
+    rng = np.random.default_rng(seed)
+    height = sum(cv2.GaussianBlur(rng.normal(0, 1, (h, w)), (0, 0), s) * s ** 1.5
+                 for s in (1.2, 3.0, 8.0))
+    gy, gx = np.gradient(height)
+    norm = np.sqrt(1 + gx ** 2 + gy ** 2)
+    normal = np.stack([-gx, -gy, np.ones_like(gx)], -1) / norm[..., None]
+    albedo = (0.6 + 0.4 * cv2.GaussianBlur(rng.uniform(0, 1, (h, w)), (0, 0), 1.0))[..., None]
+    rock = albedo * np.array([1.3, 0.9, 0.6])
+    yy, xx = np.mgrid[0:h, 0:w]
+    night = 0.004 * (0.4 + 0.6 * np.clip(normal @ np.array([0.5, -0.5, 0.7]), 0, 1))
+    clean, noisy = [], []
+    for i in range(n):
+        light = night.copy()
+        if i not in dark:
+            ly, lx = rng.uniform(0, h), rng.uniform(0, w)
+            d = np.stack([lx - xx, ly - yy, np.full((h, w), 60.0)], -1)
+            r2 = (d ** 2).sum(-1)
+            light += 0.08 * (60.0 ** 2 / r2) * np.clip((normal * d).sum(-1) / np.sqrt(r2), 0, 1)
+        f = rock * light[..., None]
+        if figure and i in figure:
+            y, x = figure[i]
+            f[y:y + 40, x:x + 14] = 0.0015
+        clean.append(f.astype(np.float32))
+        sd = noise * np.sqrt(4e-5 * f + 4e-7)
+        noisy.append((f + rng.normal(0, 1, f.shape) * sd).astype(np.float32))
+    return noisy, clean, albedo[..., 0].astype(np.float32)
+
+
+def turning_sky(n: int = 14, h: int = 320, w: int = 480, focal_px: float = 200.0,
+                step_deg: float = 1.0, pole=(0.25, -0.35, 1.0), distortion=(-0.03, 0.01),
+                centre=(2.5, -1.5), n_stars: int = 5000, fwhm: float = 2.2, sky: float = 0.02,
+                noise: float = 0.001, ground: bool = True, seed: int = 0,
+                brightest: float = 0.8, extra=None) -> dict:
+    """An untracked wide-angle night: stars on a sphere that turns `step_deg` per frame about
+    `pole` (camera axes: x right, y down, z forward), seen through a distorted lens above dark
+    ground. Returns the frames, the true sky mask, `seconds` (sidereal), the stars (unit rays
+    at frame 0, brightness, colour) and `place(rays, degrees)` -> pixel positions. extra:
+    (direction, brightness, colour) of one more star, which becomes the last one."""
+    rng = np.random.default_rng(seed)
+    v = rng.normal(size=(n_stars, 3))
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    amp = 0.03 * rng.uniform(0, 1, n_stars) ** -0.6
+    amp = np.minimum(amp, brightest)
+    colour = 1 + rng.uniform(-0.35, 0.35, (n_stars, 1)) * np.array([[1.0, 0.0, -1.0]])
+    if extra is not None:
+        v = np.vstack([v, np.asarray(extra[0]) / np.linalg.norm(extra[0])])
+        amp, colour = np.append(amp, extra[1]), np.vstack([colour, extra[2]])
+    axis = np.asarray(pole, np.float64) / np.linalg.norm(pole)
+    c = np.array([(w - 1) / 2 + centre[0], (h - 1) / 2 + centre[1]])
+
+    def place(rays, degrees):
+        a = np.radians(degrees)
+        r = (rays * np.cos(a) + np.cross(axis, rays) * np.sin(a)
+             + np.outer(rays @ axis, axis) * (1 - np.cos(a)))
+        front = r[:, 2] > 0.15
+        u = r[:, :2] / np.where(front, r[:, 2], 1.0)[:, None]
+        q = (u**2).sum(1)
+        xy = u * (1 + distortion[0] * q + distortion[1] * q * q)[:, None] * focal_px + c
+        return np.where(front[:, None], xy, -1e4)
+
+    x = np.arange(w, dtype=np.float32)
+    hz = h * 0.8 + 8 * np.sin(x / 31.0) if ground else np.full(w, h + 1.0)
+    mask = (np.arange(h)[:, None] < hz[None, :]).astype(np.float32)
+    tex = 0.004 + 0.006 * rng.uniform(0, 1, (h, w, 1)).astype(np.float32)
+    glow = sky * (1 + 0.5 * np.linspace(0, 1, h, dtype=np.float32))[:, None, None]
+    s2 = 2 * (fwhm / 2.355) ** 2
+    frames = []
+    for i in range(n):
+        img = np.broadcast_to(glow * np.array([0.8, 1.0, 1.2], np.float32), (h, w, 3)).copy()
+        xy = place(v, i * step_deg)
+        inside = (xy > -4).all(1) & (xy[:, 0] < w + 4) & (xy[:, 1] < h + 4)
+        for (px, py), am, col in zip(xy[inside], amp[inside], colour[inside], strict=True):
+            x0, x1 = max(int(px) - 4, 0), min(int(px) + 6, w)
+            y0, y1 = max(int(py) - 4, 0), min(int(py) + 6, h)
+            if x0 < x1 and y0 < y1:
+                gx = np.exp(-(np.arange(x0, x1) - px) ** 2 / s2)
+                gy = np.exp(-(np.arange(y0, y1) - py) ** 2 / s2)
+                img[y0:y1, x0:x1] += (am * np.outer(gy, gx))[..., None] * col
+        img = img * mask[..., None] + tex * (1 - mask[..., None])
+        img += rng.normal(0, noise, img.shape)
+        frames.append(np.clip(img, 0, None).astype(np.float32))
+    seconds = [i * step_deg / 360 * 86164.09 for i in range(n)]
+    return {"frames": frames, "mask": mask, "seconds": seconds, "rays": v, "amp": amp,
+            "colour": colour, "place": place, "glow": glow}
+
+
+def write_night_file(path, img: np.ndarray, seconds: float, focal_mm: float | None = 14.4):
+    """A linear TIFF with the capture time (`seconds` after midnight) and focal length of a
+    frame of `turning_sky` (200 px at 480 px width = 15 mm on a 36 mm sensor)."""
+    from datetime import datetime, timedelta
+
+    import tifffile
+
+    from lumora.core.io import LINEAR_TAG
+    from lumora.core.metadata import tiff_append_exif, tiff_extratags
+
+    meta = {"captured_at": datetime(2026, 1, 1) + timedelta(seconds=round(seconds)),
+            "exposure_time": 20.0, "focal_length": focal_mm}
+    tifffile.imwrite(str(path), img.astype(np.float32), photometric="rgb",
+                     description=LINEAR_TAG, metadata=None, extratags=tiff_extratags(meta))
+    tiff_append_exif(path, meta)
+    return path

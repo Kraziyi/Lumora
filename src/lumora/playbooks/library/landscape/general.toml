@@ -18,4 +18,4 @@ id = "masks"
 need = "should"
 stage = 60
 tools = ["compute_masks", "segment_object"]
-why = "sky, foreground and depth; point at anything else to grade it apart (lake, ridge, building)"
+why = "sky, foreground, depth, at night the milky_way; point at anything else to grade it apart (lake, ridge, building)"

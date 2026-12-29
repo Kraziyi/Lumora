@@ -62,6 +62,28 @@ def _frame_blend():
     return build_frame_blend_request([img * g for g in (0.5, 1.0, 1.6)])
 
 
+def _sky_join():
+    from lumora.ai.sky_join import build_sky_join_request
+    from tests.synthetic import sky_and_foreground
+
+    t = sky_and_foreground(h=200, w=300)
+    return build_sky_join_request(t["sky"], t["ground"])
+
+
+def _night_sets():
+    import tempfile
+    from pathlib import Path
+
+    from lumora.ai.night_sets import build_night_sets_request
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import night_sequence
+
+    with tempfile.TemporaryDirectory() as d:
+        return build_night_sets_request([
+            write_linear_tiff(f, Path(d) / f"n{i}.tif")
+            for i, f in enumerate(night_sequence(n=4, h=120, w=160, n_stars=60)[0])])[0]
+
+
 def _hdr():
     from lumora.ai.hdr import build_hdr_request
     from tests.synthetic import bracket, hdr_scene
@@ -208,7 +230,8 @@ def _cull_shortlist():
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
     "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "frame_blend": _frame_blend,
-    "focus_stack": _focus,
+    "focus_stack": _focus, "sky_join": _sky_join,
+    "night_sets": _night_sets,
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,
     "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,

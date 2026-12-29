@@ -44,6 +44,7 @@ lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # by hand; locked for later AI
 lumora ai compare photo.ARW n5       # before | after image (also: preview, strength, rate, lock)
 lumora ai auto photo.ARW --provider claude   # headless with a built-in provider, rules as fallback
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # sync settings (framing, lens, masks stay per photo)
+lumora ai looks a.ARW b.ARW --look violet_gold --strength 0.4 --strength 0.7   # colour looks on one labelled sheet, photos fitted to each other
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # export many; also: ai auto *.ARW --out-dir out
 lumora ai export *.ARW --out-dir out --recipe web --recipe print   # several versions: 2048 px sharpened JPEG + 16-bit Adobe RGB TIFF
 lumora ai layers photo.ARW photo.psd --region sky   # layered 16-bit PSD for Photoshop
@@ -78,6 +79,8 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
 | `meteor_review` | meteor vs plane vs satellite vs noise, shower membership (radiant offset measured from an optional plate solve with ASTAP or astrometry.net, or from where the streak lines meet) | done |
 | `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
+| `sky_join` | where a stacked sky sits behind a foreground shot on its own, how bright it is, skyline, crop | done |
+| `night_sets` | what every file of an evening is for: sky, land by focus position, darks, flats | done |
 | `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals), perspective and crop box and aspect; fields you set by hand stay locked | done |
 | `qa_review` | final check before export: is the result better than the camera's picture, rims, bands, grain, grey or dull colour, and the corrections that repair it | done |
@@ -96,12 +99,13 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | --- | --- | --- |
 | **AI interface** | AI tasks with rule fallbacks, prepare/submit for external AIs, edit plans and validation, per-image edit history, optional built-in providers | `lumora/ai` |
 | Agent / MCP | Every capability is a tool, served over MCP and the CLI | `lumora/agent` |
-| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, bird eye/body masks with feather protection and motion deblur, healing and sensor-dust removal, star layer controls, automatic lens profiles (`lens` extra), purple/green fringe removal, straighten, upright perspective, crop, vignette, grain, film looks, LUTs) | `lumora/single` |
+| Single image | Parametric editor (white balance, tone, curves, HSL, colour grading, clarity/texture/dehaze, sharpening, noise reduction, local detail inside masks, bird eye/body masks with feather protection and motion deblur, healing and sensor-dust removal, cleaning tracks off sand and snow, star layer controls, automatic lens profiles (`lens` extra), purple/green fringe removal, straighten, upright perspective, crop, vignette, grain, film looks, LUTs) | `lumora/single` |
 | Masks | Linear/radial gradients, luminance and colour ranges, brush, add/subtract/intersect; mask files guide night focus stacks (what to align on, where to match exposure, what to take whole from one frame); the AI points at anything in the photo (a lake, a ridge, one building) and gets a clean mask of it; sky and main subject found automatically; depth from an ONNX model with the `masks` extra; rule-based sky/foreground/depth before any model is downloaded | `lumora/masks` |
 | Import & grouping | Auto-detect brackets, focus stacks, astro stacks, panoramas, timelapses, singles | `lumora/ingest` |
 | Culling | Sharpness where it matters (faces, a bird's eye and body), exposure, open eyes, stars and clouds; AI or rules choose per group; undo, locked choices, shortlist, XMP ratings, ready-to-run merge and edit jobs | `lumora/cull` |
-| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails, frame blending (sky and land from different frames, long exposure from a series); `run_pipeline` runs all technical steps of a job in one call | `lumora/multi` |
-| Timelapse | Stabilisation, deflicker, holy-grail ramps, AI keyframe grading, video export | `lumora/timelapse` |
+| Multi-image | Bracketed HDR, focus stacking, separate sky + foreground astro stacking, panoramas, star trails (also through arches), frame blending (sky and land from different frames, long exposure from a series, the light of one frame with the detail of a whole burst), a tracked sky joined to its own foreground, dark and flat frames; `run_pipeline` runs all technical steps of a job in one call, up to a whole evening of mixed RAW files (`night_landscape`) | `lumora/multi` |
+| Timelapse | Stabilisation, deflicker that ignores passing lights, holy-grail ramps checked against the pixels, smooth automatic white balance, limits against burnt highlights, before/after brightness check, AI keyframe grading, video export | `lumora/timelapse` |
+| Longer star trails | Real trails of a few degrees drawn on to a chosen angle (for example 110) from the same stars, as a second picture labelled as extended in its name, its result and its metadata; refused when the stars do not allow it | `lumora/multi/trail_extend.py` |
 | External engines | Siril, darktable, enfuse, focus-stack, ffmpeg (separate processes) | `lumora/engines` |
 
 ## Platforms

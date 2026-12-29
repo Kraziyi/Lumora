@@ -16,7 +16,8 @@ needs no segmentation model:
   sampled from the face (so neck, ears and hands are included), near a face, without eyes,
   brows and lips;
 - parts placed in the face's own frame (x along the eyes, y down the face, unit = the
-  distance between the eyes): "eyes", "brows", "under_eyes", "nose", "lips", "teeth"
+  distance between the eyes): "eyes", "brows", "under_eyes", "smile_lines" (nasolabial
+  folds), "nose", "lips", "teeth"
   (bright, low-chroma pixels inside the mouth), "cheekbones", "jaw", "forehead".
 
 Hair, person and clothes need a segmentation model and come later (#51). Only shapes of
@@ -38,8 +39,11 @@ import numpy as np
 from lumora.core.color import luminance, rgb_to_lab
 from lumora.core.io import to_display
 
-PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "nose", "lips", "teeth",
-                  "cheekbones", "jaw", "forehead", "person", "background", "hair", "clothes")
+LIT_TOWARD_WHITE = 0.9  # sunlit skin: at most this far from its colour toward white
+LIT_BODY = 0.08  # ... in areas at least this broad (IOD): not lit strands of hair
+PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "smile_lines", "nose", "lips",
+                  "teeth", "cheekbones", "jaw", "forehead", "person", "background", "hair",
+                  "clothes")
 LANDMARKS = ("eye_left", "eye_right", "nose", "mouth_left", "mouth_right")  # image left/right
 
 Backend = Literal["auto", "rule", "model"]
@@ -196,12 +200,19 @@ def _ellipse(lx, ly, x0, y0, rx, ry, soft=0.25):
     return 1.0 - _smooth(d, 1.0 - soft, 1.0 + soft)
 
 
+TURN_GROW = 2.5  # how far the near side of a turned face reaches, per unit of nose offset
+
+
 def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
     top = -0.95
     fy0, fry = (top + f.chin) / 2, (f.chin - top) / 2
-    face = _ellipse(lx, ly, 0.0, fy0, 1.0, fry, 0.12)
     mx, my = f.mouth
     nx, ny = f.nose
+    # A turned head: the nose sits toward the far eye and the near cheek and temple reach
+    # further out (real-photo round 6, 9369: acne on the near temple was never searched).
+    turn = float(np.clip(nx, -0.4, 0.4))
+    rx = np.where(lx * turn < 0, 1.0 + TURN_GROW * abs(turn), 1.0).astype(np.float32)
+    face = _ellipse(lx, ly, 0.0, fy0, rx, fry, 0.12)
     both = np.maximum
     m = {
         "face": face,
@@ -217,6 +228,16 @@ def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
                            _ellipse(lx, ly, 0.62, 0.45, 0.28, 0.17)),
         "forehead": _ellipse(lx, ly, 0.0, -0.62, 0.72, 0.28),
     }
+    # nasolabial folds: from each nose wing to just past the mouth corner
+    folds = np.zeros_like(lx)
+    for sg in (-1, 1):
+        ax, ay = nx + sg * 0.3, ny + 0.06
+        bx, by = mx + sg * (f.mouth_half + 0.17), my + 0.15
+        vx, vy = bx - ax, by - ay
+        t = np.clip(((lx - ax) * vx + (ly - ay) * vy) / max(vx * vx + vy * vy, 1e-6), 0, 1)
+        d = np.hypot(lx - (ax + t * vx), ly - (ay + t * vy))
+        folds = np.maximum(folds, 1.0 - _smooth(d, 0.07, 0.13))
+    m["smile_lines"] = folds
     inner = _ellipse(lx, ly, 0.0, fy0, 0.78, fry * 0.8, 0.12)
     m["jaw"] = face * (1 - inner) * _smooth(ly, my - 0.1, my + 0.25)
     return m
@@ -224,28 +245,67 @@ def _parts(f: _Frame, lx: np.ndarray, ly: np.ndarray) -> dict[str, np.ndarray]:
 
 # ---- masks ---------------------------------------------------------------------------------
 
-def _skin_colour(img: np.ndarray, sample: np.ndarray) -> np.ndarray | None:
+def _fill_holes(m: np.ndarray) -> np.ndarray:
+    """`m` (uint8 0/1) with every region not connected to the image border filled."""
+    pad = np.pad(m, 1).astype(np.uint8)
+    flood = pad.copy()
+    cv2.floodFill(flood, np.zeros((pad.shape[0] + 2, pad.shape[1] + 2), np.uint8), (0, 0), 1)
+    return (pad | (1 - flood))[1:-1, 1:-1].astype(np.uint8)
+
+
+def _skin_colour(img: np.ndarray, sample: np.ndarray, lit_zone: np.ndarray | None = None,
+                 lit_body: int = 3) -> np.ndarray | None:
     """Likelihood that each pixel has the sampled skin's colour.
 
     Compared in rg chromaticity (R, G over R + G + B in linear light), which does not change
     with shading, so the shadow side of a strongly lit face stays skin; only pixels more than
     about four stops darker than the sampled skin (hair, deep shadow) are left out.
+
+    Within `lit_zone` (round the face), skin in strong light counts too: much brighter
+    than the sample, its colour runs from the skin's toward white (a sunlit temple read
+    as near-white and fell out of the mask, so its acne was never looked at; 9369).
+    Only broad lit areas count, at least `lit_body` pixels across: lit strands of hair
+    and an eye's glint are as pale but thin (9390).
     """
+    x = np.maximum(np.asarray(img, np.float32), 0)
+    # Skin is red-dominant in any light a portrait is taken in; a sample reaching past the
+    # face (a profile whose hidden eye sits in the sky) must not teach the sky's colour
+    # (real-photo round 6).
+    sample = sample & (x[..., 0] > x[..., 1]) & (x[..., 0] > x[..., 2])
     if int(sample.sum()) < 20:
         return None
-    x = np.maximum(np.asarray(img, np.float32), 0)
     tot = x.sum(axis=2)
     rg = x[..., :2] / np.maximum(tot, 1e-6)[..., None]
     px = rg[sample]
     mu = np.median(px, axis=0)
+    # spread from the bulk of the sample (lips, stubble or a strand of hair at its edge
+    # would widen it to anything)
+    d0 = np.hypot(*(px - mu).T)
+    px = px[d0 <= max(3.0 * 1.4826 * float(np.median(d0)), 0.01)]
     cov = np.cov((px - mu).T) + np.eye(2) * 0.012 ** 2
     inv = np.linalg.inv(cov).astype(np.float32)
     d = (rg - mu.astype(np.float32)).reshape(-1, 2)
     m2 = np.einsum("ij,jk,ik->i", d, inv, d).reshape(rg.shape[:2])
     like = 1.0 - _smooth(np.sqrt(m2), 2.5, 4.0)
     y = luminance(x)
-    stops_below = np.log2(max(float(np.median(y[sample])), 1e-6) / np.maximum(y, 1e-6))
-    return (like * (1.0 - _smooth(stops_below, 3.5, 4.5))).astype(np.float32)
+    y_s = max(float(np.median(y[sample])), 1e-6)
+    stops_below = np.log2(y_s / np.maximum(y, 1e-6))
+    out = like * (1.0 - _smooth(stops_below, 3.5, 4.5))
+    if lit_zone is not None:
+        white = np.full(2, 1 / 3, np.float32)
+        v = (white - mu).astype(np.float32)
+        t = ((rg - mu.astype(np.float32)) @ v) / max(float(v @ v), 1e-9)
+        tc = np.clip(t, 0, LIT_TOWARD_WHITE)
+        dp = (rg - (mu.astype(np.float32) + tc[..., None] * v)).reshape(-1, 2)
+        m2p = np.einsum("ij,jk,ik->i", dp, inv, dp).reshape(rg.shape[:2])
+        lit = (1.0 - _smooth(np.sqrt(m2p), 2.5, 4.0)) * _smooth(-stops_below, 0.7, 1.2) \
+            * (t <= LIT_TOWARD_WHITE) * np.clip(lit_zone, 0, 1)
+        k = max(3, int(lit_body) | 1)
+        broad = cv2.morphologyEx((lit > 0.5).astype(np.uint8), cv2.MORPH_OPEN,
+                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        broad = cv2.dilate(broad, np.ones((3, 3), np.uint8)) > 0
+        out = np.maximum(out, lit * broad)
+    return out.astype(np.float32)
 
 
 def portrait_masks(img: np.ndarray, faces: list[Face],
@@ -275,7 +335,16 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
         feature = np.maximum.reduce([parts["eyes"], parts["brows"], parts["lips"]])
         core = _ellipse(lx, ly, 0.0, 0.3, 0.7, 0.9, 0.05)
         sample = (core > 0.5) & (feature < 0.05)
-        like = _skin_colour(small, sample)
+        # a turned head's near temple lies far out in the frontal frame (9369: lx -1.6)
+        lit_zone = (np.hypot(lx / 1.8, (ly - 0.4) / 1.6) < 1).astype(np.float32)
+        # not the eyes, lashes and lids included: a lit eye's white and glint are pale
+        # too, and healed as skin they turned pinkish grey (9390)
+        eye_k = max(3, int(round(0.25 * f.iod)) | 1)
+        lit_zone *= 1.0 - (cv2.dilate((parts["eyes"] > 0.05).astype(np.uint8),
+                                      cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
+                                                                (eye_k, eye_k))) > 0)
+        like = _skin_colour(small, sample, lit_zone,
+                            max(3, int(round(LIT_BODY * f.iod))))
         if like is not None:
             skin_c = np.maximum(skin_c, like)
         r = np.hypot(lx, (ly - 0.6) / 1.6)  # within a few face sizes (neck, hands)
@@ -294,14 +363,17 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     # size closed and a thin margin.
     if skin_c.any():
         iod = max(_frame(fc.landmarks, sw, sh).iod for fc in faces)
-        head = ((skin_c > 0.35) | (feature > 0.3)).astype(np.uint8)
+        # Features count only where skin surrounds them: on a profile the hidden eye's
+        # landmark sits in the sky in front of the nose bridge (real-photo round 6).
         k = max(3, int(round(0.45 * iod)) | 1)
-        head = cv2.morphologyEx(head, cv2.MORPH_CLOSE,
+        head = cv2.morphologyEx((skin_c > 0.35).astype(np.uint8), cv2.MORPH_CLOSE,
                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+        head = _fill_holes(head)
         g = max(3, int(round(0.04 * iod)) | 1)
         head = cv2.dilate(head, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (g, g)))
         support = cv2.GaussianBlur(head.astype(np.float32), (0, 0), max(0.6, 0.02 * iod))
-        for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes"):
+        for k_ in ("face", "jaw", "cheekbones", "forehead", "nose", "under_eyes",
+                   "smile_lines", "eyes", "brows", "lips", "teeth"):
             acc[k_] = acc[k_] * support
     guide = cv2.cvtColor(to_display(np.asarray(img, np.float32)), cv2.COLOR_RGB2GRAY) \
         if s < 1 else None
@@ -309,8 +381,15 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     from lumora.masks.person import PERSON_NAMES, person_masks
 
     wanted_person = [k for k in names if k in PERSON_NAMES]
-    if wanted_person:
-        out.update(person_masks(img, faces, acc["skin"], wanted_person))
+    if wanted_person or "skin" in names:
+        pm = person_masks(img, faces, acc["skin"], PERSON_NAMES)
+        out.update({k: v for k, v in pm.items() if k in wanted_person})
+        if "person" in pm:
+            # skin-coloured pixels off the person (a warm backlit sky, a wall) are not skin
+            # (real-photo round 2: the skin mask was an ellipse over the sky round the head)
+            on = cv2.resize(pm["person"], (sw, sh), interpolation=cv2.INTER_AREA) \
+                if s < 1 else pm["person"]
+            acc["skin"] = acc["skin"] * np.clip(on, 0, 1)
     for k in names:
         if k not in acc or k in PERSON_NAMES:
             continue

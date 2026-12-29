@@ -97,3 +97,29 @@ def test_person_mask_falls_back_to_grabcut_without_the_models(monkeypatch):
     m = portrait_masks(img, [Face.from_landmarks(truth["landmarks"])])
     p, t = m["person"] > 0.5, ~truth["background"]
     assert (p & t).sum() / (p | t).sum() > 0.9
+
+
+# ---- real-photo round 2 (2026-12-22) ---------------------------------------------------
+
+def test_skin_stays_on_the_person_against_a_skin_coloured_backlit_sky():
+    """9401/9411: a bright warm sky has the skin's chromaticity, and the skin mask became a
+    large ellipse over the sky around the head."""
+    import cv2
+
+    img, truth = portrait_scene(480, 480, backdrop=(0.95, 0.74, 0.61), pores=0.04)
+    img = img * (1 + np.random.default_rng(2).normal(0, 0.02, img.shape)).astype(np.float32)
+    m = portrait_masks(img, [Face.from_landmarks(truth["landmarks"])])
+    bg = cv2.erode(truth["background"].astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+    assert float(m["skin"][bg].mean()) < 0.02
+    assert float(m["skin"][truth["skin"]].mean()) > 0.8
+
+
+def test_hair_mask_covers_long_hair():
+    img, truth = portrait_scene(640, 480, long_hair=True, pores=0.04)
+    # sensor noise: a flat synthetic backdrop gives GrabCut a degenerate colour model
+    img = img * (1 + np.random.default_rng(1).normal(0, 0.02, img.shape)).astype(np.float32)
+    m = portrait_masks(img, [Face.from_landmarks(truth["landmarks"])])
+    assert float(m["hair"][truth["hair"]].mean()) > 0.6
+    assert float(m["hair"][truth["skin"]].mean()) < 0.05
+    assert float(m["hair"][truth["background"]].mean()) < 0.05
+    assert float(m["clothes"][truth["hair"]].mean()) < 0.2

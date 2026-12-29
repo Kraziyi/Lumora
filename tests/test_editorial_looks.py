@@ -123,3 +123,18 @@ def test_portrait_looks_tool():
     names = {r["name"] for r in res["recipes"]}
     assert "bw_editorial" in names
     assert all("targets" in r and "adjustments" in r for r in res["recipes"])
+
+
+def test_natural_and_commercial_cleanup_differ_only_in_retouching():
+    """yi 2026-12-22: make both strengths and compare them; with everything else in the
+    edit equal, the difference seen is only the cleanup."""
+    from lumora.ai.portrait_looks import RECIPES
+
+    nat, com = RECIPES["cleanup_natural"], RECIPES["cleanup_commercial"]
+    assert set(nat.adjustments) == set(com.adjustments) == {"retouch"}
+    n, c = nat.adjustments["retouch"], com.adjustments["retouch"]
+    assert set(n) == set(c) >= {"blemish_removal", "freckles", "smile_lines",
+                                "micro_dodge_burn", "skin_color_evening", "under_eye"}
+    assert all(c[k] >= n[k] for k in n if isinstance(n[k], float))
+    assert all(c[k] > n[k] for k in ("freckles", "smile_lines"))
+    nat.params(), com.params()  # valid EditParams

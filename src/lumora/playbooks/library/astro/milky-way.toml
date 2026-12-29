@@ -4,14 +4,14 @@ zh = "银河（堆栈）"
 aliases = ["milky way", "galactic core", "core", "银河", "银心", "银河拱桥"]
 includes = ["base/night", "base/sequence"]
 composes_with = ["astro/meteor-shower", "landscape/panorama"]
-grading = "Bring out dust lanes with local contrast on the core; colour the core warm and the outer arms neutral; keep the foreground natural, lit only as much as the scene allows."
+grading = "Lift the mask milky_way (star clouds without the dust lanes) and hold the rest of the sky down; colour the core warm and the outer arms neutral; keep the foreground natural, lit only as much as the scene allows."
 
 [[steps]]
 id = "stack_sky"
 need = "must"
 stage = 20
 tools = ["stack_astro"]
-why = "sky registered and ground stacked separately; prepare_astro_stack only when it warns. run_pipeline milky_way does this and the two sky steps in one call"
+why = "sky registered and ground stacked separately; prepare_astro_stack only when it warns. run_pipeline milky_way does this and the two sky steps in one call. Dark and flat frames go in calibration"
 
 [[steps]]
 id = "background"

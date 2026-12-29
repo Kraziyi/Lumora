@@ -103,6 +103,7 @@ def _ops() -> dict[str, dict]:
                         "orange": {"hue": 0.2, "saturation": 0.3}}},
         "grading": {"grading": {"shadows": {"hue_deg": 220, "saturation": 0.3},
                                 "highlights": {"hue_deg": 40, "saturation": 0.2}}},
+        "palette": {"palette": {"amount": 0.6, "saturation": 0.2}},
         "mask_linear": {"local": [{"mask": linear_sky, "tone": {"exposure_ev": -0.5}}]},
         "mask_luminance": {"local": [{"mask": {"components": [{"shape": {
             "type": "luminance", "lo": 0.6, "hi": 1.0}}]}, "tone": {"highlights": -0.5}}]},

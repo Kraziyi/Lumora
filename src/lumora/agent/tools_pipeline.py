@@ -6,12 +6,40 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import tool
+from lumora.agent.tools import Decision, tool
+
+
+class PrepareNightSetsInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
+    files: list[str] = Field(..., description="Photos or folders of one evening")
+    prompt: str | None = None
+
+
+@tool("prepare_night_sets", "Start an AI decision on what each frame of an evening is for (sky "
+      "stack, foreground by focus position, darks, flats). Returns spec_id, a contact sheet and "
+      "one line per frame. Decide, then call run_pipeline night_landscape with "
+      "plans.night_sets.", PrepareNightSetsInput, category="multi",
+      decision=Decision("Which frames are the sky, the foreground (per focus position), darks "
+                        "and flats, and which are left out.", "night_sets",
+                        "by settings, brightness, detail, stars and whether the focus moved"))
+def prepare_night_sets_tool(inp: PrepareNightSetsInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.frames import requests_root
+    from lumora.ai.night_sets import NIGHT_SETS_TASK, build_night_sets_request, find_files
+
+    try:
+        req, files = build_night_sets_request(find_files(inp.files), inp.prompt)
+    except ValueError as e:
+        return {"rejected": True, "reason": str(e)}
+    d = external.prepare(NIGHT_SETS_TASK, req, requests_root(files), context={
+        "files": [str(f.resolve()) for f in files]})
+    return external.describe(d, include_spec=inp.include_spec)
 
 
 class RunPipelineInput(BaseModel):
-    recipe: Literal["hdr", "focus", "panorama", "milky_way", "night_panorama", "star_trails"]
-    files: list[str]
+    recipe: Literal["hdr", "focus", "panorama", "milky_way", "night_panorama", "star_trails",
+                    "night_landscape"]
+    files: list[str] = Field(..., description="night_landscape also takes folders")
     output_path: str = Field(..., description="Linear .tif, ready for prepare_edit")
     plans: dict[str, dict[str, Any]] | None = Field(
         None, description="Your plan for single steps, by tool name (e.g. stack_astro); the "
@@ -23,7 +51,9 @@ class RunPipelineInput(BaseModel):
 
 @tool("run_pipeline", "Merge, stack or stitch and clean in one call, up to the point where "
       "grading starts: hdr, focus, panorama, milky_way (stack, light pollution, sky clean-up), "
-      "night_panorama, star_trails. Steps run on their rules and report confidence and checks; "
+      "night_panorama, star_trails, night_landscape (all files of an evening: sorts them, applies "
+      "darks and flats, merges brackets and focus positions of the land, stacks the sky, joins "
+      "both). Steps run on their rules and report confidence and checks; "
       "look at the picture only when `warnings` is not empty. In review mode an unsure step "
       "returns status paused with a request for that step.", RunPipelineInput, category="multi")
 def run_pipeline_tool(inp: RunPipelineInput) -> dict[str, Any]:

@@ -115,12 +115,13 @@ def _result(s: EditSession, res: dict[str, Any], out: Path | str | None,
         "params": json.loads(head.params.model_dump_json(exclude_defaults=True,
                                                           exclude={"version"})),
     })
-    done = [n for n in s.path() if n.extra.get("review")]
-    if not done and "next" not in res:
+    if "next" not in res:
         framed = head.params.geometry != type(head.params.geometry)()
-        res["next"] = ([] if framed else [
+        seen = any(n.extra.get("review") for n in s.path())
+        res["next"] = ([] if framed or seen else [
             "prepare_framing: would a crop or straightening make it stronger?"]) + [
-            "prepare_review before export: is it better than the camera's picture?"]
+            "prepare_review: look closely at what this turn did, find what is wrong and "
+            "improve it, again until nothing is left. Do it before showing or exporting."]
     if out:
         res["output"] = str(s.render(out, max_side=max_side))
     return res

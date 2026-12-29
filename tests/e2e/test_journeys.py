@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -80,7 +81,7 @@ def test_j1_scenario1_cli(cli, photo, answer, tmp_path):
               answer({"tone": {"contrast": 0.3}}, {"tone": {"exposure_ev": -0.2}}),
               "--by", "claude-chat", "--out", out).json()
     assert res["head"] == "n1" and out.is_file()
-    # numbers first: the AI looks at the images only when a check fires (#73)
+    # numbers first (#73), then the close look that `next` asks for
     assert {"p50", "highlights_clipped_pct", "delta"} <= set(res["metrics"]["tone"])
     assert isinstance(res["checks"], list)
     assert any("prepare_review" in n for n in res["next"])  # what is left before export
@@ -257,6 +258,29 @@ def test_j6_long_exposure_from_a_series_then_grade(cli, tmp_path):
     assert res["rejected"] and not (tmp_path / "bad.tif").exists()
 
 
+def test_j6_light_painting_keeps_one_light_and_one_person(cli, tmp_path):
+    """A lamp moves through a night burst: one frame's light with the detail of all of them,
+    the person from that frame alone, through a prepared request, then graded."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import lamp_burst
+
+    noisy, clean, _ = lamp_burst(10, h=140, w=200, figure={4: (60, 90)})
+    files = [str(write_linear_tiff(f, tmp_path / f"l{i}.tif")) for i, f in enumerate(noisy)]
+    req = cli("tool", "run", "prepare_frame_blend", json.dumps({"files": files})).json()
+    out = tmp_path / "light.tif"
+    body = [[0.44, 0.41], [0.53, 0.41], [0.53, 0.73], [0.44, 0.73]]
+    res = cli("tool", "run", "blend_frames", json.dumps(
+        {"request": req["request"], "output_path": str(out), "plan": {"base": 4, "areas": [
+            {"area": "all", "source": {"light": 4}}, {"area": body, "source": 4}]}})).json()
+    assert res["combined"] == 10 and res["borrowed"][0]["light"] == [4]
+    assert res["borrowed"][0]["noise_lowered"] > 1.5
+    got = read_image(out).data
+    err = lambda a: np.std((a - clean[4])[:50])  # noqa: E731 - above the person
+    assert err(got) < 0.7 * err(noisy[4])
+    assert abs(got[:50].mean() / clean[4][:50].mean() - 1) < 0.02  # the same light
+    assert cli("ai", "prepare", out).json()["request"]
+
+
 def test_j6_night_focus_stack_then_grade(cli, tmp_path):
     """A night pair (moved stars, a lamp and a person in one frame) focus-stacked with masks
     through a prepared request, refused when the frames do not line up, then graded."""
@@ -386,6 +410,15 @@ def test_j10_batch_sync_and_export(cli, tmp_path, answer):
     # skin matching says why it did nothing on photos without faces (#136)
     skin = cli("ai", "sync", files[0], files[1], "--only", "tone", "--match-skin").json()
     assert skin[0]["skin"]["matched"] is False and skin[0]["skin"]["note"]
+    # colour looks for the set on one sheet; one picked on a photo, its dose lowered later
+    looks = cli("ai", "looks", *files, "--look", "violet_gold", "--strength", "0.4",
+                "--strength", "0.7").json()
+    assert Path(looks["images"][0]).is_file()
+    assert [len(p["variants"]) for p in looks["photos"]] == [2, 2, 2]
+    bold = looks["photos"][0]["variants"][1]["node"]
+    cli("ai", "select", files[0], bold)
+    cli("ai", "strength", files[0], bold, "0.5")
+    assert cli("ai", "looks", files[0], "--look", "mauve", check=False).code != 0
     out = tmp_path / "export"
     r = cli("ai", "export", *files, "--out-dir", out, "--format", "jpg", "--max-side", "64",
             "--device", "cpu")
@@ -534,6 +567,52 @@ def test_j13_compute_device(cli, tmp_path):
     assert bad.code != 0 and "unknown device" in bad.err and not (tmp_path / "x.tif").exists()
 
 
+def test_j14_tracked_sky_joins_its_own_foreground(cli, tmp_path):
+    """A sky stacked on the stars and a foreground shot on its own, the camera pointed slightly
+    elsewhere: joined through a prepared request, cleaned with the matte, then graded."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import sky_and_foreground
+
+    t = sky_and_foreground(move=(30, -12))
+    sky = str(write_linear_tiff(t["sky"], tmp_path / "sky.tif"))
+    land = str(write_linear_tiff(t["ground"], tmp_path / "land.tif"))
+    req = cli("tool", "run", "prepare_sky_join", json.dumps(
+        {"sky_path": sky, "ground_path": land})).json()
+    out = tmp_path / "joined.tif"
+    res = cli("tool", "run", "join_sky", json.dumps(
+        {"request": req["request"], "plan": {"sky_ev": -0.3}, "output_path": str(out)})).json()
+    x0, y0, x1, y1 = res["join"]["crop"]
+    got = read_image(out).data
+    assert got.shape[:2] == (y1 - y0, x1 - x0) and 25 < res["join"]["moved_px"] < 36
+    np.testing.assert_array_equal(got[-60:], t["ground"][y0:y1, x0:x1][-60:])
+    clean = cli("tool", "run", "remove_background", json.dumps(
+        {"input_path": str(out), "output_path": str(tmp_path / "clean.tif"),
+         "mask_path": res["matte_path"]})).json()
+    assert cli("ai", "prepare", clean["output_path"]).json()["request"]
+
+
+def test_j18_star_trails_show_through_an_arch(cli, tmp_path):
+    """Star trails behind a rock arch through a prepared request: trails run in the opening
+    too, the rock around it stays free of them, and the answer to "how long for 110 degrees"
+    comes with the result."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import night_arch
+
+    frames, truth = night_arch()
+    files = [str(write_linear_tiff(f, tmp_path / f"a{i}.tif")) for i, f in enumerate(frames)]
+    req = cli("tool", "run", "prepare_star_trails", json.dumps({"files": files})).json()
+    out = tmp_path / "trails.tif"
+    res = cli("tool", "run", "stack_star_trails", json.dumps(
+        {"request": req["request"], "output_path": str(out), "target_degrees": 110,
+         "plan": {"gap_steps": 1, "sky": "stars"}})).json()
+    assert res["turned"]["hours_for_target"] == 7.31
+    got, still = read_image(out).data, np.median(frames, axis=0)
+    lit = (got - still).mean(2) > 0.05
+    core = cv2.erode(truth.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    rock = cv2.dilate(truth.astype(np.uint8), np.ones((9, 9), np.uint8)) == 0
+    assert lit[120:][core[120:]].mean() > 0.2 and lit[rock].mean() < 0.001
+
+
 def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
     """Stacking an untracked night with a tree in front of the sky: the composite takes the
     tree from the as-shot stack instead of the star-registered sky, and reports the
@@ -554,6 +633,49 @@ def test_j14_astro_stack_follows_the_skyline(cli, tmp_path):
     comp = read_image(out).data
     ground = read_image(tmp_path / "stack_ground.tif").data
     np.testing.assert_allclose(comp[tree], ground[tree], atol=1e-6)
+
+
+def test_j14_dark_and_flat_frames_clean_a_raw_stack(cli, tmp_path):
+    """RAW subs from a sensor with glow and hot pixels behind a shading lens: prepared with
+    their darks and flats, stacked from the request, even from edge to edge."""
+    from lumora.core.color import luminance
+    from lumora.core.io import read_image
+    from tests.test_calibration import H, Sensor, W
+
+    s, scene = Sensor(), np.full((H, W, 3), 0.1, np.float32)
+    subs = [s.write(tmp_path / f"s{i}.dng", scene) for i in range(3)]
+    cal = {"darks": [s.write(tmp_path / f"d{i}.dng", 0.0) for i in range(5)],
+           "flats": [s.write(tmp_path / f"f{i}.dng", 0.5, dark=0) for i in range(5)]}
+    req = cli("tool", "run", "prepare_astro_stack", json.dumps(
+        {"files": subs, "calibration": cal})).json()
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"request": req["request"], "output_path": str(out), "preview": None,
+         "plan": {"method": "median", "separate_ground": False}})).json()
+    assert res["calibration"]["darks_used"] == res["calibration"]["flats_used"] == 5
+    y = luminance(read_image(out).data)[4:-4, 4:-4]
+    assert np.percentile(np.abs(y / np.median(y) - 1), 99) < 0.03
+
+
+def test_j14_a_folder_of_raw_files_becomes_one_night_landscape(cli, tmp_path):
+    """One evening in a folder: tracked sky, bracketed land at two focus distances, darks and
+    flats. The AI looks at the sorting, then one call makes the picture to grade."""
+    from lumora.core.io import read_image
+    from tests.synthetic import night_shoot
+
+    folder, out = tmp_path / "evening", tmp_path / "night.tif"
+    folder.mkdir()
+    night_shoot(folder, h=300, w=450, subs=4)
+    req = cli("tool", "run", "prepare_night_sets", json.dumps({"files": [str(folder)]})).json()
+    assert req["task"] == "night_sets" and req["images"]
+    res = cli("tool", "run", "run_pipeline", json.dumps(
+        {"recipe": "night_landscape", "files": [str(folder)], "output_path": str(out),
+         "plans": {"night_sets": {"sky": ["0-3"], "foreground": [["4-6"], ["7-9"]],
+                                  "darks": ["10-15"], "flats": ["16-21"]}}})).json()
+    assert res["status"] == "done" and not res["sets"]["unused"]
+    assert Path(res["matte_path"]).is_file() and read_image(out).data.shape[2] == 3
+    assert cli("ai", "prepare", str(out)).json()["request"]
+
 
 def test_j15_astro_stack_self_check_and_frame_mask(cli, tmp_path):
     """Stacking a night with a wrong exposure, a bumped tripod and a car light: the rule
@@ -605,3 +727,69 @@ def test_j16_straight_buildings_and_clean_edges(cli, tmp_path):
     assert out.is_file()
     params = _session(photo).current()
     assert params.geometry.perspective_v > 0.3 and params.lens.defringe_purple > 0
+
+
+def test_j17_timelapse_with_even_light(cli, tmp_path):
+    """A timelapse from the plan to numbered frames: a car lights up part of the scene for a
+    moment, the rest of the picture must not get darker, and the check says how even the
+    result is."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import gradient_sky_scene
+
+    base = gradient_sky_scene(60, 90) * 0.5
+    files = []
+    for i in range(10):
+        f = base.astype(np.float32).copy()
+        if i == 5:
+            f[35:, 20:75] += 0.4
+        files.append(str(write_linear_tiff(f, tmp_path / f"t{i}.tif")))
+    req = cli("tool", "run", "prepare_timelapse", json.dumps({"files": files})).json()
+    planned = cli("tool", "run", "plan_timelapse", json.dumps({"request": req["request"], "plan": {
+        "keyframes": [0, 9], "deflicker_window": 5, "ignore_passing_lights": True,
+        "limit_corrections": True}})).json()
+    assert [k["index"] for k in planned["keyframes"]] == [0, 9]
+    out = tmp_path / "frames"
+    res = cli("tool", "run", "render_timelapse", json.dumps(
+        {"request": req["request"], "output_dir": str(out), "format": "tif"})).json()
+    sky = [float(read_image(out / f"{i:05d}.tif").data[:20].mean()) for i in range(10)]
+    assert max(sky) / min(sky) < 1.02
+    assert res["exposure"]["largest_jump_ev"]["after"] < 0.05
+    assert Path(res["exposure"]["chart_path"]).is_file()
+    assert len(json.loads(Path(res["exposure"]["data_path"]).read_text())["gain_ev"]) == 10
+
+
+def test_j18_star_trails_drawn_on_to_a_chosen_angle(cli, tmp_path):
+    """A real sequence of 13 degrees asked to 60: the real stack is written as always, the
+    longer one is a second file that says in its name, in the result and inside the file (also
+    after grading and export) that it is extended. A target the camera already reached is
+    refused with a reason and the real stack is still there."""
+    pytest.importorskip("exifread")
+    from lumora.core.io import read_image
+    from tests.synthetic import turning_sky, write_night_file
+
+    sky = turning_sky()
+    files = [str(write_night_file(tmp_path / f"n{i}.tif", f, s))
+             for i, (f, s) in enumerate(zip(sky["frames"], sky["seconds"], strict=True))]
+    out = tmp_path / "trails.tif"
+    args = {"files": files, "output_path": str(out), "plan": {"horizon": [[0, 0.77], [1, 0.77]]}}
+    res = cli("tool", "run", "stack_star_trails", json.dumps(
+        {**args, "extend_to_degrees": 60})).json()
+    ext = res["extended"]
+    longer = tmp_path / "trails_extended_60deg.tif"
+    assert Path(ext["output_path"]) == longer and out.is_file()
+    assert ext["photographed_degrees"] == pytest.approx(13, abs=0.2)
+    assert "Extended star trails" in ext["label"] and Path(ext["preview_path"]).is_file()
+    real, drawn = read_image(out).data, read_image(longer).data
+    lit = [(x[:200].mean(2) > 0.05).mean() for x in (real, drawn * 2 ** -ext["exposure_ev"])]
+    assert lit[1] > 2 * lit[0]
+    assert ext["label"].encode() in longer.read_bytes()
+    assert b"Extended star trails" not in out.read_bytes()
+    jpg = tmp_path / "final.jpg"
+    cli("ai", "render", longer, jpg)
+    assert ext["label"].encode() in jpg.read_bytes()
+
+    short = cli("tool", "run", "stack_star_trails", json.dumps(
+        {**args, "output_path": str(tmp_path / "again.tif"), "extend_to_degrees": 10})).json()
+    assert short["extended"]["rejected"] and "already" in short["extended"]["reason"]
+    assert (tmp_path / "again.tif").is_file()
+    assert not list(tmp_path.glob("again_extended*"))

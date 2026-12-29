@@ -14,12 +14,15 @@ are not clipped. The DefaultCrop / inset crop from the file is applied, so senso
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
 from lumora.core.exif import read_exif
 from lumora.core.image import Frame
+
+if TYPE_CHECKING:
+    from lumora.core.calibrate import Calibration
 
 RAW_SUFFIXES = {
     ".3fr", ".fff",  # Hasselblad
@@ -95,8 +98,9 @@ def _crop_box(sizes, shape: tuple[int, int], half: bool) -> tuple[int, int, int,
 
 
 def decode(path: Path, half_size: bool = False, highlight: Highlight = "clip",
-           demosaic: Demosaic = "ahd") -> Frame:
-    """Decode a RAW file to linear float32 in the working space with camera white balance."""
+           demosaic: Demosaic = "ahd", calibration: Calibration | None = None) -> Frame:
+    """Decode a RAW file to linear float32 in the working space with camera white balance.
+    `calibration`: dark and flat frames, applied to the sensor data first."""
     import rawpy  # optional dependency
 
     from lumora.core.color import SRGB_TO_WORK
@@ -109,7 +113,10 @@ def decode(path: Path, half_size: bool = False, highlight: Highlight = "clip",
         raw = rawpy.imread(str(path))
     except rawpy.LibRawError as e:
         raise ValueError(f"{Path(path).name}: unsupported RAW format ({e})") from e
+    exif = read_exif(path)
     with raw:
+        if calibration:
+            calibration.apply(raw, exif, Path(path).name)
         cam = raw.postprocess(
             use_camera_wb=True,
             no_auto_bright=True,
@@ -133,7 +140,6 @@ def decode(path: Path, half_size: bool = False, highlight: Highlight = "clip",
         cam = cam[y:y + h, x:x + w]
     m = (SRGB_TO_WORK @ rgb_cam).astype(np.float32) / np.float32(65535.0)
     data = (cam.reshape(-1, 3).astype(np.float32) @ m.T).reshape(cam.shape)
-    exif = read_exif(path)
     exif["raw"] = True
     if white:
         exif["as_shot_temperature_k"], exif["as_shot_tint"] = white
@@ -149,6 +155,10 @@ def load(path: Path, half_size: bool = False, **kw) -> Frame:
         return decode(path, half_size=half_size, **kw)
     from lumora.core.io import read_image
 
+    if kw.pop("calibration", None):
+        from lumora.core.calibrate import CalibrationError
+
+        raise CalibrationError(f"{path.name}: dark and flat frames work on RAW files only")
     try:
         return read_image(path)
     except ValueError:

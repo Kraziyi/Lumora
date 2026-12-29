@@ -21,9 +21,11 @@ class PrepareReviewInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
 
 
-@tool("prepare_review", "Start the final check of an edit before export: the camera's picture "
-      "beside the result, enlarged looks at likely damage, and the measurements. Judge it as an "
-      "ordinary viewer and as a photographer, then call submit_review.", PrepareReviewInput,
+@tool("prepare_review", "Look closely at an edit, after every turn and before export: the "
+      "camera's picture beside the result, enlarged before/after pairs of the places that "
+      "changed worst (rims, blotches, colour, shade), and the measurements. Judge it as an "
+      "ordinary viewer and as a photographer, then call submit_review; repeat until it is "
+      "good.", PrepareReviewInput,
       category="ai", decision=_DECISION)
 def prepare_review_tool(inp: PrepareReviewInput) -> dict[str, Any]:
     from lumora.ai import external

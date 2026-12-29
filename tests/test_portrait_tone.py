@@ -108,3 +108,28 @@ def test_tool_without_detector_weights_reports_no_face(tmp_path, monkeypatch):
         Face.from_landmarks(truth["landmarks"], source="model")])
     res = run_tool("measure_portrait_tone", {"input_path": str(src)})
     assert res["faces"] == 1 and 4 < res["portrait"]["skin_zone"]["p50"] < 8
+
+
+def test_skin_colour_ignores_sunglasses_and_a_backlit_rim():
+    """Real-photo round 2: sunglasses inside the skin sample read as "leans magenta, hue
+    251", and a bright backlit rim as hue 3."""
+    from lumora.core.color import srgb_to_work
+    from lumora.core.image import srgb_to_linear
+    from lumora.single.portrait_tone import measure_skin
+
+    img, truth = portrait_scene(400, 400)
+    clean = measure_skin(img, truth["skin"])
+    assert clean["lean"] is None
+    lm = truth["landmarks"]
+    yy, xx = np.mgrid[0:400, 0:400] / 400
+    lens = np.zeros((400, 400), bool)
+    for k in ("eye_left", "eye_right"):
+        lens |= ((xx - lm[k][0]) / 0.09) ** 2 + ((yy - lm[k][1]) / 0.065) ** 2 <= 1
+    rim = truth["skin"] & ~(cv2.erode(truth["skin"].astype(np.uint8),
+                                      np.ones((41, 41), np.uint8)) > 0)
+    img = img.copy()
+    img[lens] = srgb_to_work(srgb_to_linear(np.array([[[0.16, 0.08, 0.22]]], np.float32)))[0, 0]
+    img[rim] = srgb_to_work(srgb_to_linear(np.array([[[1.0, 0.97, 0.95]]], np.float32)))[0, 0]
+    got = measure_skin(img, truth["skin"] | lens)
+    assert got["lean"] is None, got
+    assert abs(got["hue_deg"] - clean["hue_deg"]) < 5

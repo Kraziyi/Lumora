@@ -136,8 +136,10 @@ def _load_builtin() -> None:
     import lumora.ai.meteor  # noqa: F401
     import lumora.ai.meteor_composite  # noqa: F401
     import lumora.ai.milky_way  # noqa: F401
+    import lumora.ai.night_sets  # noqa: F401
     import lumora.ai.panorama  # noqa: F401
     import lumora.ai.review  # noqa: F401
+    import lumora.ai.sky_join  # noqa: F401
     import lumora.ai.star_trails  # noqa: F401
     import lumora.ai.timelapse  # noqa: F401
 

@@ -41,6 +41,7 @@ lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # 手动修改，之后的 AI 
 lumora ai compare photo.ARW n5       # 前后对比图（还有 preview、strength、rate、lock）
 lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # 同步设置（构图、镜头、局部蒙版各张保留）
+lumora ai looks a.ARW b.ARW --look violet_gold --strength 0.4 --strength 0.7   # 几种色调和力度放在一张带标注的对比图上，多张照片互相统一
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # 批量导出；也可 ai auto *.ARW --out-dir out
 lumora ai export *.ARW --out-dir out --recipe web --recipe print   # 一次导出多个版本：2048 像素锐化 JPEG + 16 位 Adobe RGB TIFF
 lumora ai layers photo.ARW photo.psd --region sky   # 带蒙版和分组的 16 位 PSD，给 Photoshop 用
@@ -74,6 +75,8 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | `grading` | 场景、问题、全局与局部调整、按 prompt 风格化 | 已实现 |
 | `meteor_review` | 流星、飞机、卫星还是噪点，是否属于该流星雨（偏离辐射点的角度来自可选的 ASTAP / astrometry.net 底片解算，或划痕延长线的交点） | 已实现 |
 | `hdr_merge`、`focus_stack` | 合成方式、参考帧、去鬼影、剔除哪些帧、是否对齐 | 已实现 |
+| `sky_join` | 堆栈好的天空放在单独拍的地景后面的位置、亮度，地平线和裁切 | 已实现 |
+| `night_sets` | 一晚的每个文件是做什么用的：天空、地景（按对焦位置）、暗场、平场 | 已实现 |
 | `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
 | `framing` | 拉直角度（参考测得的地平线/竖线）、透视校正、裁切框和比例；你手动设过的值锁住不改 | 已实现 |
 | `qa_review` | 导出前最后检查：成片是否比相机直出更好，有没有光晕、色阶断层、噪点、发灰，并给出修正 | 已实现 |
@@ -91,12 +94,13 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | --- | --- | --- |
 | **AI 接口** | AI 任务与规则兜底、外部 AI 的准备/提交流程、编辑计划与校验、每张图的编辑历史、可选的内置 provider | `lumora/ai` |
 | Agent / MCP | 所有能力都是工具，经 MCP 和命令行提供 | `lumora/agent` |
-| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、蒙版内局部细节、鸟眼/鸟身蒙版（保护羽毛颜色、去轻微拖影）、修复与传感器灰尘去除、星点层控制、自动镜头配置文件（`lens` extra）、去紫边/绿边、拉直、建筑透视校正、裁剪、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
+| 单图 | 参数化调色（白平衡、影调、曲线、HSL、色彩分级、清晰度/纹理/去朦胧、锐化、降噪、蒙版内局部细节、鸟眼/鸟身蒙版（保护羽毛颜色、去轻微拖影）、修复与传感器灰尘去除、清除沙地和雪地上的痕迹、星点层控制、自动镜头配置文件（`lens` extra）、去紫边/绿边、拉直、建筑透视校正、裁剪、暗角、颗粒、胶片风格、LUT） | `lumora/single` |
 | 蒙版 | 线性/径向渐变、亮度与颜色范围、画笔、相加/相减/相交；蒙版文件可指导夜景焦点堆栈（按哪里对齐、在哪里匹配曝光、哪块整块取自一帧）；AI 指着照片里的任何东西（湖、山脊、某栋房子）就能得到干净的蒙版；自动找出天空和主体；装 `masks` 扩展后用 ONNX 模型估计深度；没下载模型时用规则给出天空、前景和深度 | `lumora/masks` |
 | 导入与分组 | 自动识别包围、景深、星空叠加、全景、延时、单张 | `lumora/ingest` |
 | 选片 | 关键位置（人脸、鸟眼和鸟身）的清晰度、曝光、是否睁眼、星点与云；每组由 AI 或规则挑选；可撤销、可锁定、精选、写回 XMP 星级、直接给出合成和调色任务 | `lumora/cull` |
-| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨、同机位多帧融合（天空和地面取自不同帧、连拍合成长曝光）；`run_pipeline` 一次跑完一组照片的全部技术步骤 | `lumora/multi` |
-| 延时摄影 | 对齐防抖、去闪烁、圣杯日转夜、AI 关键帧调色、视频导出 | `lumora/timelapse` |
+| 多图合成 | 包围曝光 HDR、景深合成、星空 + 地景分离叠加、全景、星轨（拱门洞口里的天空也能识别）、同机位多帧融合（天空和地面取自不同帧、连拍合成长曝光、保留某一帧的光线并借用整组连拍的细节降噪）、跟踪天空与单独地景合成、暗场与平场校准；`run_pipeline` 一次跑完一组照片的全部技术步骤，也可以直接处理一整晚混在一起的 RAW（`night_landscape`） | `lumora/multi` |
+| 延时摄影 | 对齐防抖、不受过路灯光影响的去闪烁、用像素核对曝光变化的圣杯日转夜、自动白平衡平滑过渡、防止高光过曝的修正上限、前后亮度检查、AI 关键帧调色、视频导出 | `lumora/timelapse` |
+| 延长星轨 | 用同一批真实星点，把只拍到几度的星轨画到指定角度（例如 110 度），另存为第二张图；文件名、返回结果和元数据都注明“延长”；星点不足以支持时会拒绝并说明原因 | `lumora/multi/trail_extend.py` |
 | 外部引擎 | Siril、darktable、enfuse、focus-stack、ffmpeg（独立进程调用） | `lumora/engines` |
 
 ## 平台

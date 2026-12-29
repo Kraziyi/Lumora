@@ -121,3 +121,24 @@ def test_prepare_then_process_milky_way_with_an_ai_plan(mw_file, tmp_path):
         "output_path": str(tmp_path / "o.tif")})
     assert res["decided_by"] == "claude"
     assert res["next"]["prompt"] == "bring out the core, keep the sky neutral"
+
+
+def test_a_given_mask_is_the_sky(tmp_path):
+    from lumora.agent.tools import run_tool
+    from lumora.ai.frames import save_mask
+    from lumora.core.io import read_image, write_linear_tiff
+    from tests.synthetic import sky_and_foreground
+
+    t = sky_and_foreground(h=200, w=300)
+    src = str(write_linear_tiff(t["truth"], tmp_path / "joined.tif"))
+    mask = str(save_mask(t["mask"], tmp_path / "matte.png"))
+    info = run_tool("prepare_milky_way", {"input_path": src, "mask_path": mask})
+    res = run_tool("process_milky_way", {
+        "request": info["request"], "plan": {"remove_gradient": True, "star_reduction": 0.0},
+        "output_path": str(tmp_path / "o.tif")})
+    assert res["sky"]["source"] == "given"
+    out, was = read_image(tmp_path / "o.tif").data, read_image(src).data
+    land = cv2.dilate(t["mask"].astype(np.float32), np.ones((21, 21))) < 0.01
+    assert land.sum() > 1000
+    np.testing.assert_array_equal(out[land], was[land])
+    assert np.abs(out[:60] - was[:60]).max() > 1e-4

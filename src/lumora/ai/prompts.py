@@ -67,6 +67,14 @@ def parameter_guide() -> str:
                  "keep only the smooth tone/colour part of the change, high = only texture "
                  "(split at band_radius of the diagonal); regrain re-adds grain removed by "
                  "smoothing. gradient_map.stops are [position 0..1, [r, g, b] sRGB].")
+    lines.append("palette: the first choice for a big colour look (violet-gold dusk, teal and "
+                 "orange): it follows the photo's own warm and cool light without edges, where "
+                 "strong hsl hues leave patches in clouds. Start at amount 0.4; bold is 0.7. "
+                 "saturation 0.1-0.3 only when the photo is dull. Violet suits dusk, not a midday "
+                 "sky. shade 0.5 when clouds in shadow are orange-brown: only sunlit ones stay "
+                 "gold (1 mutes the gold of a dim photo too). White things in blue dusk light are "
+                 "blue and turn too: above 0.5 keep boats and glass clean with a "
+                 "local edit (color.saturation -0.5).")
     lines.append("selective_color.<family>.<ink>: Photoshop Selective Color (families reds, "
                  "yellows, greens, cyans, blues, magentas, whites, neutrals, blacks; inks "
                  "cyan, magenta, yellow, black; - removes ink). Skin lives in reds and "
@@ -87,6 +95,41 @@ def portrait_guide() -> str:
                  "point at (stray hairs as a stroke of several points, lint, a missed "
                  "spot); it replaces your earlier heal list. retouch.stray_hair_removal "
                  "heals flyaways over a plain backdrop and strands across the skin.")
+    lines.append("Beat the camera, do not copy it: name the style, then aim at its numbers "
+                 "in stats.portrait and check them after the turn. Golden hour / warm light: "
+                 "skin_zone 5.5-6.2, separation_ev 0.3-0.6 (local background exposure "
+                 "-0.2..-0.4, a touch cooler), skin warm but not orange. Backlit / airy "
+                 "high-key: skin_zone 6.0-6.8, lift the face locally (person or skin "
+                 "+0.2..+0.5 EV), leave white the camera clipped white, low contrast is the "
+                 "style. Window light / moody: skin_zone 5.0-5.8, background 0.5-1.0 EV "
+                 "below the face, keep the fall-off. Men / editorial: more contrast, skin "
+                 "texture kept, skin_zone 5.0-5.8.")
+    lines.append("Skin leaning green (skin_colour.lean): move color.tint_shift toward "
+                 "magenta (+0.1..+0.3) until lean is null; give the wall back its cast with "
+                 "local background if wanted. Leaning magenta: the reverse.")
+    lines.append("After every retouching turn look closely at what changed, find what is "
+                 "wrong and fix it, then look again: edit_face_closeups {view: 'heals'} shows "
+                 "each heal spot enlarged, before | after, numbered. A bad heal is worse than "
+                 "the spot: a disc, a rim, a smear, a paler or flatter patch, hair cut "
+                 "through, a heal on an eye corner, lip line, jewellery or fabric. Put its x, "
+                 "y in retouch.heal_skip (keep blemish_removal); point heal at acne still "
+                 "left, starting with detect_blemishes' doubtful spots (acne on a shadow's "
+                 "edge the rules leave alone; centred at full size, strongest contrast "
+                 "first): look at each and heal only real pimples, at its x, y with its "
+                 "heal_radius. Leave a field of tiny bumps: single heals in it read as flat "
+                 "patches. Then edit_face_closeups at 100 % for "
+                 "seams from evening, folds or dodge and burn. Body skin only with "
+                 "retouch.blemish_body true.")
+    lines.append("Each turn: tone.exposure_ev is the total, not a step (send the parent's "
+                 "value plus your change, or use deltas); local adjustments add up over "
+                 "turns, so replace one with remove_local + a new one rather than stacking. "
+                 "Stop lifting a face once metrics.camera.added_clipped_pct passes 1.")
+    lines.append("Face cleanup comes first, it matters more than eyes or colour: heal acne "
+                 "and spots (blemish_removal), even red/brown marks (skin_color_evening), "
+                 "fade folds (retouch.smile_lines) and uneven light (micro_dodge_burn), "
+                 "keep pores. Freckles, moles and folds belong to the person: fade, never "
+                 "erase. Levels: portrait_looks cleanup_natural / cleanup_commercial; when "
+                 "unsure, natural.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")
@@ -217,7 +260,9 @@ scene.horizon_y. Otherwise use a parametric MaskSpec, for example
 available_masks); "depth" lo, hi, feather (needs "depth": 0 near, 1 far); "channel" \
 channel, minus, lo, hi (red/green/blue/luminance 0..1, lab_a/lab_b /100; e.g. red minus blue \
 picks red blotches); coordinates are 0..1 from the top-left). A MaskSpec may add "grow" \
-(+-0.05 of the width) and "levels" [black, white, gamma]. Portrait masks (face, skin, eyes, \
+(+-0.05 of the width), "levels" [black, white, gamma] and "smooth" (0.0006 of the width: \
+always for a "color" or "channel" range in a dark or noisy area, or noise speckles the mask). \
+Portrait masks (face, skin, eyes, \
 brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead) exist only when the photo \
 has a face: keep portrait edits natural, light and colour only. For any other area (a lake, \
 a ridge, one building) call the tool segment_object with points on it first; its name is \
@@ -259,7 +304,9 @@ masks along what is already lit; burn corners, empty sky and bright distractions
 light.sculpt 0.3-0.6 gives slopes, clouds and walls volume. light.rays only where beams are \
 already hinted at: [{x, y: the source, may lie outside 0..1; strength 0.2-0.5, length, \
 threshold, warmth, aim_deg: 0 right, 90 down; spread_deg, mask}]; light.glow 0.15-0.35 around \
-the source.
+the source; light.haze 0.2-0.4 parts near from \
+far, by day only (at night it is fog over black); call compute_masks with models first, or \
+distance is guessed from height and a tall near tower fogs too.
 - colour: warm the light, cool the shade, two or three families in all. Finished work of this \
 kind is less saturated than it seems: mute what is not the subject instead of raising vibrance.
 - finish: local clarity and sharpening on the first look, softness elsewhere.
@@ -267,10 +314,22 @@ What such pictures measure: median luma 0.23-0.4, darkest 5 % at 0.06-0.1 (deep,
 black), brightest 5 % at 0.65-0.85, the brightest small area about 2.3 times the mean.
 Follow the light that is there; never light a side it cannot reach. A radial mask across a \
 skyline lights the sky behind too: intersect it with the object's mask (segment_object), a \
-luminance or a colour range; when a cut-out object is opened up, subtract 'sky' from its mask, \
-or the sky's noise lights up as a rim. Keep rays off what stands nearer than the beam (mask). \
-Lifted night foregrounds: take the colour out of the blacks (saturation -0.8 there). Before \
-answering look for rims, grey haze, coloured blacks, bands."""
+luminance or a colour range; when a cut-out object or the land is opened up, subtract 'sky' and \
+intersect a luminance range that ends below the sky's brightness (or "grow": -0.004), or a bright \
+rim lights up along the skyline. Open shade by its lighter things only (luminance lo above the \
+shade around them): shadows raised everywhere go flat. Warm only what the \
+light hits: warming a shaded wall or cloud makes mud. Darkening drains colour: give burnt shade \
+its cool back (temperature_shift -0.2, tint_shift +0.1) before it goes grey or green. Keep rays \
+off what stands nearer than the beam (mask). Lifted night foregrounds: take the colour out of \
+the blacks (saturation -0.8 there). Milky Way: hold the sky \
+down and nearly neutral, more at the top; lift the mask "milky_way" (star clouds without the dust \
+lanes) by 0.7-1.1 EV in a single exposure, 1.5 at most in a stack, with a little clarity and its \
+own warmth (temperature_shift 0.3-0.5, tint_shift 0.1, saturation 0.3). Do not use \
+stars.separate for this: the stars have to brighten with the clouds they lie in, or the band \
+turns to white smoke. Few stars, no colour or a torn band in the close look: take the lift back. \
+Warm the glow at the horizon; leave land black that holds only noise. After each turn look \
+closely (prepare_review), name what is \
+wrong and repair it."""
 
 
 HABIT_ORDER = (" Set light and contrast first: they deepen colours by themselves. Warmer, cooler, "

@@ -33,7 +33,7 @@ implement `propose()` for the tasks they support.
 | `astro_stack`, `star_trails_plan` | frames to reject (with reasons), reference, sky/ground split, horizon, gap filling | star-quality and exposure thresholds |
 | `milky_way_plan`, `background_plan`, `emission_nebulae` | sky-only gradient and dome removal, star reduction, H-alpha strength, next grading prompt | thresholds on measured gradient, dome and SNR |
 | `meteor_review`, `meteor_composite_plan` | meteor vs plane / satellite / noise, shower membership, which meteors to composite | frame count, blinking, taper, radiant angle |
-| `timelapse_plan` | keyframes, per-segment prompts, day-to-night ramp, deflicker, stabilisation | 3–9 even keyframes |
+| `timelapse_plan` | keyframes, per-segment prompts, day-to-night ramp, deflicker, passing lights, reference area, limits, white balance, stabilisation | 3–9 even keyframes |
 | `grouping_review`, `cull_group`, `cull_shortlist` | what an unsure group is; keep / rating / reason per frame; the best N of a shoot | time, exposure and overlap; technical scores |
 | planned | `qa_review` (#32) | metrics and checks |
 
@@ -86,7 +86,14 @@ The model writes only the fields it changes; everything else keeps its current v
 - `local[]` uses either a semantic `target` (sky, foreground, water, vegetation, subject, …,
   resolved from `compute_masks`; without a model the sky/ground split is a gradient at
   `horizon_y`), the name of a mask the AI cut out with `segment_object`, or a parametric `mask` (`MaskSpec`: gradients, radial, luminance/colour
-  range, brush, combined).
+  range, brush, combined). `smooth` judges the ranges on a slightly softened copy, so that
+  noise does not speckle the mask.
+- `palette` draws the photo's own light together into two colours (warm toward one hue, cool
+  toward another) by one smooth function of the colour. Greys, greens and lightness stay.
+  A white thing in blue light is blue to it and turns as well. `shade` turns warm colour in the
+  shade cool, so that only what the sun lights stays gold.
+- A plan's strength (and the way between timelapse keyframes) mixes hues the short way round,
+  mixes curves, and fades a look in or out by its amount (`lumora.core.mix`).
 - `stages` splits a plan into ordered steps, each a node with its own preview.
 - Field docs (ranges, meaning) are generated from the `EditParams` pydantic models.
 
@@ -106,7 +113,9 @@ EditSession (one photo, or one merge output)
 The starting look keeps what the photographer saw and the exposure they chose:
 
 - RAW: tone curve and colour matrix fitted to the camera's own JPEG inside the file
-  (`single/camera_look.py`, stored in `base` as profile `camera`), all sliders at 0. Without
+  (`single/camera_look.py`, stored in `base` as profile `camera`), all sliders at 0. When
+  that look would make colour grain stronger than in the camera's JPEG, fine colour is
+  smoothed before it (`base.calm`, measured; lightness stays sharp). Without
   a JPEG, or when it does not look like the RAW: a general camera curve and half the
   automatic exposure.
 - JPEG, HEIC, PNG: the picture as it is.
@@ -175,8 +184,9 @@ The AI loop is designed to read little:
 - MCP `images: auto` inlines each image once per server process and none on navigation
   (`edit_checkout`, `edit_select`, `undo_edit`); skipped images are listed in
   `unchanged_images` (#72).
-- Executing tools return `metrics` and `checks` (#73); the AI looks at images only when a
-  check fires or for a final review.
+- Executing tools return `metrics` and `checks` (#73); numbers do not replace
+  looking: after every turn the AI reviews before/after close-ups and repairs what it finds,
+  until nothing is left (owner rule, 2026-12-22).
 - `tests/e2e/test_token_budget.py` measures a 3-turn grade (about 5k tokens today, down
   from 24k).
 

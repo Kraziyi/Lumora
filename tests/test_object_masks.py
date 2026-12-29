@@ -363,6 +363,86 @@ def test_shapes_that_are_no_sky_are_refused(monkeypatch):
     assert sky.sky_model(img[::-1].copy()) is None
 
 
+def hazy_hills(edge, h=300, w=450):
+    """Pale sky over something a little darker and just as smooth, then rough ground. With a
+    sharp `edge` that is a range in the haze, otherwise a bank of cloud."""
+    rng = np.random.default_rng(3)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    ridge = 130 + 14 * np.sin(xx / 45)
+    ground = yy > 200
+    depth = (yy > ridge).astype(np.float32) if edge == "sharp" else \
+        np.clip((yy - ridge + 50) / 100, 0, 1)
+    img = np.float32([0.68, 0.76, 0.86]) - 0.09 * depth[..., None]
+    img[ground] = 0.2 * (1 + 0.5 * rng.normal(0, 1, (h, w, 1)))[ground]
+    return lin(np.clip(img, 0, 1)), yy < ridge, ~ground
+
+
+def test_hills_in_the_haze_are_not_sky(monkeypatch):
+    img, above, smooth = hazy_hills("sharp")
+    answers(monkeypatch, (smooth, 0.95), (above, 0.9))
+    assert iou(sky.sky_model(img) > 0.5, above) > 0.97
+
+
+@pytest.mark.parametrize("edge,rating", [("soft", 0.9), ("sharp", 0.6)])
+def test_a_bank_of_cloud_stays_in_the_sky(monkeypatch, edge, rating):
+    """No line where the guess stops, or a guess the model itself doubts."""
+    img, above, smooth = hazy_hills(edge)
+    answers(monkeypatch, (smooth, 0.95), (above, rating))
+    assert iou(sky.sky_model(img) > 0.5, smooth) > 0.97
+
+
+def test_one_guess_against_many_draws_no_ridge(monkeypatch):
+    img, above, smooth = hazy_hills("sharp")
+    answers(monkeypatch, (smooth, 0.95), (smooth, 0.9), (above, 0.9))
+    assert iou(sky.sky_model(img) > 0.5, smooth) > 0.97
+
+
+def test_a_low_cloud_that_most_guesses_call_sky_stays_there(monkeypatch):
+    """2026-12-25: a dark cloud on the hills covers so little of the sky that guesses with
+    and without it look alike, so both counted for the cut."""
+    img, _, smooth = hazy_hills("sharp")
+    low = smooth & (np.arange(300)[:, None] < 190)
+    img[190:200] *= 0.8  # the cloud, with a clear upper line
+    answers(monkeypatch, (smooth, 0.95), (smooth, 0.94), (smooth, 0.96), (low, 0.88))
+    assert iou(sky.sky_model(img) > 0.5, smooth) > 0.98
+
+
+@pytest.mark.parametrize("sure,cut", [(0.88, False), (0.75, True)])
+def test_a_cloud_bank_with_even_votes_stays_in_the_sky(monkeypatch, sure, cut):
+    """2026-12-25: a bank of cloud along the horizon, half of the guesses for and against. In
+    front of hazy hills the model prefers the shape without them."""
+    img, above, smooth = hazy_hills("sharp")
+    puffs = 0.6 + 0.4 * np.sin(np.arange(450) / 9)[None, :, None]
+    img = np.where((smooth & ~above)[..., None], img * puffs, img).astype(np.float32)
+    answers(monkeypatch, *[(smooth, sure)] * 3, *[(above, 0.88)] * 3)
+    assert iou(sky.sky_model(img) > 0.5, above if cut else smooth) > 0.97
+
+
+@pytest.mark.parametrize("doubt,cut", [(0.6, True), (0.85, False)])
+def test_a_snowy_mountain_in_haze_is_not_sky(monkeypatch, doubt, cut):
+    """2026-12-25: snow with nearly the colour of the sky. Its ridge is a faint line, and only
+    a model that clearly prefers the shape without it makes that line count."""
+    _, above, smooth = hazy_hills("sharp")
+    img = np.full((300, 450, 3), 0.5, np.float32)
+    img[~above] = 0.485
+    img[~smooth] = 0.1
+    answers(monkeypatch, *[(smooth, doubt)] * 3, *[(above, 0.88)] * 3)
+    assert iou(sky.sky_model(lin(img)) > 0.5, above if cut else smooth) > 0.97
+
+
+def test_the_ridge_of_the_snow_wins_over_a_line_below_it(monkeypatch):
+    """Dark hills under the snow have the stronger line, and more guesses stop there."""
+    _, above, smooth = hazy_hills("sharp")
+    yy = np.arange(300)[:, None]
+    hills = smooth & (yy < 185)
+    img = np.full((300, 450, 3), 0.5, np.float32)
+    img[~above] = 0.485
+    img[~hills] = 0.4
+    img[~smooth] = 0.1
+    answers(monkeypatch, *[(smooth, 0.6)] * 3, *[(hills, 0.82)] * 5, *[(above, 0.92)] * 3)
+    assert iou(sky.sky_model(lin(img)) > 0.5, above) > 0.97
+
+
 def night_scene(h=400, w=300):
     """Stars over black hills and a lake, with a greenish airglow."""
     rng = np.random.default_rng(5)

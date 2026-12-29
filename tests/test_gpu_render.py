@@ -1,5 +1,6 @@
 """Render parity and 30-frame timelapse acceptance checks. No photos or network."""
 
+import json
 import os
 
 import numpy as np
@@ -28,7 +29,7 @@ def test_render_operation(op):
     assert np.all(_bytes(cpu) == _bytes(got), axis=-1).mean() >= 0.999
 
 
-CAMERA = {"base": {"profile": "camera", "per_channel": 0.7,
+CAMERA = {"base": {"profile": "camera", "per_channel": 0.7, "calm": 0.1,
                    "shift": [(0.1 * i - 0.4, 0.05 * i - 0.2, 0.3 - 0.07 * i) for i in range(9)],
                    "curve": [(0, 0), (0.1, 0.06), (0.5, 0.6), (1, 1)],
                    "color": [(1.2, -0.1, -0.1), (-0.05, 1.1, -0.05), (0, -0.2, 1.2)]}}
@@ -53,6 +54,20 @@ def test_tiled_render():
     full = render(img, p, tile=0, device=DEVICE)
     tiled = render(img, p, tile=128, device=DEVICE)
     np.testing.assert_allclose(tiled, full, atol=1e-5, rtol=0)
+
+
+def test_a_smoothed_range_mask():
+    """Masks are made on the CPU: the local edit must land on the same pixels."""
+    img = synthetic_frame(410, 305)
+    shape = {"type": "channel", "channel": "red", "minus": "blue", "lo": 0.02, "feather": 0.01}
+    p = EditParams.model_validate({"local": [{
+        "mask": {"components": [{"shape": shape}], "smooth": 0.004},
+        "tone": {"exposure_ev": 1}}]})
+    cpu = render(img, p, device="cpu")
+    assert np.abs(cpu - render(img, EditParams(), device="cpu")).max() > 0.01
+    for tile in (0, 128):
+        got = render(img, p, tile=tile, device=DEVICE)
+        np.testing.assert_allclose(got, cpu, atol=1e-4, rtol=0)
 
 
 def test_timelapse_sequence():
@@ -156,7 +171,11 @@ def test_batch_and_timelapse_files(tmp_path, monkeypatch):
             "plan": {"keyframes": [0, 11], "stabilise": True}})
         assert res["device"] == d and res["frames"] == len(frames)
         assert created == [d]
-    paths = list((tmp_path / "cpu").glob("*.*"))
+    checks = [json.loads((tmp_path / d / "exposure_check.json").read_text(encoding="utf-8"))
+              for d in ("cpu", DEVICE)]
+    for curve in checks[0]:
+        np.testing.assert_allclose(checks[1][curve], checks[0][curve], atol=1e-3)
+    paths = [p for p in (tmp_path / "cpu").glob("*.*") if p.suffix in (".png", ".tif")]
     assert len(paths) == 14
     for path in paths:
         ref = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)

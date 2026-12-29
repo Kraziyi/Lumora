@@ -31,7 +31,8 @@ def ramp_compensation(ev: np.ndarray, scene_brightness_log2: np.ndarray,
 
 
 def exposure_gains(brightness_log2: np.ndarray, ev: np.ndarray | None = None,
-                   window: int = 15, keep: float = 1.0) -> np.ndarray:
+                   window: int = 15, keep: float = 1.0,
+                   highlights_log2: np.ndarray | None = None) -> np.ndarray:
     """Per-frame exposure correction (stops) for deflicker and day-to-night ramps.
 
     brightness_log2: measured log2 brightness of each frame (deflicker.frame_brightness).
@@ -39,9 +40,15 @@ def exposure_gains(brightness_log2: np.ndarray, ev: np.ndarray | None = None,
     The scene's own brightness is brightness + ev (camera steps cancel out); it is
     smoothed and `keep` (0..1) of its change is kept: 0 = constant brightness through the
     sequence, 1 = follow the real dusk/dawn. Without ev and keep=1 this is a deflicker.
+    highlights_log2: brightest detail of each frame; given, the correction is limited
+    (lumora.timelapse.exposure.limit_target).
     """
     b = np.asarray(brightness_log2, np.float64)
     scene = b if ev is None else b + (np.asarray(ev, np.float64) - float(ev[0]))
     smooth = smooth_curve(scene, window)
     target = float(np.mean(b)) + keep * (smooth - float(np.mean(smooth)))
+    if highlights_log2 is not None:
+        from lumora.timelapse.exposure import limit_target
+
+        target = limit_target(target, b, highlights_log2, window)
     return target - b

@@ -38,6 +38,10 @@ SHIFT_CARE = (0.001, 0.0003, 0.0001, 0.00003)
 SHIFT_REACH = 0.3
 MIXES = (0.0, 0.35, 0.7, 1.0)  # of the curve acting channel by channel
 GENERAL_MIX = 0.7
+# BaseParams.calm. Chosen at full size on a noisy dusk photo: at 0.06 the surf has the fine
+# colour of the camera's JPEG; above it the real pink light in it goes with the noise.
+CALMS = (0.0, 0.03, 0.06)
+GRAIN = 1.15  # of the camera's fine colour is as calm as the camera
 
 
 def _fit_size(img: np.ndarray, side: int = SIDE) -> np.ndarray:
@@ -206,15 +210,41 @@ def fit_camera_look(img: np.ndarray, camera: np.ndarray) -> tuple[BaseParams | N
         now = _color_error(apply_base(a, better), cam)
         if now < 0.95 * error:
             base, error = better, now
+    calm, before, after = _calm(a, cam, base)
+    base = base.model_copy(update={"calm": calm})
     got = _coarse(_light(apply_base(a, base)))
     ref = _coarse(want)
     like = float(np.corrcoef(got.ravel(), ref.ravel())[0, 1])
     off = float(np.abs(got - ref).mean())
     info: dict[str, Any] = {"match": round(like, 3), "off": round(off, 3),
-                            "color_off": round(error, 2)}
+                            "color_off": round(error, 2),
+                            "grain": [round(before, 2), round(after, 2)]}
     if not np.isfinite(like) or like < MIN_LIKE or off > MAX_OFF:
         return None, {**info, "note": "the camera's JPEG does not look like the RAW"}
     return base, info
+
+
+def _fine_colour(img: np.ndarray) -> float:
+    """How much colour differs from its close surroundings, a* and b* together."""
+    ab = rgb_to_lab(img)[..., 1:]
+    return float(np.sqrt(((ab - cv2.GaussianBlur(ab, (0, 0), 2)) ** 2).mean()))
+
+
+def _calm(a: np.ndarray, cam: np.ndarray, base: BaseParams) -> tuple[float, float, float]:
+    """(BaseParams.calm, fine colour of the start without and with it). The look is as steep
+    as the camera's colours need, so it makes grain and glitter stronger as well; a camera
+    smooths colour first. As little of it as makes the start as calm as the camera's JPEG."""
+    want = GRAIN * _fine_colour(cam)
+    got = [_fine_colour(apply_base(a, base))]
+    if got[0] <= want:
+        return 0.0, got[0], got[0]
+    for calm in CALMS[1:]:
+        got.append(_fine_colour(apply_base(a, base.model_copy(update={"calm": calm}))))
+        if got[-1] <= want:
+            break
+    # what the last steps hardly change is not grain
+    i = next(i for i, g in enumerate(got) if g <= max(want, 1.03 * got[-1]))
+    return CALMS[i], got[0], got[i]
 
 
 def _curve_y(curve: list[tuple[float, float]], x: np.ndarray) -> np.ndarray:

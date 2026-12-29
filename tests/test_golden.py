@@ -217,6 +217,19 @@ def test_golden_timelapse_exposure_and_stabilise():
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
 
 
+def test_golden_timelapse_even_light():
+    """Gains for a dawn with rounded exposures in the EXIF, limited near the highlights."""
+    from lumora.timelapse.exposure import checked_ev
+    from lumora.timelapse.holygrail import exposure_gains
+    from tests.test_timelapse_exposure import _stepless
+
+    b, noted, _ = _stepless(n=48)
+    ev, _ = checked_ev(b, noted)
+    gains = exposure_gains(b, ev, window=9, keep=0.5,
+                           highlights_log2=b + np.linspace(3.5, 4.9, 48))
+    assert_golden("timelapse_even_light", np.repeat(gains[None, :, None], 3, axis=2) / 8.0)
+
+
 def test_golden_milky_way():
     from lumora.ai.milky_way import MilkyWayPlan, execute_milky_way
     from tests.synthetic import milky_way_scene
@@ -237,6 +250,18 @@ def test_golden_milky_way_keep_bright_stars():
                         horizon=[[0, 0.85], [1, 0.8]])
     assert_golden("milky_way_keep_bright", execute_milky_way(img, plan)["result"],
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_extended_star_trails():
+    from lumora.multi.trail_extend import extend_star_trails
+    from tests.synthetic import turning_sky
+
+    s = turning_sky(n=10, h=200, w=300, focal_px=125.0, step_deg=1.5, n_stars=2500)
+    ground = np.median(s["frames"], axis=0).astype(np.float32)
+    out, _ = extend_star_trails(s["frames"], s["seconds"], 70.0, s["mask"], ground,
+                                focal_px=[120.0])
+    assert_golden("extended_star_trails", out[:, ::2],
+                  Tolerance(max_abs=6e-2, mean_abs=2e-3, min_psnr_db=38))
 
 
 def test_golden_star_trails():
@@ -290,3 +315,12 @@ def test_golden_star_separation_grade():
         "tone": {"contrast": 0.3}})
     assert_golden("star_separation_grade", render(img, p),
                   Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_sky_join():
+    from lumora.multi.sky_join import join, shift_warp
+    from tests.synthetic import sky_and_foreground
+
+    t = sky_and_foreground(h=160, w=240)
+    out = join(t["sky"], t["ground"], t["rough"], warp=shift_warp(0, 0))
+    assert_golden("sky_join", out["image"])

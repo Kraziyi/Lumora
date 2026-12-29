@@ -16,7 +16,8 @@ the `star_trails_plan` AI task (lumora.ai.star_trails) with a rule fallback.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -78,6 +79,27 @@ def motion_px(warp: np.ndarray, h: int, w: int) -> float:
     pts = np.array([[0, 0], [w, 0], [0, h], [w, h], [w / 2, h / 2]], np.float64)
     moved = pts @ warp[:, :2].T + warp[:, 2]
     return float(np.max(np.linalg.norm(moved - pts, axis=1)))
+
+
+SIDEREAL_DAY_H = 23.9345
+
+
+def hours_for_angle(degrees: float) -> float:
+    """Shooting time for trails of `degrees` around the pole: 15.04 degrees an hour."""
+    return degrees / 360 * SIDEREAL_DAY_H
+
+
+def turned_angle(exif: Sequence[Mapping[str, Any]]) -> dict[str, float] | None:
+    """Hours from the first frame's start to the last one's end and how far the sky turned
+    meanwhile; None unless every frame has a capture time."""
+    when = [e.get("captured_at") for e in exif]
+    if len(when) < 2 or any(t is None for t in when):
+        return None
+    last = max(range(len(when)), key=lambda i: when[i])
+    seconds = (when[last] - min(when)).total_seconds()
+    seconds += float(exif[last].get("exposure_time") or 0)
+    hours = seconds / 3600
+    return {"hours": round(hours, 3), "degrees": round(hours / SIDEREAL_DAY_H * 360, 2)}
 
 
 # ---- blend --------------------------------------------------------------------------------

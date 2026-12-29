@@ -110,6 +110,43 @@ The result's `skyline` reports `horizon_step_px`, `band_px`, `occluder_pct` and
 `seam_contrast_pct` (near 0 = no seam). Ground seams and exposure matching in panoramas are
 not done yet.
 
+From RAW files to one picture of a night landscape: `run_pipeline` with `night_landscape` takes
+the files or folders of one evening, in any mix. `night_sets` sorts them (sky frames, the land by
+focus position with its bracket, darks, flats; name a folder `darks` or `flats` when in doubt),
+then: equal exposures are averaged, each focus position is merged with `merge_hdr` to the same
+reference exposure, `stack_focus` joins the positions aligned on the land only, `stack_astro`
+stacks the sky registered on the stars (`sky_only`: no separate ground, land ignored), and
+`join_sky` puts it behind the land. The result has `sets` (what each file was used for) and
+`matte_path` (white = sky) for sky-only edits. `remove_background` and `process_milky_way` run
+only with a plan or a provider, because no rule can tell a town's glow from the Milky Way; both
+take the matte as `mask_path`. With frames of the sky only, the land comes from them and a
+warning says so. A file that was sorted wrongly: `prepare_night_sets`, then pass your answer as
+`plans.night_sets`.
+
+What to shoot from one tripod position: 10 or more tracked (or 20 or more untracked) sky frames;
+tracker off, the land at each focus position with 2 or 3 exposures two stops apart; 10 darks
+with the settings of the sky frames; 10 flats at the same aperture.
+
+Dark and flat frames: `prepare_hdr` / `merge_hdr`, `prepare_focus` / `stack_focus` and
+`prepare_astro_stack` / `stack_astro` take `calibration: {darks: [...], flats: [...]}` (RAW
+files only). They are applied to the sensor data before demosaicing (`lumora/core/calibrate.py`):
+darks remove dark current, amplifier glow and hot pixels, flats remove corner shading and dust
+without changing colour or dimming clipped stars. Darks need the exposure time and ISO of the
+photos (and the same evening's temperature), flats the lens, aperture and focal length; frames
+that do not fit are not used and `warnings` says so. Darks of another exposure time or ISO still
+locate the hot pixels, and their glow is scaled to photos of up to 8 times their time x ISO;
+darks of the same settings are better. Several sets may be given at once, each photo finds its
+own. Leave the camera's long-exposure noise reduction off when darks are given (both would
+subtract the same thing twice), and do not also divide out vignetting later. Bias
+frames are not needed. The result reports `calibration` (`darks_used`, `flats_used`,
+`hot_pixels`).
+
+A tracked sky and its own foreground: `stack_astro` (sky) and, if bracketed, `merge_hdr` /
+`stack_focus` (land), then `join_sky`. What it cannot do: a different focal length or crop for
+the two; land that is as bright as the sky behind it (the skyline then follows the given mask);
+thin bright things on lit rock may soften. Sky the smeared land covered nearly all the time is
+filled in without stars and reported (`filled_pct`). Stars in water stay those of the foreground.
+
 ## Tools
 
 | Category | Tool | What it does | AI decision point (task / fallback) |
@@ -132,12 +169,12 @@ not done yet.
 | cull | `cull_plan` | ready-to-run jobs for the kept photos: `prepare_edit`, `prepare_hdr`, `prepare_focus`, `prepare_panorama`, `prepare_astro_stack`, `prepare_timelapse` with their arguments | — |
 | single | `render_image` | render edit parameters onto an image and write a new file | — |
 | single | `auto_tone` | exposure, highlights and shadows from the histogram | is itself the rule fallback |
-| single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without downloaded models, rules give sky, foreground and depth; a photo without sky has neither sky nor foreground. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead, and person / background / hair / clothes, `lumora.masks.person`: the detected person holding the face cut out by EfficientSAM when `detect_objects` and `segment_object` weights are cached, otherwise a face-seeded GrabCut split) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
+| single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without downloaded models, rules give sky, foreground and depth; a photo without sky has neither sky nor foreground. A starry sky with the Milky Way also gets `milky_way` (rule, `lumora.masks.milky_way`): 1 in its star clouds, little in dust lanes, about 0 in plain sky, so a local edit can lift the band and leave the lanes dark. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, smile_lines (nasolabial folds), nose, lips, teeth, cheekbones, jaw, forehead, and person / background / hair / clothes, `lumora.masks.person`: the detected person holding the face cut out by EfficientSAM when `detect_objects` and `segment_object` weights are cached, otherwise a face-seeded GrabCut split) built from YuNet's five landmarks and the face's own skin colour (`lumora.masks.portrait`; round the face, skin in hard sun that runs toward white counts too); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
 | single | `segment_object` | cut out whatever the AI points at (a lake, a ridge, one building) as a named mask of this photo, then usable as a local target. `points` are joined, `exclude` points left out, or a `box`; coordinates are those of the picture `prepare_edit` shows, also after straightening and cropping. Returns the photo with the rest darkened. EfficientSAM, 41 MB, downloaded with `models: true` | the AI points |
 | single | `detect_objects` | people, birds, animals, vehicles and everyday objects with label, score, box and the main subject; `birds` adds the eye, head and which way each bird looks. YOLOX-s, 36 MB, downloaded with `models: true` | — |
-| single | `detect_sensor_dust` | sensor dust: dark spots fixed in position across a batch (smooth areas such as sky only); returns `EditParams.heal` entries (`by: detect`) to confirm and apply to the batch | — |
+| single | `detect_sensor_dust` | sensor dust: dark spots fixed in position across a batch (smooth areas such as sky only); with 5 or more frames also faint ones of 1-3 %; returns `EditParams.heal` entries (`by: detect`) to confirm and apply to the batch | — |
 | single | `measure_portrait_tone` | portrait tone numbers: skin zone p5/p50/p95, lighting ratio and key side, shine (clipped %, largest hotspot), skin unevenness vs. texture (scaled to the face), subject/background separation, skin colour (CIELAB hue, chroma, green/magenta lean), warnings; `null` without a face, with `reason`. The same block goes into AI requests as `stats.portrait` when the photo has portrait masks | — |
-| single | `detect_blemishes` | blemishes (acne, red marks, small dark spots) on each face's skin and the body skin away from the faces, found at the face's scale (round, 2-12 % of the eye distance, darker or redder than the skin around); moles listed apart and kept. Returns the spots and their heal entries | which to remove: a plan's `retouch.blemish_removal` (strength, `keep_moles`) or its `heal` list; nothing is removed otherwise |
+| single | `detect_blemishes` | blemishes (acne, red marks, small dark spots) on each face (and, with `body`, the other skin), found at the face's scale (round, 2-12 % of the eye distance, darker or redder than the skin around) on the edit's own frame and masks; moles listed apart and kept. Also finds raised skin-coloured bumps (a highlight beside a shadow) and patches of dense acne. Blemish heals rebuild the mark in place from the skin round it (its light fall-off and colour), keeping the skin's own pores; nothing is pasted. A doubtful spot (rim not plain skin of the colour round it, on a shadow's edge, near an inner eye corner) is left alone and listed under `doubtful` with why, for the AI to look at and heal with plan `heal` points: each mark once, re-centred and sized on the full-resolution image (`heal_radius` takes in a bright head's glow and a closed red halo, but not a cheek's broad flush, and stays within twice the detected size and 8 % of the eye distance; `contrast`), bumps of a dense patch listed one by one, strongest contrast first. A heal across a hard edge of light rebuilds each side from its own side of the ring and keeps the edge; an AI `heal` spot on the skin whose patch reaches the hair mask is dropped with a warning, and one by an edge of light or hair that would darken its patch out to the rim (lit skin rebuilt at the shade's level, hair pulled in) is left undone, with a warning. Returns the spots and the heal entries `retouch.blemish_removal` at this sensitivity would add | which to remove: a plan's `retouch.blemish_removal` (strength, `keep_moles`, `blemish_body`, `heal_skip` points to leave alone, `freckles` how far freckles fade) or its `heal` list; nothing is removed otherwise |
 | single | `detect_stray_hairs` | stray hairs (flyaways): thin strands over a plain backdrop around each head and across the skin, found with a fine-scale ridge filter (thinner than creases, standing out from a median-filtered copy); hair masses, brows and lashes left alone. Returns strands and heal strokes | which to remove: a plan's `retouch.stray_hair_removal` or its `heal` strokes; nothing is removed otherwise |
 | single | `measure_level` | tilt from the horizon and verticals: straighten angle (`rotate_deg` convention), basis, confidence, horizon height; `upright`: the rotation and `perspective_v` that make converging verticals parallel, how many lines agree; measures only | — |
 | single | `lens_profile` | correct distortion, corner darkening and lateral colour with the lens's measured profile (lensfun, `lens` extra), found by camera, lens, focal length and aperture; `lens` names it when EXIF does not, `remove` takes it off; `note` says what was done or why nothing was | never the AI: a profile or the user |
@@ -158,14 +195,15 @@ not done yet.
 | ai | `edit_rate` | rate or comment on a state; later turns see it as feedback | person decides |
 | ai | `edit_compare` | side-by-side of two states (default HEAD vs parent) | — |
 | ai | `edit_sync` | sync settings: copy one photo's current grade (by group) to others, each gets a `sync` state; framing, lens and local masks are not synced by default; heal spots are added to the target's own: sensor dust always, spots on the scene (wires, clutter) only with `only: [heal]` and only to photos of the same view, moved to match; locked fields on the targets are kept; `match_skin` then fine-tunes each target's white balance shifts so the skin matches the source's colour (same person across a set) | — |
+| ai | `edit_looks` | colour looks for landscapes and cities (`violet_gold`, `rose_blue`, `gold_teal`, `coral_blue` or two hues of your own) in up to four strengths, one state each beside the current edit (or `from_node`), on one labelled sheet; HEAD stays; several photos are fitted to each other so that they read as one evening | person or AI picks with `edit_select` |
 | ai | `edit_preview` | preview of a state (default HEAD) | — |
-| ai | `edit_face_closeups` | close-up of each face of a state (default HEAD) at up to `max_side` px, to check skin, blemishes, eyes and teeth; `mark` circles every heal spot; `view: light` shows lightness only, `view: uneven` exaggerates blotches and hard shadow edges | — |
+| ai | `edit_face_closeups` | close-up of each face of a state (default HEAD) at up to `max_side` px, to check skin, blemishes, eyes and teeth; `mark` circles every heal spot; `view: light` shows lightness only, `view: uneven` exaggerates blotches and hard shadow edges; `view: heals` is one sheet of every heal spot enlarged, before / after, numbered as in the returned `spots`, 24 to a sheet (tiles about 0.4 x `max_side`, 320 px by default), to find discs, rims and smears and put them in `retouch.heal_skip` | — |
 | ai | `taste_notes` | read or add the folder's taste notes; ratings add to them automatically and every later turn sees them. `learn_from` a folder of finished versions: pairs them with the originals in `folder` by name, lays each over the camera's picture (crops and straightening included) and measures light, deep tones, highlights, contrast, colour, warmth and tint (a cast is what darkening, contrast and colour strength do not explain), the last two also for light and dark areas apart; what at least 75 % of 5 or more occasions share (photos taken together count once) guides natural edits in every folder. `scenes` names the kind of scene of the originals (`{"IMG_1": "snow peak, blue hour"}`; the person or the AI looks and decides, Lumora does not guess; one photo names the others taken with it): each kind is then learned apart, and an edit follows the kind its `genre_hint` or plan `scene.genre` names. Landscapes and portraits apart (`kind`); numbers, capture times and scene names only, in the user configuration folder; `forget_learned` deletes them | person decides |
 | ai | `prepare_framing` | prepare a framing decision: measured tilt and converging verticals, current geometry, user-locked fields, the original with detected lines and a straightened version with thirds; `upright: true` when the person wants vertical buildings | straighten angle, perspective, crop (aspect and box) / `framing`, fallback: straighten if the measurement is confident and within 10°, perspective only with `upright`, no crop |
 | ai | `submit_framing` | submit a framing plan: check locks, crop inside the frame, aspect matches pixels; recorded as a state (a branch if the edit moved on) | — |
 | ai | `auto_framing` | framing in one step from a given plan, a built-in provider or the rule; `upright` as above | same |
 | ai | `set_geometry` | the user straightens, corrects perspective or crops by hand; recorded as a manual state and locked in the session (`geometry.rotate_deg`, `perspective_v`, `perspective_h`, `crop`) until `unlock` | — |
-| ai | `prepare_review` | the final check before export: the camera's picture beside the result, enlarged looks at likely damage, metrics and checks; the sun or moon and up to two faces (healed spots circled) always get an enlarged look | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
+| ai | `prepare_review` | the close look after every turn and before export: the camera's picture beside the result, enlarged before/after pairs of the places that changed worst (rims, blotches, colour), metrics and checks; the sun or moon and up to two faces (healed spots circled) always get an enlarged look | is it better than the start, what is wrong, which small corrections repair it / `qa_review`, fallback: every check that fires is an issue; only rims, grain, banding and clipping are repaired, taste is left alone |
 | ai | `submit_review` | submit a review: the verdict (`good`, `fix`, `worse_than_start`) is kept with the state, a repair plan becomes a new state through the usual guards and locks, with its own metrics | — |
 | ai | `auto_review` | check and repair in one step by a built-in provider or the rule | same |
 | ai | `prepare_defringe` | prepare a decision on colour fringes: the measurement and enlarged looks at the worst edges | how much purple/green to remove, optionally only in a mask / `defringe`, fallback: amounts from the measured strength, none when invisible |
@@ -178,17 +216,20 @@ not done yet.
 | export | `prepare_caption` / `submit_caption` | suggest a title, caption and keywords from the preview; the suggestion is kept, not written | the words / `caption`, fallback: no suggestion |
 | export | `set_caption` | the words the user gave or agreed to; every later export carries them (XMP), with the author, copyright and contact of `[export]` in `config.toml` | — |
 | export | `soft_proof` | colours of an edit a printer cannot reproduce (its ICC profile): share of the picture and a marked image; needs the `proof` extra | — |
-| multi | `run_pipeline` | the technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`, `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`; writes a linear TIFF ready for `prepare_edit`. Reports per step who decided, confidence and checks; an image only when something fired. `plans` gives your plan for single steps | each step's own task and rule |
+| multi | `run_pipeline` | the technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`, `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`, `night_landscape` (all files of an evening, see below); writes a linear TIFF ready for `prepare_edit`. Reports per step who decided, confidence and checks; an image only when something fired. `plans` gives your plan for single steps | each step's own task and rule |
+| multi | `prepare_night_sets` | prepare sorting an evening's files for `run_pipeline` `night_landscape`: contact sheet and per frame time, settings, brightness, detail, stars, whether the focus moved | which frames are the sky, the land (by focus position), darks, flats / `night_sets` |
 | multi | `prepare_hdr` | prepare an HDR decision: per-frame thumbnails + motion map, exposure, clipped/crushed and motion fractions | merge mode, reference, deghosting, frames to drop / `hdr_merge` |
 | multi | `merge_hdr` | merge a bracket per plan (radiance merge or exposure fusion, deghosting), linear TIFF or preview | plan as above, or rule: radiance merge when EXIF is present, middle exposure as reference (one stop darker if badly clipped), deghost when there is motion |
-| multi | `prepare_frame_blend` | prepare a blend of several frames of one tripod view (#129): the numbered frames, capture times, brightness of sky and ground, areas that can be named | base frame; per area another frame or the mean, max or median of all / `frame_blend` |
-| multi | `blend_frames` | blend per plan: `mean` = one long exposure (water, clouds), `max` = trails, `median` = moving people vanish, or an area (sky, foreground, water, subject, polygon, a mask cut with `segment_object` on the base) from one frame. Frames are aligned to the base; a frame of another view is refused, so no foreign skies. Edges mix over about 0.8 % of the long side | plan as above; rule: same light: mean of all; else land from the frame nearest middle grey and sky from the brightest that does not clip it |
+| multi | `prepare_frame_blend` | prepare a blend of several frames of one tripod view (#129): the numbered frames, capture times, brightness of sky and ground, areas that can be named | base frame; per area another frame, the mean, max or median of all, or the light of some frames with the detail of all / `frame_blend` |
+| multi | `blend_frames` | blend per plan: `mean` = one long exposure (water, clouds), `max` = trails, `median` = moving people vanish, `{"light": [frames]}` = the light of these frames with the detail of the whole burst (below), or an area (sky, foreground, water, subject, polygon, a mask cut with `segment_object` on the base) from one frame. Frames are aligned to the base; a frame of another view is refused, so no foreign skies. Edges mix over about 0.8 % of the long side | plan as above; rule: same light: mean of all; else land from the frame nearest middle grey and sky from the brightest that does not clip it |
 | multi | `prepare_focus` | prepare a focus-stack decision: thumbnails + focus map (which frame each pixel comes from), coverage, sharpness, magnification (breathing), alignment quality; optional `areas` (see below) stored in the request and reused; a frame that supplies a whole area cannot be dropped | reference, frames to drop, align or not / `focus_stack` |
 | multi | `stack_focus` | affine alignment (focus breathing) + sharpness map + pyramid blend, no hard seams or halos. Night stacks with different sky, light or people per frame use `areas`; if the alignment area does not align, the result is `rejected` and nothing is written | plan as above; rule: drop frames that are blurry everywhere or fail to align, use the most magnified frame as reference (no black borders) |
 | multi | `prepare_panorama` | prepare a panorama decision: estimated cameras (which frames connect, total field of view, pairwise confidence), a numbered contact sheet and a quick stitch per candidate projection (green box = auto crop) | projection, frames to drop, wave correction, blend, exposure compensation, crop / `panorama_plan` |
 | multi | `stitch_panorama` | linear float stitch: rotation-only camera model (SIFT, bundle adjustment, wave correction), chosen projection, linear gain compensation, graph-cut seams, multi-band or feather blend, crop; `skyline: true` in the plan keeps seams from running along the skyline and matches ground and sky brightness apart when they differ (`ground_gains`); optional downscaled output and coverage mask | plan as above; rule: planar up to 75°×75°, cylindrical for a wide single row, otherwise spherical; largest rectangle without empty corners; multi-band; gain compensation |
 | astro | `prepare_astro_stack` | prepare an astro-stack decision: stretched contact sheet, reference frame + auto sky mask, per-frame stars / FWHM / elongation / background / noise, and checks (#83): `exposure_ev` (sky vs sequence median), `ground_shift_px` (tripod bumped), `ground_ev` / `glare_pct` (car lights, headlamps). `frame_masks` mask parts of single frames; the request lists which frames have masks | frames to reject with reasons (`exclude_reasons`), reference (not a masked frame), method, sky/ground split, horizon polyline / `astro_stack` |
 | astro | `stack_astro` | sky registered on stars (phase correlation + ECC, sky only) + sigma-clipped stack, ground stacked untracked, feathered blend; optional separate sky/ground layers and the soft sky mask (`matte_path`, usable as `mask_path` of sky-only steps). Frames are held as float16 and computed in float32 strips, so memory does not grow with frame count. Uses the GPU by default when there is one (`device`: auto/cpu/cuda/mps, default `LUMORA_DEVICE`, else auto) and returns the `device` used. `frame_masks: [{frame, polygons: [[[x, y], ...]] (0..1) or mask_path}]` removes an area from one frame only: each overlap pattern is re-stacked without the masked frames and pasted back, identical to stacking without that frame inside the area and unchanged outside; at most 8 patterns; the reference cannot be masked. Masks use that frame's pixel coordinates; draw them a little larger in the sky | plan as above (a request keeps its `frame_masks`); rule: reject frames > 0.5 EV off, ground shift > 1 px, lit ground (> 0.5 % pixels or > 0.5 EV), outliers in stars / FWHM / trailing / background, with a reason per frame in `plan.exclude_reasons`; sharpest unmasked frame as reference; sigma clipping from 5 frames; auto mask |
+| astro | `prepare_sky_join` | prepare joining a stacked (tracked) sky to a foreground shot on its own: both pictures, the detected sky in red, a first join, how far the camera moved, exposure difference, reach of the smeared land | position of the sky, its brightness and colour, skyline when not found, crop / `sky_join` |
+| astro | `join_sky` | one picture from `sky_path` (`stack_astro` with `separate_ground: false`, or its `<out>_sky` layer) and `ground_path` (one frame, `merge_hdr` or `stack_focus` output; same camera and lens, same size). Finds the camera's move from the ridge seen in both, follows the skyline to the pixel (trees included), removes the smeared land above it and gives the stars there their light back, brings the sky to the level of the foreground's own sky. Land away from the skyline is bit-identical. Writes `<out>_matte.png` (share of the new sky) for sky-only steps; `join` reports `moved_px`, `match_ev`, `reach_px`, `background_error_pct`, `filled_pct`, `uncovered_pct`, `crop` | plan as above; rule: placed by the ridge, sky level as the foreground recorded it (held back when that lifts it by more than 3 stops), cropped to where the sky reaches |
 | astro | `prepare_milky_way` | prepare a Milky Way decision: stretched photo with detected sky in red + the background to be subtracted, gradient strength (% of sky brightness), horizon dome strength `glow_pct`, `sky_source` (auto / all_sky / none), star count / density / FWHM | gradient removal (order, strength), dome removal `glow_strength`, `star_reduction`, `keep_bright_stars`, horizon polyline, grading prompt for the next step / `milky_way_plan` |
 | astro | `process_milky_way` | sky only (#77): sky from the plan's horizon or detected (stars + brightness, per column); removes the local dome first (anisotropic model, smoothed treeline, cubic natural-sky fit by height, subtracted in the dome's own colour), then the overall gradient (robust polynomial), optional star reduction: all stars equally, or with `keep_bright_stars` > 0 (0..0.2 of detected stars, typically 0.01) the brightest stay as they are with a smooth falloff and the rest dim by `star_reduction`, only within each star's footprint (scaled by brightness and measured FWHM); sky between stars is bit-identical (part of #95). Optional `soft_star_glow` diffuses compact stars ranked by flux. Set `glow_strength`, `small_star_fade`, `bright_fraction`, `taper` and `flux_preserving` in the plan. Default off. The feather goes only into the ground, scaled by sky fraction; ground beyond it is bit-identical; with no sky found nothing changes and `warnings` says so. Returns `sky`, `foreground` (mean change %, chroma shift), `star_reduction`, `warnings`, optional background/star/mask layers, and `next`: `prepare_edit` with the plan's prompt | plan as above; rule: no sky, no change; gradient > 10 % → remove (order 2); dome > 25 % → remove 70 %; star density > 400/MP → reduce 0.3 (all stars); no prompt |
 | astro | `prepare_background` | prepare a background extraction decision (#64) for any linear night image (`stack_astro`, `stitch_panorama`, `composite_meteors` outputs): stretched image with sampled sky in red + the surface to subtract, `residual_pct`, `vignette_estimate_pct`, sky fraction, empty-border fraction (panoramas); optional sky `mask_path` | remove or not, strength, vignetting to divide, smoothness, excluded areas (Milky Way core, bright nebula polygons), horizon / `background_plan` |
@@ -196,21 +237,103 @@ not done yet.
 | astro | `prepare_emission_nebulae` | prepare an H-alpha decision (optional, off by default): stretched photo + denoised red-excess map (inside the guide only), its `snr`, guide source (none / file / survey), continuum fit R = aG + bB + c | strength 0 (off) .. 8 / `emission_nebulae` |
 | astro | `enhance_emission_nebulae` | boost only the photo's own red excess (#84): continuum fitted on a ~1/4-size starless proxy by noise-whitened total least squares (warm nebulae, light pollution and residual domes go to 0), denoise radius grows with strength, weighted by the guide, sky mask (`mask_path` or `horizon`) and a height gate (`exclude_low`); added to R with a little G/B (deep red, not magenta/orange). The guide only says where: survey data (e.g. Finkbeiner 2003, user-downloaded, HEALPix NESTED galactic, `.npy` or `.fits`) is reprojected with a plate solution (`plate`) into a 0..1 weight and never written into pixels. Use after `process_milky_way`, before grading and meteor compositing. Returns strength, `snr`, `clip_pct` per channel, hue of the boost, `warnings` (strength > 6.5 or beyond the SNR looks painted); optional added layer | a user `strength` is locked and wins; then the plan; rule: no guide or SNR < 3 → off, else 4 |
 | astro | `separate_stars` | star separation (#65): classic white top-hat (no model) splits a night image into starless + stars, starless + stars == input; for viewing or exporting layers. To grade nebulae without touching stars, set `stars.separate` in the edit (`prepare_edit` / `submit_edit`): colour, HSL, grading and local adjustments then act on the starless layer, stars follow global tone and curve with their own `brightness`, `saturation`, `reduction`, and are added back. Returns both layer paths and the stars' share of light | no judgement; separation is chosen by the grade's `stars.separate`, the rule leaves it off |
-| astro | `prepare_star_trails` | prepare a star-trails decision: numbered contact sheet + a straight lighten of the whole sequence (sky tinted), per-frame sky background / stars / streaks, star motion between frames vs arc length per frame (gaps) | frames to drop, gap-fill steps, sky levelling, fade (comet tails), ground source, horizon / `star_trails_plan` |
-| astro | `stack_star_trails` | sky lighten stack: fills gaps with the rotation measured from stars, removes per-frame sky brightness changes, optional fade; ground from median / lighten / one chosen frame (light painting); each frame read once; optional growing-trails sequence for timelapse | plan as above; rule: drop clearly brighter frames, fill gaps when arcs do not join, level, no fade, median ground |
+| astro | `prepare_star_trails` | prepare a star-trails decision: numbered contact sheet + a straight lighten of the whole sequence (sky tinted), per-frame sky background / stars / streaks, star motion between frames vs arc length per frame (gaps), hours and degrees captured | frames to drop, gap-fill steps, sky levelling, fade (comet tails), ground source, sky by stars or by horizon / `star_trails_plan` |
+| astro | `stack_star_trails` | sky lighten stack: fills gaps with the rotation measured from stars, removes per-frame sky brightness changes, optional fade; ground from median / lighten / one chosen frame (light painting); each frame read once; optional growing-trails sequence for timelapse; `turned` = hours and degrees captured, `target_degrees` adds the shooting time a wanted angle needs | plan as above; rule: drop clearly brighter frames, fill gaps when arcs do not join, level, no fade, median ground |
 | astro | `detect_meteors` | find streaks in a sequence (each frame minus the median of its neighbours, long straight components); measure length / width / straightness / light curve / frames present; write a `meteor_review` request (a stretched crop per candidate). Full resolution in tiles by default, keeping only a few frames of luminance in memory; a second matched-filter pass finds faint thin meteors a few sigma above noise. Any sequence length (2+ frames use neighbours, a single frame needs `background_path`, e.g. a stack); the sky mask is relaxed by `horizon_margin` (default 3 % of height) so meteors at the horizon reach review. `detection` reports resolution, per-frame noise, candidates per pass and the `device`. The `device` argument overrides `LUMORA_DEVICE`; auto selects CUDA for frame medians when available and CPU otherwise. MPS can be requested explicitly. Optional radiant (#79): `plate_solve: true` sends a downscaled, sky-only, metadata-free 16-bit FITS stack to the user's own ASTAP or astrometry.net `solve-field` (subprocess), or pass `wcs_path`; the shower catalogue (IMO major showers, `shower` or chosen by capture date, with daily drift) places the radiant, and each candidate gets `radiant_offset_deg` and `direction_ok`. Without a solve, the intersection of streak lines (≥ 3 agreeing) is used, with a note in `radiant.warnings`. Each candidate also has `snr` and `taper` (ends dimmer than the middle: satellites ~0, meteors ≥ 0.3). `frame_masks` (as in `stack_astro`): streaks centred in a frame's mask are listed in `masked_out` and never composited | what each streak is / `meteor_review`; fallback: length / straightness / frames / blinking (3+ frames, steady, no taper = satellite); > 15° off the radiant or past it = sporadic |
 | astro | `review_meteors` | judge candidates with a built-in model (no request folder) | same |
 | astro | `prepare_meteor_composite` | validate the AI's review (or apply the rule), draw all numbered candidates on the base image, prepare the composite decision; each candidate has `snr`, `flux`, `radiant_offset_deg`, `direction_ok`. User `filters` are stored in the request and shown to the model as locked | which meteors, blend, brightness, filters / `meteor_composite_plan` |
 | astro | `composite_meteors` | register selected meteors onto the base (usually the `stack_astro` result) by stars and add only the meteor itself (the frame minus its neighbours' median, original pixels inside the measured streak; nothing drawn), not that frame's sky or stars. Each frame is scaled to the base exposure by sky brightness, keeping meteors' relative brightness; the plan sets one global brightness; per-meteor `meteor_gains` are user-only and unaffected by it. Returns per-meteor measured and output flux. Filters (#62): `filters: {shower_only, radiant_tolerance_deg (default 10), min_length_px, min_snr, max_count (brightest N by flux), exclude_labels}` filter the plan's selection; user values are locked (`locked_filters`); `include_ids` / `exclude_ids` force keep / drop. Every dropped meteor has a reason in `dropped` (`off_radiant`, `wrong_direction`, `too_short`, `too_faint`, `label`, `max_count`, `user_excluded`); with an unknown radiant `shower_only` does nothing and says so. Nothing is filtered by default | rule: every candidate reviewed as a meteor with confidence ≥ 0.5, lighten, brightness 1 |
-| timelapse | `prepare_timelapse` | prepare a timelapse decision: sampled contact sheet + brightness/exposure curves, exposure jumps, EV range, camera shake | keyframes and segment prompts, how much day-to-night change to keep, deflicker window, stabilise / `timelapse_plan` |
+| timelapse | `prepare_timelapse` | prepare a timelapse decision: sampled contact sheet + brightness/exposure curves, exposure jumps (`rounded_exposure_steps`: noted in EXIF but not in the pixels), jumps of the automatic white balance, EV range, camera shake | keyframes and segment prompts, how much day-to-night change to keep, deflicker window, `ignore_passing_lights`, `reference_area`, `limit_corrections`, `smooth_white_balance`, stabilise / `timelapse_plan` |
 | timelapse | `plan_timelapse` | validate and save the plan; return keyframe files and their grading prompts (grade them with `prepare_edit` / `submit_edit`) | — |
-| timelapse | `render_timelapse` | interpolate keyframe grades across frames + exposure smoothing (deflicker / holy grail) + stabilisation; numbered frames, optional ffmpeg encode. `device` selects the shared render and brightness backend. Auto uses OpenCV translations; an explicit GPU also moves stabilisation warps to that device | rule: 3–9 even keyframes, holy grail keeps half the brightness change, otherwise plain deflicker, stabilise if shaky |
+| timelapse | `render_timelapse` | interpolate keyframe grades across frames + exposure smoothing (deflicker / holy grail) + stabilisation; numbered frames, optional ffmpeg encode. Returns `exposure`: largest brightness jump and flicker before/after, burnt-out share, `warnings` with frame numbers, a chart and the curves (`exposure_check.jpg` / `.json` in the output folder); and `video`: size, fps, length and codec read from the finished file. See [Even light](#even-light-in-a-timelapse). `device` selects the shared render and brightness backend. Auto uses OpenCV translations; an explicit GPU also moves stabilisation warps to that device | rule: 3–9 even keyframes, holy grail keeps half the brightness change, otherwise plain deflicker, passing lights ignored, corrections limited, white balance smoothed if it jumps, stabilise if shaky |
+
+## Even light in a timelapse
+
+`render_timelapse` measures every frame, wants a smooth curve and gives each frame the
+exposure that puts it there, in linear light and before the grade.
+
+- **Exposure steps.** With known exposures the scene's own light is the measured brightness
+  plus the exposure; `keep_brightness_change` says how much of its change stays. A camera in
+  aperture priority changes its shutter without steps but writes thirds of a stop into the
+  EXIF. Each noted step is compared with the pixels: a real one is used as noted, a rounded
+  one becomes a gradual change. This check is always on.
+- **`ignore_passing_lights`** follows the change of the typical pixel instead of the median
+  of the frame, so headlamps or a cloud over part of the frame do not darken the rest.
+  `reference_area` (`[left, top, right, bottom]`, fractions) measures one part only.
+- **`limit_corrections`**: a correction does not push highlights over white and does not
+  lift by more than two stops. It never darkens below the captured level, and it does not
+  judge the grade; the check does.
+- **`smooth_white_balance`**: every keyframe keeps the white it was graded with, and frames
+  in between move gradually from one to the next. RAW files only (a JPEG does not say which
+  white the camera used). An edit that sets `white_balance.temperature_k` is left alone.
+- **The check** measures the rendered frames. What is burnt out in the file stays burnt out;
+  the warning names the frames. It also says when the whole result stays dark, as RAW files
+  without an edited keyframe do.
+
+Off unless the plan asks for them, except in the rule plan. **Size and speed**: `max_side`
+sets the size of the frames, `preset` the size of the video (`h265-4k` is 3840 wide,
+`h264-1080` 1920 wide, the ProRes presets keep the frames' size; the height follows the
+photos, 3:2 stays 3:2), `fps` the speed (default 25). Length = frames / fps.
 
 ## Star trail acceleration
+
+`blend_frames` with a source `{"light": [i, ...]}` is for tripod bursts whose light changes from
+frame to frame (a lamp moving through a night scene, passing clouds), where a mean would mix the
+light. Every small patch is described by the few pictures all frames share; the chosen frames
+decide how much of each is used, so their brightness, colour and shadows stay while noise, which
+fits none of them, drops out. The noise is learned from the burst itself. `borrowed` reports
+`noise_lowered` (times less grain), `own_pct` (share taken from the chosen frames directly because
+only they show something there) and `stuck_pixels` (repaired). It needs 3 frames, better 8 or
+more. A person who is only in the chosen frame normally comes out whole. If rock shines through
+them, add their area from that frame, drawn tight: it keeps the grain of one frame. The moving sky
+belongs in its own area with one frame as the source. About 4 s per megapixel for 54
+frames on a 10-core CPU; frames are held as half floats (6 bytes per pixel each).
+
+The automatic sky follows where stars pass (`sky: "stars"`), so trails also show through an arch
+and stop at a steep rock, which one horizon per column cannot do. Colour and edges of the static
+picture place the border. It needs at least 3 frames and dense stars; with fewer stars, or when a
+large part of the sky has none (a cloud bank), the horizon of `sky_mask_from_motion` is used, as
+with `sky: "horizon"`. A drawn `horizon` always wins. The same mask tells the levelling what the
+sky is, so lamps on the ground do not change its brightness.
+
+`turned` comes from the capture times: the sky turns 15.04 degrees an hour, so 110 degrees need
+7.3 hours. It is left out when a frame has no capture time.
 
 `stack_star_trails` reports the device used. Select it with `device`, then
 `LUMORA_DEVICE`, or leave both unset for automatic GPU selection. Use `cpu`
 for the NumPy reference implementation.
+
+## Longer star trails than photographed
+
+`stack_star_trails` with `extend_to_degrees: 110` writes a second picture next to the real one,
+`<output>_extended_110deg`. The real stack at `output_path` stays as it is. Use it only when
+the person asks for longer trails, and tell them that this picture is extended.
+
+What is real: the stars, their colours and brightness, the circles they follow (lens and pole
+are fitted from the stars), the sky glow and the ground. What is not: the added length. Where
+the camera never saw a part of the circle, stars from another part at the same distance from
+the pole are used again. Star cores that are burnt out in the photos take the blue or gold of
+their own halo, so that long bright trails are not plain white. Trails stop at the skyline seen
+in the ground picture, also when the sky mask has a soft edge. The result's `extended` says so
+in numbers:
+
+| Field | Meaning |
+| --- | --- |
+| `label` | the sentence to show with the picture. It is also written into the file's XMP and goes on into every export made from it |
+| `photographed_degrees`, `extended_to_degrees` | what the camera recorded, and the drawn angle |
+| `own_stars_pct`, `repeated_stars_pct` | share of the trail length drawn from stars the camera saw in that place of the sky, and from repeated ones |
+| `exposure_ev` | how much the whole picture, ground included, was darkened so that long trails do not burn out |
+| `lens_fit` | `residual_px`: median distance between predicted and found stars; `stars_found_again_pct`, `focal_px`, `pole_xy` |
+
+Needs capture times, a camera that did not move, at least 2 degrees of turning and a
+straight-line lens (no fisheye). The focal length is read from EXIF and otherwise found by the
+fit. When the fit is poor, stars are too few, the angle is already reached, or more than 80 %
+of the trails would be repeated stars, `extended` is `{"rejected": true, "reason": ...}` and
+only the real stack is written. `fade` has no effect here: extended trails fade at both ends.
+Up to 42 frames are read a second time.
+
+The lens fit (`multi/sky_turn.py`) is small and kept apart, so that the lens model of the
+multi-camera sky alignment can take its place later.
 
 ## Night focus stacks (`areas`)
 
@@ -328,6 +451,22 @@ name `bird_eye` sets it by hand.
 - `prepare_framing` lists the bird's box, eye and gaze; `checks` tell when it has too little room
   in front. The rule crops only when the eye can go on a third with the whole bird in the frame.
 
+## Clean sand and snow (part of #123)
+
+`ground` takes tracks and marks off open ground that is too trodden to heal spot by spot.
+
+- `ground.clean` (0..1) removes tyre tracks, footprints, stains and broken crust. The light on
+  the ground, fine ripples, large dark things and their shadows stay, without a pale rim.
+- `ground.debris` (0..1) also fills small dark bits. It takes small plants too, so use it only
+  where there are none, or leave them out of the mask.
+- `ground.mask` is the bare ground: a mask name (default `foreground`) or a drawn mask. Dunes with
+  large ripples, plants and buildings are best left out. A plan may set the two strengths, not
+  the mask.
+- Photos over 2600 px are cleaned on a smaller copy and the change is carried over, so an export
+  matches its preview.
+- Real ground is replaced by made-up ground. The state's `warnings` say `ground rebuilt`: tell the
+  photographer, because many contests and all documentary work forbid it.
+
 ## Two finishes: natural and crafted (part of #125)
 
 The person says how far an edit goes; nothing guesses it from the photo.
@@ -349,8 +488,9 @@ Light shaping (`EditParams.light`, `single/light.py`), all off by default:
 | Parameter | What it does |
 | --- | --- |
 | `sculpt` 0..1 | dodge and burn along the light that is there, up to 1 stop; compared with surroundings of similar brightness, so no rim appears along a skyline; hue kept, lifting fades out near white |
+| `haze` 0..1 | air between near and far: distant land takes the colour of the sky at the skyline, near land stays clear; uses the masks `sky` and `depth` (`compute_masks` with `models: true` gives real distances, the rule only height in the frame) |
 | `rays` (up to 4) | beams from the bright openings of the picture, spreading away from a source at `x`, `y` (may lie outside); `aim_deg`, `spread_deg` and `mask` limit them; they take the colour of the lit haze. No opening, no beam |
-| `glow` 0..1 | bloom around bright areas (Orton effect) |
+| `glow` 0..1 | bloom around bright areas (Orton effect); deep shade keeps its depth and colour |
 
 A natural plan that sends `light` has it dropped with a warning; by hand (`edit_tweak`) it works
 in either finish. States with any of it are listed with `relit: true`, because some
@@ -359,7 +499,9 @@ competitions restrict added light.
 ## Metrics and checks (#73)
 
 Executing tools and `submit_edit` return `metrics` and `checks`; the AI reads the numbers
-first and looks at images only when `checks` is non-empty or for a final review. Metrics
+first, then looks closely with `prepare_review` after every turn: before/after pairs, cut from a
+2048 px render, of the light source and of the places with the strongest rims, new grain or
+blotches and moved colour. It names the faults, repairs them and looks again. Metrics
 are computed deterministically on a ≤512 px analysis copy: `tone` (luminance p1/p50/p99,
 highlight/shadow clipping %, mean saturation; `submit_edit` adds `delta` vs the previous
 state), `geometry` (residual horizon tilt, % of frame lost to rotation + crop), `stars`
@@ -367,8 +509,14 @@ state), `geometry` (residual horizon tilt, % of frame lost to rotation + crop), 
 rejected), `regions` and `mask` (`process_milky_way`: sky/ground L, a*, b*, noise, sky
 clipping; mask coverage, edge ratio, confidence, uncertain band), `camera` (`submit_edit`:
 contrast and colourfulness lost and middle tone darkened compared with the camera's own
-rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06), `artifacts` (`submit_edit`, against the start of the edit: `halo`
-rims along edges in display levels, `banding_pct`, `noise_gain`, `cast` of neutral tones in
+rendering, the photo itself or a RAW's embedded JPEG; fires at > 8 %, > 10 %, > 0.06; measured where the camera did not clip; clipping is then judged by what the edit adds to the camera's, > 1 %, and for a JPEG, white the camera clipped that was pulled to grey, > 2 %), `blown_patch_pct` (the largest hole of flat white, up to 5 % of the frame, that the edit burnt among darker tones, with its middle in `blown_patch_at`; fires at > 0.15 %; a sky or scene graded to white as a whole does not count), `colour` (`submit_edit`, against the
+start of the edit, on both finishes: `colour_push_pct`, how much more colourful the picture
+became, fires at > 60 %; `white_cast`, the colour that white things outside the sky took on, in
+CIELAB, fires at > 8, or `white_scene_cast` when most of the frame is white, at > 1.5; then `pushed_by` names the sections that did it, strongest first),
+`artifacts` (`submit_edit`, against the start of the edit: `halo`
+rims along edges in display levels, `speckle` (noise that decides for itself near the limit of
+a colour, channel or luminance mask without `smooth`, measured on full-size pixels; fires at > 3
+levels and names `speckle_local` and `speckle_at`), `banding_pct`, `noise_gain`, `cast` of neutral tones in
 CIELAB; ordinary tone, colour and moderate clarity edits score 0-2 for `halo`, limit 5). All thresholds live in
 one table, `THRESHOLDS` in `lumora/ai/checks.py`: e.g. highlight clipping > 1 %, star
 elongation > 1.3, alignment residual > 1 px, horizon tilt > 1°, crop loss > 30 %, mask

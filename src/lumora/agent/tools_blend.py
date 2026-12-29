@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from pydantic import BaseModel, Field
 
 from lumora.agent.tools import (
@@ -17,22 +18,32 @@ from lumora.agent.tools import (
     tool,
 )
 
-_DECISION = ("Which frame or combination (mean, max, median) each area comes from.", "frame_blend")
+_DECISION = ("Which frame or combination (mean, max, median, the light of some frames with the "
+             "detail of all) each area comes from.", "frame_blend")
+COMPACT_FROM = 9  # frames; longer series are held as half floats
 _RULE = ("same light: the mean of all frames; else land from the frame nearest middle grey, sky "
          "from the brightest one that does not clip it")
 
 
 def _load(files: list[str], half_size: bool = False):
-    from lumora.ai.frames import load_frames
+    """(linear pixels per file, seconds after the first, exposure times)."""
+    from lumora.core.raw import load
 
-    frames = load_frames(files, half_size=half_size)
-    times = [f.exif.get("captured_at") for f in frames]
+    data, times, exposures = [], [], []
+    for name in files:
+        f = load(Path(name), half_size=half_size)
+        if data and f.data.shape != data[0].shape:
+            raise ValueError(f"frames differ in size: {data[0].shape[:2]} and {f.shape}")
+        data.append(f.data.astype(np.float16) if len(files) >= COMPACT_FROM else f.data)
+        times.append(f.exif.get("captured_at"))
+        exposures.append(f.exposure_seconds)
     seconds = [round((t - times[0]).total_seconds(), 1) for t in times] if all(times) else None
-    return frames, seconds, [f.exposure_seconds for f in frames]
+    return data, seconds, exposures
 
 
 @tool("prepare_frame_blend", "Start an AI decision on blending frames of one tripod view: a sky "
-      "from another moment, flowing water, light trails, removing passers-by. Returns spec_id, "
+      "from another moment, flowing water, light trails, removing passers-by, less noise in a "
+      "burst whose light changes. Returns spec_id, "
       "the numbered frames and their brightness. Decide, then call blend_frames.",
       PrepareFramesInput, category="multi", decision=Decision(*_DECISION, _RULE))
 def prepare_frame_blend_tool(inp: PrepareFramesInput) -> dict[str, Any]:
@@ -42,7 +53,7 @@ def prepare_frame_blend_tool(inp: PrepareFramesInput) -> dict[str, Any]:
 
     try:
         frames, seconds, exposures = _load(inp.files, half_size=True)
-        req = build_frame_blend_request([f.data for f in frames], inp.prompt, seconds, exposures)
+        req = build_frame_blend_request(frames, inp.prompt, seconds, exposures)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
     d = external.prepare(FRAME_BLEND_TASK, req, requests_root(inp.files), context={
@@ -56,14 +67,15 @@ class BlendFramesInput(BaseModel):
     request: str | None = None
     plan: dict[str, Any] | None = Field(None, description=(
         '{"base": 0, "areas": [{"area": "sky" | "all" | polygon, "source": frame | "mean" | '
-        '"max" | "median"}]}'))
+        '"max" | "median" | {"light": [frames]}}]}'))
     provider: str | None = None
     decided_by: str = "external-agent"
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("blend_frames", "Blend moments of one view: long-exposure water, trails, another sky. "
+@tool("blend_frames", "Blend moments of one view: long-exposure water, trails, another sky, or "
+      "the light of chosen frames with the detail of the whole burst (light painting). "
       "Frames are aligned to the base; one that shows another view is refused. Plan from "
       "prepare_frame_blend, given directly, from a built-in provider, or the rule.",
       BlendFramesInput, category="multi", decision=Decision(*_DECISION, _RULE))
@@ -88,16 +100,18 @@ def blend_frames_tool(inp: BlendFramesInput) -> dict[str, Any]:
                 raise ValueError("give files or a prepared request")
             files = inp.files
             frames, seconds, exposures = _load(files)
-            req = build_frame_blend_request([f.data for f in frames], None, seconds, exposures)
+            req = build_frame_blend_request(frames, None, seconds, exposures)
             plan, by = _decide(FRAME_BLEND_TASK, req, inp.plan, inp.provider, inp.decided_by)
         # areas cut out by hand on the base photo (segment_object) win over computed ones
         own = EditSession.open(files[plan.base])._own_masks()
-        res = execute_frame_blend([f.data for f in frames], plan, own)
+        res = execute_frame_blend(frames, plan, own)
     except (TaskError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
     path = write_output(res["image"], Path(inp.output_path), linear=inp.linear,
                         source=files[plan.base])
     result = {"output_path": str(path), "decided_by": by, "plan": plan.model_dump(),
               "aligned": res["aligned"], "combined": res["combined"]}
+    if res["borrowed"]:
+        result["borrowed"] = res["borrowed"]
     return _with_preview(result, "blend_frames", res["image"], path, inp.preview,
                          {"files": [str(f) for f in files]}, {})

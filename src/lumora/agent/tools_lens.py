@@ -44,7 +44,7 @@ def lens_profile_tool(inp: LensProfileInput) -> dict[str, Any]:
             "profile": profile.name if profile else None}
 
 
-@tool("measure_fringing", "Measure purple and green fringes along high-contrast edges: share of "
+@tool("measure_fringing", "Measure purple/green fringes along high-contrast edges: share of "
       "edges, strength and the worst places. Measurement only.", ImageInput, category="single")
 def measure_fringing_tool(inp: ImageInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession

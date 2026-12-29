@@ -41,6 +41,10 @@ class BaseParams(BaseModel):
         default_factory=list, description="profile 'camera': 9 x 3 weights of the colour "
                                           "change after the curve (lumora.single.base."
                                           "colour_terms), greys unchanged; empty = none")
+    calm: float = Field(
+        0.0, ge=0, le=1, description="profile 'camera': fine colour differences up to about this "
+                                     "size (share of the lightness) are smoothed before the "
+                                     "look makes them stronger; lightness stays sharp")
     baseline_exposure_ev: float | None = Field(
         None, ge=-3, le=3, description="Override the file's BaselineExposure (DNG)")
 
@@ -211,6 +215,28 @@ class StarParams(BaseModel):
     fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
 
 
+class PaletteParams(BaseModel):
+    """Draw the photo's own light together into two colours: warm light toward `warm_hue`,
+    cool light toward `cool_hue`. Each colour moves the more the closer it is already, by a
+    smooth function of the colour, so no patch gets an edge. Greys stay grey, greens and
+    colours far from both stay as they are, and lightness does not change. Hues as in
+    `grading`."""
+
+    amount: float = Field(0.0, ge=0, le=1, description=(
+        "0 = the photo, 0.3-0.5 natural, 1 = strongest"))
+    warm_hue: float = Field(28.0, ge=0, le=360, description="28 gold, 12 coral, 335 rose")
+    cool_hue: float = Field(276.0, ge=0, le=360, description="276 violet, 225 blue, 192 teal")
+    balance: float = Field(0.0, ge=-1, le=1, description=(
+        "Where warm begins: + counts more of a cool photo's faint warmth as warm light"))
+    saturation: float = Field(0.0, ge=-1, le=1, description="Of the colours that move")
+    shade: float = Field(0.0, ge=0, le=1, description=(
+        "Turn warm colour in the shade cool, so that only what the sun lights stays warm "
+        "(orange-brown clouds)"))
+
+    def is_identity(self) -> bool:
+        return self.amount == 0
+
+
 BlendMode = Literal["normal", "luminosity", "color", "soft_light", "overlay", "multiply",
                     "screen"]
 
@@ -275,7 +301,8 @@ class CalibrationParams(BaseModel):
         return self == CalibrationParams()
 
 
-DodgeBurnRegion = Literal["forehead", "brows", "eyes", "under_eyes", "nose", "cheekbones",
+DodgeBurnRegion = Literal["forehead", "brows", "eyes", "under_eyes", "smile_lines", "nose",
+                          "cheekbones",
                           "lips", "jaw", "face", "skin"]
 
 
@@ -300,6 +327,16 @@ class RetouchParams(BaseModel):
         "Needs a detected face"))
     keep_moles: bool = Field(True, description=(
         "With blemish_removal: leave moles (much darker, not red) on the face"))
+    freckles: float = Field(0.4, ge=0, le=1, description=(
+        "With blemish_removal: how far freckles fade (0 keeps them, 0.3-0.5 natural, "
+        "0.8-1 commercial)"))
+    blemish_body: bool = Field(False, description=(
+        "With blemish_removal: also the skin away from the faces (neck, shoulders, arms). "
+        "Off by default: skin-coloured fabric and hair there pass for skin"))
+    heal_skip: list[tuple[float, float]] = Field(default_factory=list, max_length=64,
+                                                 description=(
+        "Points (x, y in 0..1) where spots found by blemish_removal / stray_hair_removal "
+        "are left alone, e.g. a spot the close-ups show is not on skin"))
     stray_hair_removal: float = Field(0.0, ge=0, le=1, description=(
         "Find and heal stray hairs (flyaways) over a plain backdrop and across the skin "
         "near each face; higher finds fainter ones. They become heal strokes (by='hair'). "
@@ -308,6 +345,10 @@ class RetouchParams(BaseModel):
         "Soften dark circles and the shadow of bags: the smooth under-eye level and its "
         "blue/purple cast pulled toward the cheek skin (at most 75 %, texture kept). Needs "
         "the 'under_eyes' mask"))
+    smile_lines: float = Field(0.0, ge=0, le=1, description=(
+        "Fade the nasolabial folds: the fold's shadow lifted toward the cheek beside it, "
+        "light only, crease and texture kept, never erased (0.3-0.5 natural, 0.8-1 "
+        "commercial). Needs the 'smile_lines' mask"))
     teeth_whitening: float = Field(0.0, ge=0, le=1, description=(
         "Take yellow out of the teeth and lift them slightly. Needs the 'teeth' mask"))
     eye_brighten: float = Field(0.0, ge=0, le=1, description=(
@@ -354,6 +395,19 @@ class DeblurParams(BaseModel):
     length: float = Field(0.0, ge=0, le=0.05, description=(
         "Measured movement, fraction of the longer side"))
     deg: float = Field(0.0, ge=0, le=180, description="Measured direction, counter-clockwise")
+
+
+class GroundParams(BaseModel):
+    """Clean sand or snow (lumora.single.ground, issue #123). It replaces real ground, so
+    tell the photographer: contests often forbid it."""
+
+    clean: float = Field(0.0, ge=0, le=1, description=(
+        "Take tracks, stains and broken crust off sand or snow, keeping its light, ripples, "
+        "large things and their shadows. Only when asked for: the ground is rebuilt"))
+    debris: float = Field(0.0, ge=0, le=1, description=(
+        "Also take small dark bits off it; removes small plants too"))
+    mask: str | MaskSpec = Field("foreground", description=(
+        "The bare ground; leave plants and buildings out"))
 
 
 class BackdropParams(BaseModel):
@@ -454,11 +508,14 @@ class LightRays(BaseModel):
 
 class LightParams(BaseModel):
     """Shape the light that is in the picture (issue #125), after the local adjustments and
-    in this order: sculpt, rays, glow. Everything 0 is identity."""
+    in this order: sculpt, haze, rays, glow. Everything 0 is identity."""
 
     sculpt: float = Field(0.0, ge=0, le=1, description=(
         "Dodge and burn along the light that is there: lit slopes, clouds and walls get "
         "brighter, shaded ones darker, at most 1 stop; edges stay clean. 0.3-0.6 typical"))
+    haze: float = Field(0.0, ge=0, le=1, description=(
+        "Air between near and far: distant land takes the colour of the sky behind it, near "
+        "land stays clear; needs masks sky and depth. 0.2-0.5 typical"))
     rays: list[LightRays] = Field(default_factory=list, max_length=4)
     glow: float = Field(0.0, ge=0, le=1, description=(
         "Soft bloom around bright areas (Orton effect); 0.15-0.4 typical"))
@@ -468,7 +525,7 @@ class LightParams(BaseModel):
     glow_warmth: float = Field(0.0, ge=-1, le=1)
 
     def is_identity(self) -> bool:
-        return not (self.sculpt or self.glow or any(r.strength for r in self.rays))
+        return not (self.sculpt or self.haze or self.glow or any(r.strength for r in self.rays))
 
 
 class HealSpot(BaseModel):
@@ -481,6 +538,8 @@ class HealSpot(BaseModel):
     radius: float = Field(0.01, gt=0, le=0.25, description="Fraction of the image width")
     source: tuple[float, float] | None = Field(
         None, description="Normalised offset (dx, dy) to copy texture from; null = auto")
+    strength: float = Field(1.0, gt=0, le=1, description=(
+        "How far the spot fades: 1 heals it, less leaves part of it (freckles)"))
     by: Literal["user", "detect", "ai", "blemish", "hair"] = Field(
         "user", description="Who placed it; 'blemish' / 'hair' entries come from "
                             "retouch.blemish_removal / stray_hair_removal and are detected "
@@ -523,6 +582,7 @@ class EditParams(BaseModel):
     color: ColorParams = ColorParams()
     hsl: HSLParams = HSLParams()
     grading: ColorGradingParams = ColorGradingParams()
+    palette: PaletteParams = PaletteParams()
     gradient_map: GradientMapParams = GradientMapParams()
     selective_color: SelectiveColorParams = SelectiveColorParams()
     mono: MonoParams = MonoParams()
@@ -532,6 +592,7 @@ class EditParams(BaseModel):
     stars: StarParams = StarParams()
     detail: DetailParams = DetailParams()
     deblur: DeblurParams = DeblurParams()
+    ground: GroundParams = GroundParams()
     local: list[LocalAdjustment] = []
     light: LightParams = LightParams()
     heal: list[HealSpot] = []
@@ -541,22 +602,17 @@ class EditParams(BaseModel):
     version: Literal[1] = 1
 
     def lerp(self, other: EditParams, t: float) -> EditParams:
-        """Linear interpolation between two parameter sets (used for timelapse keyframes).
+        """Part `t` of the way to another parameter set (used for timelapse keyframes).
 
-        Numbers and the camera look (base) are interpolated; everything else (curves,
-        crops, masks, look ids) switches at t = 0.5.
+        Numbers, hues, curves and the camera look (base) are interpolated, a look that only
+        one side has fades in or out; everything else (crops, masks, look ids) switches at
+        t = 0.5.
         """
+        from lumora.core.mix import mix_sections
+
         a, b = self.model_dump(), other.model_dump()
-
-        def mix(x, y):
-            if isinstance(x, dict) and isinstance(y, dict):
-                return {k: mix(x[k], y[k]) for k in x}
-            if (isinstance(x, (int, float)) and not isinstance(x, bool)
-                    and isinstance(y, (int, float)) and not isinstance(y, bool)):
-                return x + (y - x) * t
-            return x if t < 0.5 else y
-
-        merged = {k: mix(a[k], b[k]) for k in a if k not in ("local", "version")}
+        merged = mix_sections(a, {k: v for k, v in b.items() if k not in ("local", "version")},
+                              t, switch=0.5)
         merged["base"] = _mix_base(self.base, other.base, merged["base"], t)
         merged["local"] = a["local"] if t < 0.5 else b["local"]
         return EditParams.model_validate(merged)

@@ -8,9 +8,12 @@ steps and camera jitter. It decides:
   that become the grading prompts of the keyframes inside that range;
 - how much of the real day-to-night (or night-to-day) brightness change to keep, and the
   deflicker smoothing window;
+- how to keep the light even: ignore passing lights, a reference area to measure, limits on
+  the corrections, and a gradual white balance where the camera's automatic one jumps;
 - whether to stabilise.
 The rule fallback spreads 3-9 keyframes evenly, keeps half of a holy-grail ramp (all of
-it otherwise, i.e. a pure deflicker) and stabilises when the camera jitters.
+it otherwise, i.e. a pure deflicker), ignores passing lights, limits the corrections, smooths
+a white balance that jumps and stabilises when the camera jitters.
 """
 
 from __future__ import annotations
@@ -39,6 +42,10 @@ class TimelapseRequest(BaseModel):
     n_frames: int
     ev_known: bool
     exposure_steps: int = Field(..., description="Jumps of >= 0.2 EV in the camera exposure")
+    rounded_exposure_steps: int = Field(0, description="Jumps in the EXIF exposure that are "
+                                                       "not in the pixels: rounding, ignored")
+    white_balance_steps: int = Field(0, description="Changes of the camera's automatic white "
+                                                    "balance between two frames")
     ev_range: float = 0.0
     jitter_px: float
     sample_indices: list[int]
@@ -55,6 +62,16 @@ class TimelapsePlan(BaseModel):
         1.0, ge=0.0, le=1.0, description="0 = constant brightness, 1 = follow the real "
                                          "change of light (dusk gets dark)")
     deflicker_window: int = Field(15, ge=3, le=301)
+    ignore_passing_lights: bool = Field(
+        False, description="Follow the typical pixel instead of the median of the frame")
+    reference_area: list[float] | None = Field(
+        None, description="Measure brightness only here: left, top, right, bottom as "
+                          "fractions of the frame, e.g. a piece of plain sky")
+    limit_corrections: bool = Field(
+        False, description="A correction may not burn out highlights or lift by over 2 stops")
+    smooth_white_balance: bool = Field(
+        False, description="Between keyframes move gradually from one white to the next "
+                           "instead of following the camera's automatic jumps")
     stabilise: bool = False
     segments: list[Segment] = Field([], description="Range prompts for the keyframes inside")
     reason: str = ""
@@ -74,11 +91,19 @@ Decide:
 - keep_brightness_change: 0..1. For day-to-night: about 0.3-0.7 so night still looks like
   night without going black; 1 for sequences with steady light (pure deflicker).
 - deflicker_window: smoothing length in frames (odd, ~5-61; longer = smoother).
+- ignore_passing_lights: true unless you have a reason; lamps, cars and clouds then do not
+  darken the rest of the frame.
+- reference_area: null, or [left, top, right, bottom] as fractions of the frame when only one
+  part has steady light (a piece of plain sky away from the sun, moon and lamps).
+- limit_corrections: true, so that brightening does not burn out highlights.
+- smooth_white_balance: true when white_balance_steps > 0 (automatic white balance), so
+  colours do not jump.
 - stabilise: true if the camera shakes or creeps (jitter_px above ~0.5).
 Answer with one JSON object only:
 {"keyframes": [int], "keep_brightness_change": float, "deflicker_window": int,
- "stabilise": bool, "segments": [{"start": int, "end": int, "prompt": str}],
- "reason": str}"""
+ "ignore_passing_lights": bool, "reference_area": [float] | null, "limit_corrections": bool,
+ "smooth_white_balance": bool, "stabilise": bool,
+ "segments": [{"start": int, "end": int, "prompt": str}], "reason": str}"""
 
 
 class TimelapsePlanTask(AITask[TimelapseRequest, TimelapsePlan]):
@@ -103,6 +128,11 @@ class TimelapsePlanTask(AITask[TimelapseRequest, TimelapsePlan]):
         bad = [k for k in out.keyframes if not 0 <= k < n]
         if bad:
             raise TaskError(f"keyframes {bad} are outside 0..{n - 1}")
+        a = out.reference_area
+        if a is not None and not (len(a) == 4 and 0 <= a[0] < a[2] <= 1
+                                  and 0 <= a[1] < a[3] <= 1):
+            raise TaskError("reference_area must be [left, top, right, bottom] with "
+                            "0 <= left < right <= 1 and 0 <= top < bottom <= 1")
         for s in out.segments:
             if not 0 <= s.start <= s.end < n:
                 raise TaskError(f"segment {s.start}..{s.end} must satisfy "
@@ -128,6 +158,8 @@ class TimelapsePlanTask(AITask[TimelapseRequest, TimelapsePlan]):
         return TimelapsePlan(
             keyframes=keys, keep_brightness_change=0.5 if holy else 1.0,
             deflicker_window=window, stabilise=req.jitter_px > JITTER_PX,
+            ignore_passing_lights=True, limit_corrections=True,
+            smooth_white_balance=req.white_balance_steps > 0,
             reason="rule: even keyframes; " + ("keep half of the day-to-night change"
                                                if holy else "deflicker only"))
 
@@ -179,10 +211,14 @@ def chart_jpeg(brightness: np.ndarray, scene: np.ndarray, steps: Sequence[int],
 
 
 def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | None,
-                            prompt: str | None = None, *, device=None) -> TimelapseRequest:
-    """Measure a sequence (ideally already downscaled) and package it for a model."""
+                            prompt: str | None = None, *, device=None,
+                            whites: Sequence[tuple[float, float] | None] | None = None,
+                            ) -> TimelapseRequest:
+    """Measure a sequence (ideally already downscaled) and package it for a model.
+    whites: as-shot white (K, tint) per frame, from RAW files."""
     from lumora.ai.frames import contact_sheet
     from lumora.timelapse.deflicker import frame_brightness
+    from lumora.timelapse.exposure import checked_ev, white_steps
     from lumora.timelapse.holygrail import detect_steps
     from lumora.timelapse.stabilise import estimate_shifts, jitter
 
@@ -190,7 +226,7 @@ def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | 
     if n < 2:
         raise ValueError("a timelapse needs at least 2 frames")
     b = frame_brightness(list(frames), device=device)
-    evs = None if ev is None else np.asarray(ev, np.float64)
+    evs, rounded = (None, []) if ev is None else checked_ev(b, ev)
     scene = b if evs is None else b + (evs - evs[0])
     steps = [] if evs is None else detect_steps(evs)
     jit = jitter(estimate_shifts(frames, max_side=400))
@@ -199,8 +235,30 @@ def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | 
     sheet, shown = contact_sheet(list(frames), max_tiles=16)
     return TimelapseRequest(
         n_frames=n, ev_known=evs is not None, exposure_steps=len(steps),
+        rounded_exposure_steps=len(rounded),
+        white_balance_steps=len(white_steps(whites or [])),
         ev_range=0.0 if evs is None else round(float(evs.max() - evs.min()), 2),
         jitter_px=round(jit, 2), sample_indices=idx,
         brightness_log2=[round(float(b[i]), 3) for i in idx],
         scene_log2=[round(float(scene[i]), 3) for i in idx], shown=shown, prompt=prompt,
         thumbnails=[sheet, chart_jpeg(b, scene, steps)])
+
+
+def check_chart_jpeg(before: np.ndarray, after: np.ndarray, w: int = 640, h: int = 240) -> bytes:
+    """Brightness per frame before (grey) and after (green), each around its own mean."""
+    import cv2
+
+    from lumora.ai.request import encode_jpeg
+
+    img = np.full((h, w, 3), 24, np.uint8)
+    curves = [before - np.mean(before), after - np.mean(after)]
+    lo, hi = min(c.min() for c in curves) - 0.1, max(c.max() for c in curves) + 0.1
+    for c, colour in zip(curves, ((170, 170, 170), (90, 220, 120)), strict=True):
+        xs = np.linspace(8, w - 8, len(c))
+        ys = h - 8 - (c - lo) / (hi - lo) * (h - 36)
+        line = np.stack([xs, ys], 1).astype(np.int32).reshape(-1, 1, 2)
+        cv2.polylines(img, [line], False, colour, 1, cv2.LINE_AA)
+    cv2.putText(img, f"brightness of frames 0..{len(before) - 1}, {hi - lo:.1f} stops high  "
+                     "grey: files  green: result", (8, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
+                (200, 200, 200), 1, cv2.LINE_AA)
+    return encode_jpeg(img.astype(np.float32) / 255.0)

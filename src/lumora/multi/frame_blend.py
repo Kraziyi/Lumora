@@ -23,6 +23,8 @@ Combine = Literal["mean", "max", "median"]
 MIN_MATCH = 0.25  # of the outlines; noise and other light lower it, another view is near 0
 MAX_MOVE = 0.15  # of the long side
 STILL_PX = 0.35  # smaller movement than this is not worth resampling the frame for
+TILES = 12  # along the long side, to tell a moved camera from moving things
+STANDS = 0.08  # share of the tiles that must fit better unmoved to say the camera stood still
 STRIP = 128  # rows at a time for the median
 
 
@@ -47,15 +49,22 @@ def same_view(base: np.ndarray, frame: np.ndarray, name: str = "frame"
         raise DifferentView(f"{name} has another size than the base frame")
     a, s = _edges(base)
     b, _ = _edges(frame)
-    warp = _motion(a, b)
+    # stars turn with the sky: only what is left without them tells whether the camera moved
+    p, q = _edges(base, dots=False)[0], _edges(frame, dots=False)[0]
+    warp = _motion(p, q)
     h, w = a.shape
-    before = _match(a, b)
-    after = _match(a, cv2.warpAffine(b, warp, (w, h),
-                                     flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
+
+    def undo(e: np.ndarray) -> np.ndarray:
+        return cv2.warpAffine(e, warp, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+
     corners = np.array([[0, 0, 1], [w, 0, 1], [0, h, 1], [w, h, 1]], np.float32)
     moved = float(np.abs(corners @ warp.T - corners[:, :2]).max()) / s
-    if moved <= STILL_PX or after <= before + 0.01:
-        after, moved = before, 0.0
+    back = undo(b)
+    stood = _stands(a, b, back) if moved > STILL_PX else None
+    if moved > STILL_PX and not stood and _match(p, undo(q)) > _match(p, q) + 0.01:
+        after = _match(a, back)
+    else:
+        after, moved = max(_match(a, b), stood or 0.0), 0.0
     if after < MIN_MATCH or moved > MAX_MOVE * max(base.shape[:2]):
         raise DifferentView(f"{name} does not show the same view as the base frame (match "
                             f"{after:.2f}); only frames from the same position can be blended")
@@ -67,9 +76,11 @@ def same_view(base: np.ndarray, frame: np.ndarray, name: str = "frame"
     return warp, info
 
 
-def _edges(img: np.ndarray) -> tuple[np.ndarray, float]:
-    """Outlines, evened out over the picture so that dark parts count too."""
+def _edges(img: np.ndarray, dots: bool = True) -> tuple[np.ndarray, float]:
+    """Outlines, evened out over the picture so that dark parts count too. Without
+    `dots` stars go first: they turn with the sky and would pull the scene along."""
     y, s = _gray8(np.asarray(img, np.float32))
+    y = y if dots else cv2.medianBlur(y, 5)
     y = cv2.GaussianBlur(y.astype(np.float32), (0, 0), 1.2)
     e = np.hypot(cv2.Sobel(y, cv2.CV_32F, 1, 0), cv2.Sobel(y, cv2.CV_32F, 0, 1))
     return e / (cv2.GaussianBlur(e, (0, 0), max(y.shape) / 30) + 2.0), s
@@ -90,8 +101,28 @@ def _motion(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 def _match(a: np.ndarray, b: np.ndarray) -> float:
     """How well the outlines lie on each other (1 = the same)."""
-    p, q = (e[8:-8, 8:-8].ravel() - e[8:-8, 8:-8].mean() for e in (a, b))
+    return _corr(a[8:-8, 8:-8], b[8:-8, 8:-8])
+
+
+def _corr(a: np.ndarray, b: np.ndarray) -> float:
+    p, q = a.ravel() - a.mean(), b.ravel() - b.mean()
     return float(p @ q / max(float(np.linalg.norm(p) * np.linalg.norm(q)), 1e-9))
+
+
+def _stands(a: np.ndarray, b: np.ndarray, back: np.ndarray) -> float | None:
+    """How well the still part of the scene fits, when there is one: tiles that lie on each
+    other already and would be moved off. Then something in the scene moved (stars, clouds),
+    not the camera, which would take every part along. None without such a part."""
+    n = max(16, max(a.shape) // TILES)
+    still, total = [], 0
+    for y in range(0, a.shape[0] - n + 1, n):
+        for x in range(0, a.shape[1] - n + 1, n):
+            t = np.s_[y:y + n, x:x + n]
+            total += 1
+            fit = _corr(a[t], b[t])
+            if fit > 0.3 and fit > _corr(a[t], back[t]) + 0.02:
+                still.append(fit)
+    return float(np.median(still)) if len(still) >= max(2, STANDS * total) else None
 
 
 def combine(frames: Sequence[np.ndarray], how: Combine) -> np.ndarray:

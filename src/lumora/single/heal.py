@@ -9,6 +9,7 @@ tiled render (dust sits on the sensor, so before lens corrections), so tiles agr
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
 
 import cv2
@@ -79,6 +80,17 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
     holes = []
     for s in spots:
         r = max(2, int(round(s.radius * w * 1.2)))
+        if s.by == "ai" and s.type == "spot" and len(s.points) == 1:
+            grown = _mark_reach(out, s, r)  # a guessed radius: reach as far as the mark
+            # a mark with a soft edge, or one by an edge of light, is healed in place: a
+            # patch copied from elsewhere puts that edge in another place (#8 on 9369, a
+            # dark streak from the shade side)
+            edge = _by_an_edge(out, s, grown)
+            if grown > r or edge:
+                s = s.model_copy(update={"by": "blemish"})
+            r = grown
+            if edge and _rim_darkening(out, s, r) > AI_RIM_DARKEN_MAX:
+                continue  # it would move light, not take out a mark (see ai_heal_refused)
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
         for piece in _pieces(pts, 3 * r):
             holes.append((s, r, piece, _hole((h, w), piece, r)))
@@ -88,6 +100,16 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
     for s, r, _pts, hole in holes:
         avoid = pending > 0
         pending -= hole > 0
+        if s.by == "blemish" and s.type == "spot":
+            _blend_spot(out, s, r)
+            continue
+        if s.by == "detect" and s.type == "spot":
+            calm, depth = _dust_here(out, s, r)
+            if calm:  # dust only took some light: nothing has to be pasted
+                _blend_spot(out, s, r, dust=True)
+                continue
+            if depth < DUST_HIDDEN:  # on sand or leaves it does not show, a patch would
+                continue
         ys, xs = np.nonzero(hole)
         if not len(ys):
             continue
@@ -116,46 +138,581 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
         healed = np.maximum(src + fill, 0)
         alpha = np.maximum(cv2.GaussianBlur(sel.astype(np.float32), (0, 0), max(1.0, r / 4)),
                            cv2.erode(m, np.ones((3, 3), np.uint8)) > 0)[..., None]
-        tgt[:] = tgt + (healed - tgt) * alpha
+        result = tgt + (healed - tgt) * (alpha * np.float32(s.strength))
+        if s.type == "spot" and s.by == "ai" and _shows(result, sel, r) > 1:
+            # the patch would show: heal the mark in place instead, if that shows less
+            keep = out.copy()
+            _blend_spot(out, s, r)
+            if _shows(out[ty0:ty1, tx0:tx1], sel, r) < _shows(result, sel, r):
+                continue
+            out[:] = keep
+        tgt = out[ty0:ty1, tx0:tx1]
+        tgt[:] = result
     return out
 
 
-def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 640,
+CALM_RING = 0.02  # log: spread round a spot of dust that lies on sky, fog or still water
+
+
+DUST_HIDDEN = 0.03  # log: dust fainter than this is not seen in a textured place
+
+
+def _dust_here(img: np.ndarray, s: HealSpot, r: int) -> tuple[bool, float]:
+    """(calm, depth) of a spot of dust in this photo. calm: most of what lies round it
+    follows one smooth plane of light (a ridge at its side does not matter, sand or leaves
+    all round do); depth: how far, in log light, its middle lies below that plane."""
+    h, w = img.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = int(2.2 * r) + 2
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    y = np.log(np.maximum(luminance(img[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    ring = (d > 1.0) & (d <= 2.2)
+    if ring.sum() < 12:
+        return False, 0.0
+    plane, _, use, mad = _robust_plane(y, ring)
+    depth = float(np.median((plane - y)[d <= 0.4]))
+    if depth > DUST_HIDDEN and ((plane - y)[ring] > 0.5 * depth).mean() > 0.12:
+        return False, 0.0  # as dark goes on beyond the spot: the edge of a thing, no dust
+    return mad < CALM_RING and use.mean() > 0.6, depth
+
+
+PATCH_STEP = 0.04  # log luminance a patch's smooth level may stand off the skin round it
+PATCH_TEXTURE = 0.6  # least share of the surrounding fine texture a patch must carry
+
+
+def _shows(result: np.ndarray, hole: np.ndarray, r: int) -> float:
+    """How much a healed patch stands out, > 1 when it shows: its smooth level off the
+    light fall-off round it (in PATCH_STEP), or much smoother than what is round it."""
+    y = np.log(np.maximum(luminance(result), 1e-6)).astype(np.float32)
+    d = cv2.distanceTransform((~hole).astype(np.uint8), cv2.DIST_L2, 5)
+    fit = (~hole) & (d <= 1.2 * r) & (d > 0.2 * r)
+    if fit.sum() < 12 or not hole.any():
+        return 0.0
+    low = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 4))
+    plane = _plane_fill(low, ~hole, fit, max(2.0, float(r)))
+    step = float(np.abs(low - plane)[hole].max()) / PATCH_STEP
+    hf = y - cv2.GaussianBlur(y, (0, 0), max(1.0, r / 8))
+    ratio = float(hf[hole].std()) / max(float(hf[fit].std()), 1e-6)
+    return max(step, PATCH_TEXTURE / max(ratio, 1e-6))
+
+
+REACH_CALM = 1.0  # a band departing more than the outer skin's spread is still mark
+HEAL_STEP = 0.08  # log: a ring departing this far from a plane crosses an edge of light
+CAP_MARGIN = 0.03  # log: how far a heal may lift a mark above its ring's darker side
+
+
+def _plane_fill(v: np.ndarray, known: np.ndarray, fit: np.ndarray, sig: float
+                ) -> np.ndarray:
+    """`v` (one channel) inside the unknown part rebuilt from around it: the plane fitted
+    on `fit` (so the light's fall-off goes on through) plus a smooth membrane of what the
+    plane misses."""
+    plane, e, use, mad = _robust_plane(v, fit)
+    b = v[fit]
+    # only skin like the ring's goes into the membrane (not hair or an eye in the box)
+    k = (known & (np.abs(v - plane - np.median(e[use])) <= 3 * mad)).astype(np.float32)
+    res = cv2.GaussianBlur((v - plane) * k, (0, 0), sig) / np.maximum(
+        cv2.GaussianBlur(k, (0, 0), sig), 1e-6)
+    lo, hi = np.percentile(b[use], [2, 98])
+    span = hi - lo
+    return np.clip(plane + res, lo - span, hi + span).astype(np.float32)
+
+
+def _robust_plane(v: np.ndarray, fit: np.ndarray
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """A plane fitted to `v` on `fit`, leaving out what does not follow it; returns the
+    plane, the residuals on `fit`, which of them were used, and their spread."""
+    hh, ww = v.shape
+    yy, xx = np.mgrid[0:hh, 0:ww].astype(np.float32)
+    a = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    b = v[fit]
+    use = np.ones(len(b), bool)
+    for _ in range(3):  # robust: hair, an eye or another mark in the ring is left out
+        coef = np.linalg.lstsq(a[use], b[use], rcond=None)[0]
+        e = b - a @ coef
+        mad = 1.4826 * float(np.median(np.abs(e[use] - np.median(e[use])))) + 1e-4
+        nxt = np.abs(e - np.median(e[use])) <= 2.5 * mad
+        if nxt.sum() < 12 or (nxt == use).all():
+            break
+        use = nxt
+    plane = coef[0] * xx + coef[1] * yy + coef[2]
+    return plane, e, use, mad
+
+
+AI_RIM_DARKEN_MAX = 0.1  # log: an AI heal by an edge darkening its patch's rim more moves light
+
+
+def _rim_darkening(out: np.ndarray, s: HealSpot, r: int) -> float:
+    """How far (log, mean over the outer part of the hole, 0.6-1 radii) healing `s` in
+    place at radius `r` would darken it. Taking out a bump or a mark changes the middle
+    of its patch; a heal that moves light changes it out to its rim. Round 12, all the
+    known cases on real crops: by a light/shade or skin/hair boundary, lit bumps rebuilt
+    at the shade's level (9369 temple #2, #3) and hair pulled into the cheek (9390 #24,
+    #32) darkened the rim by 0.13-0.36; good heals (9369 #0, 1, 22, 28, 30, 31, 32, 35,
+    13, old #8; 9390 #6, 9, 18, 20, 33, 36, 39) by 0.08 at most or lightened it."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = 3 * r + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    box = np.array(out[y0:y1, x0:x1], np.float32, copy=True)
+    local = s.model_copy(update={"points": [((cx - x0) / box.shape[1],
+                                             (cy - y0) / box.shape[0])],
+                                 "radius": s.radius * w / box.shape[1]})
+    before = np.log(np.maximum(luminance(box), 1e-6))
+    _blend_spot(box, local, r)
+    after = np.log(np.maximum(luminance(box), 1e-6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    rim = (d > 0.6) & (d <= 1.0)
+    return float((before - after)[rim].mean()) if rim.any() else 0.0
+
+
+def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
+    """Whether `heal` leaves AI spot `s` alone: by an edge of light (or of hair), healing
+    it would move the light (lit skin rebuilt at the shade's level, hair pulled in), not
+    take out a mark."""
+    if s.by != "ai" or s.type != "spot" or len(s.points) != 1:
+        return False
+    w = img.shape[1]
+    r = max(2, int(round(s.radius * w * 1.2)))
+    grown = _mark_reach(img, s, r)
+    return _by_an_edge(img, s, grown) and _rim_darkening(img, s, grown) > AI_RIM_DARKEN_MAX
+
+
+def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
+    """Whether the ring a heal of radius `r` rebuilds from crosses a hard edge of light."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = int(2.2 * r) + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return False
+    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    fit = (d > 1.0) & (d <= 2.2)
+    if fit.sum() < 12:
+        return False
+    a3 = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    step = np.abs(y[fit] - a3 @ np.linalg.lstsq(a3, y[fit], rcond=None)[0])
+    return float(np.percentile(step, 90)) > HEAL_STEP
+
+
+def _mark_reach(out: np.ndarray, s: HealSpot, r: int) -> int:
+    """The radius a heal of a guessed size needs: grown (up to twice `r`) while the band just
+    outside it, all the way round, still departs from the skin's smooth light the way the
+    mark's centre does (round 7, 9369: a radius smaller than the bump left its edge as a
+    ring). The median round the band ignores a neighbouring bump on one side."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = int(5.5 * r) + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return r
+    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    outer = (d > 3.0) & (d <= 4.5)
+    core = d <= 0.5
+    if outer.sum() < 12 or not core.any():
+        return r
+    plane, e, use, mad = _robust_plane(y, outer)
+    res = y - plane - float(np.median(e[use]))
+    sign = np.sign(float(np.median(res[core])))
+    if sign == 0:
+        return r
+    calm = 1.4826 * float(np.median(np.abs(res[outer]))) + 1e-4
+    grow = 1.0
+    while grow < 2.0:
+        band = (d > grow) & (d <= grow + 0.25)
+        if not band.any() or sign * float(np.median(res[band])) <= REACH_CALM * calm:
+            break
+        grow += 0.25
+    return int(round(r * min(grow, 2.0)))
+
+
+def _erf(x: np.ndarray) -> np.ndarray:
+    """Abramowitz-Stegun 7.1.26 (|error| < 1.5e-7), so no SciPy is needed."""
+    t = 1 / (1 + 0.3275911 * np.abs(x))
+    p = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027
+             + t * 1.061405429))))
+    return np.sign(x) * (1 - p * np.exp(-x * x))
+
+
+def _edge_offset(ym: np.ndarray, fit: np.ndarray, xx: np.ndarray, yy: np.ndarray
+                 ) -> np.ndarray | None:
+    """Signed distance in pixels from a hard edge of light (positive on the lit side),
+    from the ring alone; the hole's own pixels (the mark) are not asked."""
+    v = ym[fit]
+    med = float(np.median(v))
+    lo, hi = float(np.median(v[v <= med])), float(np.median(v[v > med]))
+    a3 = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    c = np.linalg.lstsq(a3, v, rcond=None)[0]
+    g = float(np.hypot(c[0], c[1]))
+    if hi - lo < 1e-4 or g < 1e-6:
+        return None
+    # the plane gives the edge's direction; its place is the split along it that fits
+    # two flat sides best
+    u = (c[0] * xx + c[1] * yy) / g
+    p = u[fit]
+    order = np.argsort(p)
+    ps, vs = p[order], v[order]
+    n = len(vs)
+    cs, cs2 = np.cumsum(vs), np.cumsum(vs * vs)
+    best, at = np.inf, None
+    for i in range(max(4, n // 8), n - max(4, n // 8)):
+        a_, b_ = cs[i - 1], cs[-1] - cs[i - 1]
+        sse = (cs2[i - 1] - a_ * a_ / i) + (cs2[-1] - cs2[i - 1] - b_ * b_ / (n - i))
+        if sse < best:
+            best, at = sse, 0.5 * (ps[i - 1] + ps[i])
+    if at is None:
+        return None
+    lin = (u - at).astype(np.float32)
+    # A curved edge (a cheek's or temple's turn): a straight one through where it crosses
+    # the ring lies pixels off inside the hole (#8 on 9369, a dark streak). The ring's
+    # pixels on the ramp itself trace the edge: a parabola along it follows the turn.
+    t = (-c[1] * xx + c[0] * yy) / g  # along the edge
+    mid = 0.5 * (lo + hi)
+    ramp = np.abs(v - mid) < 0.3 * (hi - lo)
+    if int(ramp.sum()) < 12:
+        return lin
+    tr, ur = t[fit][ramp], p[ramp]
+    # the hole is what matters: the ramp nearest it counts most (a tight turn is no
+    # parabola all the way round a wide ring)
+    near = np.hypot(xx[fit][ramp] - float(xx[fit].mean()), yy[fit][ramp] - float(
+        yy[fit].mean()))
+    wt = 1.0 / np.maximum(near / max(float(near.min()), 1.0), 1.0) ** 2
+    t0, ts = float(xx[fit].mean() * -c[1] + yy[fit].mean() * c[0]) / g, max(
+        float(np.ptp(tr)), 1.0)
+    tn = (tr - t0) / ts
+    q = np.stack([np.ones_like(tn), tn, tn * tn], 1) * wt[:, None]
+    a = np.linalg.lstsq(q, ur * wt, rcond=None)[0]
+    tt = (t - t0) / ts
+    curved = (u - (a[0] + a[1] * tt + a[2] * tt * tt)).astype(np.float32)
+
+    def misfit(sd: np.ndarray) -> float:  # the ring against two flat sides split at sd = 0
+        return float(((v - np.where(sd[fit] > 0, hi, lo)) ** 2).sum())
+    return curved if misfit(curved) < misfit(lin) else lin
+
+
+def _clip_along(hf: np.ndarray, fit: np.ndarray, signed: np.ndarray, reach: float = 3.0
+                ) -> np.ndarray:
+    """`hf` clipped to the spread the ring shows at the same distance from an edge, out to
+    `reach` pixels from it (as far as the blur of the smooth part spreads the edge)."""
+    band = np.round(signed * 2).astype(np.int32)  # half-pixel steps
+    calm = fit & (np.abs(signed) > reach)
+    spread = 2.0 * float(np.std(hf[calm if calm.sum() >= 12 else fit]))
+    lo, hi = np.full_like(hf, -spread), np.full_like(hf, spread)
+    for b_ in np.unique(band[fit & (np.abs(signed) <= reach)]):
+        near = fit & (np.abs(band - b_) <= 1)
+        here = band == b_
+        mid = float(np.median(hf[near]))
+        lo[here], hi[here] = mid - spread, mid + spread
+    return np.clip(hf, lo, hi)
+
+
+def _side(signed: np.ndarray, sig: float) -> np.ndarray:
+    """0 shade .. 1 lit: a sharp edge as soft as a Gaussian of `sig` makes it."""
+    return (0.5 * (1 + _erf(signed / (np.sqrt(2) * sig)))).astype(np.float32)
+
+
+def _two_sided_fill(v: np.ndarray, fit: np.ndarray, side: np.ndarray) -> np.ndarray:
+    """`v` rebuilt on each side of an edge from that side of the ring, a plane each,
+    joined as `side` says; the texture added back on top restores the edge's sharpness."""
+    out = []
+    for sel in (fit & (side < 0.1), fit & (side > 0.9)):  # the ramp itself left out
+        if int(sel.sum()) < 8:
+            return v
+        out.append(_robust_plane(v, sel)[0])
+    return (out[0] * (1 - side) + out[1] * side).astype(np.float32)
+
+
+def _blend_spot(out: np.ndarray, s: HealSpot, r: int, dust: bool = False) -> None:
+    """Heal a skin mark in place without pasting anything (yi 2026-12-22: a copied patch
+    read as a flat skin-coloured disc). In log colour, the mark's smooth part is rebuilt
+    from the skin round it (its light fall-off and colour continue through), while the
+    skin's own fine texture stays, clipped to the strength of the texture round it so a
+    mark's sharp core goes too. It fades out to nothing at the hole's edge.
+    `dust` is a round shade with a sharp edge, which would stay as if it were texture: what
+    it took away at each distance from its middle is put back first."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = 3 * r + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    box = out[y0:y1, x0:x1]
+    if box.shape[0] < 4 or box.shape[1] < 4:
+        return
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    known = d > 1.0
+    fit = known & (d <= 2.2)
+    if fit.sum() < 12:
+        return
+    t = np.clip((1.0 - d) / 0.35, 0, 1)
+    alpha = (t * t * (3 - 2 * t))[..., None]
+    lg = np.log(np.maximum(box, 1e-6)).astype(np.float32)
+    healed = lg
+    if dust:
+        healed = lg + _shade_by_distance(lg, d, known, fit, r)[..., None] * (d < 1)[..., None]
+    for _ in range(DUST_PASSES if dust else 1):
+        healed = healed + (_rebuilt(healed, known, fit, r) - healed) * alpha
+    box[:] = np.exp(lg + (healed - lg) * np.float32(s.strength))
+
+
+def _shade_by_distance(lg: np.ndarray, d: np.ndarray, known: np.ndarray, fit: np.ndarray,
+                       r: int) -> np.ndarray:
+    """How much light a round shade took at each distance `d` (1 = the hole's edge) from its
+    middle, in log: a mean over whole rings, so that no grain is taken for shade."""
+    y = lg.mean(axis=2)
+    soft = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 6))
+    fill = _plane_fill(soft, known, fit, max(2.0, float(r)))
+    miss = fill - y
+    # it was found on a small copy: its true middle may be a few pixels off
+    deep = np.where(d < 1, fill - soft, 0)
+    deep = np.maximum(deep - 0.5 * deep.max(), 0)
+    if deep.sum() > 0:
+        yy, xx = np.mgrid[:d.shape[0], :d.shape[1]].astype(np.float32)
+        cx, cy = (float((c * deep).sum() / deep.sum()) for c in (xx, yy))
+        d = np.hypot(xx - cx, yy - cy) / r
+    bins = np.minimum((d * r).astype(np.int32), r)
+    n = np.bincount(bins.ravel(), minlength=r + 1).astype(np.float32)
+    ring = np.bincount(bins.ravel(), weights=miss.ravel(), minlength=r + 1) / np.maximum(n, 1)
+    some = np.maximum(n[:-1], 1)
+    ring = (cv2.GaussianBlur((ring[:-1] * some)[None].astype(np.float32), (0, 0), 1.0)
+            / cv2.GaussianBlur(some[None], (0, 0), 1.0))[0]
+    return np.interp(d * r, np.arange(r) + 0.5, ring).astype(np.float32)
+
+
+def _rebuilt(lg: np.ndarray, known: np.ndarray, fit: np.ndarray, r: int) -> np.ndarray:
+    """The log colour `lg` with its smooth part carried in from `known`, and its own fine
+    texture, no stronger than on `fit`."""
+    yy, xx = np.mgrid[:lg.shape[0], :lg.shape[1]].astype(np.float32)
+    sig = max(1.0, r / 6)  # pores and grain finer than this stay
+    new = np.empty_like(lg)
+    lows = np.empty_like(lg)
+    fills = np.empty_like(lg)
+    for k in range(3):
+        low = cv2.GaussianBlur(lg[..., k], (0, 0), sig)
+        lows[..., k] = low
+        fills[..., k] = _plane_fill(low, known, fit, max(2.0, float(r)))
+    # across a hard edge of light no plane fits: rebuild from a median of the skin round
+    # each point, which keeps the edge where it was (round 10, 9369: a pale smear along
+    # the light/shade boundary)
+    ym = lows.mean(axis=2)
+    a3 = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
+    step = np.abs(ym[fit] - a3 @ np.linalg.lstsq(a3, ym[fit], rcond=None)[0])
+    signed = _edge_offset(ym, fit, xx, yy) if (
+        float(np.percentile(step, 90)) > HEAL_STEP) else None
+    if signed is not None:
+        side = _side(signed, sig)
+        for k in range(3):
+            fills[..., k] = _two_sided_fill(lows[..., k], fit, side)
+    for k in range(3):
+        hf = lg[..., k] - lows[..., k]
+        if signed is None:
+            lim = 2.0 * float(np.std(hf[fit]))
+            new[..., k] = fills[..., k] + np.clip(hf, -lim, lim)
+        else:  # an edge's own detail depends on the distance from it: allow what the ring
+            # shows at that distance, and no more
+            new[..., k] = fills[..., k] + _clip_along(hf, fit, signed, max(3.0, 3 * sig))
+    # Never lighten a mark above the shadow it sits in (round 7, 9362: a spot in the shade
+    # beside a lit fingertip became a pale disc). The cap is a plane through the ring's
+    # darker half: on a smooth fall-off it is the same plane, across a step it is the shade.
+    y0_, yf = lows.mean(axis=2), fills.mean(axis=2)
+    # Across a hard edge each side is already rebuilt from its own side of the ring: a cap
+    # through the darker half would hold a mark on the lit side down to the shade.
+    dark = fit & (y0_ <= np.median(y0_[fit]))
+    cap = yf if signed is not None or dark.sum() < 12 else _robust_plane(y0_, dark)[0]
+    excess = np.maximum(yf - np.maximum(y0_, cap + CAP_MARGIN), 0)
+    return new - excess[..., None]
+
+
+DUST_PASSES = 2  # rebuilds of a spot of dust: the second takes what is not round about it
+DUST_ROUNDS = 3  # looks for dust, each with what the last one found taken away
+DUST_FAINT = 0.003  # least depth (share of the light) of a spot many photos agree on
+DUST_ALONE = 0.25  # share of its depth that most of what lies round it may reach
+DUST_SIGMA = 6.0  # how far its middle depth must stand off the spread of the smooth areas
+
+
+def detect_sensor_dust(frames: Sequence[np.ndarray], max_side: int = 1024,
                        threshold: float = 0.06) -> list[HealSpot]:
     """Dark soft spots at the same place in (nearly) every frame of a folder.
 
     Scene content differs between frames, dust does not: a spot must be darker than its
-    smooth neighbourhood in all but at most one frame (all of them when there are fewer
-    than 4). Textured areas are ignored, as dust only shows (and only matters) where the
-    picture is smooth, e.g. the sky.
+    smooth neighbourhood in all but at most one of the frames that are smooth there (all of
+    them when there are fewer than 4), and at least half of the frames must be smooth.
+    Textured areas are ignored, as dust only shows (and only matters) where the picture is
+    smooth, e.g. the sky.
+
+    `threshold` is the depth that counts with few frames. With 5 or more, their median is
+    much quieter than one frame, so spots down to DUST_FAINT are found when they stand
+    clearly off its spread: they show as soon as fog or a pale sky gets more contrast.
+    A spot must be darker than what is round it on every side the frame has, so a dark
+    corner is none. A strong speck hides a faint one beside it, so what was found is taken
+    away and the frames are looked at again.
     """
     if not frames:
         return []
     h, w = frames[0].shape[:2]
     s = min(1.0, max_side / max(h, w))
     size = (max(1, round(w * s)), max(1, round(h * s)))
-    dark = []
+    px = max(1.0, max(size) / 640)  # sizes below are for 640 pixels
+    ys, smooth = [], []
     for f in frames:
-        y = luminance(np.asarray(f, np.float32))
+        y = np.asarray(f, np.float32)
+        if y.shape[:2] != (h, w):  # turned or cropped: another place on the sensor
+            continue
         if s < 1:
             y = cv2.resize(y, size, interpolation=cv2.INTER_AREA)
-        fine = cv2.GaussianBlur(y, (0, 0), 1.5)
-        bg = np.maximum(cv2.GaussianBlur(fine, (0, 0), 10), 1e-4)
-        texture = cv2.GaussianBlur(np.abs(y - fine) / bg, (0, 0), 4)
-        # only smooth areas count: in texture a soft spot cannot be told from the scene
-        dark.append(np.where(texture < 0.03, 1 - fine / bg, 0))
-    dark = np.stack(dark)
-    need = len(frames) - 1 if len(frames) >= 4 else len(frames)
-    hits = ((dark > threshold).sum(axis=0) >= need) & (np.median(dark, axis=0) > threshold)
-    n, _, stats, cents = cv2.connectedComponentsWithStats(hits.astype(np.uint8))
-    out = []
+        y = np.log(np.maximum(luminance(y), 1e-6)).astype(np.float32)
+        soft = cv2.GaussianBlur(y, (0, 0), 1.5)
+        ys.append(soft)
+        fine = np.abs(y - soft)
+        calm = np.percentile(cv2.GaussianBlur(fine, (0, 0), 4), 10)
+        # as calm as the calmest part of this photo, or nearly (sand and water are not);
+        # counted over an area, so that a deep spot does not hide itself
+        rough = (fine > np.clip(4 * calm, 0.004, 0.03)).astype(np.float32)
+        smooth.append(cv2.GaussianBlur(rough, (0, 0), 8 * px) < 0.5)
+    ok = np.stack(smooth)
+    n_ok = ok.sum(axis=0)
+    need = np.where(n_ok >= 4, n_ok - 1, np.maximum(n_ok, 1))
+    enough = n_ok >= max(1, (len(ys) + 1) // 2)
+    out: list[tuple[float, float, float, float]] = []  # depth, x, y, radius in pixels
+    for _ in range(DUST_ROUNDS):
+        new = []
+        for d in _dust_round(ys, ok, need, enough, threshold, px):
+            # the small scale first: it places and sizes a spot better
+            if all(np.hypot(d[1] - o[1], d[2] - o[2]) > max(d[3], o[3]) for o in out):
+                out.append(d)
+                new.append(d)
+        if not new:
+            break
+        for y in ys:
+            for _, x, y0, r in new:
+                _level(y, x, y0, r)
     sw, sh = size
-    for i in range(1, n):
-        area = stats[i, cv2.CC_STAT_AREA]
-        if area < 3:
+    return [HealSpot(points=[((x + 0.5) / sw, (y + 0.5) / sh)], radius=min(r / sw, 0.25),
+                     by="detect") for _, x, y, r in out]
+
+
+def _level(y: np.ndarray, cx: float, cy: float, r: float) -> None:
+    """Put the light round a spot into it, in place."""
+    pad = int(2.2 * r) + 2
+    y0, x0 = max(0, int(cy - pad)), max(0, int(cx - pad))
+    box = y[y0:int(cy + pad) + 1, x0:int(cx + pad) + 1]
+    yy, xx = np.mgrid[:box.shape[0], :box.shape[1]]
+    d = np.hypot(xx + x0 - cx, yy + y0 - cy) / r
+    ring = (d > 1.0) & (d <= 2.2)
+    if ring.sum() >= 12:
+        box[d <= 1.0] = _robust_plane(box, ring)[0][d <= 1.0]
+
+
+def _dust_round(ys: Sequence[np.ndarray], ok: np.ndarray, need: np.ndarray,
+                enough: np.ndarray, threshold: float, px: float
+                ) -> list[tuple[float, float, float, float]]:
+    """(depth, x, y, radius) of the spots that show in the log frames `ys` as they are."""
+    found: list[tuple[float, float, float, float]] = []
+    for scale in (1.0, 2.0):
+        dark = np.stack([_around(y, 6 * scale * px) - y for y in ys])
+        # the middle one of the smooth frames, so that a bird in one of them does not count
+        depth = np.nan_to_num(_median(np.where(ok, dark, np.nan)))
+        shape = None
+        calm = depth[enough]
+        if calm.size < 100:
+            return []
+        spread = 1.4826 * float(np.median(np.abs(calm - np.median(calm)))) + 1e-6
+        thr = threshold
+        if len(ys) >= 5:
+            thr = float(np.clip(DUST_SIGMA * spread, DUST_FAINT, threshold))
+        hits = enough & (depth > thr) & (((dark > 0.4 * thr) & ok).sum(axis=0) >= need)
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(hits.astype(np.uint8))
+        for i in range(1, n):
+            if stats[i, cv2.CC_STAT_AREA] < 3:
+                continue
+            bw, bh = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]
+            if max(bw, bh) > 2.5 * min(bw, bh) + 2 or max(bw, bh) > 24 * scale * px:
+                continue
+            at = lab == i
+            py, px_ = np.unravel_index(np.where(at, depth, 0).argmax(), depth.shape)
+            peak = float(depth[py, px_])
+            # dust takes about the same share of the light in every photo, a scene does not
+            each = dark[ok[:, py, px_], py, px_] / peak
+            if ((each > 0.4) & (each < 2.0)).sum() < need[py, px_]:
+                continue
+            cy, cx = np.nonzero(at)
+            deep = np.maximum(depth[at] - 0.5 * peak, 0)
+            x, y0 = (float((c * deep).sum() / deep.sum()) for c in (cx, cy))
+            if shape is None:  # its steep flanks may count as texture: look at all frames
+                shape = np.median(dark, axis=0)
+            r = _spot_radius(shape, x, y0, peak, 14 * scale * px)
+            if _dark_all_round(shape, x, y0, r, peak) and _alone(shape, x, y0, r, peak):
+                found.append((peak, x, y0, 1.5 * r))
+    return found
+
+
+def _median(stack: np.ndarray) -> np.ndarray:
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # places smooth in no frame
+        return np.nanmedian(stack, axis=0).astype(np.float32)
+
+
+def _around(y: np.ndarray, sigma: float) -> np.ndarray:
+    """`y` blurred, its slope carried on beyond the border: light that falls off toward a
+    corner is no dark spot there."""
+    pad = min(int(3 * sigma) + 1, min(y.shape) - 1)
+    wide = np.pad(y, pad, mode="reflect", reflect_type="odd")
+    return cv2.GaussianBlur(wide, (0, 0), sigma)[pad:-pad, pad:-pad]
+
+
+def _spot_radius(depth: np.ndarray, x: float, y: float, peak: float, most: float) -> float:
+    """Out to where the depth, in the middle of a ring, has fallen to a fifth of its peak."""
+    h, w = depth.shape
+    m = int(most) + 2
+    y0, y1 = max(0, int(y) - m), min(h, int(y) + m)
+    x0, x1 = max(0, int(x) - m), min(w, int(x) + m)
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - x, yy - y)
+    r = 2.0
+    while r < most:
+        ring = np.abs(d - r) <= 0.8
+        if ring.any() and float(np.median(depth[y0:y1, x0:x1][ring])) < 0.2 * peak:
+            break
+        r += 0.5
+    return r
+
+
+def _alone(depth: np.ndarray, x: float, y: float, r: float, peak: float) -> bool:
+    """Nothing round the spot is nearly as dark: among the ripples of sand, one more dark
+    dent is the scene, not dust."""
+    m = int(5 * r) + 1
+    y0, x0 = max(0, int(y) - m), max(0, int(x) - m)
+    box = depth[y0:int(y) + m, x0:int(x) + m]
+    yy, xx = np.mgrid[:box.shape[0], :box.shape[1]]
+    d = np.hypot(xx + x0 - x, yy + y0 - y)
+    ring = np.abs(box[(d > 2 * r) & (d <= 5 * r)])
+    return ring.size < 12 or float(np.percentile(ring, 80)) < DUST_ALONE * peak
+
+
+def _dark_all_round(depth: np.ndarray, x: float, y: float, r: float, peak: float) -> bool:
+    """The spot ends on every side that lies inside the frame, and most sides do."""
+    h, w = depth.shape
+    seen = open_ = 0
+    for k in range(8):
+        a = 2 * np.pi * k / 8
+        ray = [(int(round(y + q * r * np.sin(a))), int(round(x + q * r * np.cos(a))))
+               for q in (1.3, 1.6, 1.9)]
+        v = [depth[p] for p in ray if 0 <= p[0] < h and 0 <= p[1] < w]
+        if not v:
             continue
-        rad = 1.5 * np.sqrt(area / np.pi) / sw
-        out.append(HealSpot(points=[(float((cents[i][0] + 0.5) / sw),
-                                     float((cents[i][1] + 0.5) / sh))],
-                            radius=float(min(max(rad, 1.5 / sw), 0.25)), by="detect"))
-    return out
+        seen += 1
+        open_ += min(v) > 0.4 * peak
+    return seen >= 5 and open_ <= (seen == 8)  # one side may meet the land or a cloud

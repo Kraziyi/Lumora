@@ -34,6 +34,8 @@ ROLL_KNEE = 0.5  # raised exposure: linear value from where white is approached 
 TOE_CONTRAST = 0.08  # extra log-contrast around middle grey
 SHOULDER_KNEE = 0.6  # linear value where highlight compression starts
 MAX_SHIFT = 0.25  # of a channel, encoded: a fit never runs away on colours it did not see
+CALM_RADIUS = 0.004  # of the image diagonal
+CALM_FIELD = "base:calm"
 _MID = 0.18
 _LUMA = np.asarray(LUMA, np.float32)
 
@@ -76,6 +78,45 @@ def colour_terms(e: np.ndarray) -> np.ndarray:
     return t * (1 - _ramp(e.min(axis=-1, keepdims=True), 0.8, 0.97))
 
 
+def calm_field(small: np.ndarray, calm: float) -> np.ndarray:
+    """How to smooth fine colour, from a small copy of the whole scene-linear picture: H x W x 3
+    of (k, red, blue), so that colour c becomes k c + (red, blue).
+
+    A guided filter whose guide is the colour itself: differences well above `calm` are
+    things of another colour and stay (k near 1), smaller ones are grain (k near 0)."""
+    from lumora.single.filters import box
+
+    r = max(1, round(CALM_RADIUS * float(np.hypot(*small.shape[:2]))))
+    c = _colour_of(small)[1]
+    mean = box(c, r)
+    var = np.maximum(box((c * c).sum(axis=-1), r) - (mean * mean).sum(axis=-1), 0)
+    k = (var / (var + np.float32(calm * calm)))[..., None]
+    return box(np.concatenate([k, (1 - k) * mean], axis=-1), r).astype(np.float32)
+
+
+def _colour_of(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Lightness, and red and blue as shares of it (0, 0 for grey)."""
+    x = np.maximum(x, 0)
+    y = np.maximum(x @ _LUMA, 1e-6)[..., None]
+    return y, x[..., ::2] / y - 1
+
+
+def _calm_colour(x: np.ndarray, calm: float) -> np.ndarray:
+    from lumora.single.filters import sample_resized
+    from lumora.single.light import whole_field
+
+    f = whole_field(CALM_FIELD, x, lambda small: calm_field(small, calm))
+    f = sample_resized(f, *x.shape[:2])
+    y, c = _colour_of(x)
+    return with_colour(y, f[..., :1] * c + f[..., 1:])
+
+
+def with_colour(y: np.ndarray, c: np.ndarray) -> np.ndarray:
+    r, b = y * (1 + c[..., :1]), y * (1 + c[..., 1:])
+    g = (y - _LUMA[0] * r - _LUMA[2] * b) / _LUMA[1]
+    return np.maximum(np.concatenate([r, g, b], axis=-1), 0).astype(np.float32, copy=False)
+
+
 def _ramp(x: np.ndarray, lo: float, hi: float) -> np.ndarray:
     t = np.clip((x - lo) / (hi - lo), 0, 1)
     return t * t * (3 - 2 * t)
@@ -109,6 +150,8 @@ def _no_mint(out: np.ndarray) -> np.ndarray:
 
 def _camera(img: np.ndarray, p: BaseParams, ev: float, white: float) -> np.ndarray:
     x = np.maximum(img, 0) * np.float32(2.0 ** ev)
+    if p.calm:
+        x = _calm_colour(x, p.calm)
     if p.color:
         from lumora.core.color import apply_matrix
 

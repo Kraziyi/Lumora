@@ -27,6 +27,16 @@ order = [["stack_astro", "process_milky_way"], ["process_milky_way", "prepare_ed
 forbidden = ["stack_star_trails", "merge_hdr", "stack_focus", "stitch_panorama"]
 
 [[scenario]]
+id = "sky-foreground"
+guide = "astro/sky-foreground"
+intent = ["tracked sky frames and a separate foreground shot at blue hour, join them", "赤道仪跟踪天空，单独拍的地景，合成一张"]
+inputs = "set"
+must = ["stack_astro", "join_sky", "prepare_edit", "submit_edit"]
+should = ["remove_background", "process_milky_way"]
+order = [["stack_astro", "join_sky"], ["join_sky", "prepare_edit"]]
+forbidden = ["stack_star_trails", "stitch_panorama", "composite_meteors"]
+
+[[scenario]]
 id = "meteor-shower"
 guide = "astro/meteor-shower"
 intent = ["Geminids: composite every meteor onto the stacked sky", "双子座流星雨，把流星合成到堆栈后的星空上"]

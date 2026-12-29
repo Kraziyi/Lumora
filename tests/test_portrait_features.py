@@ -87,13 +87,13 @@ def test_body_skin_blemishes_are_found_at_the_face_scale():
     for x, y in spots:
         bump = np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 2.6 ** 2))
         img *= (1 - 0.3 * bump * arm)[..., None]
-    masks = dict(masks, skin=np.maximum(masks["skin"], arm.astype(np.float32)))
-    res = detect_blemishes(img, masks, faces, 0.5)
+    masks = dict(masks, skin=np.maximum(masks["skin"], arm.astype(np.float32)),
+                 person=np.maximum(masks["person"], arm.astype(np.float32)))
+    res = detect_blemishes(img, masks, faces, 0.5, include_body=True)
     body = [b for b in res.found if b.face == -1]
     for x, y in spots:
         assert any(np.hypot(b.x * SIDE - x, b.y * SIDE - y) < 5 for b in body)
-    assert all(b.face >= 0 for b in detect_blemishes(img, masks, faces, 0.5,
-                                                     include_body=False).found)
+    assert all(b.face >= 0 for b in detect_blemishes(img, masks, faces, 0.5).found)
 
 
 # ---- dark circles, teeth, eyes ---------------------------------------------------------
@@ -213,8 +213,59 @@ def test_session_heals_stray_hairs_and_blemishes_independently(tmp_path, monkeyp
     assert len(hairs) >= 3 and not [h for h in n1.params.heal if h.by == "blemish"]
     n2 = s.tweak({"retouch.blemish_removal": 0.5})
     assert [h for h in n2.params.heal if h.by == "hair"] == hairs
-    assert len([h for h in n2.params.heal if h.by == "blemish"]) >= 5
+    # a spot with a strand across its rim is left alone (round 4, 9393); the rest heal
+    import cv2
+
+    clear = cv2.distanceTransform(1 - _strand_mask(truth, 0).astype(np.uint8),
+                                  cv2.DIST_L2, 5)
+    far = [b for b in truth["blemishes"] if clear[int(b[1] * SIDE), int(b[0] * SIDE)]
+           > 0.15 * 0.2 * SIDE]
+    assert len([h for h in n2.params.heal if h.by == "blemish"]) >= len(far) - 1 >= 3
     n3 = s.tweak({"retouch.stray_hair_removal": 0})
     assert not [h for h in n3.params.heal if h.by == "hair"]
     assert [h for h in n3.params.heal if h.by == "blemish"] == [
         h for h in n2.params.heal if h.by == "blemish"]
+
+
+# ---- nasolabial folds (yi 2026-12-22: folds, acne marks, texture matter most) ----------
+
+def test_smile_lines_fade_but_stay():
+    """The fold's shadow is lifted toward the cheek beside it, never erased (an erased fold
+    looks fake and changes the expression); the crease line and pores keep their detail;
+    the rest of the face does not move. Natural (0.4) fades less than commercial (0.9)."""
+    import cv2
+
+    img, truth, _f, masks = _scene(smile_lines=0.35, pores=0.03)
+    assert "smile_lines" in masks
+    fold = truth["smile_lines"]
+    near = cv2.dilate(fold.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+    cheek = truth["skin"] & near & ~(cv2.dilate(fold.astype(np.uint8),
+                                                np.ones((11, 11), np.uint8)) > 0)
+    base = render(img, EditParams(), masks=masks)
+
+    def gap(x):
+        y = np.log(luminance(x) + 1e-6)
+        return float(np.median(y[cheek]) - np.median(y[fold]))
+
+    def fine(x):
+        y = np.log(luminance(x) + 1e-6).astype(np.float32)
+        return float(np.std((y - cv2.GaussianBlur(y, (0, 0), 1.5))[fold]))
+
+    g0 = gap(base)
+    assert g0 > 0.15
+    natural = render(img, _p(smile_lines=0.4), masks=masks)
+    commercial = render(img, _p(smile_lines=0.9), masks=masks)
+    assert g0 > gap(natural) > gap(commercial) > 0.15 * g0
+    assert gap(natural) < 0.8 * g0 and gap(commercial) < 0.5 * g0
+    for out in (natural, commercial):
+        assert fine(out) == pytest.approx(fine(base), rel=0.2)
+    far = truth["background"] | (truth["skin"] & ~(np.asarray(masks["smile_lines"]) > 0.01))
+    assert np.abs(commercial[far] - base[far]).max() < 1e-3
+
+
+def test_smile_lines_tiled_matches_whole():
+    img, _t, _f, masks = _scene(smile_lines=0.35)
+    p = _p(smile_lines=0.9)
+    a = render(img, p, masks=masks, tile=0)
+    b = render(img, p, masks=masks, tile=160)
+    assert np.abs(a - b).max() < 2e-3

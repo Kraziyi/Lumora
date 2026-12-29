@@ -4,5 +4,5 @@ zh = "单张星空"
 aliases = ["astro", "astrophotography", "星野", "nightscape", "single frame", "night sky", "starry sky", "单张星空", "单张", "星空", "夜空"]
 includes = ["base/night"]
 composes_with = ["astro/meteor-shower"]
-grading = "Noise matters most: moderate exposure lift, luminance noise reduction, little clarity; keep the sky a natural dark blue-grey."
+grading = "Noise matters most: moderate exposure lift, luminance noise reduction, little clarity; keep the sky a natural dark blue-grey. The mask milky_way (star clouds without dust lanes) lifts the band alone."
 pitfalls = ["a global darkening hides the Milky Way and turns the land black", "no stack: do not push shadows as far as a stacked image"]

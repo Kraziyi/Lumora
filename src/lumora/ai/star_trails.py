@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 import numpy as np
@@ -44,6 +44,10 @@ class StarTrailsRequest(BaseModel):
     height: int
     analysed_side: int
     sky_pct: float
+    sky_by_stars: bool = Field(False, description="The stars are dense enough to outline the "
+                                                  "sky, openings under arches included")
+    turned: dict[str, float] | None = Field(
+        None, description="From capture times: hours and the degrees the sky turned")
     shown: list[int] = []
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
@@ -58,6 +62,9 @@ class StarTrailsPlan(BaseModel):
     ground: Literal["median", "lighten"] | int = Field(
         "median", description="Foreground: median of frames, lighten, or one frame index")
     separate_ground: bool = True
+    sky: Literal["stars", "horizon"] = Field(
+        "stars", description="Automatic sky: where stars pass (falls back to the horizon when "
+                             "they are too few), or one horizon per column")
     horizon: list[list[float]] | None = Field(
         None, description="Horizon polyline [[x, y], ...] in 0..1; null = automatic")
     reason: str = ""
@@ -80,12 +87,15 @@ Decide:
 - ground: "median" (static foreground, ignores car lights and torches), "lighten" (keep
   every light on the foreground) or one frame index (a light-painted frame).
 - separate_ground: false only for sky-only sequences.
+- sky: "stars" outlines the sky by where stars pass, also through arches and beside steep
+  rock (the red tint when sky_by_stars is true); "horizon" is one horizon per column: choose
+  it when clouds without stars lost their tint.
 - horizon: polyline of [x, y] in 0..1 if the red tint in image 1 misses the horizon,
   else null.
 Answer with one JSON object only:
 {"exclude": [int], "gap_steps": int, "level": bool, "fade": float,
  "ground": "median" | "lighten" | int, "separate_ground": bool,
- "horizon": [[x, y], ...] | null, "reason": str}"""
+ "sky": "stars" | "horizon", "horizon": [[x, y], ...] | null, "reason": str}"""
 
 
 class StarTrailsTask(AITask[StarTrailsRequest, StarTrailsPlan]):
@@ -130,10 +140,12 @@ class StarTrailsTask(AITask[StarTrailsRequest, StarTrailsPlan]):
             exclude = []
         steps = gap_steps_for(req.motion_px, req.arc_px)
         sep = req.sky_pct < 97.0
+        sky: Literal["stars", "horizon"] = "stars" if req.sky_by_stars else "horizon"
         why = [f"{steps} gap steps (motion {req.motion_px:.1f}px vs arc {req.arc_px:.1f}px)"]
         if exclude:
             why.append(f"dropped bright-sky frames {exclude}")
         return StarTrailsPlan(exclude=exclude, gap_steps=steps, separate_ground=sep,
+                              sky=sky,
                               reason="rule: " + ", ".join(why))
 
     def dump(self, req: StarTrailsRequest) -> tuple[dict[str, Any], list[bytes]]:
@@ -166,20 +178,24 @@ def arc_length(fwhm: float, elongation: float) -> float:
 
 
 def build_star_trails_request(frames: Sequence[np.ndarray], prompt: str | None = None,
-                              max_side: int = 1024, full_size: tuple[int, int] | None = None
+                              max_side: int = 1024, full_size: tuple[int, int] | None = None,
+                              exif: Sequence[Mapping[str, Any]] | None = None
                               ) -> StarTrailsRequest:
     """Measure (downscaled) frames and package them for a model. full_size: (h, w) of the
-    originals when `frames` are already downscaled."""
+    originals when `frames` are already downscaled. exif: per frame, for the turned angle."""
     from lumora.ai.frames import contact_sheet, downscale, overlay_jpeg, stretch
     from lumora.multi.astro_stack import sky_mask_from_motion, star_quality
     from lumora.multi.meteors import detect_streaks
-    from lumora.multi.startrail import lighten, motion_px, sky_steps
+    from lumora.multi.sky_openings import sky_mask_from_stars
+    from lumora.multi.startrail import lighten, motion_px, sky_steps, turned_angle
 
     if not 2 <= len(frames) <= MAX_FRAMES:
         raise ValueError(f"star trails need 2..{MAX_FRAMES} frames")
     small = [downscale(f, max_side) for f in frames]
     sh, sw = small[0].shape[:2]
     mask = sky_mask_from_motion(small)
+    by_stars = sky_mask_from_stars(small, mask)
+    mask = mask if by_stars is None else by_stars
     sky = mask > 0.5
     quals = [star_quality(f, mask) for f in small]
     streaks: dict[int, int] = {}
@@ -203,7 +219,8 @@ def build_star_trails_request(frames: Sequence[np.ndarray], prompt: str | None =
     return StarTrailsRequest(
         frames=infos, motion_px=round(motion, 2), arc_px=round(arc_length(fwhm, elong), 2),
         width=w, height=h, analysed_side=max(sh, sw),
-        sky_pct=round(float(mask.mean() * 100), 1), shown=shown, prompt=prompt,
+        sky_pct=round(float(mask.mean() * 100), 1), sky_by_stars=by_stars is not None,
+        turned=turned_angle(exif or []), shown=shown, prompt=prompt,
         thumbnails=[sheet, blend])
 
 
@@ -216,6 +233,7 @@ def execute_star_trails(frames: Sequence[np.ndarray], plan: StarTrailsPlan,
 
     from lumora.ai.astro import horizon_to_mask
     from lumora.multi.astro_stack import sky_mask_from_motion
+    from lumora.multi.sky_openings import sky_mask_from_stars
     from lumora.multi.startrail import star_trails
 
     keep = [i for i in range(len(frames)) if i not in set(plan.exclude)]
@@ -237,8 +255,11 @@ def execute_star_trails(frames: Sequence[np.ndarray], plan: StarTrailsPlan,
     else:
         src = [(small if small is not None else frames)[i] for i in keep]
         mask = sky_mask_from_motion(src)
+        by_stars = sky_mask_from_stars(src, mask) if plan.sky == "stars" else None
+        mask = mask if by_stars is None else by_stars
         if mask.shape != (h, w):
             mask = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
     ground = keep.index(plan.ground) if isinstance(plan.ground, int) else plan.ground
-    return star_trails(fs, None, mask, gap_steps=plan.gap_steps, level=plan.level,
-                       fade=plan.fade, ground=ground, on_frame=on_frame, device=device)
+    layers = star_trails(fs, None, mask, gap_steps=plan.gap_steps, level=plan.level,
+                         fade=plan.fade, ground=ground, on_frame=on_frame, device=device)
+    return {**layers, "sky_mask": np.ones((h, w), np.float32) if mask is None else mask}

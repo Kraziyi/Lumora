@@ -221,8 +221,9 @@ def horizon_to_mask(points: Sequence[Sequence[float]], h: int, w: int,
 
 def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
                         max_side: int = 1024,
-                        masked: Sequence[int] = ()) -> AstroRequest:
-    """Measure downscaled frames and package them for a model."""
+                        masked: Sequence[int] = (), sky_only: bool = False) -> AstroRequest:
+    """Measure downscaled frames and package them for a model. `sky_only`: the land does not
+    matter (it moves through tracked frames) and is not checked."""
     from lumora.ai.frames import contact_sheet, downscale, overlay_jpeg, stretch
     from lumora.multi.astro_stack import sky_mask_from_motion, star_quality
     from lumora.multi.frame_checks import frame_checks
@@ -232,7 +233,10 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
     small = [downscale(f.astype(np.float32, copy=False), max_side) for f in frames]
     mask = sky_mask_from_motion(small)
     ref = len(frames) // 2
-    checks = frame_checks(small, mask)
+    if sky_only:
+        found = _still_sky(small[ref])
+        mask = np.ones(small[0].shape[:2], np.float32) if found is None else found
+    checks = frame_checks(small, None if sky_only else mask)
     infos = [AstroFrame(index=i, **star_quality(f, mask), **c)
              for i, (f, c) in enumerate(zip(small, checks, strict=True))]
     sheet, shown = contact_sheet([stretch(f) for f in small])
@@ -243,16 +247,37 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
                         thumbnails=[sheet, overlay])
 
 
+def _still_sky(img: np.ndarray) -> np.ndarray | None:
+    """The sky of one frame, well above its land: edges and lights there would pass for
+    stars, and in tracked frames the land moves."""
+    import cv2
+
+    from lumora.ai.frames import downscale
+    from lumora.ai.sky_join import find_sky
+
+    small = downscale(np.asarray(img, np.float32), 1024)
+    mask, _ = find_sky(small)
+    if mask is None:
+        return None
+    r = round(0.03 * max(small.shape[:2]))
+    clear = cv2.erode((mask > 0.5).astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8),
+                      borderValue=1).astype(np.float32)
+    if clear.mean() < 0.05:
+        return None
+    return cv2.resize(clear, img.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+
+
 def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
                   frame_masks: dict[int, np.ndarray] | None = None,
-                  device: str | None = None) -> dict[str, Any]:
+                  device: str | None = None, sky_only: bool = False) -> dict[str, Any]:
     """Stack `frames` as `plan` says: {'sky', 'ground', 'composite'} layers, plus 'skyline'
     (a report) and 'matte' (share of the sky stack per pixel) when sky and ground are stacked
     separately: the composite follows the real skyline (lumora.multi.skyline), taking trees
     and poles standing against the sky from the as-shot stack. `frame_masks` ({frame index:
     H x W bool, True = leave out}) hide part of single frames
     (lumora.multi.frame_checks.stack_with_frame_masks). `device`: see
-    `lumora.accel.device.compute_device`."""
+    `lumora.accel.device.compute_device`. `sky_only`: register on the sky of the reference
+    frame only and do not separate the land."""
     from lumora.multi.astro_stack import sky_mask_from_motion, stack_sky_and_ground
     from lumora.multi.frame_checks import stack_with_frame_masks
     from lumora.multi.skyline import blend_sky_and_ground
@@ -260,20 +285,22 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
     keep = [i for i in range(len(frames)) if i not in set(plan.exclude)]
     fs = [frames[i] for i in keep]
     h, w = fs[0].shape[:2]
-    if not plan.separate_ground:
+    if sky_only or not plan.separate_ground:
         mask = None
     elif plan.horizon is not None:
         mask = horizon_to_mask(plan.horizon, h, w, feather_px=max(1.0, max(h, w) / 400))
     else:
         mask = sky_mask_from_motion(fs)
 
+    stars_in = _still_sky(frames[plan.reference]) if sky_only else None
     split = mask is not None and bool((mask > 0.5).any()) and not bool((mask > 0.5).all())
     skylines: list[dict[str, Any]] = []
     mattes: list[np.ndarray] = []
 
     def stack(sub: list[np.ndarray], ref: int) -> dict[str, np.ndarray]:
         # each (partial) stack follows its own skyline, so a frame mask stays region-exact
-        out = dict(stack_sky_and_ground(sub, mask, ref, plan.method, plan.kappa, device=device))
+        out = dict(stack_sky_and_ground(sub, mask, ref, plan.method, plan.kappa, device=device,
+                                        register_in=stars_in))
         if split:
             out["composite"], report = blend_sky_and_ground(out["sky"], out["ground"], mask)
             mattes.append(report.pop("matte"))
