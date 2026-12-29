@@ -80,10 +80,20 @@ def has_mlx() -> bool:
     return True
 
 
-def describe() -> dict[str, str | bool]:
+def torch_version() -> str | None:
+    """The installed PyTorch, None without one: then "cpu" says nothing about the GPU."""
+    try:
+        import torch
+    except ImportError:
+        return None
+    return str(torch.__version__)
+
+
+def describe() -> dict[str, str | bool | None]:
     try:
         default = compute_device()
     except ValueError as e:
         default = f"error: {e}"
     return {"platform": platform.platform(), "apple_silicon": is_apple_silicon(),
-            "torch_device": torch_device(), "mlx": has_mlx(), "default_device": default}
+            "torch": torch_version(), "torch_device": torch_device(),
+            "mlx": has_mlx(), "default_device": default}
