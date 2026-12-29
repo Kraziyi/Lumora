@@ -189,6 +189,35 @@ def test_people_in_a_scene_do_not_set_its_exposure(tmp_path, monkeypatch, name):
     assert start(400) > scene + 0.3
 
 
+@pytest.mark.parametrize("name,camera,darker", [
+    ("a.jpg", True, False), ("a.dng", True, False), ("a.dng", False, True)])
+def test_pale_skin_does_not_darken_a_finished_picture(tmp_path, monkeypatch, name, camera,
+                                                      darker):
+    """A film scan and a beauty-app export with light skin started 1 and 0.5 EV darker (real
+    photos, 2026-12-29). Their light was someone's choice; a RAW without a picture has none."""
+    from lumora.core.image import Frame
+    from lumora.masks.portrait import Face
+
+    img, truth = portrait_scene(400, 400)
+    skin = truth["skin"] | truth["face"]
+    img = np.where(skin[..., None], np.clip(img * 2.2, 0, 0.95), img).astype(np.float32)
+    p = tmp_path / name
+    p.write_bytes(b"not decoded in this test")
+    raw = name == "a.dng"
+    monkeypatch.setattr(EditSession, "frame", lambda self: Frame(img, exif=dict(RAW) if raw
+                                                                 else {}))
+    shown = np.clip(work_to_srgb(img), 0, 1) if camera else None
+    monkeypatch.setattr(EditSession, "camera_view", lambda self, side=512: shown)
+    monkeypatch.setattr(EditSession, "faces",
+                        lambda self: [Face.from_landmarks(truth["landmarks"])])
+    s = EditSession.open(p)
+    s._ensure_root()
+    if raw:
+        assert s.root.extra["base_look"]["decided_by"] == ("camera" if camera else "general")
+    ev = s.root.params.tone.exposure_ev
+    assert ev < -0.3 if darker else ev == 0
+
+
 def test_a_face_in_deep_shade_does_not_outweigh_its_size():
     """The say of a small face counts after the limit: a face 4 stops too dark still moved
     the picture by the full 1 EV when only a third of it was to count (same photo)."""

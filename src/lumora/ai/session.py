@@ -464,7 +464,8 @@ class EditSession:
             skin = portrait_masks(img, self.faces(), ("skin",)).get("skin")
         # outside the lock from here on. A finished picture (the camera's JPEG) and a RAW,
         # which gets the look of the camera's JPEG, keep the exposure the photographer
-        # chose; only a file without a look of its own is exposed by its histogram.
+        # chose: a face may lift it, never darken it. Only a file without a look of its own is
+        # exposed by its histogram.
         extra: dict[str, Any] = {}
         label = "as the camera rendered it"
         if is_raw(self.image):
@@ -485,7 +486,8 @@ class EditSession:
         else:
             params, shown = EditParams(), img
         if skin is not None and shown is not None:
-            ev = face_exposure(shown, skin, say)
+            own = extra.get("base_look", {}).get("decided_by") != "general"
+            ev = face_exposure(shown, skin, say, darken=not own)
             if ev:
                 params = params.model_copy(update={"tone": params.tone.model_copy(update={
                     "exposure_ev": round(params.tone.exposure_ev + ev, 3)})})

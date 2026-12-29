@@ -101,11 +101,13 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
                                       shadows=round(shadows, 3)))
 
 
-def face_exposure(img: np.ndarray, skin: np.ndarray, say: float = 1.0) -> float:
+def face_exposure(img: np.ndarray, skin: np.ndarray, say: float = 1.0,
+                  darken: bool = True) -> float:
     """Stops that bring a face to where skin belongs, for a picture (linear, as shown) that is
     already exposed: 0 when the face is about right, at most FACE_EV_MAX, and never so much
     that more than CLIP_ROOM of the picture burns out on top of what already has. say: how
-    much the face decides (`face_say`)."""
+    much the face decides (`face_say`). darken: whether a bright face may pull the picture
+    down; not when someone chose its light, as pale skin is often what they wanted."""
     import cv2
 
     from lumora.core.color import luminance
@@ -117,7 +119,7 @@ def face_exposure(img: np.ndarray, skin: np.ndarray, say: float = 1.0) -> float:
         return 0.0
     want = 0.18 * 2 ** (SKIN_ZONE_TARGET - 5)
     ev = SKIN_WEIGHT * float(np.log2(want / max(float(np.median(y[m])), 1e-6)))
-    if abs(ev) < FACE_EV_OK:
+    if abs(ev) < FACE_EV_OK or (ev < 0 and not darken):
         return 0.0
     if ev > 0:
         top = np.asarray(img).max(axis=2)
