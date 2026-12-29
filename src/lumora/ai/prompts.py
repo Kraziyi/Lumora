@@ -138,7 +138,8 @@ def portrait_guide() -> str:
                  "unsure, natural. On softly lit faces keep micro_dodge_burn <= 0.15 and "
                  "skin_color_evening <= 0.2 (they lift and warm the shade). A dense or "
                  "sunlit cluster of bumps or pits (temple, cheek) goes with "
-                 "retouch.skin_rebuild; skin_refine only smooths it into a pale patch. "
+                 "retouch.skin_rebuild alone (no local burn on it too: together they make a "
+                 "dark oval); skin_refine only smooths it into a pale patch. "
                  "Judge the whole face at normal size too.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
