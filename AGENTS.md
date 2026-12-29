@@ -110,4 +110,4 @@ uv sync --frozen --extra dev --extra raw --extra agent && uv run pytest -q && uv
 1. Put RAW files in `samples/raw/<date>/`.
 2. `lumora doctor`, then `lumora cull samples/raw/<date> --write-xmp`.
 3. Compare against the reference pipeline github.com/Wang-Zhiping/geminids-2025-processing
-   and record timings and issues in issue #1.
+   and open an issue for what goes wrong, with timings.
