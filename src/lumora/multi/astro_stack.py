@@ -404,25 +404,6 @@ def sky_mask_from_image(img: np.ndarray, max_side: int = 800, min_contrast: floa
     return None, "none"
 
 
-def _strip_warp(warp: np.ndarray, y0: int) -> np.ndarray:
-    """The inverse-map warp for output rows starting at y0 (dst y = y' + y0)."""
-    w = warp.astype(np.float64).copy()
-    w[:, 2] += w[:, 1] * y0
-    return w
-
-
-def _source_rows(warp: np.ndarray, y0: int, y1: int, w: int, h: int) -> tuple[int, int]:
-    """Source rows an inverse-map warp reads for output rows y0..y1 (bilinear, one row of
-    margin), or all rows when it reaches past the frame (border reflection)."""
-    xs = np.array([0.0, w - 1.0, 0.0, w - 1.0])
-    ys = np.array([y0, y0, y1 - 1.0, y1 - 1.0])
-    sy = warp[1, 0] * xs + warp[1, 1] * ys + warp[1, 2]
-    lo, hi = int(np.floor(sy.min())) - 1, int(np.ceil(sy.max())) + 2
-    if lo < 0 or hi > h:
-        return 0, h
-    return lo, hi
-
-
 Registration = Literal["rigid", "wide"]
 
 
@@ -467,18 +448,18 @@ def register_frames(frames: Sequence[np.ndarray], ref_index: int = 0,
     return warps
 
 
-def _wide_rows(warp: SkyWarp, frame: np.ndarray, y0: int, y1: int
-               ) -> tuple[np.ndarray | None, tuple[np.ndarray, np.ndarray], np.ndarray]:
-    """What output rows y0..y1 of a wide-angle warp read: the source rows (None when the
-    frame shows nothing there), the maps into them and where the frame has data. Elsewhere
-    the reference's own pixel stands in."""
+def _moved_rows(warp: SkyWarp, frame: np.ndarray, y0: int, y1: int
+                ) -> tuple[np.ndarray | None, tuple[np.ndarray, np.ndarray],
+                           tuple[np.ndarray, np.ndarray]]:
+    """What output rows y0..y1 of a registered frame read: the source rows (None when the frame
+    shows nothing there), the maps into them and the maps into the whole frame."""
     mx, my = warp.maps(y0, y1)
     inside = warp.covered((mx, my))
     if not inside.any():
-        return None, (mx, my), inside
+        return None, (mx, my), (mx, my)
     b0 = int(np.floor(my[inside].min()))
     b1 = min(frame.shape[0], int(np.ceil(my[inside].max())) + 1)
-    return frame[b0:b1], (mx, my - np.float32(b0)), inside
+    return frame[b0:b1], (mx, my - np.float32(b0)), (mx, my)
 
 
 def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
@@ -500,8 +481,13 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
 
     With a GPU `device` the downscale for registration, the warp and the stack all run on
     the device (`lumora.accel.stack`); only the registration itself (on <= 2000 px
-    images) stays on the CPU. Results match the CPU path within a tested tolerance."""
+    images) stays on the CPU. Results match the CPU path within a tested tolerance.
+
+    Where a moved frame shows its own land or ends, the other frames stand in at the frame's
+    level (`lumora.multi.sky_gaps`), so no shadow of the skyline and no edge is left."""
     from lumora.accel.stack import resolve_device
+    from lumora.multi.sky_gaps import SkyGaps, SkyReference, fill_gaps, land_of
+    from lumora.multi.skywarp import SkyWarp
 
     ref = frames[ref_index]
     h, w = ref.shape[:2]
@@ -510,58 +496,48 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
     dev = resolve_device(device)
     on_device = dev != "cpu" and method != "mean"
     if on_device:
-        from lumora.accel.stack import remap_rows, to_device, warp_rows
+        from lumora.accel.stack import remap_rows, to_device
     if warps is None:
         warps = register_frames(frames, ref_index, seen, device=dev if on_device else "cpu")
 
+    ground = land = None
+    if sky_mask is not None:
+        ground = combine(frames, method, kappa, strip_mb=strip_mb, workers=workers, device=device)
+        land = land_of(ground, m)
+    whole = [SkyWarp.rigid(w_, h, w) if isinstance(w_, np.ndarray) else w_
+             for w_ in warps]
+    known = SkyReference(ref, land)
+    gaps = [None if w_ is None else SkyGaps(known, f, w_)
+            for f, w_ in zip(frames, whole, strict=True)]
+
     def fetch(y0: int, y1: int, dtype: type) -> Any:
-        rows = y1 - y0
+        own = to_device(ref[y0:y1], dev) if on_device else ref[y0:y1].astype(np.float32,
+                                                                             copy=False)
+        parts, missing = [], np.zeros((len(frames), y1 - y0, w), bool)
+        for i, (f, warp) in enumerate(zip(frames, whole, strict=True)):
+            if warp is None:
+                parts.append(own)
+                continue
+            src, maps, at = _moved_rows(warp, f, y0, y1)
+            missing[i] = gaps[i].missing(at)
+            if src is None:
+                parts.append(own)  # to be filled
+            elif on_device:
+                parts.append(remap_rows(src, *maps, ~missing[i], own, dev))
+            else:
+                # float32: casting back to float16 would round every sample a second time
+                parts.append(cv2.remap(src.astype(np.float32, copy=False), *maps,
+                                       cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE))
         if on_device:
             import torch
 
-            parts = []
-            for f, warp in zip(frames, warps, strict=True):
-                if warp is None:
-                    parts.append(to_device(f[y0:y1], dev))
-                    continue
-                if not isinstance(warp, np.ndarray):
-                    src, maps, inside = _wide_rows(warp, f, y0, y1)
-                    own = to_device(ref[y0:y1], dev)
-                    parts.append(own if src is None else remap_rows(src, *maps, inside, own, dev))
-                    continue
-                sw = _strip_warp(warp, y0)
-                b0, b1 = _source_rows(sw, 0, rows, w, h)
-                sw[1, 2] -= b0
-                parts.append(warp_rows(f[b0:b1], sw, rows, w, dev))
-            return torch.stack(parts)
-        # Warped strips are float32 here: casting them back to float16 would round every
-        # sample a second time.
-        out = np.empty((len(frames), rows, *ref.shape[1:]), np.float32)
-        for i, (f, warp) in enumerate(zip(frames, warps, strict=True)):
-            if warp is None:
-                out[i] = f[y0:y1]
-                continue
-            if not isinstance(warp, np.ndarray):
-                src, maps, inside = _wide_rows(warp, f, y0, y1)
-                out[i] = ref[y0:y1]
-                if src is not None:
-                    moved = cv2.remap(src.astype(np.float32, copy=False), *maps,
-                                      cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-                    np.copyto(out[i], moved, where=inside[..., None])
-                continue
-            sw = _strip_warp(warp, y0)
-            b0, b1 = _source_rows(sw, 0, rows, w, h)
-            sw[1, 2] -= b0
-            out[i] = cv2.warpAffine(f[b0:b1].astype(np.float32, copy=False), sw,
-                                    (w, rows), flags=cv2.INTER_LINEAR
-                                    | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT)
-        return out
+            return fill_gaps(torch.stack(parts), missing, gaps, y0)
+        return fill_gaps(np.stack(parts), missing, gaps, y0)
 
     sky = _combine_rows(fetch, len(frames), tuple(ref.shape), method, kappa, strip_mb, workers,
                         device, half=_all_half(frames))
     if sky_mask is None:
         return {"sky": sky, "ground": sky, "composite": sky}
-    ground = combine(frames, method, kappa, strip_mb=strip_mb, workers=workers, device=device)
     mm = m[..., None]
     comp = sky * mm
     comp += ground * (1 - mm)

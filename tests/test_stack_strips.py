@@ -21,6 +21,7 @@ from lumora.multi.astro_stack import (
     sigma_clip_mean,
     stack_sky_and_ground,
 )
+from lumora.multi.skywarp import SkyWarp
 from tests.synthetic import night_sequence
 
 
@@ -92,30 +93,34 @@ def test_combine_memory_does_not_grow_with_frame_count():
 
 
 def _reference_stack(frames, mask, ref_index, method):
-    """The previous implementation: warp whole frames, then combine whole arrays."""
+    """Warp whole frames, then combine whole arrays; and where every frame shows sky (what
+    stands in elsewhere is tested in test_sky_gaps)."""
     h, w = frames[0].shape[:2]
-    reg = []
+    reg, shown = [], cv2.erode(mask, np.ones((21, 21)))
     for i, f in enumerate(frames):
         if i == ref_index:
             reg.append(f)
             continue
-        warp = register_sky(frames[ref_index], f, mask)
-        reg.append(cv2.warpAffine(f, warp, (w, h), flags=cv2.INTER_LINEAR
-                                  | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REFLECT))
+        warp = SkyWarp.rigid(register_sky(frames[ref_index], f, mask), h, w)
+        maps = warp.maps()
+        reg.append(cv2.remap(f, *maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT))
+        moved = cv2.remap(cv2.erode(mask, np.ones((21, 21))), *maps, cv2.INTER_LINEAR)
+        shown = np.minimum(shown, moved * warp.covered(maps))
     sky = _whole(np.stack(reg), method)
     ground = _whole(np.stack(frames), method)
     mm = mask[..., None]
-    return sky, ground, sky * mm + ground * (1 - mm)
+    return sky, ground, sky * mm + ground * (1 - mm), shown > 0.99
 
 
 @pytest.mark.parametrize("method", ["sigma_clip", "median"])
 def test_stack_sky_and_ground_matches_whole_frame_warping(method):
     frames, mask = night_sequence(n=6, noise=0.004)
-    sky, ground, comp = _reference_stack(frames, mask, 2, method)
+    sky, ground, comp, shown = _reference_stack(frames, mask, 2, method)
     out = stack_sky_and_ground(frames, mask, ref_index=2, method=method, strip_mb=0.02)
     np.testing.assert_array_equal(out["ground"], ground)
     for got, exp in ((out["sky"], sky), (out["composite"], comp)):
-        diff = np.abs(got - exp)
+        assert shown.mean() > 0.35
+        diff = np.abs(got - exp)[shown]
         assert diff.max() < 2e-3 and diff.mean() < 1e-5
 
 
