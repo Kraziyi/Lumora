@@ -123,3 +123,19 @@ def test_a_model_sets_pores_through_the_plan():
     params, _ = apply_plan(EditParams(), plan)
     assert params.retouch.pore_refine == pytest.approx(0.6)
     assert params.retouch.skin_grain == 1.0
+
+
+def test_pore_regions_are_apart_from_skin_refine_regions():
+    """Mac, 9477: the nose tip's highlight lost 13 % to skin_refine and 2 % to pore_refine;
+    with one shared region strength, keeping the tip left the nose's pores."""
+    img, _, masks, *_ = _scene()
+    both = render(img, EditParams(retouch={"pore_refine": 0.8}), masks=masks)
+    other = render(img, EditParams(retouch={"pore_refine": 0.8,
+                                            "skin_refine_regions": {"nose": 0.2}}), masks=masks)
+    np.testing.assert_array_equal(both, other)  # skin_refine's regions leave pores alone
+    low = render(img, EditParams(retouch={"pore_refine": 0.8,
+                                          "pore_refine_regions": {"nose": 0.0}}), masks=masks)
+    nose = masks["nose"] > 0.5
+    base = render(img, EditParams(), masks=masks)
+    assert np.abs(_ly(low) - _ly(base))[nose].mean() < 0.3 * np.abs(
+        _ly(both) - _ly(base))[nose].mean()

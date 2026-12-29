@@ -470,8 +470,10 @@ pores' dark holes and bright glints, and the speckle of oily glare.
   finest grain is finer and stays too, so the skin reads clear, not blurred.
 - Line-like edges that stand out of the pores round them (the side of the nose, a crease) keep
   their band. So does what stands far out of the pores' usual spread (a highlight, a mole).
-- Pore-sized colour dots fade toward the skin round them. `skin_refine_regions` sets the
-  strength per region for both steps.
+- Pore-sized colour dots fade toward the skin round them. `pore_refine_regions` sets the
+  strength per region, apart from `skin_refine_regions`: on 9477 the nose tip's highlight lost
+  13 % to skin_refine and 2 % to pore_refine, so the nose can keep skin_refine low and its
+  pores pressed.
 
 `retouch.skin_grain` (0..1) lays a fine, even luminance grain on the face's skin only. It gives a
 smoothed or rebuilt patch back a clear texture. The grain is drawn from whole-image

@@ -17,6 +17,8 @@ shade and edges with the pores (yi: "the nose's light, shade and edges are gone"
   in proportion to how straight it is: pores are round and many, edges run on;
 - colour dots of pore size are faded toward the skin's colour round them.
 
+`retouch.pore_refine_regions` sets its strength per region, apart from skin_refine's.
+
 Every blur is averaged per light level (skin_refine's `_range_blur`), so a step of light
 keeps its place and hardness. `retouch.skin_grain` lays fine, even luminance grain on
 the same skin only (a smoothed or rebuilt patch gets back a clear texture); it is drawn

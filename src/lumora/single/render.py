@@ -391,7 +391,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         out = out + (local - out) * m[..., None]
     out = apply_skin_refine(out, masks, p.retouch.skin_refine, p.retouch.skin_refine_regions)
     out = apply_pore_refine(out, masks, p.retouch.pore_refine, p.retouch.skin_grain,
-                            p.retouch.skin_refine_regions)
+                            p.retouch.pore_refine_regions)
     out = apply_dodge_burn(out, masks, p.retouch)
     out = apply_editorial(out, masks, p.retouch)
     out = whiten_sclera(out, masks, p.retouch.sclera_whitening)
