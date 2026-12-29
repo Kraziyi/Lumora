@@ -42,6 +42,8 @@ from lumora.core.color import luminance, rgb_to_lab
 from lumora.core.io import to_display
 
 LIT_TOWARD_WHITE = 0.9  # sunlit skin: at most this far from its colour toward white
+LIT_STOPS_MIN = 0.2  # ... and this many stops brighter than the sample, plus
+LIT_STOPS_PER_WHITE = 0.9  # ... this many per unit of the way toward white
 LIT_BODY = 0.08  # ... in areas at least this broad (IOD): not lit strands of hair
 PORTRAIT_NAMES = ("face", "skin", "eyes", "brows", "under_eyes", "smile_lines", "nose", "lips",
                   "teeth", "cheekbones", "jaw", "forehead", "person", "background", "hair",
@@ -438,7 +440,12 @@ def _skin_colour(img: np.ndarray, sample: np.ndarray, lit_zone: np.ndarray | Non
         tc = np.clip(t, 0, LIT_TOWARD_WHITE)
         dp = (rg - (mu.astype(np.float32) + tc[..., None] * v)).reshape(-1, 2)
         m2p = np.einsum("ij,jk,ik->i", dp, inv, dp).reshape(rg.shape[:2])
-        lit = (1.0 - _smooth(np.sqrt(m2p), 2.5, 4.0)) * _smooth(-stops_below, 0.7, 1.2) \
+        # the further toward white, the brighter it must be: sun bleaches skin only a
+        # little at first (9369's near temple: under a stop brighter, a third toward
+        # white), while a near-white patch must be well lit to be skin, not a pale shirt
+        need = LIT_STOPS_MIN + LIT_STOPS_PER_WHITE * tc
+        lit = (1.0 - _smooth(np.sqrt(m2p), 2.5, 4.0)) \
+            * _smooth(-stops_below - need, -0.25, 0.25) \
             * (t <= LIT_TOWARD_WHITE) * np.clip(lit_zone, 0, 1)
         k = max(3, int(lit_body) | 1)
         broad = cv2.morphologyEx((lit > 0.5).astype(np.uint8), cv2.MORPH_OPEN,
@@ -480,6 +487,8 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
         sample = (core > 0.5) & (feature < 0.05)
         # a turned head's near temple lies far out in the frontal frame (9369: lx -1.6)
         lit_zone = (np.hypot(lx / 1.8, (ly - 0.4) / 1.6) < 1).astype(np.float32)
+        # ... and all of the face's own reach (9369's near temple lay beyond the ellipse)
+        lit_zone = np.maximum(lit_zone, (parts["face"] > 0.05).astype(np.float32))
         # not the eyes, lashes and lids included: a lit eye's white and glint are pale
         # too, and healed as skin they turned pinkish grey (9390)
         eye_k = max(3, int(round(0.25 * f.iod)) | 1)
