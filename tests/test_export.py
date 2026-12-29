@@ -7,6 +7,7 @@ import io
 import json
 import re
 import struct
+from pathlib import Path
 
 import cv2
 import exifread
@@ -151,6 +152,26 @@ def test_sharpening_is_for_the_medium_and_leaves_flat_areas_alone():
     flat = np.repeat(noise, 3, 2)
     assert output_sharpen(flat, "matte", 1.0).std() < flat.std() * 1.05
     np.testing.assert_array_equal(output_sharpen(img, "matte", 0.0), img)
+
+
+@pytest.mark.parametrize("name", ["lit.jpg", "lit.tif", "lit.psd"])
+def test_an_export_names_the_light_that_was_added(photo, tmp_path, name):
+    """#125: some competitions restrict it, so the file itself says so, once."""
+    s = EditSession.open(photo)
+    plain = s.export(tmp_path / "plain.jpg")["output"]
+    assert "Light reshaped" not in xmp_of(Path(plain))
+    s.tweak({"light": {"glow": 0.3, "rays": [{"x": 0.5, "y": 0.1}]}})
+    out = tmp_path / name
+    if name.endswith(".psd"):
+        s.export_layers(out)
+    else:
+        s.export(out)
+    assert out.read_bytes().count(b"Light reshaped: glow, rays") == 1
+    again = EditSession.open(out) if name != "lit.psd" else None
+    if again:
+        again.tweak({"light": {"glow": 0.3, "rays": [{"x": 0.5, "y": 0.1}]}})
+        again.export(tmp_path / "again.jpg")
+        assert xmp_of(tmp_path / "again.jpg").count("Light reshaped") == 1
 
 
 def test_enlarged_export_says_so_and_leaves_the_edit_alone(photo, tmp_path):
