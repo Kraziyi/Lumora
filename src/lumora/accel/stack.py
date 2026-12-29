@@ -40,6 +40,21 @@ def torch_name(device: str) -> str:
     return "cpu" if device == "torch-cpu" else device
 
 
+def strip_mb(device: str) -> float:
+    """How much of the frames to hold on `device` at once. Apple GPUs work in the computer's
+    own memory, so what a strip needs there is missing for the frames themselves."""
+    return 64.0 if device == "mps" else 256.0
+
+
+def release(device: str) -> None:
+    """Give memory that torch keeps for later back to the computer. Only Apple GPUs need it:
+    there a kept buffer of one 100 MP frame takes 1.2 GB from everything else."""
+    if device == "mps":
+        import torch
+
+        torch.mps.empty_cache()
+
+
 def to_device(a: np.ndarray, device: str) -> Any:
     """NumPy array -> float32 tensor on `device`, copied in its own dtype (float16 stays
     float16 on the way) and widened there."""

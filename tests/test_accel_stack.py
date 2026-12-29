@@ -210,3 +210,31 @@ def test_sorted_median(values):
 
     x = torch.tensor(values, dtype=torch.float32)
     assert float(_sorted_median(x)) == np.median(values)
+
+
+def test_apple_gpu_leaves_the_computer_its_memory(monkeypatch):
+    """An Apple GPU works in the computer's own memory: small strips, and what torch keeps for
+    later goes back after each registered frame and each stack. Other GPUs keep big strips."""
+    import lumora.accel.stack as accel
+    import lumora.multi.astro_stack as ms
+
+    freed, strips = [], []
+    monkeypatch.setattr(torch.mps, "empty_cache", lambda: freed.append(1))
+    monkeypatch.setattr(accel, "resolve_device", lambda device: device)
+    monkeypatch.setattr(accel, "torch_name", lambda device: "cpu")
+    rows = ms._strip_rows
+    monkeypatch.setattr(ms, "_strip_rows",
+                        lambda n, row, mb: strips.append(mb) or rows(n, row, mb))
+    frames = [np.full((40, 30, 3), v, np.float16) for v in (0.1, 0.2, 0.3)]
+    want = combine(frames, "median", device="cpu")
+
+    for device, mb, times in (("mps", 64, 1), ("cuda", 256, 0)):
+        freed.clear()
+        strips.clear()
+        np.testing.assert_allclose(combine(frames, "median", device=device), want, atol=1e-6)
+        assert strips == [mb] and len(freed) == times
+
+    freed.clear()
+    monkeypatch.setattr(ms, "register_sky", lambda ref, f, seen, downscale: np.eye(2, 3))
+    ms.register_frames(frames, 0, device="mps")
+    assert len(freed) == len(frames)

@@ -103,10 +103,12 @@ def _combine_rows(fetch: Callable[[int, int, type], np.ndarray], n: int,
     gpu = dev != "cpu" and method != "mean"
     if gpu:
         from lumora.accel.stack import combine_block as torch_block
+        from lumora.accel.stack import release
+        from lumora.accel.stack import strip_mb as device_strip_mb
     out = np.empty(shape, np.float32)
     h = shape[0]
     dtype = np.float16 if gpu and half else np.float32
-    rows = _strip_rows(n, out[:1].nbytes, strip_mb or (256.0 if gpu else 32.0))
+    rows = _strip_rows(n, out[:1].nbytes, strip_mb or (device_strip_mb(dev) if gpu else 32.0))
     spans = [(y0, min(h, y0 + rows)) for y0 in range(0, h, rows)]
 
     def job(span: tuple[int, int]) -> None:
@@ -123,6 +125,8 @@ def _combine_rows(fetch: Callable[[int, int, type], np.ndarray], n: int,
     else:
         with ThreadPoolExecutor(min(workers, len(spans))) as pool:
             list(pool.map(job, spans))
+    if gpu:
+        release(dev)
     return out
 
 
@@ -131,9 +135,9 @@ def combine(frames: np.ndarray | Sequence[np.ndarray], method: Method = "sigma_c
             workers: int | None = None, device: str | None = None) -> np.ndarray:
     """Per-pixel combination of N frames (an N x H x ... array or a sequence of frames).
 
-    Works on horizontal strips of at most `strip_mb` (default 32, 256 on a GPU) across all
-    frames, so peak memory is the output plus a few strips per worker instead of several
-    copies of every frame. `device`: see `_combine_rows`.
+    Works on horizontal strips of at most `strip_mb` (default 32; 256 on a GPU, 64 on an
+    Apple one) across all frames, so peak memory is the output plus a few strips per worker
+    instead of several copies of every frame. `device`: see `_combine_rows`.
     """
     n = len(frames)
     if n == 0:
@@ -418,7 +422,7 @@ def register_frames(frames: Sequence[np.ndarray], ref_index: int = 0,
     "rigid": one rotation and shift (`register_sky`). "wide": through `lens` with a field of
     local shifts (`lumora.multi.skywarp`), for lenses whose corners a rigid warp misses;
     `report` then receives one row of star offsets per registered frame."""
-    from lumora.accel.stack import downscale_area, resolve_device
+    from lumora.accel.stack import downscale_area, release, resolve_device
 
     if registration not in ("rigid", "wide"):
         raise ValueError(f"unknown registration {registration!r}")
@@ -445,6 +449,7 @@ def register_frames(frames: Sequence[np.ndarray], ref_index: int = 0,
             warps.append(warp)
             if report is not None:
                 report.append({"frame": i, **row.to_dict()})
+        release(dev)  # each frame was on the device whole
     return warps
 
 
