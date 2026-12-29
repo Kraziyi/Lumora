@@ -447,11 +447,11 @@ class EditSession:
         if self.root is not None:
             return self.root
         from lumora.core.raw import is_raw
-        from lumora.single.grading import auto_tone, face_exposure, merge_auto_tone
+        from lumora.single.grading import auto_tone, face_exposure, face_say, merge_auto_tone
 
         img = self.frame().data
-        skin = None
-        if self.faces():  # portraits: expose for the skin (#183)
+        skin, say = None, face_say(self.faces(), img.shape)
+        if say:  # portraits: expose for the skin (#183)
             from lumora.masks.portrait import portrait_masks
 
             skin = portrait_masks(img, self.faces(), ("skin",)).get("skin")
@@ -474,11 +474,11 @@ class EditSession:
             shown = render(downscale(img, CAMERA_SIDE), params, meta=self.frame().exif)
         elif self.image.suffix.lower() in (".tif", ".tiff"):
             label = "neutral start with per-image auto exposure"
-            params, shown = merge_auto_tone(EditParams(), auto_tone(img, skin=skin)), None
+            params, shown = merge_auto_tone(EditParams(), auto_tone(img, skin=skin, say=say)), None
         else:
             params, shown = EditParams(), img
         if skin is not None and shown is not None:
-            ev = face_exposure(shown, skin)
+            ev = face_exposure(shown, skin, say)
             if ev:
                 params = params.model_copy(update={"tone": params.tone.model_copy(update={
                     "exposure_ev": round(params.tone.exposure_ev + ev, 3)})})
