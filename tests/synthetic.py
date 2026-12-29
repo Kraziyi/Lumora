@@ -62,13 +62,17 @@ def star_field(h: int = 128, w: int = 128, n: int = 60, fwhm: float = 2.5,
 
 def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
                         neutral=(1.0, 1.0, 1.0), crop=None, black: int = 512,
-                        white: int = 16383, sensor=None, exif: dict | None = None) -> None:
+                        white: int = 16383, sensor=None, exif: dict | None = None,
+                        active=None, orientation: int = 1) -> None:
     """Write a minimal Bayer (RGGB) DNG that LibRaw can decode.
 
     scene_xyz: H x W x 3 scene colours in CIE XYZ (D65-relative, Y of white = 1).
     cam_from_xyz: 3x3 camera matrix (DNG ColorMatrix1, calibrated for D65).
     neutral: AsShotNeutral, the camera's raw response to the scene white.
-    crop: (left, top, width, height) DefaultCrop; pixels outside it are written black.
+    crop: (left, top, width, height) DefaultCrop, counted from the lit area (or the whole
+    sensor without `active`); pixels outside it are written black.
+    active: (left, top, width, height) of the lit part of the sensor.
+    orientation: how to turn the picture upright, as in EXIF.
     sensor: function(raw counts, float) -> raw counts, to add what a real sensor and lens do.
     exif: exposure_time, f_number, focal_length (numbers), iso, when ("Y:m:d H:M:S").
     """
@@ -109,10 +113,16 @@ def write_synthetic_dng(path, scene_xyz: np.ndarray, cam_from_xyz: np.ndarray,
     ]
     if crop is not None:
         x, y, cw, ch = crop
+        x0, y0 = active[:2] if active is not None else (0, 0)
         mask = np.ones((h, w), bool)
-        mask[y:y + ch, x:x + cw] = False
+        mask[y0 + y:y0 + y + ch, x0 + x:x0 + x + cw] = False
         data[mask] = black
         tags += [(50719, "2I", 2, (x, 1, y, 1), True), (50720, "2I", 2, (cw, 1, ch, 1), True)]
+    if active is not None:
+        ax, ay, aw, ah = active
+        tags.append((50829, "I", 4, (ay, ax, ay + ah, ax + aw), True))  # ActiveArea
+    if orientation != 1:
+        tags.append((274, "H", 1, orientation, True))
     if exif:
         tags.append((34666, "I", 1, 0, True))  # stands in for ExifIFD, see _append_exif
     tifffile.imwrite(str(path), data, photometric=32803, extratags=tags, subfiletype=0)
