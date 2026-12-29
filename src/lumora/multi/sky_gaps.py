@@ -5,14 +5,15 @@ and trees along, and its own edge. With many frames the clipping throws them out
 they stay as dark shadows of the skyline up in the sky and as strips along the frame's edge.
 
 Both places are known: the land is where it stands in every frame, and the edge is geometry.
-There the reference's own pixel stands in, moved to the level the frame would have had (the
-smooth difference between the two, continued from where the frame does show sky), so that the
-stack has no step at the border of a gap, only a little more grain inside it.
+There the median of the frames that do show this piece of sky stands in, moved to the level the
+frame would have had (the smooth difference between the two, continued from where it does show
+sky). So the stack has no step at the border of a gap, only the grain of the frames that are left.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
@@ -92,18 +93,56 @@ class SkyGaps:
         self.h, self.w = ref.h, ref.w
         self.level = ref.offset(frame, warp)
 
-    def rows(self, y0: int, y1: int, maps: tuple[np.ndarray, np.ndarray]
-             ) -> tuple[np.ndarray, np.ndarray | None]:
-        """For output rows y0..y1, whose pixels lie at `maps` in the frame: where the gaps are
-        (bool), and what to add to the reference there (None for nothing, or no gap)."""
+    def missing(self, maps: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+        """Where the gaps are (bool) among output pixels that lie at `maps` in the frame."""
         gap = ~self.warp.covered(maps)
         if self.land is not None:
-            seen = cv2.remap(self.land, *maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-            gap |= seen > 0
-        if self.level is None or not gap.any():
-            return gap, None
+            gap |= cv2.remap(self.land, *maps, cv2.INTER_LINEAR,
+                             borderMode=cv2.BORDER_CONSTANT) > 0
+        return gap
+
+    def levels(self, y0: int, y1: int) -> np.ndarray | float:
+        """What the frame's sky is brighter than the reference's in output rows y0..y1."""
+        if self.level is None:
+            return 0.0
         h, w = self.level.shape[:2]
         xs = (np.arange(self.w, dtype=np.float32) + 0.5) * (w / self.w) - 0.5
         ys = (np.arange(y0, y1, dtype=np.float32) + 0.5) * (h / self.h) - 0.5
-        return gap, cv2.remap(self.level, *np.meshgrid(xs, ys), cv2.INTER_LINEAR,
-                              borderMode=cv2.BORDER_REPLICATE)
+        return cv2.remap(self.level, *np.meshgrid(xs, ys), cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
+
+
+def fill_gaps(stack: Any, missing: np.ndarray, gaps: Sequence[SkyGaps | None], y0: int) -> Any:
+    """Fill the gaps of a strip (N x rows x W x C, output rows from y0) in place: an array, or a
+    tensor on its device. missing: N x rows x W; every pixel is shown by at least one frame."""
+    at = missing.any(axis=0)
+    if not at.any():
+        return stack
+    gone = missing[:, at]  # N x pixels
+    level = np.zeros((len(gaps), gone.shape[1], stack.shape[-1]), np.float32)
+    for i, g in enumerate(gaps):
+        rows = 0.0 if g is None else g.levels(y0, y0 + at.shape[0])
+        if isinstance(rows, np.ndarray):
+            level[i] = rows[at]
+    k = (~gone).sum(axis=0)
+    if isinstance(stack, np.ndarray):
+        v = stack[:, at] - level
+        v[gone] = np.inf
+        v.sort(axis=0)
+        n = np.arange(len(k))
+        fill = (v[(k - 1) // 2, n] + v[k // 2, n]) / 2 + level
+        got = stack[:, at]
+        got[gone] = fill[gone]
+        stack[:, at] = got
+        return stack
+    import torch
+
+    dev = stack.device
+    at_t, gone_t, k_t = (torch.from_numpy(x).to(dev) for x in (at, gone, k))
+    level_t = torch.from_numpy(level).to(dev)
+    got = stack[:, at_t]
+    v = torch.where(gone_t[..., None], torch.inf, got - level_t).sort(dim=0).values
+    n = torch.arange(len(k), device=dev)
+    fill = (v[(k_t - 1) // 2, n] + v[k_t // 2, n]) / 2 + level_t
+    stack[:, at_t] = torch.where(gone_t[..., None], fill, got)
+    return stack

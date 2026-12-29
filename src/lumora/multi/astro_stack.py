@@ -483,10 +483,10 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
     the device (`lumora.accel.stack`); only the registration itself (on <= 2000 px
     images) stays on the CPU. Results match the CPU path within a tested tolerance.
 
-    Where a moved frame shows its own land or ends, the reference stands in at the frame's
+    Where a moved frame shows its own land or ends, the other frames stand in at the frame's
     level (`lumora.multi.sky_gaps`), so no shadow of the skyline and no edge is left."""
     from lumora.accel.stack import resolve_device
-    from lumora.multi.sky_gaps import SkyGaps, SkyReference, land_of
+    from lumora.multi.sky_gaps import SkyGaps, SkyReference, fill_gaps, land_of
     from lumora.multi.skywarp import SkyWarp
 
     ref = frames[ref_index]
@@ -511,34 +511,28 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
             for f, w_ in zip(frames, whole, strict=True)]
 
     def fetch(y0: int, y1: int, dtype: type) -> Any:
-        own = ref[y0:y1].astype(np.float32, copy=False)
-        on_dev = to_device(ref[y0:y1], dev) if on_device else None
-        parts = []
-        for f, warp, gap in zip(frames, whole, gaps, strict=True):
+        own = to_device(ref[y0:y1], dev) if on_device else ref[y0:y1].astype(np.float32,
+                                                                             copy=False)
+        parts, missing = [], np.zeros((len(frames), y1 - y0, w), bool)
+        for i, (f, warp) in enumerate(zip(frames, whole, strict=True)):
             if warp is None:
-                parts.append(on_dev if on_device else own)
+                parts.append(own)
                 continue
             src, maps, at = _moved_rows(warp, f, y0, y1)
-            missing, level = gap.rows(y0, y1, at)
-            if on_device:
-                other = on_dev if level is None else on_dev + to_device(level, dev)
-                parts.append(other if src is None else
-                             remap_rows(src, *maps, ~missing, other, dev))
-                continue
-            other = own if level is None else own + level
+            missing[i] = gaps[i].missing(at)
             if src is None:
-                parts.append(other)
-                continue
-            # float32: casting back to float16 would round every sample a second time
-            moved = cv2.remap(src.astype(np.float32, copy=False), *maps, cv2.INTER_LINEAR,
-                              borderMode=cv2.BORDER_REPLICATE)
-            np.copyto(moved, other, where=missing[..., None])
-            parts.append(moved)
+                parts.append(own)  # to be filled
+            elif on_device:
+                parts.append(remap_rows(src, *maps, ~missing[i], own, dev))
+            else:
+                # float32: casting back to float16 would round every sample a second time
+                parts.append(cv2.remap(src.astype(np.float32, copy=False), *maps,
+                                       cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE))
         if on_device:
             import torch
 
-            return torch.stack(parts)
-        return np.stack(parts)
+            return fill_gaps(torch.stack(parts), missing, gaps, y0)
+        return fill_gaps(np.stack(parts), missing, gaps, y0)
 
     sky = _combine_rows(fetch, len(frames), tuple(ref.shape), method, kappa, strip_mb, workers,
                         device, half=_all_half(frames))

@@ -63,6 +63,17 @@ def test_stars_next_to_the_edge_are_not_mirrored():
     assert stack[61, 51, 1] > 2 and stack[55:68, :38, 1].max() < 1
 
 
+def test_a_gap_keeps_the_grain_of_the_frames_that_are_left():
+    """Three frames, one of them ends at x = 60: there the median of the other two counts, not
+    the reference twice."""
+    rng = np.random.default_rng(0)
+    frames = [rng.normal(0.1, 0.01, (160, 400, 3)).astype(np.float32) for _ in range(3)]
+    still, moved = np.float64([[1, 0, 0], [0, 1, 0]]), np.float64([[1, 0, -60], [0, 1, 0]])
+    for method in ("median", "sigma_clip"):
+        sky = stack_sky_and_ground(frames, None, 0, method, warps=[None, still, moved])["sky"]
+        assert sky[:, 2:58].std() < 0.0075  # two frames: 0.0071; the reference alone: 0.01
+
+
 def test_strips_do_not_matter():
     frames, is_sky = _peak_night()
     mask = is_sky.astype(np.float32)

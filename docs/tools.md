@@ -112,7 +112,8 @@ star-registered sky, so wind-blown trees do not smear and no bright edge appears
 ground below the mask is the untracked stack, bit for bit; a horizon in the plan still wins.
 The star-registered sky leaves out what a moved frame brings along: its own land (a shadow of
 the ridge up in the sky, which a handful of frames cannot clip away) and the strip past its
-edge. The reference frame stands in there, at the level the moved frame would have had.
+edge. The other frames stand in there, at the level the moved frame would have had; what only
+the reference shows stays as grainy as one frame (crop it, or shoot the sky a little wider).
 The result's `skyline` reports `horizon_step_px`, `band_px`, `occluder_pct` and
 `seam_contrast_pct` (near 0 = no seam). Ground seams and exposure matching in panoramas are
 not done yet.
