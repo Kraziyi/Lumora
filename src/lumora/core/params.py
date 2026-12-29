@@ -346,6 +346,11 @@ class RetouchParams(BaseModel):
         "Needs a detected face"))
     keep_moles: bool = Field(True, description=(
         "With blemish_removal: leave moles (much darker, not red) on the face"))
+    mole_heal: list[tuple[float, float]] = Field(default_factory=list, max_length=32,
+                                                 description=(
+        "With blemish_removal and keep_moles: moles healed anyway, one point (x, y in 0..1, "
+        "from detect_blemishes' kept_moles) on each; the others are kept. To keep a few "
+        "of many with keep_moles false, put them in heal_skip"))
     freckles: float = Field(0.4, ge=0, le=1, description=(
         "With blemish_removal: how far freckles fade (0 keeps them, 0.3-0.5 natural, "
         "0.8-1 commercial)"))
