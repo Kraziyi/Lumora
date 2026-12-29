@@ -1084,6 +1084,14 @@ def test_session_measures_what_the_face_keeps(portrait_session):
     assert m["metrics"]["portrait"]["detail_lost_pct"] > 25
     assert any("definition" in c for c in m["checks"])
 
+    # heals are judged at full size, one by one (heal_spread): a clean one adds no warning
+    lm = truth["landmarks"]
+    healed = s.tweak({"heal": [{"points": [[lm["eye_left"][0], lm["eye_left"][1] + 0.12]],
+                                "radius": 0.006, "by": "ai"}]})
+    m = s.measure(healed.id)
+    assert m["metrics"]["portrait"]["heal_spread"] == 0
+    assert not any("past their spot" in c for c in m["checks"])
+
 
 def test_an_ai_heal_on_a_crease_is_refused():
     """yi 2026-12-29 (9362): a dark oval on the nose wing, the crease beside it paler.

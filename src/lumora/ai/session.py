@@ -1449,12 +1449,16 @@ class EditSession:
         masks = self.masks()
         if (n.parent is not None and masks and "face" in masks
                 and n.params.geometry == GeometryParams()):  # masks are in the photo's frame
-            from lumora.single.portrait_tone import portrait_kept
+            from lumora.single.portrait_tone import heal_spread, portrait_kept
 
             # what the edit keeps of the features and the face's modelling against the
             # photo (yi 2026-12-28): the pair of every "smoother" number
             portrait = portrait_kept(self.start_view(n.params, SIDE),
-                                     self._display(n.params, SIDE), masks)
+                                     self._display(n.params, SIDE), masks,
+                                     [(a.x, a.y, a.radius)
+                                      for a in n.params.retouch.skin_rebuild])
+            if n.params.heal:  # heals are a few pixels in that view: judged at full size
+                portrait.update(heal_spread(self.frame().data, n.params.heal))
         if n.params.local:
             damage = {**damage, **speckle_metrics(fr, n.params, self._masks_for(n.params),
                                                   self.frame().exif)}

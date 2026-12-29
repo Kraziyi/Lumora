@@ -27,6 +27,7 @@ shaping it, as numbers for the AI and the rule checks. Measures only.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import cv2
@@ -34,6 +35,7 @@ import numpy as np
 
 from lumora.core.color import luminance
 from lumora.core.io import to_display
+from lumora.core.params import HealSpot
 
 CLIP = 0.995
 SKIN_HUE_RANGE = (35.0, 72.0)  # CIELAB hue angle of skin across skin types, D65
@@ -258,15 +260,18 @@ MARK_BAND = (0.008, 0.05)  # of the face size: a blemish-sized spot
 MARK_STEP = 0.12  # log2 more contrast there than the photo has
 MARK_OVER = 1.5  # ... and this many times the photo's own
 MARK_MAX = 0.12  # of the face size: wider is a change of light, not a mark
+SPREAD_AT = (2.2, 3.0)  # heal radii: skin a heal of a spot has no reason to change
+SPREAD_MAX = 0.06  # log2, blurred over 0.3 heal radii
 
 
-def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.ndarray]
-                  ) -> dict[str, Any]:
+def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.ndarray],
+                  rebuilt: Sequence[tuple[float, float, float]] = ()) -> dict[str, Any]:
     """How much of the features' definition and of the face's modelling `after` keeps
     against `before` (yi 2026-12-28: refined skin ran the features together; roughness
     alone rewards over-smoothing). Per region: the light's contrast in DETAIL_BAND round
     the eyes, brows, nose and lips, and in MODELLING_BAND over the face, after / before;
-    the worst loss in percent. {} without a face."""
+    the worst loss in percent. {} without a face. `rebuilt` (x, y, radius as a fraction of
+    the width) are skin_rebuild areas: made again on purpose, so no added marks there."""
     if not masks or "face" not in masks:
         return {}
     b = np.asarray(before, np.float32)
@@ -318,6 +323,11 @@ def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.nda
         if name in masks:
             feat |= (get(name) > 0.3).astype(np.uint8)
     skin &= cv2.dilate(feat, kern) == 0
+    # a rebuilt cluster differs from the photo bump by bump: that is the edit (9369, the
+    # claw rebuild flagged as a mark on the Mac)
+    for x, y, r in rebuilt:
+        cv2.circle(skin.view(np.uint8), (round(x * w), round(y * h)),
+                   max(1, round(r * w)), 0, -1)
     made = (np.abs(s1 - s0) > MARK_STEP) & (np.abs(s1) > MARK_OVER * np.abs(s0)) & skin
     n, lab, st, cen = cv2.connectedComponentsWithStats(made.astype(np.uint8), 8)
     at = []
@@ -330,3 +340,43 @@ def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.nda
     out["added_marks"] = len(at)
     out["added_at"] = at[:8]
     return out
+
+
+def heal_spread(src: np.ndarray, spots: Sequence[HealSpot]) -> dict[str, Any]:
+    """Skin heals that changed the light well past their spot, measured at full size on
+    `src` (the frame before any heal). The whole-face checks run on a small view, where a
+    heal is a few pixels; yi 2026-12-29 (9362) saw a dark oval by the nose wing that an AI
+    heal made by moving the crease's shade 2-3 heal radii out. Each skin spot is healed on
+    its own crop: a heal that changes the skin SPREAD_AT radii out by more than SPREAD_MAX
+    moved a crease or a shadow, it did not take out a mark."""
+    from lumora.single.heal import heal
+
+    img = np.asarray(src, np.float32)
+    h, w = img.shape[:2]
+    at = []
+    for s in spots:
+        if s.by not in ("blemish", "ai") or s.type != "spot" or len(s.points) != 1:
+            continue
+        r = s.radius * w
+        (fx, fy), = s.points
+        cx, cy, half = fx * w, fy * h, max(12, int(np.ceil(6 * r)))
+        x0, x1 = max(0, int(cx) - half), min(w, int(cx) + half + 1)
+        y0, y1 = max(0, int(cy) - half), min(h, int(cy) + half + 1)
+        crop = img[y0:y1, x0:x1]
+        ch, cw = crop.shape[:2]
+        if ch < 8 or cw < 8:
+            continue
+        one = s.model_copy(update={"points": [((cx - x0) / cw, (cy - y0) / ch)],
+                                   "radius": min(1.0, r / cw), "source": None})
+        healed = heal(crop, [one])
+        if healed is crop:
+            continue
+        dy = (np.log2(np.maximum(luminance(healed), 1e-6))
+              - np.log2(np.maximum(luminance(crop), 1e-6)))
+        dy = cv2.GaussianBlur(dy, (0, 0), max(0.5, 0.3 * r))
+        yy, xx = np.mgrid[0:ch, 0:cw]
+        d = np.hypot(xx - (cx - x0), yy - (cy - y0)) / max(r, 1e-6)
+        ring = (d >= SPREAD_AT[0]) & (d < SPREAD_AT[1])
+        if ring.any() and float(np.abs(dy[ring]).max()) > SPREAD_MAX:
+            at.append([round(fx, 4), round(fy, 4)])
+    return {"heal_spread": len(at), "heal_spread_at": at[:8]}

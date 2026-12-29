@@ -57,3 +57,48 @@ def test_healing_a_spot_and_even_changes_add_none():
     assert portrait_kept(img, img * np.float32(1.15), masks)["added_marks"] == 0
     assert portrait_kept(img, img, masks)["added_marks"] == 0
     assert not run_checks({"portrait": portrait_kept(img, img, masks)})
+
+
+def test_a_heal_that_moves_light_past_its_spot_is_found_at_full_size(monkeypatch):
+    """9362: an AI heal on the nose wing's crease moved its shade 2-3 heal radii out (a dark
+    oval). The whole-face check runs on a small view where a heal is a few pixels, so heals
+    are judged at full size, spot by spot."""
+    import lumora.single.heal as heal_mod
+    from lumora.core.params import HealSpot
+    from lumora.single.portrait_tone import heal_spread
+
+    img, truth, _ = _scene()
+    x, y, iod = _cheek(truth)
+    r = 0.03 * iod
+    spotted = _spot(img, x, y, r / 2, -0.4)
+    spot = HealSpot(points=[(x / N, y / N)], radius=r / N, by="ai")
+    k = heal_spread(spotted, [spot])  # a real pimple, healed in place: nothing past it
+    assert k == {"heal_spread": 0, "heal_spread_at": []}
+
+    def moves_light(crop, spots):  # what the 9362 heal did: shade put down 2.5 radii out
+        (px, py), = spots[0].points
+        ch, cw = crop.shape[:2]
+        rr = spots[0].radius * cw
+        return _shifted(crop, px * cw + 2.5 * rr, py * ch, rr)
+
+    monkeypatch.setattr(heal_mod, "heal", moves_light)
+    k = heal_spread(spotted, [spot])
+    assert k["heal_spread"] == 1 and k["heal_spread_at"] == [[round(x / N, 4), round(y / N, 4)]]
+    assert any("past their spot" in w for w in run_checks({"portrait": k}))
+    # the photographer's own heals and dust are judged by eye, not here
+    assert heal_spread(spotted, [spot.model_copy(update={"by": "user"})])["heal_spread"] == 0
+
+
+def _shifted(crop, x, y, sig):
+    h, w = crop.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    g = np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sig * sig))
+    return (crop * np.exp(-0.4 * g)[..., None]).astype(np.float32)
+
+
+def test_a_rebuilt_area_is_the_edit_not_an_added_mark():
+    img, truth, masks = _scene()
+    x, y, iod = _cheek(truth)
+    after = _spot(img, x, y, 0.04 * iod, -0.35)
+    assert portrait_kept(img, after, masks, [(x / N, y / N, 0.3 * iod / N)])[
+        "added_marks"] == 0
