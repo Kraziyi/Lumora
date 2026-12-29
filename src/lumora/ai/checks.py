@@ -83,10 +83,6 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
                        "photo does not have, at portrait.added_at (x, y): look there with "
                        "edit_face_closeups and undo the step that made it (a heal: "
                        "retouch.heal_skip)"),
-    "heal_spread": (0, "{v:.0f} heal(s) changed the skin well past their spot, at "
-                       "portrait.heal_spread_at (x, y): a heal there moved a crease or a "
-                       "shadow instead of taking out a mark; check the heals close-up and "
-                       "leave it out (drop it from heal; a found spot: retouch.heal_skip)"),
     "went_black_pct": (8.0, "{v:.0f} % of the picture went black (> {t:g} %) though the camera "
                              "JPEG shows shapes there: lift it locally"),
 }
