@@ -1083,27 +1083,3 @@ def test_session_measures_what_the_face_keeps(portrait_session):
     m = s.measure(blur.id)
     assert m["metrics"]["portrait"]["detail_lost_pct"] > 25
     assert any("definition" in c for c in m["checks"])
-
-
-def test_an_ai_heal_on_a_crease_with_no_mark_is_refused():
-    """yi 2026-12-29 (9362): a dark oval on the nose wing, the crease beside it paler.
-    An AI heal sat on the bright inner side of the wing's crease (listed as a doubtful
-    bump "near a shadow's edge"); healed in place from the ring, which holds the crease's
-    shade, it pulled the crease's shade over the wing. Where a crease runs through the
-    patch and nothing stands out of the skin on the spot's own side, there is no mark to
-    take out: the heal is left undone. A real bump beside the crease is still healed."""
-    from lumora.single.heal import ai_heal_refused
-
-    n = 300
-    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
-    c = n / 2
-    # the crease: a soft dark valley curving round the spot, 6 px from its centre
-    dist = np.abs(np.hypot(xx - (c + 46), yy - (c + 10)) - 40)
-    clean = (_skin_patch(n) * np.exp(-0.5 * np.exp(-dist ** 2 / (2 * 2.5 ** 2)))[..., None]
-             ).astype(np.float32)
-    spot = HealSpot(points=[(0.5, 0.5)], radius=8 / n, by="ai")
-    assert ai_heal_refused(clean, spot)
-    assert np.abs(heal(clean, [spot]) - clean).max() == 0
-    d2 = (xx - c) ** 2 + (yy - c) ** 2
-    bump = (clean * np.exp(0.35 * np.exp(-d2 / (2 * 3.0 ** 2)))[..., None]).astype(np.float32)
-    assert not ai_heal_refused(bump, spot)

@@ -89,8 +89,7 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
             if grown > r or edge:
                 s = s.model_copy(update={"by": "blemish"})
             r = grown
-            if edge and (_rim_darkening(out, s, r) > AI_RIM_DARKEN_MAX
-                         or _crease_without_mark(out, s, r)):
+            if edge and _rim_darkening(out, s, r) > AI_RIM_DARKEN_MAX:
                 continue  # it would move light, not take out a mark (see ai_heal_refused)
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
         for piece in _pieces(pts, 3 * r):
@@ -272,43 +271,6 @@ def _rim_darkening(out: np.ndarray, s: HealSpot, r: int) -> float:
     return float((before - after)[rim].mean()) if rim.any() else 0.0
 
 
-CREASE = 0.15  # log: a valley this deep (below its closing) in the patch is a crease
-MARK_MIN = 0.05  # log: a mark stands this far off the skin on its own side
-
-
-def _crease_without_mark(out: np.ndarray, s: HealSpot, r: int) -> bool:
-    """Whether a crease (a narrow dark valley: the closing of the light fills it, while a
-    step of light it leaves) runs through the patch a heal of radius `r` rebuilds from,
-    and the spot stands out of the skin beside it by less than MARK_MIN either way: no
-    mark, only the crease's bright side (yi 2026-12-29, 9362 nose wing)."""
-    h, w = out.shape[:2]
-    cx, cy = s.points[0][0] * w, s.points[0][1] * h
-    pad = int(2.2 * r) + 3
-    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
-    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
-    if x1 - x0 < 8 or y1 - y0 < 8:
-        return False
-    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
-    y = cv2.GaussianBlur(y, (0, 0), max(0.8, r / 8))
-    k = max(3, int(r) | 1)
-    valley = cv2.morphologyEx(y, cv2.MORPH_CLOSE,
-                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) - y
-    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
-    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
-    patch = d <= 2.2
-    if float(valley[patch].max()) <= CREASE:
-        return False
-    skin = (d > 1.0) & patch & (valley < 0.3 * CREASE)
-    middle = d <= 0.5
-    if skin.sum() < 8 or not middle.any():
-        return False
-    # the spot's own side: the ring's skin as light as it is, within a crease's depth
-    yc = float(np.median(y[middle]))
-    near = skin & (np.abs(y - yc) < CREASE)
-    ref = float(np.median(y[near])) if near.sum() >= 8 else float(np.median(y[skin]))
-    return abs(yc - ref) < MARK_MIN
-
-
 def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
     """Whether `heal` leaves AI spot `s` alone: by an edge of light (or of hair), healing
     it would move the light (lit skin rebuilt at the shade's level, hair pulled in), not
@@ -318,8 +280,7 @@ def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
     w = img.shape[1]
     r = max(2, int(round(s.radius * w * 1.2)))
     grown = _mark_reach(img, s, r)
-    return _by_an_edge(img, s, grown) and (_rim_darkening(img, s, grown) > AI_RIM_DARKEN_MAX
-                                           or _crease_without_mark(img, s, grown))
+    return _by_an_edge(img, s, grown) and _rim_darkening(img, s, grown) > AI_RIM_DARKEN_MAX
 
 
 def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
