@@ -493,7 +493,8 @@ Light shaping (`EditParams.light`, `single/light.py`), all off by default:
 | `glow` 0..1 | bloom around bright areas (Orton effect); deep shade keeps its depth and colour |
 
 A natural plan that sends `light` has it dropped with a warning; by hand (`edit_tweak`) it works
-in either finish. States with any of it are listed with `relit: true`, because some
+in either finish. States with any of it are listed with `relit: true`, and exports carry a note
+in their metadata that names what was used ("Light reshaped: glow, rays"), because some
 competitions restrict added light.
 
 ## Metrics and checks (#73)
