@@ -330,15 +330,22 @@ def _fit_brows(ly_img: np.ndarray, skin_like: np.ndarray, f: _Frame, turn: float
         # follow the arc out to the tail and in to the head, column by column: the darkest
         # valley near where the brow so far points (hair beyond the temple is darker, but
         # off the arc; a fading tail is only a shallow valley)
-        for order in (range(int(body[keep].max()) + 1, len(cols)),
-                      range(int(body[keep].min()) - 1, -1, -1)):
+        top = int(np.min(at[body[keep]]))  # the arch's highest row
+        for out_, order in ((True, range(int(body[keep].max()) + 1, len(cols))),
+                            (False, range(int(body[keep].min()) - 1, -1, -1))):
             miss = 0
+            last = int(at[body[keep].max()])
             for i in order:
                 sel = on.copy()
                 deg = 2 if sel.sum() >= 10 else 1
                 c = np.polyfit(cols[sel], yat[sel], deg)
                 r0 = int(round((np.polyval(c, cols[i]) - rows[0]) / step))
                 lo_r, hi_r = max(1, r0 - win), min(len(rows) - 1, r0 + win + 1)
+                if out_:
+                    # past the arch a tail only falls toward the eye: rising again it has
+                    # left the brow for the temple's hair or marks (e0e73: half a pixel
+                    # of landmark shift ran the band across the temple to the hairline)
+                    lo_r = max(lo_r, top, last - 1)
                 if lo_r >= hi_r:
                     break
                 k = lo_r + int(np.argmin(tail[lo_r:hi_r, i]))
@@ -349,6 +356,7 @@ def _fit_brows(ly_img: np.ndarray, skin_like: np.ndarray, f: _Frame, turn: float
                 if -v > BROW_TAIL_DARK and v < a_ - 0.5 * BROW_TAIL_DARK \
                         and v < b_ - 0.5 * BROW_TAIL_DARK:
                     on[i], yat[i], at[i], miss = True, rows[k], k, 0
+                    last = k if out_ else last
                 else:
                     miss += 1
                     if miss > 2:
