@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import asdict
 from typing import Any, Literal
 
 import numpy as np
@@ -26,6 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
 from lumora.multi.meteor_filters import CompositeFilters
+from lumora.multi.skymap import Lens
+from lumora.multi.skywarp import RegistrationMeasure
 
 MIN_CONFIDENCE = 0.5
 
@@ -48,6 +51,9 @@ class CompositeRequest(BaseModel):
     candidates: list[CompositeCandidate]
     locked_filters: dict[str, Any] = Field({}, description="Filter values the photographer "
                                            "set; they override the plan")
+    registration: RegistrationMeasure | None = Field(
+        None, description="Star offsets in pixels between the base and meteor frames: "
+                          "`rigid` for the rigid warp, `final` for the wide-angle one")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -63,6 +69,9 @@ class CompositePlan(BaseModel):
                               description="One scale for every meteor; their captured "
                                           "brightness ratios are kept")
     filters: CompositeFilters = Field(default_factory=CompositeFilters)
+    registration: Literal["rigid", "wide"] = Field(
+        "rigid", description="How meteor frames are registered to the base: one rotation and "
+                             "shift, or through the lens with a local correction field")
     reason: str = ""
 
 
@@ -78,12 +87,16 @@ radiant is known, radiant_offset_deg and direction_ok. Decide:
 - blend: "lighten" (classic, natural), "screen" (softer), "add" (strongest).
 - brightness: 0.3..2.0, 1 = as captured. One scale applied equally to every meteor, so
   faint meteors stay fainter than bright ones; you cannot set per-meteor brightness.
+- registration: "wide" when the measured rigid offsets reach 1 px in the corners and the
+  final ones are smaller (wide and fisheye lenses: meteors near the edges would land in the
+  wrong place); otherwise "rigid".
 - filters (optional, null = not set): shower_only (keep only members: radiant offset within
   radiant_tolerance_deg, default 10, and not crossing the radiant), min_length_px, min_snr,
   max_count (brightest N), exclude_labels. Use them for a clean shower image when the
   photographer asks for it. Values the photographer locked override yours.
 Answer with one JSON object only:
 {"include": [id], "blend": "lighten"|"screen"|"add", "brightness": float,
+ "registration": "rigid"|"wide",
  "filters": {"shower_only": bool|null, "radiant_tolerance_deg": float|null,
   "min_length_px": float|null, "min_snr": float|null, "max_count": int|null,
   "exclude_labels": [str]|null}, "reason": str}"""
@@ -100,6 +113,8 @@ class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
         lines = [f"{len(req.candidates)} candidates."]
         if req.locked_filters:
             lines.append(f"Filters locked by the photographer: {json.dumps(req.locked_filters)}")
+        if req.registration:
+            lines.append("Sky registration: " + json.dumps(asdict(req.registration)))
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         lines += [json.dumps(c.model_dump()) for c in req.candidates]
@@ -114,8 +129,11 @@ class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
     def fallback(self, req: CompositeRequest) -> CompositePlan:
         keep = [c.id for c in req.candidates
                 if c.label == "meteor" and c.confidence >= MIN_CONFIDENCE]
-        return CompositePlan(include=keep, reason=f"rule: {len(keep)} meteor(s) reviewed "
-                                                  f"with confidence >= {MIN_CONFIDENCE}")
+        wide = req.registration is not None and req.registration.needs_wide
+        why = "; wide-angle registration (the rigid warp misses the corners)" if wide else ""
+        return CompositePlan(include=keep, registration="wide" if wide else "rigid",
+                             reason=f"rule: {len(keep)} meteor(s) reviewed with confidence "
+                                    f">= {MIN_CONFIDENCE}{why}")
 
     def dump(self, req: CompositeRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
@@ -151,9 +169,15 @@ def overview_jpeg(base: np.ndarray, streaks: Sequence, labels: dict[str, str],
 
 def build_composite_request(base: np.ndarray, streaks: Sequence, review,
                             prompt: str | None = None, measured: Sequence | None = None,
-                            locked_filters: dict[str, Any] | None = None) -> CompositeRequest:
+                            locked_filters: dict[str, Any] | None = None,
+                            frames: Sequence[np.ndarray] | None = None,
+                            sky_mask: np.ndarray | None = None, lens: Lens | None = None
+                            ) -> CompositeRequest:
     """Package reviewed streaks (`review`: lumora.ai.meteor.MeteorReview) for a model.
-    `measured`: the review request's MeteorCandidates (radiant offset, snr)."""
+
+    `measured`: the review request's MeteorCandidates (radiant offset, snr). With `frames`
+    (the sequence, at the base's size) the first and last frame holding a meteor are
+    registered to the base, to measure which registration they need."""
     verdicts = {v.id: v for v in review.verdicts}
     meas = {c.id: c for c in measured or []}
     h, w = base.shape[:2]
@@ -169,7 +193,14 @@ def build_composite_request(base: np.ndarray, streaks: Sequence, review,
             radiant_offset_deg=m.radiant_offset_deg if m else None,
             direction_ok=m.direction_ok if m else None))
     labels = {c.id: c.label for c in cands}
-    return CompositeRequest(candidates=cands, prompt=prompt,
+    offsets = None
+    if frames is not None:
+        from lumora.multi.skywarp import measure_against
+
+        used = sorted({c.frame for c in cands if c.label == "meteor"})
+        offsets = measure_against(base, frames, sorted({used[0], used[-1]}) if used else [],
+                                  sky_mask, lens)
+    return CompositeRequest(candidates=cands, prompt=prompt, registration=offsets,
                             locked_filters=dict(locked_filters or {}),
                             thumbnails=[overview_jpeg(base, streaks, labels)])
 

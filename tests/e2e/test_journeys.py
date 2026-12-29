@@ -793,3 +793,34 @@ def test_j18_star_trails_drawn_on_to_a_chosen_angle(cli, tmp_path):
     assert short["extended"]["rejected"] and "already" in short["extended"]["reason"]
     assert (tmp_path / "again.tif").is_file()
     assert not list(tmp_path.glob("again_extended*"))
+
+def test_j20_wide_angle_night(cli, tmp_path):
+    """Wide-angle frames of a turning sky: align_sky places every frame on one sky, and the
+    stack registers them through the lens because the rigid warp misses the corners (#78)."""
+    from lumora.core.io import read_image, write_linear_tiff
+    from lumora.multi.skymap import Lens, SkyAlignment, rotation_angle_deg
+    from tests.synthetic import render_sky, rotation_ypr, sky_catalog
+
+    lens, pole, cam = Lens.from_focal_mm(14, 720, 480), rotation_ypr(0, 40), rotation_ypr(25, 35)
+    cams = [cam @ pole.T @ rotation_ypr(0, 0, 2.0 * i) @ pole for i in range(3)]
+    files = [str(write_linear_tiff(render_sky(lens, c, sky_catalog(), seed=i),
+                                   tmp_path / f"w{i}.tif")) for i, c in enumerate(cams)]
+
+    sky = tmp_path / "sky.json"
+    res = cli("tool", "run", "align_sky", json.dumps(
+        {"frames": [{"path": f, "focal_mm": 14.0} for f in files], "output_path": str(sky),
+         "reference": 0})).json()
+    assert res["solved"] == 3
+    al = SkyAlignment.from_json(json.loads(sky.read_text()))
+    assert rotation_angle_deg(al.frames[2].R(), cams[0] @ cams[2].T) < 0.05
+
+    prep = cli("tool", "run", "prepare_astro_stack", json.dumps(
+        {"files": files, "lens": {"focal_mm": 14.0}})).json()
+    out = tmp_path / "stack.tif"
+    res = cli("tool", "run", "stack_astro", json.dumps(
+        {"request": prep["request"], "output_path": str(out)})).json()
+    assert res["plan"]["registration"] == "wide"
+    reg = res["registration"]
+    assert reg["frames"] == reg["through_lens"] == 2
+    assert reg["residual_px"]["corner"] < 1.0 < reg["rigid_px"]["corner"]
+    assert read_image(out).data.shape == (480, 720, 3)

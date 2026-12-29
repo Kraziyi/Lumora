@@ -333,7 +333,7 @@ class CullWriteInput(BaseModel):
     overwrite: bool = Field(False, description="Replace ratings already in the sidecars")
 
 
-@tool("cull_write", "Write the culling decisions to XMP sidecars for Lightroom / darktable: "
+@tool("cull_write", "Write the culling to XMP sidecars. For Lightroom / darktable: "
       "stars, colour label, reject flag, and a keyword per set to merge. Merges into existing "
       "sidecars; the photographer's own ratings stay unless overwrite.", CullWriteInput,
       category="cull")
