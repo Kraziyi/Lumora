@@ -62,3 +62,53 @@ def test_a_finger_on_the_face_keeps_its_own_light(step):
     if step in ("micro_dodge_burn", "skin_refine", "skin_color_evening"):
         assert float(d[face].max()) > 0.01, step  # the face round it is still treated
 
+
+
+def _nail_scene():
+    """9362: a thumb tip in front of the lower lid, its nail pink in the middle with a
+    paler free edge, the tip's rim brighter still."""
+    img, truth = portrait_scene(N, N, light_ev=0.0)
+    lm = truth["landmarks"]
+    ex, ey = lm["eye_left"][0] * N, lm["eye_left"][1] * N
+    iod = (lm["eye_right"][0] - lm["eye_left"][0]) * N
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    shade = np.exp(-(((xx - ex) / (0.6 * iod)) ** 2 + ((yy - ey - 0.4 * iod) / (0.6 * iod))
+                     ** 2))
+    img = img * (1 - 0.8 * shade * truth["skin"])[..., None]
+    tx, ty = ex + 0.05 * iod, ey + 0.24 * iod  # the tip, on the under-eye
+    a = np.radians(70)
+    u = (xx - tx) * np.cos(a) + (yy - ty) * np.sin(a)
+    v = -(xx - tx) * np.sin(a) + (yy - ty) * np.cos(a)
+    r = 0.11 * iod
+    thumb = ((np.abs(v) < r) & (u > 0) & (u < 3.0 * iod)) | (np.hypot(u, v) < r)
+    nail = (np.hypot(u - 0.12 * iod, v / 0.8) < 0.12 * iod) & thumb
+    rim = thumb & ~cv2.erode(thumb.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    skin_col = np.median(img[truth["skin"]], axis=0)
+    # a shadow line only along the tip: further down the thumb runs into the lit face with
+    # no hard outline, so thumb and face are one stretch of skin (9362)
+    gap = cv2.dilate(thumb.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool) & ~thumb
+    img[gap & (u < 1.0 * iod)] *= 0.4
+    img[thumb] = skin_col * 1.3
+    img[nail] = skin_col * np.array([1.7, 1.0, 1.0], np.float32)  # pink nail bed
+    img[nail & (u < 0.04 * iod)] = skin_col * 1.9  # its pale free edge
+    img[rim & (u < 0.1 * iod)] = skin_col * 2.2  # the lit rim of the tip
+    img = img.astype(np.float32)
+    masks = portrait_masks(img, [Face.from_landmarks(lm)])
+    return img, truth, masks, thumb & (u < 0.4 * iod)
+
+
+@pytest.mark.parametrize("step", ["under_eye", "micro_dodge_burn", "skin_color_evening",
+                                  "smile_lines", "skin_refine", "eye_brighten"])
+def test_a_thumb_nail_by_the_eye_keeps_its_colour(step):
+    """Mac round 7 (9362, 200 %): a thin pale line stayed round the nail in front of the
+    eye in commercial and refined: a band inside the tip turned grey while the outline
+    was left as it is."""
+    img, truth, masks, tip = _nail_scene()
+    base = render(img, EditParams(), masks=masks)
+    out = render(img, EditParams(retouch={step: 1.0}), masks=masks)
+    d = np.abs(np.log(np.maximum(out, 1e-5)) - np.log(np.maximum(base, 1e-5))).max(axis=2)
+    near_tip = tip & truth["face"]  # the tip, where its outline is hard
+    rim = near_tip & ~cv2.erode(tip.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    # no band round the tip moves (the line the Mac saw), and the tip as a whole stays
+    assert float(np.percentile(d[rim], 99)) < 0.03, step
+    assert float(np.median(d[near_tip])) < 0.03, step

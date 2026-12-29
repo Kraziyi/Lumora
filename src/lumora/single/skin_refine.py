@@ -37,6 +37,7 @@ from lumora.single.dodge_burn import (
     _surfaces,
     face_size_px,
     outline_of,
+    sharp_guide,
 )
 from lumora.single.filters import _REGION, AnalysisDone, current_region, sample_resized
 from lumora.single.stray_hair import _hessian_line
@@ -104,7 +105,8 @@ def _bands(ly: np.ndarray, m: np.ndarray, fs: float, parts: np.ndarray | None = 
            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """fine (< SMALL), mid (SMALL..MID) and base, each blur averaged per light level so
     the lit and the shaded side of an edge of light never mix (no glow, no wider edge)."""
-    guide = cv2.GaussianBlur(ly, (0, 0), max(0.6, SMALL * fs))
+    sg = max(0.6, SMALL * fs)
+    guide = sharp_guide(ly, cv2.GaussianBlur(ly, (0, 0), sg), sg, fs)
     base0 = _range_blur(ly, m, max(0.6, SMALL * fs), guide, parts=parts)
     base1 = _range_blur(ly, m, max(0.6, MID * fs), guide, parts=parts)
     return ly - base0, base0 - base1, base1

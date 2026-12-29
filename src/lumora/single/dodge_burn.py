@@ -37,7 +37,9 @@ RANGE_SPAN = 20.0  # log2 luminance the levels cover
 FINE, COARSE = 0.02, 0.12  # of the face size (as skin_unevenness_ev in portrait_tone)
 PORE = 0.006  # ... finer than this is pores
 OUTLINE_STEP = 0.6  # log2 across 5 px: a hard outline (a finger over the face), not light
-SURFACE_MIN = 0.06  # of the face size: side of the least skin area kept apart by one
+SHARP_REACH = 2.0  # of the guide's blur: how far round an outline pixels keep their level
+OUTLINE_LONG = 0.03  # of the face size: least extent of an outline (not a bump rim)
+SURFACE_MIN = 0.02  # of the face size: side of the least skin area kept apart by one
 CAP_EV = 0.5
 SIDE_FIELD = 256
 
@@ -97,6 +99,23 @@ def _surfaces(ly: np.ndarray, m: np.ndarray, fs: float) -> np.ndarray | None:
     rest = (parts == 0) & np.isfinite(best)
     parts[rest] = pick[rest]
     return parts
+
+
+def sharp_guide(ly: np.ndarray, guide: np.ndarray, sigma: float, fs: float) -> np.ndarray:
+    """`guide` (a blurred light level) with each pixel's own level on a hard outline:
+    blurred, the bright rim of a nail tip over shaded skin read a level between the two
+    and was evened toward grey (Mac round 7, 9362), even where the thumb and the face
+    are one stretch of skin further on. Only long outlines count: a bump's own rim is
+    the roughness the steps even. Pixels keep their own level out to twice the guide's
+    blur from the outline; a narrower band drew a pale line beside a nostril crease."""
+    k = np.ones((5, 5), np.uint8)
+    step = (cv2.dilate(ly, k) - cv2.erode(ly, k)) > OUTLINE_STEP
+    n, lab, st, _ = cv2.connectedComponentsWithStats(step.astype(np.uint8), 8)
+    long = np.maximum(st[:, 2], st[:, 3]) >= OUTLINE_LONG * fs
+    long[0] = False
+    hard = long[lab].astype(np.float32)
+    w = np.clip(cv2.GaussianBlur(hard, (0, 0), max(1.0, SHARP_REACH * sigma)) * 2, 0, 1)
+    return guide * (1 - w) + ly * w
 
 
 def outline_of(parts: np.ndarray | None, fs: float) -> np.ndarray | float:
@@ -218,15 +237,17 @@ def apply_dodge_burn(img: np.ndarray, masks: dict[str, np.ndarray] | None,
             coarse = reg.fields.get("micro_db") if reg is not None else None
             parts = _surfaces(ly, skin, fs)
             if coarse is None:  # whole image: a field, so every tile sees the same values
+                sf = max(0.6, FINE * fs)
                 coarse = _range_blur(ly, skin, max(1.5, COARSE * fs),
-                                     _nblur(ly, skin, max(0.6, FINE * fs)), parts=parts)
+                                     sharp_guide(ly, _nblur(ly, skin, sf), sf, fs), parts=parts)
                 if reg is not None and reg.analysis:
                     reg.fields["micro_db"] = coarse
                     if reg.wanted <= reg.fields.keys():
                         raise AnalysisDone
             else:
                 coarse = sample_resized(coarse, h, w)
-            guide = _blur(ly, max(0.6, PORE * fs))  # pores do not pick the level
+            sp = max(0.6, PORE * fs)
+            guide = sharp_guide(ly, _blur(ly, sp), sp, fs)  # pores do not pick it
             mid = _range_blur(ly, skin, max(0.6, FINE * fs), guide, parts=parts) - coarse
             ev -= MICRO_MAX * p.micro_dodge_burn * mid * skin * (1 - outline_of(parts, fs))
     if p.dodge_burn:
