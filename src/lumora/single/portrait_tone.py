@@ -254,6 +254,10 @@ FEATURE_REGIONS = ("eyes", "brows", "nose", "lips")
 DETAIL_BAND = (0.004, 0.02)  # of the face size: features' edges, creases, fine modelling
 MODELLING_BAND = (0.02, 0.1)  # ... the light and shade that shape the face
 FADED_ON_PURPOSE = ("smile_lines", "under_eyes")
+MARK_BAND = (0.008, 0.05)  # of the face size: a blemish-sized spot
+MARK_STEP = 0.12  # log2 more contrast there than the photo has
+MARK_OVER = 1.5  # ... and this many times the photo's own
+MARK_MAX = 0.12  # of the face size: wider is a change of light, not a mark
 
 
 def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.ndarray]
@@ -304,4 +308,25 @@ def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.nda
     # regions are listed, but their loss is the edit, not damage
     shaping = [v for k, v in out["modelling"].items() if k not in FADED_ON_PURPOSE]
     out["modelling_lost_pct"] = round(100 * max([0.0, *(1 - v for v in shaping)]), 1)
+    # marks the retouch made (yi 2026-12-29, 9362: a dark oval on the nose wing, the
+    # original clean there): compact spots of a blemish's size on the skin, much
+    # stronger than in the photo; a heal, an even lift and features are not marks
+    s0, s1 = band(y0, *MARK_BAND), band(y1, *MARK_BAND)
+    skin = face & ((get("skin") > 0.5) if "skin" in masks else True)
+    feat = np.zeros((h, w), np.uint8)
+    for name in ("eyes", "brows", "lips"):
+        if name in masks:
+            feat |= (get(name) > 0.3).astype(np.uint8)
+    skin &= cv2.dilate(feat, kern) == 0
+    made = (np.abs(s1 - s0) > MARK_STEP) & (np.abs(s1) > MARK_OVER * np.abs(s0)) & skin
+    n, lab, st, cen = cv2.connectedComponentsWithStats(made.astype(np.uint8), 8)
+    at = []
+    for i in range(1, n):
+        if st[i, cv2.CC_STAT_AREA] < 3:
+            continue
+        if max(st[i, 2], st[i, 3]) > MARK_MAX * fs:
+            continue  # broad: light, not a mark
+        at.append([round(float(cen[i][0]) / w, 4), round(float(cen[i][1]) / h, 4)])
+    out["added_marks"] = len(at)
+    out["added_at"] = at[:8]
     return out

@@ -140,10 +140,10 @@ def _range_blur(x: np.ndarray, m: np.ndarray, sigma: float, guide: np.ndarray,
     surface is blurred on its own too, and every pixel reads its own surface's."""
     if parts is not None:
         out = np.zeros_like(x)
-        for j in range(int(parts.max()) + 1):
-            on = parts == j
-            if on.any():
-                out += on * _range_blur(x, m * on, sigma, guide, sr)
+        pad = 3 * _box3_radius(sigma) + 1
+        for j, cut in _part_cuts(parts, pad):
+            on = parts[cut] == j
+            out[cut] += on * _range_blur(x[cut], m[cut] * on, sigma, guide[cut], sr)
         return out
     t = np.clip(guide, -RANGE_SPAN, RANGE_SPAN) / sr  # fixed levels: every tile agrees
     out = np.zeros_like(x)
@@ -166,6 +166,19 @@ def _range_blur(x: np.ndarray, m: np.ndarray, sigma: float, guide: np.ndarray,
         mc = mw[cut]
         out[cut] += wk[cut] * _box3(x[cut] * mc, sigma) / np.maximum(_box3(mc, sigma), 1e-4)
     return out
+
+
+def _part_cuts(parts: np.ndarray, pad: int):
+    """(surface, the window round it `pad` px wide) for each surface of `parts`: a blur
+    within one surface needs nothing further out (its weights are zero there), and the
+    small surfaces cost no full-size pass each."""
+    h, w = parts.shape
+    n = int(parts.max()) + 1
+    for j in range(n):
+        ys, xs = np.nonzero(parts == j)
+        if ys.size:
+            yield j, (slice(max(0, ys.min() - pad), min(h, ys.max() + pad + 1)),
+                      slice(max(0, xs.min() - pad), min(w, xs.max() + pad + 1)))
 
 
 def _box3_radius(sigma: float) -> int:

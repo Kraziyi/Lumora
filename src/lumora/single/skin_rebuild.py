@@ -1,0 +1,172 @@
+"""Rebuild the light under a dense cluster of bumps from the skin round them.
+
+yi 2026-12-29 (9369): the temple's acne was still obvious after the refined cleanup.
+Heals leave a dense field of bumps alone (healed one by one it reads mottled), and
+skin_refine only evens the texture toward the face's own. In an area the AI marks
+(`retouch.skin_rebuild`), on the skin, in log luminance:
+
+- a median twice the size of a bump, taken twice, gives the light without the bumps;
+  a step of light (the sun's edge across a temple) keeps its place and hardness, as a
+  median keeps any edge;
+- where the light (blurred to pore size) stands off it by more than the clean skin
+  round the area does, a bump or a pit, it is replaced by the median moved by how far
+  the clean skin between the bumps sits off it, so a dense field is not left raised;
+- the texture finer than a pore is kept, clipped to the spread of the clean skin round
+  the area, so a bump's sparkle and a pit's core go but the pores stay; hairs (long thin
+  lines darker than the skin on both sides) keep their light, texture and colour;
+- the colour is rebuilt with the same median, so a bump's redness goes while the skin's
+  own hue and the colour of shade stay.
+
+It runs on the whole frame among the repairs (after heals), so tiles need no halo.
+Nothing moves; the area fades out over its outer third.
+"""
+
+from __future__ import annotations
+
+import warnings
+from collections.abc import Sequence
+
+import cv2
+import numpy as np
+
+from lumora.core.color import luminance
+from lumora.core.params import SkinRebuildArea
+from lumora.single.dodge_burn import _nblur, face_size_px
+from lumora.single.skin_refine import HAIR_ELONGATION, HAIR_SIGMA
+from lumora.single.stray_hair import _hessian_line
+
+WINDOW = 0.035  # of the face size: median window (a bump is 0.4-1.5 % across)
+PORE = 0.003  # ... finer than this is kept as texture
+CLIP_MAD = 2.5  # texture clipped to this many robust spreads of the skin round the area
+LINE = 0.35  # log2, scale-normalised: a thin dark line this strong is a hair (a dot is 0)
+SPREAD_MIN = 0.03  # log2: least spread of the skin round an area
+BUMP_MAD = 2.0  # a bump stands this many spreads of the skin round it off the median
+HAIR_SPAN = 0.045  # of the face size: a hair this long at least (two pits side by side are
+#                   shorter and must not be kept as a dark mark)
+LINE_DARK = 0.2  # log2 below the skin level round it
+CLOSE = 0.02  # ... holes in the skin mask closed (a pit, a bump's sparkle)
+RING = 0.5  # the clean skin round an area reaches this far past its radius (of it)
+
+
+def _median(x: np.ndarray, k: int, lo: float, hi: float) -> np.ndarray:
+    """Median over a k x k window of `x` quantised to 8 bits over lo..hi (cv2 needs
+    8 bits for windows wider than 5); the steps are lo..hi / 255 apart."""
+    q = np.clip((x - lo) / (hi - lo) * 255 + 0.5, 0, 255).astype(np.uint8)
+    return cv2.medianBlur(q, k).astype(np.float32) / 255 * (hi - lo) + lo
+
+
+def _long(line: np.ndarray, length: float) -> np.ndarray:
+    """The pieces of `line` that are long and thin (hairs), not a bump's flank."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(line.astype(np.uint8), 8)
+    keep = np.zeros(n, np.uint8)
+    for i in range(1, n):
+        x, y, w, h, area = st[i]
+        if max(w, h) < length or area < 3:
+            continue
+        ys, xs = np.nonzero(lab[y:y + h, x:x + w] == i)
+        ev = np.linalg.eigvalsh(np.cov(np.stack([xs, ys]).astype(np.float64)))
+        long_, wide = 4 * np.sqrt(max(ev[1], 1e-6)), 4 * np.sqrt(max(ev[0], 1e-6))
+        keep[i] = long_ >= length and long_ >= HAIR_ELONGATION * wide
+    return keep[lab]
+
+
+def _get(masks: dict[str, np.ndarray], k: str, h: int, w: int) -> np.ndarray | None:
+    m = masks.get(k)
+    if m is None:
+        return None
+    m = np.asarray(m, np.float32)
+    if m.shape[:2] != (h, w):
+        m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+    return np.clip(m, 0, 1)
+
+
+def rebuild_skin(img: np.ndarray, areas: Sequence[SkinRebuildArea],
+                 masks: dict[str, np.ndarray] | None) -> np.ndarray:
+    """`img` with the light and colour of each area rebuilt (returns `img` itself when
+    there is nothing to do)."""
+    areas = [a for a in areas if a.strength > 0]
+    if not areas:
+        return img
+    h, w = img.shape[:2]
+    fs = face_size_px(masks, w)
+    if fs is None or masks is None or "skin" not in masks:
+        warnings.warn("skin_rebuild skipped: needs the 'skin' and 'face' masks", stacklevel=3)
+        return img
+    out = np.array(img, np.float32, copy=True)
+    skin_all, face_all = _get(masks, "skin", h, w), _get(masks, "face", h, w)
+    k = max(3, int(round(WINDOW * fs)) | 1)
+    pore = max(0.8, PORE * fs)
+    close = max(3, int(round(CLOSE * fs)) | 1)
+    for a in areas:
+        r = a.radius * w
+        cx, cy = a.x * w, a.y * h
+        pad = r * (1 + RING) + 2 * k
+        x0, x1 = int(max(0, cx - pad)), int(min(w, cx + pad + 1))
+        y0, y1 = int(max(0, cy - pad)), int(min(h, cy + pad + 1))
+        if x1 - x0 < 3 or y1 - y0 < 3:
+            continue
+        src = out[y0:y1, x0:x1]
+        skin = skin_all[y0:y1, x0:x1]
+        face = face_all[y0:y1, x0:x1] if face_all is not None else np.ones_like(skin)
+        se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close, close))
+        on = np.maximum(skin, cv2.morphologyEx(skin, cv2.MORPH_CLOSE, se) * (face > 0.5))
+        sel = on > 0.5
+        if not sel.any():
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        d = np.hypot(xx + 0.5 - cx, yy + 0.5 - cy) / r
+        fade = np.clip((1 - d) / (1 / 3), 0, 1)
+        fade = fade * fade * (3 - 2 * fade)
+        weight = (fade * on * a.strength).astype(np.float32)
+        if not (weight > 0).any():
+            continue
+        y = np.maximum(luminance(src), 1e-6)
+        ly = np.log2(y).astype(np.float32)
+        # what is not skin (an eye, a brow, the backdrop) is filled from the skin beside
+        # it, so the medians see skin only
+        fill = _nblur(ly, sel.astype(np.float32), k / 2)
+        ly_f = np.where(sel, ly, fill).astype(np.float32)
+        lo, hi = np.percentile(ly_f, 0.2) - 0.05, np.percentile(ly_f, 99.8) + 0.05
+        m = _median(_median(ly_f, k, lo, hi), k, lo, hi)
+        m = cv2.GaussianBlur(m, (0, 0), 0.7)  # the quantisation steps
+        ring = sel & (d > 1) & (d < 1 + RING)
+        if int(ring.sum()) < 50:
+            ring = sel
+        # a hair is a line, a pit a dot: the line measure is 0 on a dot (both curvatures
+        # alike), so pits are clipped and hairs kept
+        strength, sign = _hessian_line(ly, HAIR_SIGMA)
+        # ... darker than the skin on both sides (the shade side of a step of light has
+        # a line of curvature too, but sits at the median's level)
+        dark = (ly - m) < -LINE_DARK
+        lines = cv2.dilate(_long((sign > 0) & (strength > LINE) & dark, HAIR_SPAN * fs),
+                           np.ones((3, 3), np.uint8)) > 0
+        low = cv2.GaussianBlur(ly_f, (0, 0), pore)
+        dev = low - cv2.GaussianBlur(m, (0, 0), pore)
+        t = BUMP_MAD * max(SPREAD_MIN / BUMP_MAD, 1.4826 * float(np.median(np.abs(dev[ring]))))
+        bump = cv2.dilate((np.abs(dev) > t).astype(np.uint8), np.ones((3, 3), np.uint8))
+        # under the bumps: the median (which keeps a step of light in place), moved by how
+        # far the clean skin between them sits off it
+        clean = (1 - bump).astype(np.float32) * sel
+        mb = cv2.GaussianBlur(m, (0, 0), pore)
+        under = mb + _nblur(low - mb, clean, k / 2)
+        soft = cv2.GaussianBlur(bump.astype(np.float32), (0, 0), 1.0)
+        low_new = low + (under - low) * np.maximum(soft, bump) * ~lines  # hairs stay
+        tex = ly - cv2.GaussianBlur(ly, (0, 0), pore)
+        spread = 1.4826 * float(np.median(np.abs(tex[ring]))) + 1e-4
+        tex = np.where(lines, tex, np.clip(tex, -CLIP_MAD * spread, CLIP_MAD * spread))
+        new_ly = low_new + tex
+        chroma = src / y[..., None]
+        fillc = np.stack([_nblur(chroma[..., i], sel.astype(np.float32), k / 2)
+                          for i in range(3)], -1)
+        chroma_f = np.where(sel[..., None], chroma, fillc)
+        keep_c = lines[..., None]
+        new_c = np.empty_like(chroma)
+        for i in range(3):
+            c = chroma_f[..., i]
+            clo, chi = float(np.percentile(c, 0.2)) - 1e-3, float(np.percentile(c, 99.8)) + 1e-3
+            new_c[..., i] = cv2.GaussianBlur(_median(_median(c, k, clo, chi), k, clo, chi),
+                                             (0, 0), 0.7)
+        new_c = np.where(keep_c, chroma, new_c)  # a hair keeps its colour
+        rebuilt = new_c * np.exp2(new_ly)[..., None]
+        out[y0:y1, x0:x1] = src + (rebuilt - src) * weight[..., None]
+    return np.maximum(out, 0).astype(np.float32, copy=False)

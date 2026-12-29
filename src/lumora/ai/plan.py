@@ -445,6 +445,39 @@ def _sanitize_heal(value: Any, warnings: list[str]) -> list[dict[str, Any]] | No
     return out
 
 
+def _sanitize_rebuild(value: Any, warnings: list[str]) -> list[dict[str, Any]]:
+    """`retouch.skin_rebuild` from a model: areas clamped into the frame and to
+    MAX_REBUILD_RADIUS, at most MAX_REBUILD_AREAS, malformed ones dropped."""
+    from lumora.core.params import MAX_REBUILD_AREAS, MAX_REBUILD_RADIUS
+
+    where = "adjustments.retouch.skin_rebuild"
+    if not isinstance(value, list):
+        warnings.append(f"{where}: must be a list of areas; ignored")
+        return []
+    out: list[dict[str, Any]] = []
+    for i, v in enumerate(value):
+        if len(out) >= MAX_REBUILD_AREAS:
+            warnings.append(f"{where}: more than {MAX_REBUILD_AREAS} areas; the rest ignored")
+            break
+        try:
+            x, y, r = float(v["x"]), float(v["y"]), float(v["radius"])
+            st = float(v.get("strength", 1.0))
+        except (TypeError, KeyError, ValueError, AttributeError):
+            warnings.append(f"{where}[{i}]: needs x, y and radius; ignored")
+            continue
+        if not all(np.isfinite([x, y, r, st])) or r <= 0:
+            warnings.append(f"{where}[{i}]: not a usable area; ignored")
+            continue
+        if r > MAX_REBUILD_RADIUS:
+            warnings.append(f"{where}[{i}].radius: {r:g} clamped to {MAX_REBUILD_RADIUS}")
+            r = MAX_REBUILD_RADIUS
+        if not (0 <= x <= 1 and 0 <= y <= 1 and 0 <= st <= 1):
+            warnings.append(f"{where}[{i}]: clamped into the frame / 0..1 strength")
+        out.append({"x": float(np.clip(x, 0, 1)), "y": float(np.clip(y, 0, 1)),
+                    "radius": r, "strength": float(np.clip(st, 0, 1))})
+    return out
+
+
 # ---- apply ----------------------------------------------------------------------------
 
 def apply_plan(current: EditParams, plan: EditPlan, available_masks: set[str] | None = None,
@@ -497,6 +530,9 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
             warnings.append(f"adjustments.{section}: not editable by a model; ignored")
             continue
         field = EditParams.model_fields[section]
+        if section == "retouch" and isinstance(value, dict) and "skin_rebuild" in value:
+            value = dict(value)
+            value["skin_rebuild"] = _sanitize_rebuild(value["skin_rebuild"], warnings)
         patch[section] = sanitize(field.annotation, value, f"adjustments.{section}", warnings,
                                   allowed=ALLOWED_GLOBAL[section])
 

@@ -366,3 +366,26 @@ def test_face_mask_covers_the_whole_temple(turn):
         assert _at(m, xx, yy, 0.5 - 0.16, 0.48) < 0.1
     assert _at(m, xx, yy, 0.5 + 0.16, 0.48) < 0.1
     assert _at(m, xx, yy, 0.5, 0.78) < 0.1  # the neck
+
+
+def test_sunlit_near_temple_of_a_turned_head_is_skin():
+    """yi 2026-12-29 (9369): the temple's acne was still obvious after the refined
+    cleanup. The near temple of the turned head lies inside the face mask but out of the
+    skin mask: only a little brighter than the sampled skin (under a stop) and partly
+    toward white in the sun, it was neither the skin's colour nor lit enough to count as
+    lit skin, and it lay past the zone where lit skin is looked for. Every retouch step
+    works on the skin mask, so nothing evened it. It is skin; the ear beside it and the
+    backdrop are not."""
+    img, xx, yy = _wide_head()
+    turn = 0.02
+    marks = {"eye_left": (0.45, 0.45), "eye_right": (0.55, 0.45),
+             "nose": (0.5 + turn, 0.52), "mouth_left": (0.47 + turn / 2, 0.58),
+             "mouth_right": (0.53 + turn / 2, 0.58)}
+    lit = (xx < 0.5 - 0.09) & (((xx - 0.5) / 0.3) ** 2 + ((yy - 0.5) / 0.3) ** 2 <= 1)
+    grey = luminance(img)[..., None]
+    sun = np.where(lit[..., None], 1.75 * (0.65 * img + 0.35 * grey), img)  # +0.8 stop
+    masks = portrait_masks(sun.astype(np.float32), [Face.from_landmarks(marks)])
+    for x, y in ((0.37, 0.42), (0.38, 0.40), (0.38, 0.45)):  # 1.2-1.3 iod out
+        assert _at(masks["face"], xx, yy, x, y) > 0.5, (x, y)
+        assert _at(masks["skin"], xx, yy, x, y) > 0.6, (x, y)
+    assert _at(masks["skin"], xx, yy, 0.12, 0.2) < 0.05  # the backdrop
