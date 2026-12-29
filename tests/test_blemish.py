@@ -1119,3 +1119,16 @@ def test_an_ai_heal_on_a_crease_is_refused():
     d2 = (xx - c) ** 2 + (yy - c) ** 2
     pit = (edge * np.exp(-0.7 * np.exp(-d2 / (2 * 3.0 ** 2)))[..., None]).astype(np.float32)
     assert not ai_heal_refused(pit, on)
+
+
+def test_session_names_rebuild_areas_off_the_skin(portrait_session):
+    """A skin_rebuild area mostly off the skin mask is left as it is: the session says so
+    (e0e73: a brow band across the temple kept the bumps there, with no warning)."""
+    s, truth = portrait_session
+    lm = truth["landmarks"]
+    ex, ey = lm["eye_left"]
+    n = s.tweak({"retouch.skin_rebuild": [{"x": ex, "y": ey, "radius": 0.02}]})
+    assert any("skin_rebuild" in w and "skin mask" in w for w in n.warnings)
+    cheek = lm["nose"][1] + 0.08
+    n2 = s.tweak({"retouch.skin_rebuild": [{"x": ex, "y": cheek, "radius": 0.02}]})
+    assert not any("skin_rebuild" in w for w in n2.warnings), n2.warnings

@@ -436,6 +436,8 @@ class EditSession:
         if any(hs.by == "ai" and hs.type == "spot" for hs in node.params.heal):
             self._refuse_ai_heals_off_skin(node)
             self._report_ai_heals_left_undone(node)
+        if node.params.retouch.skin_rebuild:
+            self._report_rebuild_off_skin(node)
         if node.params.deblur.amount > 0:
             self._resolve_deblur(node)
         g = node.params.ground
@@ -737,6 +739,28 @@ class EditSession:
             node.warnings = [*node.warnings, "heal: AI spot(s) at " + ", ".join(undone)
                              + " left undone: they lie by an edge of light or of hair, and "
                              "a heal would move it (a dark patch, hair pulled in)"]
+
+    def _report_rebuild_off_skin(self, node: Node) -> None:
+        """Name the skin_rebuild areas that lie mostly off the skin mask: the rebuild
+        leaves them nearly as they are (e0e73: the fitted brow band ran across the
+        temple, so the bumps there stayed without a word)."""
+        from lumora.single.skin_rebuild import ON_SKIN, rebuild_coverage
+
+        if not self.faces():
+            return
+        m = self.masks()
+        if "skin" not in m:
+            return
+        h, w = m["skin"].shape[:2]
+        areas = node.params.retouch.skin_rebuild
+        off = [f"({a.x:.4f}, {a.y:.4f}) {c:.0%}"
+               for a, c in zip(areas, rebuild_coverage(areas, m, h, w), strict=True)
+               if a.strength > 0 and c is not None and c < ON_SKIN]
+        if off:
+            node.warnings = [*node.warnings, "retouch.skin_rebuild: area(s) at "
+                             + ", ".join(off) + " on the skin mask; the rest (counted as "
+                             "brow, hair, eye or not skin) is left as it is, so marks there "
+                             "stay: check the skin and brows masks"]
 
     def _resolve_deblur(self, node: Node) -> None:
         """Measure the movement deblur.amount is to undo, once per edit; a blur that is too
