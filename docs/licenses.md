@@ -15,6 +15,7 @@ processes.
 | rawpy / LibRaw | RAW decoding | MIT / LGPL-2.1 or CDDL | yes (dynamic linking) |
 | astropy, photutils, ccdproc | astronomy | BSD-3 | yes |
 | astroalign | star registration | MIT | yes |
+| SciPy (optional `astro`) | residual field of the wide-angle sky registration (smoothing thin-plate spline, `lumora.multi.skywarp`) | BSD-3 | yes |
 | ASTAP (optional, external program) | plate solving (`detect_meteors` `plate_solve`) | MPL-2.0 | yes; separate process, installed by the user (needs a star database) |
 | astrometry.net `solve-field` (optional, external program) | plate solving | BSD-3-Clause (a few files GPL-2+/GPL-3+) | yes; separate process, installed by the user (needs index files) |
 | IMO meteor shower calendar (2023 working list) | shower maxima, activity, radiants and drift (`lumora.multi.radiant`, numbers only) | factual data, cite the source | yes |

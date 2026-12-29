@@ -81,6 +81,25 @@ def warp_rows(src: np.ndarray, warp: np.ndarray, out_h: int, out_w: int,
     return out if src.ndim == 3 else out[..., 0]
 
 
+def remap_rows(src: np.ndarray, mx: np.ndarray, my: np.ndarray, inside: np.ndarray,
+               other: Any, device: str) -> Any:
+    """`cv2.remap(src, mx, my, INTER_LINEAR)` on `device` where `inside`, else `other` (a
+    tensor of the output's shape): the wide-angle warp of `lumora.multi.skywarp`."""
+    import torch
+    import torch.nn.functional as F
+
+    x = to_device(src, device)
+    hs, ws = x.shape[:2]
+    # align_corners=True: -1 and 1 are the centres of the first and last pixel
+    grid = torch.stack((to_device(mx, device) * (2 / max(ws - 1, 1)) - 1,
+                        to_device(my, device) * (2 / max(hs - 1, 1)) - 1), dim=-1)[None]
+    with torch.no_grad():
+        out = F.grid_sample(x.permute(2, 0, 1)[None], grid, mode="bilinear",
+                            padding_mode="border", align_corners=True)[0].permute(1, 2, 0)
+        return torch.where(to_device(inside.astype(np.float32), device)[..., None] > 0.5,
+                           out, other)
+
+
 def downscale_area(img: np.ndarray, size: tuple[int, int], device: str) -> np.ndarray:
     """Area downscale to size = (width, height) on `device` (like cv2.INTER_AREA); returns
     a float32 NumPy array. Saves converting a float16 frame on the CPU."""

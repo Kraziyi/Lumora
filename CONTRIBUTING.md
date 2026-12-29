@@ -87,6 +87,7 @@ Journeys (keep this list in sync with `tests/e2e/`):
   the rest, and the brightness check is written.
 - **J18** star trails drawn on to a chosen angle: a second file, labelled as extended also
   after export; refused when the angle is already reached.
+- **J20** wide-angle night: `align_sky`, then a stack registered through the lens.
 
 Keep journeys light: synthetic inputs of a few hundred pixels, one test per journey, extend
 an existing journey before adding a new one. A known bug is written as a failing journey

@@ -20,12 +20,16 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import cv2
 import numpy as np
 
 from lumora.core.color import luminance
+
+if TYPE_CHECKING:
+    from lumora.multi.skymap import Lens
+    from lumora.multi.skywarp import SkyWarp
 
 Method = Literal["sigma_clip", "median", "mean"]
 
@@ -419,14 +423,75 @@ def _source_rows(warp: np.ndarray, y0: int, y1: int, w: int, h: int) -> tuple[in
     return lo, hi
 
 
+Registration = Literal["rigid", "wide"]
+
+
+def register_frames(frames: Sequence[np.ndarray], ref_index: int = 0,
+                    seen: np.ndarray | None = None, registration: Registration = "rigid",
+                    lens: Lens | None = None, device: str | None = None,
+                    report: list[dict[str, Any]] | None = None
+                    ) -> list[np.ndarray | SkyWarp | None]:
+    """How each frame maps onto the reference (None for the reference itself), for
+    `stack_sky_and_ground(warps=...)`. seen: where to look for stars (default: everywhere).
+
+    "rigid": one rotation and shift (`register_sky`). "wide": through `lens` with a field of
+    local shifts (`lumora.multi.skywarp`), for lenses whose corners a rigid warp misses;
+    `report` then receives one row of star offsets per registered frame."""
+    from lumora.accel.stack import downscale_area, resolve_device
+
+    if registration not in ("rigid", "wide"):
+        raise ValueError(f"unknown registration {registration!r}")
+    dev = resolve_device(device)
+
+    def on_device(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+        return downscale_area(img, size, dev)
+
+    small = _area if dev == "cpu" else on_device
+    # float32 once for all frames when it is not downscaled on a device
+    ref = frames[ref_index] if dev != "cpu" else frames[ref_index].astype(np.float32, copy=False)
+    if registration == "wide":
+        from lumora.multi.skywarp import SkyStars, register_sky_wide
+
+        prepared = SkyStars.of(ref, seen, downscale=small)
+    warps: list[np.ndarray | SkyWarp | None] = []
+    for i, f in enumerate(frames):
+        if i == ref_index:
+            warps.append(None)
+        elif registration == "rigid":
+            warps.append(register_sky(ref, f, seen, downscale=small))
+        else:
+            warp, row = register_sky_wide(prepared, f, seen, lens, downscale=small)
+            warps.append(warp)
+            if report is not None:
+                report.append({"frame": i, **row.to_dict()})
+    return warps
+
+
+def _wide_rows(warp: SkyWarp, frame: np.ndarray, y0: int, y1: int
+               ) -> tuple[np.ndarray | None, tuple[np.ndarray, np.ndarray], np.ndarray]:
+    """What output rows y0..y1 of a wide-angle warp read: the source rows (None when the
+    frame shows nothing there), the maps into them and where the frame has data. Elsewhere
+    the reference's own pixel stands in."""
+    mx, my = warp.maps(y0, y1)
+    inside = warp.covered((mx, my))
+    if not inside.any():
+        return None, (mx, my), inside
+    b0 = int(np.floor(my[inside].min()))
+    b1 = min(frame.shape[0], int(np.ceil(my[inside].max())) + 1)
+    return frame[b0:b1], (mx, my - np.float32(b0)), inside
+
+
 def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
                          ref_index: int = 0, method: Method = "sigma_clip",
                          kappa: float = 2.5, *, strip_mb: float | None = None,
                          workers: int | None = None, device: str | None = None,
-                         register_in: np.ndarray | None = None) -> dict[str, np.ndarray]:
+                         register_in: np.ndarray | None = None,
+                         warps: Sequence[np.ndarray | SkyWarp | None] | None = None
+                         ) -> dict[str, np.ndarray]:
     """Return {'sky', 'ground', 'composite'}. sky_mask: H x W in [0, 1] (1 = sky); None =
     all sky (tracked or sky-only sequences: everything is registered). register_in: where to
-    look for stars when registering (default: sky_mask).
+    look for stars when registering (default: sky_mask). warps: from `register_frames`, when
+    the frames were registered before or need the wide-angle model.
 
     Registration is measured on whole frames, but each frame is warped strip by strip while
     stacking, so no registered copy of the sequence is ever held in memory. Frames may be
@@ -445,18 +510,9 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
     dev = resolve_device(device)
     on_device = dev != "cpu" and method != "mean"
     if on_device:
-        from lumora.accel.stack import downscale_area, to_device, warp_rows
-
-        def small(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
-            return downscale_area(img, size, dev)
-
-        warps = [None if i == ref_index else register_sky(ref, f, seen, downscale=small)
-                 for i, f in enumerate(frames)]
-    else:
-        ref32 = ref.astype(np.float32, copy=False)
-        warps = [None if i == ref_index else register_sky(ref32, f, seen)
-                 for i, f in enumerate(frames)]
-        del ref32
+        from lumora.accel.stack import remap_rows, to_device, warp_rows
+    if warps is None:
+        warps = register_frames(frames, ref_index, seen, device=dev if on_device else "cpu")
 
     def fetch(y0: int, y1: int, dtype: type) -> Any:
         rows = y1 - y0
@@ -467,6 +523,11 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
             for f, warp in zip(frames, warps, strict=True):
                 if warp is None:
                     parts.append(to_device(f[y0:y1], dev))
+                    continue
+                if not isinstance(warp, np.ndarray):
+                    src, maps, inside = _wide_rows(warp, f, y0, y1)
+                    own = to_device(ref[y0:y1], dev)
+                    parts.append(own if src is None else remap_rows(src, *maps, inside, own, dev))
                     continue
                 sw = _strip_warp(warp, y0)
                 b0, b1 = _source_rows(sw, 0, rows, w, h)
@@ -479,6 +540,14 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
         for i, (f, warp) in enumerate(zip(frames, warps, strict=True)):
             if warp is None:
                 out[i] = f[y0:y1]
+                continue
+            if not isinstance(warp, np.ndarray):
+                src, maps, inside = _wide_rows(warp, f, y0, y1)
+                out[i] = ref[y0:y1]
+                if src is not None:
+                    moved = cv2.remap(src.astype(np.float32, copy=False), *maps,
+                                      cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                    np.copyto(out[i], moved, where=inside[..., None])
                 continue
             sw = _strip_warp(warp, y0)
             b0, b1 = _source_rows(sw, 0, rows, w, h)

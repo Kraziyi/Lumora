@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import asdict
 from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
+from lumora.multi.skymap import Lens
+from lumora.multi.skywarp import RegistrationMeasure
 
 MAX_FRAMES = 400
 
@@ -46,6 +49,9 @@ class AstroRequest(BaseModel):
     reference_shown: int = 0
     masked: list[int] = Field([], description="Frames with a user mask (part of the frame is "
                               "left out); they cannot be the reference")
+    registration: RegistrationMeasure | None = Field(
+        None, description="Star offsets in full-size pixels on the frames that moved most: "
+                          "`rigid` for the rigid warp, `final` for the wide-angle one")
     prompt: str | None = None
     thumbnails: list[bytes] = Field([], exclude=True, repr=False)
 
@@ -63,6 +69,9 @@ class AstroPlan(BaseModel):
                           "null = keep the automatic sky mask")
     exclude_reasons: dict[int, str] = Field(
         {}, description="Why each excluded frame was rejected, by frame index")
+    registration: Literal["rigid", "wide"] = Field(
+        "rigid", description="Sky registration: one rotation and shift, or through the lens "
+                             "with a local correction field (wide-angle frames)")
     reason: str = ""
 
 
@@ -97,10 +106,13 @@ Decide:
   want the sky only.
 - horizon: only if the red sky area in image 1 is wrong, give the horizon as a polyline of
   [x, y] points in 0..1 (sky above it); otherwise null.
+- registration: "rigid" when the measured rigid offsets stay under 1 px in the corners
+  (normal and long lenses, short sequences); "wide" when they do not and the final offsets
+  are smaller (wide and fisheye lenses, where the corners drift).
 Answer with one JSON object only:
 {"reference": int, "exclude": [int], "exclude_reasons": {"<index>": str},
  "method": "sigma_clip"|"median"|"mean", "kappa": float, "separate_ground": bool,
- "horizon": [[x, y], ...] | null, "reason": str}"""
+ "horizon": [[x, y], ...] | null, "registration": "rigid"|"wide", "reason": str}"""
 
 
 class AstroStackTask(AITask[AstroRequest, AstroPlan]):
@@ -116,6 +128,8 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
                  f"{req.reference_shown}."]
         if req.masked:
             lines.append(f"Masked frames (user masks): {req.masked}")
+        if req.registration:
+            lines.append("Sky registration: " + json.dumps(asdict(req.registration)))
         if req.prompt:
             lines.append(f"Photographer's note: {req.prompt}")
         lines += [json.dumps(f.model_dump()) for f in req.frames]
@@ -181,8 +195,12 @@ class AstroStackTask(AITask[AstroRequest, AstroPlan]):
         method = "sigma_clip" if n >= 5 else "median" if n >= 3 else "mean"
         sep = 5.0 < req.sky_pct < 97.0
         why = f", rejected {exclude}" if exclude else ""
+        wide = req.registration is not None and req.registration.needs_wide
+        if wide:
+            why += "; wide-angle registration (the rigid warp misses the corners)"
         return AstroPlan(reference=ref.index, exclude=exclude, exclude_reasons=reasons,
                          method=method, separate_ground=sep,
+                         registration="wide" if wide else "rigid",
                          reason=f"rule: {method}, sharpest frame as reference{why}")
 
     def confidence(self, req: AstroRequest, out: AstroPlan) -> float:
@@ -220,13 +238,18 @@ def horizon_to_mask(points: Sequence[Sequence[float]], h: int, w: int,
 
 
 def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
-                        max_side: int = 1024,
-                        masked: Sequence[int] = (), sky_only: bool = False) -> AstroRequest:
-    """Measure downscaled frames and package them for a model. `sky_only`: the land does not
-    matter (it moves through tracked frames) and is not checked."""
+                        max_side: int = 1024, masked: Sequence[int] = (),
+                        sky_only: bool = False, lens: Lens | None = None,
+                        px_scale: float = 1.0) -> AstroRequest:
+    """Measure downscaled frames and package them for a model.
+
+    sky_only: the land does not matter (it moves through tracked frames) and is not checked.
+    lens: the frames' lens at their size, if known (for wide-angle registration).
+    px_scale: full-size pixels per pixel of `frames` (2 for half-size RAW decodes)."""
     from lumora.ai.frames import contact_sheet, downscale, overlay_jpeg, stretch
     from lumora.multi.astro_stack import sky_mask_from_motion, star_quality
     from lumora.multi.frame_checks import frame_checks
+    from lumora.multi.skywarp import measure_registration
 
     if not 2 <= len(frames) <= MAX_FRAMES:
         raise ValueError(f"an astro stack needs 2..{MAX_FRAMES} frames")
@@ -255,6 +278,7 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
     return AstroRequest(frames=infos, sky_pct=round(float(mask.mean() * 100), 1),
                         shown=shown, reference_shown=ref, prompt=prompt,
                         masked=sorted(set(masked)),
+                        registration=measure_registration(frames, ref, mask, lens, px_scale),
                         thumbnails=[sheet, overlay])
 
 
@@ -280,7 +304,9 @@ def _still_sky(img: np.ndarray) -> np.ndarray | None:
 
 def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
                   frame_masks: dict[int, np.ndarray] | None = None,
-                  device: str | None = None, sky_only: bool = False) -> dict[str, Any]:
+                  device: str | None = None, sky_only: bool = False,
+                  lens: Lens | None = None,
+                  report: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Stack `frames` as `plan` says: {'sky', 'ground', 'composite'} layers, plus 'skyline'
     (a report) and 'matte' (share of the sky stack per pixel) when sky and ground are stacked
     separately: the composite follows the real skyline (lumora.multi.skyline), taking trees
@@ -288,8 +314,14 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
     H x W bool, True = leave out}) hide part of single frames
     (lumora.multi.frame_checks.stack_with_frame_masks). `device`: see
     `lumora.accel.device.compute_device`. `sky_only`: register on the sky of the reference
-    frame only and do not separate the land."""
-    from lumora.multi.astro_stack import sky_mask_from_motion, stack_sky_and_ground
+    frame only and do not separate the land. With `plan.registration` "wide" the frames are
+    registered through `lens` (lumora.multi.skywarp), and `report` receives one row per
+    registered frame (index into `frames`, star offsets in the centre, edges and corners)."""
+    from lumora.multi.astro_stack import (
+        register_frames,
+        sky_mask_from_motion,
+        stack_sky_and_ground,
+    )
     from lumora.multi.frame_checks import stack_with_frame_masks
     from lumora.multi.skyline import blend_sky_and_ground
 
@@ -304,6 +336,13 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
         mask = sky_mask_from_motion(fs)
 
     stars_in = _still_sky(frames[plan.reference]) if sky_only else None
+    # measured once: every partial stack of the frame masks has the same reference
+    rows: list[dict[str, Any]] = []
+    warps = register_frames(fs, keep.index(plan.reference), mask if stars_in is None
+                            else stars_in, plan.registration, lens, device, rows)
+    warp_of = {id(f): w for f, w in zip(fs, warps, strict=True)}
+    if report is not None:
+        report.extend({**r, "frame": keep[r["frame"]]} for r in rows)
     split = mask is not None and bool((mask > 0.5).any()) and not bool((mask > 0.5).all())
     skylines: list[dict[str, Any]] = []
     mattes: list[np.ndarray] = []
@@ -311,11 +350,11 @@ def execute_astro(frames: Sequence[np.ndarray], plan: AstroPlan,
     def stack(sub: list[np.ndarray], ref: int) -> dict[str, np.ndarray]:
         # each (partial) stack follows its own skyline, so a frame mask stays region-exact
         out = dict(stack_sky_and_ground(sub, mask, ref, plan.method, plan.kappa, device=device,
-                                        register_in=stars_in))
+                                        warps=[warp_of[id(f)] for f in sub]))
         if split:
-            out["composite"], report = blend_sky_and_ground(out["sky"], out["ground"], mask)
-            mattes.append(report.pop("matte"))
-            skylines.append(report)
+            out["composite"], line = blend_sky_and_ground(out["sky"], out["ground"], mask)
+            mattes.append(line.pop("matte"))
+            skylines.append(line)
         return out
 
     masks = {keep.index(i): m for i, m in (frame_masks or {}).items() if i in keep}

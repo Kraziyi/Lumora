@@ -6,6 +6,7 @@ golden. When an intentional algorithm change alters output, regenerate with
 """
 
 import numpy as np
+import pytest
 
 from lumora.core.params import (
     ColorParams,
@@ -324,3 +325,37 @@ def test_golden_sky_join():
     t = sky_and_foreground(h=160, w=240)
     out = join(t["sky"], t["ground"], t["rough"], warp=shift_warp(0, 0))
     assert_golden("sky_join", out["image"])
+def _wide_sky(n=3, step=3.0):
+    """A small 14 mm sequence of a turning sky (fixed camera) and its lens."""
+    from lumora.multi.skymap import Lens
+    from tests.synthetic import render_sky, rotation_ypr, sky_catalog
+
+    pytest.importorskip("scipy")  # the residual field
+    lens = Lens.from_focal_mm(14, 360, 240)
+    pole, cam = rotation_ypr(0, 40), rotation_ypr(25, 35, 4)
+    cams = [cam @ pole.T @ rotation_ypr(0, 0, step * i) @ pole for i in range(n)]
+    catalog = sky_catalog(4000)
+    return [render_sky(lens, c, catalog, fwhm=2.6, noise=0.001, seed=i)
+            for i, c in enumerate(cams)], lens
+
+
+def test_golden_wide_stack():
+    from lumora.multi.astro_stack import register_frames, stack_sky_and_ground
+
+    frames, lens = _wide_sky()
+    warps = register_frames(frames, 1, None, "wide", lens)
+    sky = stack_sky_and_ground(frames, None, 1, "mean", warps=warps)["sky"]
+    assert_golden("astro_stack_wide", sky,
+                  Tolerance(max_abs=3e-2, mean_abs=1e-3, min_psnr_db=40))
+
+
+def test_golden_wide_meteor_composite():
+    from lumora.multi.meteors import Streak, composite_meteors
+    from tests.synthetic import add_streak
+
+    frames, lens = _wide_sky()
+    frames[2] = add_streak(frames[2], (40, 30), (80, 60), peak=0.5, width=3)
+    s = Streak("m", 2, 40, 30, 80, 60, 50.0, 3.0, 1.0, 0.5)
+    out = composite_meteors(frames[0], frames, [s], registration="wide", lens=lens)
+    assert_golden("meteor_composite_wide", out, Tolerance(max_abs=3e-2, mean_abs=1e-3,
+                                                          min_psnr_db=40))

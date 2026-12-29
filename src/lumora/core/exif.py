@@ -17,6 +17,7 @@ from typing import Any
 MAKE, MODEL = 0x010F, 0x0110
 EXPOSURE_TIME, F_NUMBER, ISO, DATETIME_ORIGINAL = 0x829A, 0x829D, 0x8827, 0x9003
 FOCAL_LENGTH, LENS_MODEL = 0x920A, 0xA434
+FOCAL_LENGTH_35MM = 0xA405
 BASELINE_EXPOSURE = 0xC62A  # DNG, IFD0
 
 _TYPE_SIZE = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8, 11: 4, 12: 8}
@@ -89,7 +90,8 @@ def _cr3_blocks(path: Path, limit: int = 4 << 20) -> dict[int, Any]:
     return tags
 
 
-def _normalise(make, model, exposure, f_number, iso, focal, lens, when, baseline) -> dict:
+def _normalise(make, model, exposure, f_number, iso, focal, lens, when, baseline,
+               focal_35mm=None) -> dict:
     out: dict[str, Any] = {
         "make": str(make or "").strip(),
         "camera": str(model or "").strip(),
@@ -97,6 +99,7 @@ def _normalise(make, model, exposure, f_number, iso, focal, lens, when, baseline
         "f_number": _ratio(f_number),
         "iso": _ratio(iso),
         "focal_length": _ratio(focal),
+        "focal_length_35mm": _ratio(focal_35mm) or None,  # 0 = unknown
         "lens": str(lens or "").strip(),
         "baseline_exposure_ev": _ratio(baseline),
     }
@@ -130,14 +133,14 @@ def exif_stream(path: Path):
 
 
 def read_exif(path: Path) -> dict[str, Any]:
-    """Return capture time, exposure, ISO, aperture, focal length, make, camera, lens and
-    (DNG) baseline exposure. Missing fields are left out."""
+    """Return capture time, exposure, ISO, aperture, focal length (also as its 35 mm
+    equivalent), make, camera, lens and (DNG) baseline exposure. Missing fields are left out."""
     path = Path(path)
     if path.suffix.lower() == ".cr3":
         t = _cr3_blocks(path)
         return _normalise(t.get(MAKE), t.get(MODEL), t.get(EXPOSURE_TIME), t.get(F_NUMBER),
                           t.get(ISO), t.get(FOCAL_LENGTH), t.get(LENS_MODEL),
-                          t.get(DATETIME_ORIGINAL), None)
+                          t.get(DATETIME_ORIGINAL), None, t.get(FOCAL_LENGTH_35MM))
     try:
         import exifread
     except ImportError:
@@ -163,4 +166,5 @@ def read_exif(path: Path) -> dict[str, Any]:
         first("EXIF FNumber"), first("EXIF ISOSpeedRatings", "EXIF PhotographicSensitivity"),
         first("EXIF FocalLength"), first("EXIF LensModel"), first("EXIF DateTimeOriginal"),
         first("Image BaselineExposure", "Image Tag 0xC62A"),
+        first("EXIF FocalLengthIn35mmFilm"),
     )
