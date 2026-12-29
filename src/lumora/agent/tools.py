@@ -434,7 +434,7 @@ class BatchEditInput(BaseModel):
 @tool("edit_batch", "Edit many photos, one plan per scene. The first call returns an `edit` "
       "request for the middle photo of each scene (spec: get_task_spec edit). Call again with "
       "the same files and answers [{request, answer}] in order: each plan is applied, the rest "
-      "of its scene follows with its own exposure and white balance, and one numbered sheet "
+      "of its scene follows (the same picture also in brightness), and one numbered sheet "
       "shows all. `review` lists the photos that need a look of their own.",
       BatchEditInput, category="ai",
       decision=Decision("Grade each representative.", "edit", "External plans required"))
@@ -627,8 +627,8 @@ class StrengthInput(BaseModel):
     strength: float = Field(ge=0, le=1)
 
 
-@tool("edit_strength", "Re-apply a state's plan at another strength (0..1), as a "
-      "new sibling state. No AI call.", StrengthInput, category="ai")
+@tool("edit_strength", "Re-apply a state's plan at another strength. 0..1, as a "
+      "new sibling state; no AI call.", StrengthInput, category="ai")
 def edit_strength_tool(inp: StrengthInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
@@ -646,7 +646,7 @@ class RateInput(BaseModel):
     note: str = ""
 
 
-@tool("edit_rate", "Record the photographer's rating or comment on a state (default HEAD); "
+@tool("edit_rate", "Record the photographer's rating or comment on a state. Default HEAD; "
       "later AI turns see it as feedback.", RateInput, category="ai")
 def edit_rate_tool(inp: RateInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession

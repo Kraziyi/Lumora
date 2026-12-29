@@ -103,6 +103,8 @@ def test_astro_sheet_keeps_numeric_outlier(monkeypatch):
 
 
 def test_the_caller_can_name_the_scenes(tmp_path):
+    from lumora.ai.session import EditSession
+
     img = detail_scene()
     files = [str(write_linear_tiff(x, tmp_path / f"{i}.tif"))
              for i, x in enumerate([img * .6, np.flip(img, 0) * .6, img * .7])]
@@ -110,6 +112,13 @@ def test_the_caller_can_name_the_scenes(tmp_path):
     assert len(tool({"files": files})["requests"]) == 3  # another picture in between
     named = tool({"files": files, "scenes": [[0, 1, 2]]})["requests"]
     assert [r["members"] for r in named] == [[0, 1, 2]]
+    # the plan reaches all three, but only the same picture is matched in brightness
+    done = tool({"files": files, "answers": [
+        {"request": named[0]["request"], "answer": plan_answer({"tone": {"contrast": .1}})}]})
+    assert len(done["photos"]) == 3
+    edits = [EditSession.open(f).current() for f in files]
+    assert all(e.tone.contrast == .1 for e in edits)
+    assert edits[1].tone.exposure_ev == edits[named[0]["representative"]].tone.exposure_ev
     for wrong in ([[0, 1]], [[0, 1], [1, 2]], [[0, 1, 2, 3]]):
         assert "exactly once" in tool({"files": files, "scenes": wrong})["reason"]
 

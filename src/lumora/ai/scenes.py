@@ -4,8 +4,10 @@
     edit_batch(files, answers=[...])     apply each plan, sync it to the rest of its scene
 
 Photos taken together that show about the same picture are one scene; the caller can name the
-scenes instead. After the sync every photo's exposure and white balance are fitted by
-measurement to the photo the plan was made for, within limits and never on locked fields.
+scenes instead. After the sync the exposure and white balance of the photos that show the
+same picture are fitted by measurement to the one the plan was made for, within limits and
+never on locked fields. Other pictures of a named scene keep their own light: matching the
+averages of a golden view and a blue one would turn the gold green.
 Local adjustments of the sky, the foreground or a brightness range go along; areas drawn or
 circled on one photo do not, and are listed so that the photo gets a look of its own.
 """
@@ -44,8 +46,9 @@ def _middle(scene: list[str], brightness: dict[str, float]) -> str:
 
 
 def find_scenes(paths: list[Path], given: list[list[int]] | None = None
-                ) -> Iterator[tuple[str, list[str]]]:
-    """(representative, members) per scene; the representative has the middle brightness.
+                ) -> Iterator[tuple[str, list[str], list[str]]]:
+    """(representative, members, those of them that show the same picture) per scene; the
+    representative has the middle brightness.
     given: the scenes as lists of indices into `paths`, each photo once."""
     if given is not None and sorted(i for s in given for i in s) != list(range(len(paths))):
         raise ValueError("scenes must hold every photo's index exactly once")
@@ -59,6 +62,11 @@ def find_scenes(paths: list[Path], given: list[list[int]] | None = None
         camera = tuple(exif.get(k) for k in ("camera", "lens", "focal_length"))
         looks[str(path)] = camera, thumb / max(float(thumb.mean()), 1e-3)
         brightness[str(path)] = float(np.median(thumb))
+
+    def alike(a: str, b: str) -> bool:
+        return looks[a][0] == looks[b][0] and \
+            float(np.mean(np.abs(looks[a][1] - looks[b][1]))) <= UNLIKE
+
     if given is not None:
         scenes = [[str(paths[i]) for i in s] for s in given if s]
     else:
@@ -66,16 +74,14 @@ def find_scenes(paths: list[Path], given: list[list[int]] | None = None
         for burst in _bursts(shots, gap_s=GAP_S):
             scene: list[str] = []
             for shot in burst:
-                camera, thumb = looks[shot.file]
-                if scene:
-                    first, ref = looks[scene[0]]
-                    if first != camera or np.mean(np.abs(thumb - ref)) > UNLIKE:
-                        scene = []
+                if scene and not alike(scene[0], shot.file):
+                    scene = []
                 if not scene:
                     scenes.append(scene)
                 scene.append(shot.file)
     for scene in scenes:
-        yield _middle(scene, brightness), scene
+        source = _middle(scene, brightness)
+        yield source, scene, [f for f in scene if alike(source, f)]
 
 
 def signature(session: EditSession, params: EditParams) -> np.ndarray:
@@ -135,7 +141,7 @@ def edit_batch(files: list[str], prompt: str | None = None, answers: list | None
 def _prepare(paths: list[Path], prompt: str | None, scenes: list[list[int]] | None
              ) -> dict[str, Any]:
     requests, images = [], []
-    for source, scene in list(find_scenes(paths, scenes)):
+    for source, scene, same in list(find_scenes(paths, scenes)):
         folder = EditSession.open(source).prepare(prompt=prompt)
         d = external.describe(folder, include_spec=False)
         d["members"] = [paths.index(Path(f)) for f in scene]
@@ -145,7 +151,8 @@ def _prepare(paths: list[Path], prompt: str | None, scenes: list[list[int]] | No
         requests.append(d)
         heads = {f: EditSession.open(f).state.head for f in scene}
         (folder / "scene.json").write_text(json.dumps({
-            "source": source, "heads": heads, "files": [str(p) for p in paths],
+            "source": source, "heads": heads, "same_picture": same,
+            "files": [str(p) for p in paths],
         }), encoding="utf-8")
     return {"requests": requests, "images": images}
 
@@ -167,7 +174,7 @@ def _apply(paths: list[Path], answers: list) -> dict[str, Any]:
         if any(EditSession.open(f).state.head != head for f, head in heads.items()):
             raise ValueError("a photo changed, prepare the batch again")
         covered.update(heads)
-        scenes.append((source, list(heads)))
+        scenes.append((source, list(heads), set(manifest["same_picture"])))
         task, req, ctx = external.load(folder)
         if task.name != "edit" or ctx.get("image") != source:
             raise ValueError("wrong scene request, prepare the batch again")
@@ -176,10 +183,11 @@ def _apply(paths: list[Path], answers: list) -> dict[str, Any]:
     if covered != set(names):
         raise ValueError("provide exactly one answer per scene")
     left: dict[str, list[int]] = {}
-    for (source, scene), item in zip(scenes, answers, strict=True):
+    for (source, scene, same), item in zip(scenes, answers, strict=True):
         EditSession.open(source).submit(item.request, item.answer, previews=False)
-        for done in sync(source, scene, match_look=True):
-            left[done["image"]] = done.get("local_left_out", [])
+        for photo in scene:
+            for done in sync(source, [photo], scene=True, match_look=photo in same):
+                left[done["image"]] = done.get("local_left_out", [])
     photos, thumbs = [], []
     for i, path in enumerate(paths):
         session = EditSession.open(path)

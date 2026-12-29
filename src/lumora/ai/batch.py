@@ -190,12 +190,13 @@ def match_skin_colour(session: EditSession, params: EditParams,
 
 
 def sync(source: Path | str, targets: list[Path | str], only: list[str] | None = None,
-         exclude: list[str] | None = None, match_skin: bool = False, *, match_look: bool = False
+         exclude: list[str] | None = None, match_skin: bool = False, *, scene: bool = False,
+         match_look: bool = False
          ) -> list[dict[str, Any]]:
     """Copy the chosen sections of SOURCE's HEAD onto each target as a `sync` state;
     with `match_skin`, then match each target's skin colour to the source's, with
-    `match_look` its brightness and white balance, and take the local adjustments that find
-    their place by themselves (photos of one scene)."""
+    `match_look` its brightness and white balance (photos of the same picture). `scene`: the
+    local adjustments that find their place by themselves go along."""
     sections = _sections(only, exclude)
     src = EditSession.open(source)
     if src.state.head is None:
@@ -223,7 +224,7 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
                 spots, healed = sync_heal(src, t, scene="heal" in (only or []))
                 d["heal"] = [s.model_dump(mode="json") for s in spots]
             left: list[int] = []
-            if match_look and "local" not in sections:
+            if scene and "local" not in sections:
                 take, left = carried_locals(src, t)
                 if take:
                     d["local"] = [x.model_dump(mode="json") for x in take]
