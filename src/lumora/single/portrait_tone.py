@@ -260,6 +260,46 @@ MARK_OVER = 1.5  # ... and this many times the photo's own
 MARK_MAX = 0.12  # of the face size: wider is a change of light, not a mark
 
 
+EDGE_SIGMA = 0.006  # of the face size: pores blur away, an edge of the face stays
+EDGE_TOP = 92  # percentile of the face's steepness: an edge
+EDGE_LINE = 0.6  # coherence (0 a blob, 1 a straight line) of the gradients round it
+EDGE_AROUND = 0.02  # of the face size: how far round the coherence is taken
+EDGE_INSET = 0.04  # ... the face's own outline (against the hair, the backdrop) left out
+
+
+def _edge_strength(y: np.ndarray, sig: float) -> np.ndarray:
+    b = cv2.GaussianBlur(y, (0, 0), sig)
+    return np.hypot(cv2.Sobel(b, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(b, cv2.CV_32F, 0, 1,
+                                                                       ksize=3)) / 8
+
+
+def _skin_edges(y: np.ndarray, face: np.ndarray, fs: float, get, masks
+                ) -> tuple[np.ndarray, float] | None:
+    """The face's line-like steep edges of light on its skin, inside its outline and off
+    the eyes, brows and lips: where a smoothing shows first as lost form."""
+    sig = max(0.8, EDGE_SIGMA * fs)
+    b = cv2.GaussianBlur(y, (0, 0), sig)
+    gx, gy = cv2.Sobel(b, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(b, cv2.CV_32F, 0, 1, ksize=3)
+    s_ = max(1.0, EDGE_AROUND * fs)
+    jxx, jyy, jxy = (cv2.GaussianBlur(v, (0, 0), s_) for v in (gx * gx, gy * gy, gx * gy))
+    coh = np.sqrt((jxx - jyy) ** 2 + 4 * jxy ** 2) / np.maximum(jxx + jyy, 1e-12)
+    k = max(3, int(round(EDGE_INSET * fs)) | 1)
+    inside = cv2.erode(face.astype(np.uint8), cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (k, k))) > 0
+    if "skin" in masks:  # on the skin: eyes, brows and lips are checked on their own
+        inside &= cv2.erode((get("skin") > 0.5).astype(np.uint8),
+                            np.ones((k, k), np.uint8)) > 0
+    for name in ("eyes", "brows", "lips", "hair"):
+        if name in masks:
+            inside &= cv2.dilate((get(name) > 0.3).astype(np.uint8),
+                                 np.ones((k, k), np.uint8)) == 0
+    if inside.sum() < 50:
+        return None
+    mag = np.hypot(gx, gy)
+    sel = inside & (mag >= np.percentile(mag[inside], EDGE_TOP)) & (coh > EDGE_LINE)
+    return (sel, sig) if sel.sum() >= 20 else None
+
+
 def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.ndarray]
                   ) -> dict[str, Any]:
     """How much of the features' definition and of the face's modelling `after` keeps
@@ -295,6 +335,16 @@ def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.nda
         sel = (cv2.dilate((get(name) > 0.5).astype(np.uint8), kern) > 0) & face
         if sel.sum() > 20 and d0[sel].std() > 1e-4:
             out["detail"][name] = round(float(d1[sel].std() / d0[sel].std()), 3)
+    # the skin's own edges (the nose's ridge and wing, a cheekbone's or the jaw's line of
+    # shade): line-like, among the face's steepest light; with no nose mask (no face
+    # found, masks drawn by hand: 9477) they were not checked, and their loss is what
+    # yi saw first (2026-12-29: "the nose's light, shade and edges are gone")
+    g = _skin_edges(y0, face, fs, get, masks)
+    if g is not None:
+        sel, sig = g
+        e0, e1 = _edge_strength(y0, sig), _edge_strength(y1, sig)
+        if float(e0[sel].mean()) > 1e-4:
+            out["detail"]["edges"] = round(float(e1[sel].mean() / e0[sel].mean()), 3)
     m0, m1 = band(y0, *MODELLING_BAND), band(y1, *MODELLING_BAND)
     for name in ("face", *SKIN_REGIONS):
         if name not in masks:

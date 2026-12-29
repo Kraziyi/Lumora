@@ -57,3 +57,33 @@ def test_healing_a_spot_and_even_changes_add_none():
     assert portrait_kept(img, img * np.float32(1.15), masks)["added_marks"] == 0
     assert portrait_kept(img, img, masks)["added_marks"] == 0
     assert not run_checks({"portrait": portrait_kept(img, img, masks)})
+
+
+def test_a_smoothed_nose_edge_is_lost_detail_without_feature_masks():
+    """yi 2026-12-29 (9477, no face found, masks drawn by hand): smoothing took the
+    nose's light, shade and edges, and no check said so: the nose's detail needs a
+    nose mask. The skin's own line-like edges are checked too, so a soft nose ridge
+    counts as lost definition with only a face mask; healed spots and pores do not."""
+    import cv2
+
+    img, truth, masks = _scene()
+    lm = truth["landmarks"]
+    iod = (lm["eye_right"][0] - lm["eye_left"][0]) * N
+    nx = lm["nose"][0] * N
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    # a nose ridge: the shaded side a step darker, from between the eyes to the tip
+    top, tip = lm["eye_left"][1] * N + 0.15 * iod, lm["nose"][1] * N
+    ridge = (yy > top) & (yy < tip)
+    shade = 1 / (1 + np.exp(-(xx - nx - 0.05 * iod) / 1.2))
+    img = (img * np.exp(-0.5 * shade * ridge * (xx < nx + 0.25 * iod))[..., None]).astype(
+        np.float32)
+    hand = {"face": masks["face"], "skin": masks["skin"]}
+    soft = np.stack([cv2.GaussianBlur(img[..., k], (0, 0), 0.05 * iod) for k in range(3)], -1)
+    soft = np.where(truth["skin"][..., None], soft, img).astype(np.float32)
+    lost = portrait_kept(img, soft, hand)
+    assert lost["detail"]["edges"] < 0.7 and lost["detail_lost_pct"] > 30
+    assert any("definition" in w for w in run_checks({"portrait": lost}))
+    x, y, _ = _cheek(truth)
+    spotted = _spot(img, x, y, 0.04 * iod, -0.35)
+    assert portrait_kept(spotted, img, hand)["detail"].get("edges", 1.0) > 0.9
+    assert portrait_kept(img, img, hand)["detail"]["edges"] == 1.0
