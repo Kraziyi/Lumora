@@ -177,3 +177,27 @@ def test_crop_preview(big_photo):
     assert max(w, h) <= 512 and abs(w / h - (0.5 * 1536) / (0.25 * 1024)) < 0.05
     bad = m("edit_preview", {"input_path": str(big_photo), "crop": [0.8, 0.0, 0.5, 0.5]})
     assert bad["rejected"] and "\n" not in bad["reason"] and "0..1" in bad["reason"]
+
+
+def test_batch_grade_budget(tmp_path):
+    from lumora.core.io import write_linear_tiff
+    from tests.synthetic import detail_scene
+
+    img = detail_scene()
+    answer = plan_answer({"tone": {"contrast": .15}})
+    one = write_linear_tiff(img * .7, tmp_path / "single.tif")
+    single = Meter()
+    req = single("prepare_edit", {"input_path": str(one), "prompt": "cool"})
+    single("submit_edit", {"request": req["request"], "plan": answer})
+
+    files = [str(write_linear_tiff(x * (.6 + .04 * i), tmp_path / f"{j}-{i}.tif"))
+             for j, x in enumerate([img, np.flip(img, 0)]) for i in range(6)]
+    batch = Meter()
+    start = batch("edit_batch", {"files": files, "prompt": "cool"})
+    assert len(start["requests"]) == 2
+    answers = [{"request": r["request"], "answer": answer} for r in start["requests"]]
+    result = batch("edit_batch", {"files": files, "answers": answers})
+    assert len(result["photos"]) == 12
+    assert len(batch.calls[-1].images) == 1
+    print(single.report(), batch.report(), sep="\n")
+    assert batch.total <= 2 * single.total + batch.calls[-1].image_tokens

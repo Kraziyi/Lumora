@@ -41,6 +41,7 @@ lumora ai tweak photo.ARW tone.exposure_ev+=0.3   # 手动修改，之后的 AI 
 lumora ai compare photo.ARW n5       # 前后对比图（还有 preview、strength、rate、lock）
 lumora ai auto photo.ARW --provider claude   # 用内置 provider 无人值守，规则兜底
 lumora ai sync a.ARW b.ARW c.ARW --only tone,color   # 同步设置（构图、镜头、局部蒙版各张保留）
+lumora tool run edit_batch '{"files": ["a.ARW", "b.ARW"]}'  # 多张照片：每个场景 AI 只定一次方案，同场景的其他照片跟随
 lumora ai looks a.ARW b.ARW --look violet_gold --strength 0.4 --strength 0.7   # 几种色调和力度放在一张带标注的对比图上，多张照片互相统一
 lumora ai export *.ARW --out-dir out --format jpg --max-side 3000   # 批量导出；也可 ai auto *.ARW --out-dir out
 lumora ai export *.ARW --out-dir out --recipe web --recipe print   # 一次导出多个版本：2048 像素锐化 JPEG + 16 位 Adobe RGB TIFF

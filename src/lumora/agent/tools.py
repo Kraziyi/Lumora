@@ -293,8 +293,8 @@ class AutoEditInput(BaseModel):
     finish: Literal["natural", "crafted"] | None = None  # as in prepare_edit
 
 
-@tool("auto_edit", "Let Lumora's built-in model provider chain (rule-based grade as fallback) "
-      "edit a photo without you deciding. Records the step in the edit history.",
+@tool("auto_edit", "Edit by Lumora's built-in models (or its rule) without you deciding. "
+      "Records the step in the edit history.",
       AutoEditInput, category="ai",
       decision=Decision("How to edit this photo, by a built-in provider.", "grading",
                         "rule-based grade"))
@@ -415,6 +415,36 @@ def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
         return s.export(inp.output_path, inp.node, inp)
     except (KeyError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
+
+
+class SceneAnswer(BaseModel):
+    request: str
+    answer: dict[str, Any]
+
+
+class BatchEditInput(BaseModel):
+    files: list[str] = Field(min_length=1)
+    prompt: str | None = None
+    scenes: list[list[int]] | None = Field(None, description=(
+        "Your own grouping, as indices into `files`, each once; default: photos taken together "
+        "that show about the same picture"))
+    answers: list[SceneAnswer] | None = None
+
+
+@tool("edit_batch", "Edit many photos, one plan per scene. The first call returns an `edit` "
+      "request for the middle photo of each scene (spec: get_task_spec edit). Call again with "
+      "the same files and answers [{request, answer}] in order: each plan is applied, the rest "
+      "of its scene follows (the same picture also in brightness), and one numbered sheet "
+      "shows all. `review` lists the photos that need a look of their own.",
+      BatchEditInput, category="ai",
+      decision=Decision("Grade each representative.", "edit", "External plans required"))
+def edit_batch_tool(inp: BatchEditInput) -> dict[str, Any]:
+    from lumora.ai.scenes import edit_batch
+
+    try:
+        return edit_batch(inp.files, inp.prompt, inp.answers, inp.scenes)
+    except (ValueError, OSError, KeyError) as exc:
+        return {"rejected": True, "reason": str(exc)}
 
 
 class SyncInput(BaseModel):
@@ -597,8 +627,8 @@ class StrengthInput(BaseModel):
     strength: float = Field(ge=0, le=1)
 
 
-@tool("edit_strength", "Re-apply the plan that made a state at another strength (0..1), as a "
-      "new sibling state. No AI call.", StrengthInput, category="ai")
+@tool("edit_strength", "Re-apply a state's plan at another strength. 0..1, as a "
+      "new sibling state; no AI call.", StrengthInput, category="ai")
 def edit_strength_tool(inp: StrengthInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
@@ -616,7 +646,7 @@ class RateInput(BaseModel):
     note: str = ""
 
 
-@tool("edit_rate", "Record the photographer's rating or comment on a state (default HEAD); "
+@tool("edit_rate", "Record the photographer's rating or comment on a state. Default HEAD; "
       "later AI turns see it as feedback.", RateInput, category="ai")
 def edit_rate_tool(inp: RateInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
@@ -798,7 +828,7 @@ def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
 
     return {**mask_report(ms.masks), "masks": paths, "decided_by": ms.decided_by, "faces": faces,
             "face_detection": ms.face_detection}
-@tool("measure_portrait_tone", "Tonal numbers of a portrait (issue #153): skin zone "
+@tool("measure_portrait_tone", "Tonal numbers of a portrait: skin zone "
       "(p5/p50/p95, zone V = 18% grey), lighting ratio and key-light side, shine (clipped "
       "share, largest hotspot), skin unevenness vs. texture, subject/background separation, "
       "and warnings. Null when no face is found (needs the face detector, see "
@@ -2316,8 +2346,8 @@ class DetectMeteorsInput(BaseModel):
 
 @tool("detect_meteors", "Find streaks (meteors, planes, satellites, noise) in a night-sky "
       "sequence of any length (a single frame needs background_path) and prepare a review: "
-      "returns the candidates with their measurements, instructions, the answer schema and "
-      "one stretched crop per candidate, plus `detection` (resolution, per-frame noise, "
+      "returns candidates, measurements, spec_id and up to two numbered crop sheets. "
+      "Numeric hints replace obvious aircraft and satellite crops. See `detection` (noise, "
       "candidates per pass). Detection runs at full resolution, tile by tile. Label each "
       "candidate, then call prepare_meteor_composite (or composite_meteors) with this "
       "request and your review.", DetectMeteorsInput, category="astro",
