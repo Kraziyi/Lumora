@@ -459,6 +459,24 @@ most 0.06 of the width, optional `strength`).
 - The area fades out over its outer third. It runs with the heals, on the whole frame.
 - Mark only the field. Never cover an eye, a brow, the lips or the hairline.
 
+## Pores and skin grain
+
+`retouch.skin_refine` evens only skin rougher than the face's own, so a face that is coarse all
+over keeps its pores. `retouch.pore_refine` (0..1, off by default) presses the pore band itself:
+pores' dark holes and bright glints, and the speckle of oily glare.
+
+- Only detail between about 1 px and 0.8 % of the face size is pressed. The face's light and
+  shade, the glow of a cheek and the nose tip's highlight are coarser and stay. The skin's
+  finest grain is finer and stays too, so the skin reads clear, not blurred.
+- Line-like edges that stand out of the pores round them (the side of the nose, a crease) keep
+  their band. So does what stands far out of the pores' usual spread (a highlight, a mole).
+- Pore-sized colour dots fade toward the skin round them. `skin_refine_regions` sets the
+  strength per region for both steps.
+
+`retouch.skin_grain` (0..1) lays a fine, even luminance grain on the face's skin only. It gives a
+smoothed or rebuilt patch back a clear texture. The grain is drawn from whole-image
+coordinates, so tiles agree.
+
 ## A hand on the face
 
 The face and skin masks take a hand or finger lying over the face for face, so the face's
