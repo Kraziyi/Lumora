@@ -1083,3 +1083,39 @@ def test_session_measures_what_the_face_keeps(portrait_session):
     m = s.measure(blur.id)
     assert m["metrics"]["portrait"]["detail_lost_pct"] > 25
     assert any("definition" in c for c in m["checks"])
+
+
+def test_an_ai_heal_on_a_crease_is_refused():
+    """yi 2026-12-29 (9362): a dark oval on the nose wing, the crease beside it paler.
+    An AI heal sat on the wing's crease (listed as a doubtful bump "near a shadow's
+    edge"); at full size its centre lies in the crease's dark line (0.87 log below the
+    skin round it). Healed in place from the ring, the crease's shade moved. A heal on
+    a long narrow dark valley that runs through its middle and on out both sides is
+    left undone. Real marks are still healed (Mac round on 1ca79ae: ten real marks on
+    9390 and 9369, dark dots, bumps, by an edge of light, were refused by a first rule):
+    a dark pimple beside the crease, a deep round pit on open skin, a bump by an edge."""
+    from lumora.single.heal import ai_heal_refused
+
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    # the crease: a soft dark valley curving through the spot
+    dist = np.abs(np.hypot(xx - (c + 40), yy - (c + 10)) - np.hypot(40, 10))
+    clean = (_skin_patch(n) * np.exp(-0.7 * np.exp(-dist ** 2 / (2 * 2.5 ** 2)))[..., None]
+             ).astype(np.float32)
+    on = HealSpot(points=[(0.5, 0.5)], radius=8 / n, by="ai")
+    assert float(dist[int(c), int(c)]) < 1.0
+    assert ai_heal_refused(clean, on)
+    assert np.abs(heal(clean, [on]) - clean).max() == 0
+    # a dark round pimple 9 px beside the crease (on its bright side)
+    px = c - 9
+    d2 = (xx - px) ** 2 + (yy - c) ** 2
+    beside = HealSpot(points=[(px / n, 0.5)], radius=6 / n, by="ai")
+    pimple = (clean * np.exp(-0.5 * np.exp(-d2 / (2 * 3.0 ** 2)))[..., None]).astype(np.float32)
+    assert not ai_heal_refused(pimple, beside)
+    # a pit as deep as the crease, round, on open skin by an edge of light
+    edge = _skin_patch(n) * (1 - 0.5 / (1 + np.exp(np.clip((xx - c - 12) / 1.5, -50, 50))))[
+        ..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    pit = (edge * np.exp(-0.7 * np.exp(-d2 / (2 * 3.0 ** 2)))[..., None]).astype(np.float32)
+    assert not ai_heal_refused(pit, on)

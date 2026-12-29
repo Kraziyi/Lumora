@@ -89,7 +89,8 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
             if grown > r or edge:
                 s = s.model_copy(update={"by": "blemish"})
             r = grown
-            if edge and _rim_darkening(out, s, r) > AI_RIM_DARKEN_MAX:
+            if edge and (_rim_darkening(out, s, r) > AI_RIM_DARKEN_MAX
+                         or _on_a_crease(out, s, r)):
                 continue  # it would move light, not take out a mark (see ai_heal_refused)
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
         for piece in _pieces(pts, 3 * r):
@@ -271,6 +272,52 @@ def _rim_darkening(out: np.ndarray, s: HealSpot, r: int) -> float:
     return float((before - after)[rim].mean()) if rim.any() else 0.0
 
 
+CREASE = 0.3  # log: a valley this deep (below its closing) in the patch is a crease
+CREASE_SPAN = 1.4  # ... a valley this long (heal radii) beside the middle is a crease
+CREASE_ON = 0.6  # ... the heal's middle (of its radius), left out to see the crease run
+
+
+def _on_a_crease(out: np.ndarray, s: HealSpot, r: int) -> bool:
+    """Whether the spot sits on a crease: a long narrow dark valley (the closing of the
+    light fills it, while a step of light it leaves) that runs through the heal's middle
+    and out on both sides. Healed from the ring, the crease's shade moves (yi 2026-12-29,
+    9362 nose wing: a dark oval, the crease paler). A dark pimple is a round valley, and
+    one beside a crease leaves the crease running on one side only."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = int(2.2 * r) + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return False
+    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), max(0.8, r / 8))
+    k = max(3, int(r) | 1)
+    valley = cv2.morphologyEx(y, cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) - y
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy) / max(r, 1)
+    patch = d <= 2.2
+    # a crease is a long valley; a dark pimple is a round one about the heal's size. Seen
+    # without the heal's middle, a crease the spot sits on is cut in two pieces leaving
+    # on opposite sides; one beside it stays one piece on one side
+    deep = patch & (valley > CREASE)
+    n, lab, st, _ = cv2.connectedComponentsWithStats((deep & (d > CREASE_ON)).astype(np.uint8), 8)
+    ends = []
+    for i in range(1, n):
+        piece = lab == i
+        ys, xs = np.nonzero(piece)
+        span = float(np.hypot(xs.max() - xs.min(), ys.max() - ys.min()))
+        near = piece & (d <= 1.2)
+        if span >= CREASE_SPAN * r and near.any():
+            v = np.array([float((xx[near] - cx).mean()), float((yy[near] - cy).mean())])
+            ends.append(v / max(float(np.hypot(*v)), 1e-6))
+    if not ends:
+        return False
+    # the spot is on the crease itself: healed from the ring, the crease moves
+    return any(float(a @ b) < -0.5 for a in ends for b in ends)
+
+
 def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
     """Whether `heal` leaves AI spot `s` alone: by an edge of light (or of hair), healing
     it would move the light (lit skin rebuilt at the shade's level, hair pulled in), not
@@ -280,7 +327,8 @@ def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
     w = img.shape[1]
     r = max(2, int(round(s.radius * w * 1.2)))
     grown = _mark_reach(img, s, r)
-    return _by_an_edge(img, s, grown) and _rim_darkening(img, s, grown) > AI_RIM_DARKEN_MAX
+    return _by_an_edge(img, s, grown) and (_rim_darkening(img, s, grown) > AI_RIM_DARKEN_MAX
+                                           or _on_a_crease(img, s, grown))
 
 
 def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
