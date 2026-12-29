@@ -87,8 +87,12 @@ Use both the crops and the measured features. Answer with one JSON object only:
 with exactly one verdict per candidate id."""
 
 
+MAX_BETWEEN_BLINKS = 0.4  # of the weaker neighbour: a line brighter than this is continuous
+
+
 def _blinks(profile: list[float]) -> bool:
-    """Evenly spaced bright peaks along the streak: aircraft strobes."""
+    """Evenly spaced bright peaks along the streak with darkness between them: aircraft
+    strobes. A meteor's light wavers too, but the line does not go out in between."""
     if len(profile) < 9:
         return False
     mean = sum(profile) / len(profile)
@@ -98,7 +102,11 @@ def _blinks(profile: list[float]) -> bool:
     peaks = [p for k, p in enumerate(peaks) if k == 0 or p - peaks[k - 1] > 1]  # plateaus
     if len(peaks) < 3:
         return False
-    gaps = [b - a for a, b in zip(peaks, peaks[1:], strict=False)]
+    pairs = list(zip(peaks, peaks[1:], strict=False))
+    if any(min(profile[a:b]) > MAX_BETWEEN_BLINKS * min(profile[a], profile[b])
+           for a, b in pairs):
+        return False
+    gaps = [b - a for a, b in pairs]
     return max(gaps) - min(gaps) <= 2
 
 
@@ -122,7 +130,9 @@ class MeteorReviewTask(AITask[MeteorReviewRequest, MeteorReview]):
             feats = c.model_dump(exclude={"crop_jpeg"}, exclude_defaults=True)
             feats.update(frames_present=c.frames_present, straightness=c.straightness)
             hint = _rule_verdict(c)
-            obvious = hint.label == "plane" and _blinks(c.brightness_profile)
+            # a streak in a single frame can be a meteor: it is always shown
+            obvious = (hint.label == "plane" and c.frames_present >= 2
+                       and _blinks(c.brightness_profile))
             obvious |= hint.label == "satellite" and c.frames_present >= 3
             location = "no crop"
             if obvious:
