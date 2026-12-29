@@ -442,6 +442,18 @@ is refused. `submit_framing`, `auto_framing` and `set_geometry` return `checks` 
 or too much space above the head, a lower edge at a joint, and a turned face with little room
 in front; these are advice, not errors. A crop set by hand stays locked as before.
 
+## Dense bump clusters on the skin
+
+Heals leave a dense field of bumps or pits alone: healed one by one it reads mottled. A plan
+marks such a field in `retouch.skin_rebuild` (up to 8 areas, `{x, y, radius}` in 0..1, radius at
+most 0.06 of the width, optional `strength`).
+
+- On the skin only, the light under the field is made again from the skin round the bumps: an
+  edge of light through it keeps its place and hardness, pores and hairs stay, and a bump's
+  redness goes.
+- The area fades out over its outer third. It runs with the heals, on the whole frame.
+- Mark only the field. Never cover an eye, a brow, the lips or the hairline.
+
 ## Birds (#118-#121)
 
 Once the object detector is there (`detect_objects` with `models: true`), a photo with a bird

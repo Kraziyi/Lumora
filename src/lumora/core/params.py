@@ -322,6 +322,20 @@ class DodgeBurn(BaseModel):
     side: Literal["both", "left", "right"] = "both"
 
 
+MAX_REBUILD_AREAS = 8
+MAX_REBUILD_RADIUS = 0.06  # of the image width: a cluster of bumps, not a whole cheek
+
+
+class SkinRebuildArea(BaseModel):
+    """A round area of skin whose light is rebuilt (lumora.single.skin_rebuild)."""
+
+    x: float = Field(..., ge=0, le=1, description="Centre, 0..1 from the left")
+    y: float = Field(..., ge=0, le=1, description="Centre, 0..1 from the top")
+    radius: float = Field(..., gt=0, le=MAX_REBUILD_RADIUS, description=(
+        "Fraction of the image width; the area fades out over its outer third"))
+    strength: float = Field(1.0, ge=0, le=1)
+
+
 class RetouchParams(BaseModel):
     """Portrait retouching on the portrait masks (issues #51, #154-#156). Natural only:
     light and colour, never shape."""
@@ -367,6 +381,13 @@ class RetouchParams(BaseModel):
         "evened toward it and bumps' small domes flattened, pores and edges of light kept "
         "(luminance only). 0.3-0.5 polished, 0.7-0.9 high-end beauty. Needs the 'skin' "
         "and 'face' masks"))
+    skin_rebuild: list[SkinRebuildArea] = Field(
+        default_factory=list, max_length=MAX_REBUILD_AREAS, description=(
+        "Areas where a dense cluster of bumps, pits or acne (that heals leave alone: healed "
+        "one by one it reads mottled) is rebuilt: the light and colour under it are made "
+        "again from the skin round the bumps, pores and hairs kept, an edge of light kept "
+        "in place. Mark only the cluster (temples, cheeks, forehead), never across an eye, "
+        "a brow, the lips or the hairline; check the 'heals' close-up after"))
     skin_refine_regions: dict[SkinRegion, RegionStrength] = Field(
         default_factory=dict, description=(
         "skin_refine's strength per region, 0..1.5 (1 = as skin_refine): strongest where "

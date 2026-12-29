@@ -177,6 +177,10 @@ def repair_source(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] |
         from lumora.single.heal import heal
 
         img = heal(img, p.heal)
+    if p.retouch.skin_rebuild:
+        from lumora.single.skin_rebuild import rebuild_skin
+
+        img = rebuild_skin(img, p.retouch.skin_rebuild, masks)
     g = p.ground
     if g.clean or g.debris:
         from lumora.masks.render import named_in, rasterize
@@ -577,7 +581,7 @@ def render(img: np.ndarray, params: EditParams,
     if shift is not None:
         from lumora.timelapse.stabilise import shift_cpu
 
-        if (backend and not p.heal and not p.deblur.amount
+        if (backend and not p.heal and not p.retouch.skin_rebuild and not p.deblur.amount
                 and not p.ground.clean and not p.ground.debris and not _needs_analysis(p)
                 and p.lens == type(p.lens)() and (not ctx.auto or p.tone.exposure_ev)):
             import torch
