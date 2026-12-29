@@ -38,6 +38,7 @@ def test_meteor_tiles(tmp_path):
                   for i in range(40)]
     candidates[1].frames_present = 4
     candidates[1].brightness_profile = [.5] * 12
+    candidates[2].frames_present = 2  # one frame could be a meteor and is always shown
     candidates[2].brightness_profile = [.1, 1., .1, .1] * 5
     req = MeteorReviewRequest(candidates=candidates)
     text, images = METEOR_REVIEW.message(req)

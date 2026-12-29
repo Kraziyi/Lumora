@@ -194,6 +194,23 @@ def test_composite_meteors_rule_path(night, tmp_path):
     assert res["decided_by"] == "rule" and len(res["included"]) == 1
 
 
+def test_a_wavering_meteor_does_not_blink():
+    """Found on a real Perseid: three even ripples in one continuous line passed for strobes,
+    and the hint kept its picture from the AI."""
+    from lumora.ai.meteor import METEOR_REVIEW, MeteorCandidate, MeteorReviewRequest, _blinks
+
+    prof = [0.1] * 8 + [0.5, 0.8, 0.6, 0.5, 0.8, 0.6, 0.5, 0.8, 0.5] + [0.1] * 8
+    strobes = [0.1, 0.1, 0.1, 0.9] * 5
+    assert not _blinks(prof) and _blinks(strobes)
+    crop = b"\xff\xd8crop"
+    one = {"length_px": 800, "straightness": 1.0, "crop_jpeg": crop}
+    req = MeteorReviewRequest(candidates=[
+        MeteorCandidate(id="m", brightness_profile=prof, **one),
+        MeteorCandidate(id="single", brightness_profile=strobes, **one)])
+    assert [v.label for v in METEOR_REVIEW.fallback(req).verdicts] == ["meteor", "plane"]
+    assert len(METEOR_REVIEW.message(req)[1]) == 2  # what one frame shows is always looked at
+
+
 def test_blink_rule_handles_plateau_peaks():
     from lumora.ai.meteor import _blinks
 
