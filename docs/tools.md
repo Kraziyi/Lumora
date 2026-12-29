@@ -259,7 +259,8 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 exposure that puts it there, in linear light and before the grade.
 
 - **Exposure steps.** With known exposures the scene's own light is the measured brightness
-  plus the exposure; `keep_brightness_change` says how much of its change stays. A camera in
+  plus the exposure; `keep_brightness_change` says how much of its change stays (the request's
+  `camera_keep` is the value that follows the frames as shot). A camera in
   aperture priority changes its shutter without steps but writes thirds of a stop into the
   EXIF. Each noted step is compared with the pixels: a real one is used as noted, a rounded
   one becomes a gradual change. This check is always on.

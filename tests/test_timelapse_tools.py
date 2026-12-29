@@ -68,6 +68,25 @@ def test_timelapse_fallback_rules():
     assert still.keep_brightness_change == 1.0 and not still.stabilise
 
 
+def test_the_request_says_what_the_camera_kept():
+    """Asked to keep the look of the frames, a plan needs to know how much of the dusk the
+    camera itself showed: it lengthened the exposure while the light fell."""
+    from lumora.ai.timelapse import TIMELAPSE_TASK, camera_keep
+    from lumora.timelapse.holygrail import exposure_gains
+
+    light = np.linspace(0, -3.5, 110)
+    ev = np.round(0.4 * 3.5 * np.linspace(0, 1, 110) * 3) / 3  # thirds of a stop
+    shot = light + ev
+    keep = camera_keep(shot, light)
+    assert keep == pytest.approx(0.6, abs=0.03)
+    out = shot + exposure_gains(shot, -ev, window=15, keep=keep)
+    assert np.abs(out - (light * 0.6 - np.mean(light * 0.6) + np.mean(shot))).max() < 0.2
+    assert camera_keep(np.zeros(20), np.zeros(20)) == 1.0  # steady light: a pure deflicker
+    req = _req(scene_drop_ev=1.5, jitter_px=0)
+    assert req.ev_range < 2 and req.camera_keep < 0.6
+    assert TIMELAPSE_TASK.fallback(req).keep_brightness_change == req.camera_keep
+
+
 @pytest.mark.parametrize("bad, msg", [
     ({"keyframes": [0, 99]}, "keyframes"),
     ({"keyframes": []}, "keyframes"),

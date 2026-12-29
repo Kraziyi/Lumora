@@ -11,9 +11,9 @@ steps and camera jitter. It decides:
 - how to keep the light even: ignore passing lights, a reference area to measure, limits on
   the corrections, and a gradual white balance where the camera's automatic one jumps;
 - whether to stabilise.
-The rule fallback spreads 3-9 keyframes evenly, keeps half of a holy-grail ramp (all of
-it otherwise, i.e. a pure deflicker), ignores passing lights, limits the corrections, smooths
-a white balance that jumps and stabilises when the camera jitters.
+The rule fallback spreads 3-9 keyframes evenly, keeps half of a holy-grail ramp (otherwise as
+much as the camera kept, i.e. a pure deflicker), ignores passing lights, limits the corrections,
+smooths a white balance that jumps and stabilises when the camera jitters.
 """
 
 from __future__ import annotations
@@ -47,6 +47,9 @@ class TimelapseRequest(BaseModel):
     white_balance_steps: int = Field(0, description="Changes of the camera's automatic white "
                                                     "balance between two frames")
     ev_range: float = 0.0
+    camera_keep: float = Field(1.0, description="How much of the real change of light the "
+                                                "camera's own frames show, as "
+                                                "keep_brightness_change")
     jitter_px: float
     sample_indices: list[int]
     brightness_log2: list[float] = Field(..., description="Measured, at sample_indices")
@@ -88,8 +91,11 @@ Decide:
 - segments: optional range prompts from the photographer's wishes, e.g.
   {"start": 200, "end": 299, "prompt": "bluer, calmer"}; each must contain a keyframe and
   becomes the grading prompt for the keyframes inside it.
-- keep_brightness_change: 0..1. For day-to-night: about 0.3-0.7 so night still looks like
-  night without going black; 1 for sequences with steady light (pure deflicker).
+- keep_brightness_change: 0..1 of the real change of light (yellow). `camera_keep` is what
+  the camera itself kept: use that value when the photographer wants the look of the frames
+  as shot (only flicker and shake removed), since 1 makes a dusk darker at its end than the
+  camera did. For day-to-night: about 0.3-0.7 so night still looks like night without going
+  black; 1 for sequences with steady light (pure deflicker).
 - deflicker_window: smoothing length in frames (odd, ~5-61; longer = smoother).
 - ignore_passing_lights: true unless you have a reason; lamps, cars and clouds then do not
   darken the rest of the frame.
@@ -156,7 +162,7 @@ class TimelapsePlanTask(AITask[TimelapseRequest, TimelapsePlan]):
         holy = req.ev_known and req.ev_range >= HOLY_GRAIL_EV
         window = int(np.clip(n // 8, 5, 31)) | 1
         return TimelapsePlan(
-            keyframes=keys, keep_brightness_change=0.5 if holy else 1.0,
+            keyframes=keys, keep_brightness_change=0.5 if holy else req.camera_keep,
             deflicker_window=window, stabilise=req.jitter_px > JITTER_PX,
             ignore_passing_lights=True, limit_corrections=True,
             smooth_white_balance=req.white_balance_steps > 0,
@@ -210,6 +216,15 @@ def chart_jpeg(brightness: np.ndarray, scene: np.ndarray, steps: Sequence[int],
     return encode_jpeg(img.astype(np.float32) / 255.0)
 
 
+def camera_keep(measured: np.ndarray, scene: np.ndarray) -> float:
+    """The `keep_brightness_change` that follows the camera's own frames: the slope of the
+    measured brightness over the real light. 1 when the light hardly changes."""
+    x = scene - np.mean(scene)
+    if np.subtract(*np.percentile(scene, [95, 5])) < 0.5:
+        return 1.0
+    return round(float(np.clip(x @ (measured - np.mean(measured)) / (x @ x), 0, 1)), 2)
+
+
 def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | None,
                             prompt: str | None = None, *, device=None,
                             whites: Sequence[tuple[float, float] | None] | None = None,
@@ -238,7 +253,7 @@ def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | 
         rounded_exposure_steps=len(rounded),
         white_balance_steps=len(white_steps(whites or [])),
         ev_range=0.0 if evs is None else round(float(evs.max() - evs.min()), 2),
-        jitter_px=round(jit, 2), sample_indices=idx,
+        camera_keep=camera_keep(b, scene), jitter_px=round(jit, 2), sample_indices=idx,
         brightness_log2=[round(float(b[i]), 3) for i in idx],
         scene_log2=[round(float(scene[i]), 3) for i in idx], shown=shown, prompt=prompt,
         thumbnails=[sheet, chart_jpeg(b, scene, steps)])
