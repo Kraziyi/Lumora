@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from lumora.agent.tools import Decision, tool
+from lumora.agent.registry import Decision, tool
 
 
 class PrepareNightSetsInput(BaseModel):

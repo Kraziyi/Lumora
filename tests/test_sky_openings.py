@@ -126,12 +126,12 @@ def test_target_angle_tells_the_shooting_time():
 
 def test_tools_report_the_angle(tmp_path, monkeypatch):
     """Capture times reach the request and the result; the plan's dropped ends do not count."""
-    from lumora.agent import tools
+    from lumora.agent import tools, tools_astro
     from lumora.core.io import write_linear_tiff
 
     files = [str(write_linear_tiff(f, tmp_path / f"a{i}.tif"))
              for i, f in enumerate(night_sequence(n=5)[0])]
-    small = tools._small_sequence
+    small = tools_astro._small_sequence
 
     def with_times(paths, max_side=512):
         frames, meta = small(paths, max_side=max_side)
@@ -139,7 +139,7 @@ def test_tools_report_the_angle(tmp_path, monkeypatch):
             m.exif = {**m.exif, **e}
         return frames, meta
 
-    monkeypatch.setattr(tools, "_small_sequence", with_times)
+    monkeypatch.setattr(tools_astro, "_small_sequence", with_times)
     out = str(tmp_path / "o.tif")
     res = tools.run_tool("stack_star_trails", {
         "files": files, "output_path": out, "plan": {"exclude": [4]}, "target_degrees": 110})

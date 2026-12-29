@@ -1,6 +1,6 @@
 # Tools
 
-Every Lumora capability is a tool in the registry (`lumora/agent/tools.py`): JSON in, JSON
+Every Lumora capability is a tool in the registry (`lumora/agent/registry.py`, tools in `tools_*.py`): JSON in, JSON
 out (paths, parameters, statistics, scores), never raw pixels. Three entry points share the
 registry:
 

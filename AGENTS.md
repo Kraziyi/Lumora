@@ -40,7 +40,7 @@ language switch link at the top; keep both in sync whenever either changes.
   (`lumora.ai.frames.load_compact`) and converted to float32 strip by strip to compute.
 - Tonal/color changes go through `EditParams` + `lumora.single.render.render`. Never bake
   AI color decisions into pixels.
-- New capabilities must be registered as tools in `lumora/agent/tools.py` so the agent and
+- New capabilities must be registered as tools in a `lumora/agent/tools_*.py` module so the agent and
   MCP clients can use them. Give each a `category` and, where it involves a judgement, a
   `Decision` naming the AI task and its rule fallback; list it in `docs/tools.md`. Tools take
   and return JSON only; multi-image results are written with `lumora.core.io.write_output`.
