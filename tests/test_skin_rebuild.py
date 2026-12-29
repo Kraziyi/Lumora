@@ -169,3 +169,20 @@ def test_a_model_marks_areas_through_the_plan():
     assert areas[0].radius == MAX_REBUILD_RADIUS
     assert (areas[1].x, areas[1].y, areas[1].strength) == (1.0, 0.0, 1.0)
     assert any("skin_rebuild" in w for w in warns)
+
+
+def test_coverage_says_how_much_of_an_area_is_on_the_skin():
+    """e0e73: the fitted brow band ran across the temple and cut the skin there out of
+    the skin mask, so the rebuild left the bumps without a word."""
+    from lumora.single.skin_rebuild import ON_SKIN, rebuild_coverage
+
+    img, _, truth, masks, (cx, cy, r), _ = _scene()
+    lm = truth["landmarks"]
+    ex, ey = lm["eye_left"][0] * N, lm["eye_left"][1] * N
+    cheek, eye = _area(cx, cy, r), SkinRebuildArea(x=ex / N, y=ey / N, radius=0.02)
+    on_cheek, on_eye = rebuild_coverage([cheek, eye], masks, N, N)
+    assert on_cheek > 0.95 and on_eye < ON_SKIN
+    cut = dict(masks, skin=np.where(np.hypot(*np.mgrid[0:N, 0:N][::-1] - np.array(
+        [cx, cy])[:, None, None]) < r, 0.3, masks["skin"]).astype(np.float32))
+    assert rebuild_coverage([cheek], cut, N, N)[0] < ON_SKIN
+    assert rebuild_coverage([cheek], None, N, N) == [None]

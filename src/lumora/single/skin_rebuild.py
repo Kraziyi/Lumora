@@ -45,6 +45,7 @@ HAIR_SPAN = 0.045  # of the face size: a hair this long at least (two pits side 
 #                   shorter and must not be kept as a dark mark)
 LINE_DARK = 0.2  # log2 below the skin level round it
 CLOSE = 0.02  # ... holes in the skin mask closed (a pit, a bump's sparkle)
+ON_SKIN = 0.7  # an area with less of its middle on the skin mask is reported
 RING = 0.5  # the clean skin round an area reaches this far past its radius (of it)
 
 
@@ -80,6 +81,43 @@ def _get(masks: dict[str, np.ndarray], k: str, h: int, w: int) -> np.ndarray | N
     return np.clip(m, 0, 1)
 
 
+def _on_skin(skin: np.ndarray, face: np.ndarray, close: int) -> np.ndarray:
+    """The skin a rebuild works on: the skin mask with its small holes inside the face
+    closed (a pit, a bump's sparkle)."""
+    se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close, close))
+    return np.maximum(skin, cv2.morphologyEx(skin, cv2.MORPH_CLOSE, se) * (face > 0.5))
+
+
+def rebuild_coverage(areas: Sequence[SkinRebuildArea], masks: dict[str, np.ndarray] | None,
+                     h: int, w: int) -> list[float | None]:
+    """Per area, the share of its middle (where it rebuilds at full strength) that is on
+    the skin mask as rebuild_skin sees it; None without the masks. Off the skin an area
+    is left as it is, so a mask that cuts skin out (e0e73: a brow band run out across
+    the temple) leaves the marks there without a word."""
+    fs = face_size_px(masks, w)
+    if fs is None or masks is None or "skin" not in masks:
+        return [None] * len(areas)
+    skin_all, face_all = _get(masks, "skin", h, w), _get(masks, "face", h, w)
+    close = max(3, int(round(CLOSE * fs)) | 1)
+    out: list[float | None] = []
+    for a in areas:
+        r = a.radius * w
+        cx, cy = a.x * w, a.y * h
+        pad = r + close
+        x0, x1 = int(max(0, cx - pad)), int(min(w, cx + pad + 1))
+        y0, y1 = int(max(0, cy - pad)), int(min(h, cy + pad + 1))
+        if x1 - x0 < 1 or y1 - y0 < 1:
+            out.append(None)
+            continue
+        skin = skin_all[y0:y1, x0:x1]
+        face = face_all[y0:y1, x0:x1] if face_all is not None else np.ones_like(skin)
+        on = _on_skin(skin, face, close)
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        mid = np.hypot(xx + 0.5 - cx, yy + 0.5 - cy) <= max(1.0, r * 2 / 3)
+        out.append(float(np.clip(on[mid], 0, 1).mean()) if mid.any() else None)
+    return out
+
+
 def rebuild_skin(img: np.ndarray, areas: Sequence[SkinRebuildArea],
                  masks: dict[str, np.ndarray] | None) -> np.ndarray:
     """`img` with the light and colour of each area rebuilt (returns `img` itself when
@@ -108,8 +146,7 @@ def rebuild_skin(img: np.ndarray, areas: Sequence[SkinRebuildArea],
         src = out[y0:y1, x0:x1]
         skin = skin_all[y0:y1, x0:x1]
         face = face_all[y0:y1, x0:x1] if face_all is not None else np.ones_like(skin)
-        se = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close, close))
-        on = np.maximum(skin, cv2.morphologyEx(skin, cv2.MORPH_CLOSE, se) * (face > 0.5))
+        on = _on_skin(skin, face, close)
         sel = on > 0.5
         if not sel.any():
             continue
