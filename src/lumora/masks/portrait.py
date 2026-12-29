@@ -556,3 +556,64 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
                 cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
         out[k] = np.clip(m, 0, 1).astype(np.float32)
     return out
+
+
+NOT_FACE_MAX = 0.4  # of the face mask: a larger surface is the face itself, not a hand
+NOT_FACE_REACH = 0.02  # of the face size: how far from a point its surface may start
+FACE_KEYS = tuple(k for k in PORTRAIT_NAMES
+                  if k not in ("person", "background", "hair", "clothes"))
+
+
+def without_not_face(img: np.ndarray, masks: dict[str, np.ndarray],
+                     points: list[tuple[float, float]], fs: float | None = None
+                     ) -> dict[str, np.ndarray]:
+    """`masks` with the skin under each of `points` (x, y in 0..1) taken out of the face,
+    the skin and the face's parts: a hand or finger lying over the face (retouch.not_face).
+    The skin there is followed up to its hard outline, nails and other holes in it
+    included; a point whose surface is not cut off from most of the face changes nothing.
+    Masks are returned at their own size; others are the same arrays. `fs`: the face's
+    size in pixels of `img` when the masks show only part of it (a crop)."""
+    if not points or "face" not in masks or "skin" not in masks:
+        return masks
+    img = np.asarray(img, np.float32)
+    h, w = img.shape[:2]
+
+    def at_img(m):
+        m = np.asarray(m, np.float32)
+        return m if m.shape == (h, w) else cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+    face, skin = at_img(masks["face"]) > 0.5, at_img(masks["skin"]) > 0.3
+    if face.sum() < 50:
+        return masks
+    fs = float(np.sqrt(face.sum())) if fs is None else fs
+    from lumora.single.dodge_burn import _surfaces
+
+    ly = np.log2(np.maximum(luminance(img), 1e-6)).astype(np.float32)
+    lab = _surfaces(ly, skin.astype(np.float32), fs)  # the same split the retouch uses
+    if lab is None:
+        return masks  # the skin is one surface: nothing lies apart on it
+    reach = max(1, round(NOT_FACE_REACH * fs))
+    cut = np.zeros((h, w), np.uint8)
+    for x, y in points:
+        cx, cy = int(np.clip(x * w, 0, w - 1)), int(np.clip(y * h, 0, h - 1))
+        win = lab[max(0, cy - reach):cy + reach + 1, max(0, cx - reach):cx + reach + 1]
+        ids, counts = np.unique(win[win > 0], return_counts=True)
+        if not len(ids):
+            continue
+        piece = (lab == ids[counts.argmax()]).astype(np.uint8)
+        if (piece.astype(bool) & face).sum() > NOT_FACE_MAX * face.sum():
+            continue  # the face itself
+        cut |= _fill_holes(piece)
+    if not cut.any():
+        return masks
+    # the outline round it, out to the 5 px step's width, goes with it
+    cut = cv2.dilate(cut, np.ones((9, 9), np.uint8))
+    keep_full = 1 - cv2.GaussianBlur(cut.astype(np.float32), (0, 0), 1.0)
+    out = dict(masks)
+    for name in FACE_KEYS:
+        if name not in masks:
+            continue
+        m = np.asarray(masks[name], np.float32)
+        keep = keep_full if m.shape == (h, w) else cv2.resize(
+            keep_full, m.shape[1::-1], interpolation=cv2.INTER_AREA)
+        out[name] = (m * keep).astype(np.float32)
+    return out

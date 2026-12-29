@@ -459,6 +459,16 @@ most 0.06 of the width, optional `strength`).
 - The area fades out over its outer third. It runs with the heals, on the whole frame.
 - Mark only the field. Never cover an eye, a brow, the lips or the hairline.
 
+## A hand on the face
+
+The face and skin masks take a hand or finger lying over the face for face, so the face's
+retouch would run over it (a greyish nail tip on 9362). A plan puts a point on it in
+`retouch.not_face` (up to 8 points, x, y in 0..1).
+
+- The skin under each point is followed up to its hard outline, the same split the dodge and
+  burn uses. That surface leaves the face, the skin and the face's parts, nails included.
+- A point whose surface covers most of the face changes nothing.
+
 ## Birds (#118-#121)
 
 Once the object detector is there (`detect_objects` with `models: true`), a photo with a bird

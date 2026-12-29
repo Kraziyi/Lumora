@@ -356,6 +356,12 @@ class RetouchParams(BaseModel):
                                                  description=(
         "Points (x, y in 0..1) where spots found by blemish_removal / stray_hair_removal "
         "are left alone, e.g. a spot the close-ups show is not on skin"))
+    not_face: list[tuple[float, float]] = Field(default_factory=list, max_length=8,
+                                                description=(
+        "Points (x, y in 0..1) on a hand or finger lying over a face: the skin there, up "
+        "to its outline, is left out of the face and skin masks, so the face's retouch "
+        "(refine, dodge and burn, colour evening) does not run over it. Ignored on the face "
+        "itself"))
     stray_hair_removal: float = Field(0.0, ge=0, le=1, description=(
         "Find and heal stray hairs (flyaways) over a plain backdrop and across the skin "
         "near each face; higher finds fainter ones. They become heal strokes (by='hair'). "

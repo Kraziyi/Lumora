@@ -140,6 +140,8 @@ def portrait_guide() -> str:
                  "sunlit cluster of bumps or pits (temple, cheek) goes with "
                  "retouch.skin_rebuild alone (no local burn on it too: together they make a "
                  "dark oval); skin_refine only smooths it into a pale patch. "
+                 "A hand or finger lying on the face is taken for face: put a point on "
+                 "it in retouch.not_face so the face's retouch leaves it alone. "
                  "Judge the whole face at normal size too.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "

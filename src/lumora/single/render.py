@@ -594,6 +594,10 @@ def render(img: np.ndarray, params: EditParams,
                 pass
         if shifted is None:
             img = shift_cpu(img, shift)
+    if masks and p.retouch.not_face:  # a hand on the face is no face (the model says where)
+        from lumora.masks.portrait import without_not_face
+
+        masks = without_not_face(img, masks, p.retouch.not_face)
     img = repair_source(img, p, masks)
     if masks and p.lens != type(p.lens)():
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}
