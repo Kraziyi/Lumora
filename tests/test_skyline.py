@@ -41,7 +41,9 @@ def test_tree_comes_from_the_as_shot_stack_without_smears():
 
     frames, mask, tree = _windy_tree_night()
     layers = _stacks(frames, mask)
-    old = layers["composite"]
+    # without knowing the land: the trees are smeared along the stars
+    smeared = _stacks(frames, None)["sky"]
+    old = smeared * mask[..., None] + layers["ground"] * (1 - mask[..., None])
     new, report = blend_sky_and_ground(layers["sky"], layers["ground"], mask)
     shot = luminance(layers["ground"])
     # the tree is where it stood, as dark as in the as-shot stack

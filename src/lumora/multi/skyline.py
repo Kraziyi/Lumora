@@ -58,10 +58,21 @@ def occluders(as_shot: np.ndarray, sky_stack: np.ndarray, mask: np.ndarray,
     k = 5
     y_shot = cv2.medianBlur(luminance(as_shot).astype(np.float32), k)
     big = max(5, (round(max(h, w) / 40) | 1))
-    sky_y = luminance(sky_stack).astype(np.float32)
-    # the sky's own background near each pixel, from sky pixels only (normalised blur)
-    wsum = cv2.GaussianBlur(sky.astype(np.float32), (0, 0), big)
-    bg = cv2.GaussianBlur(cv2.medianBlur(sky_y, k) * sky, (0, 0), big) / np.maximum(wsum, 1e-6)
+    sky_y = y_shot if sky_stack is as_shot else cv2.medianBlur(
+        luminance(sky_stack).astype(np.float32), k)
+    # the sky's own background near each pixel, from sky pixels only (normalised blur); that
+    # wide a blur is measured on a small copy
+    s = min(1.0, 1024 / max(h, w))
+    size = (max(1, round(w * s)), max(1, round(h * s)))
+
+    def wide(a: np.ndarray) -> np.ndarray:
+        if s < 1:
+            a = cv2.resize(a, size, interpolation=cv2.INTER_AREA)
+        return cv2.GaussianBlur(a, (0, 0), big * s)
+
+    bg = wide(sky_y * sky) / np.maximum(wide(sky.astype(np.float32)), 1e-6)
+    if s < 1:
+        bg = cv2.resize(bg, (w, h), interpolation=cv2.INTER_LINEAR)
     g_level = float(np.median(y_shot[~sky]))
     frac = (bg - y_shot) / np.maximum(bg - g_level, 1e-7)
     dist = cv2.distanceTransform(sky.astype(np.uint8), cv2.DIST_L2, 3)
