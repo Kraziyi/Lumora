@@ -300,6 +300,17 @@ def test_refine_rounds_apply_corrections_and_stop_when_done():
 
 # ---- rule provider ----------------------------------------------------------------------
 
+@pytest.mark.parametrize("light", [(1.3, 1.0, 0.6), (0.7, 0.95, 1.4), (0.9, 1.1, 0.9)])
+def test_rule_keeps_the_colour_of_the_light(light):
+    """A sunset, a blue dusk or a green forest is not a wrong white balance."""
+    img = np.clip(IMG * np.array(light, np.float32), 0, None).astype(np.float32)
+    current = EditParams()
+    current.color.temperature_shift = 0.1  # what someone set before stays
+    new, _ = apply_plan(current, RuleBasedProvider().propose(build_request(img, current)))
+    assert (new.color.temperature_shift, new.color.tint_shift) == (0.1, 0.0)
+    assert new.color.vibrance > 0
+
+
 def test_rule_provider_is_deterministic_and_handles_prompts():
     req = _req()
     a, b = RuleBasedProvider().propose(req), RuleBasedProvider().propose(req)

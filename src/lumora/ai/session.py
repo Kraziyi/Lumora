@@ -52,7 +52,7 @@ from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
 from lumora.core.params import EditParams, GeometryParams, RetouchParams, ToneParams
 
-SESSION_VERSION = "lumora.session/2"
+SESSION_VERSION = "lumora.session/3"
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
@@ -110,6 +110,7 @@ class SessionState(BaseModel):
     guide: list[str] = []  # guide fragment ids chosen for this photo (#167)
     caption: dict[str, Any] | None = None  # confirmed by the user; written into exports
     caption_suggestion: dict[str, Any] | None = None  # from the `caption` task; never written
+    old_raw_area: bool = False  # masks and spots were placed on the RAW crop of session/2
 
 
 def _parse_value(current: Any, value: Any) -> Any:
@@ -236,13 +237,19 @@ def add_taste(folder: Path | str, note: str, source: str = "") -> Path:
 
 def _upgrade(state: SessionState) -> SessionState:
     """Version 1 stored white_balance.tint with the opposite sign: + turned the picture
-    green. Turn it round so that old edits look the same."""
+    green. Turn it round so that old edits look the same. Up to version 2 many RAW files were
+    cropped a little off the camera's frame: such edits keep that crop, as their spots, masks
+    and crops are positions on it."""
+    from lumora.core.raw import is_raw
+
     if state.version == "lumora.session/1":
         for n in state.nodes.values():
             wb = n.params.white_balance
             if wb.tint:
                 n.params = n.params.model_copy(update={
                     "white_balance": wb.model_copy(update={"tint": -wb.tint})})
+    if state.version in ("lumora.session/1", "lumora.session/2"):
+        state.old_raw_area = bool(state.nodes) and is_raw(Path(state.image))
         state.version = SESSION_VERSION
     return state
 
@@ -511,7 +518,8 @@ class EditSession:
         if self._frame is None:
             from lumora.core.raw import load
 
-            self._frame = load(self.image, half_size=True)
+            self._frame = load(self.image, half_size=True,
+                               old_area=self.state.old_raw_area)
         return self._frame
 
     def masks(self) -> dict[str, np.ndarray]:
@@ -1031,7 +1039,8 @@ class EditSession:
 
         params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
         return export_file(self.image, params, out, opts, masks=self._masks_for(params),
-                           config=config, device=device, **self._words())
+                           config=config, device=device, old_area=self.state.old_raw_area,
+                           **self._words())
 
     def export_layers(self, out: Path | str, node_id: str | None = None, opts=None, *,
                       regions: list[str] | None = None, device=None) -> dict[str, Any]:
@@ -1046,7 +1055,8 @@ class EditSession:
                                  + ", ".join(sorted(self.masks())))
             chosen[name] = self.masks()[name]
         return export_layers(self.image, params, out, opts, masks=self._masks_for(params),
-                             regions=chosen, device=device, **self._words())
+                             regions=chosen, device=device,
+                             old_area=self.state.old_raw_area, **self._words())
 
     def _words(self) -> dict[str, Any]:
         """The confirmed caption, and words that only help to spot a sensitive place."""
