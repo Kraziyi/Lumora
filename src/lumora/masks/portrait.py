@@ -463,6 +463,70 @@ def _skin_colour(img: np.ndarray, sample: np.ndarray, lit_zone: np.ndarray | Non
     return out.astype(np.float32)
 
 
+FRINGE_AROUND = 0.11  # IOD: how far round the strands' direction is taken
+FRINGE_SMOOTH = 0.15  # IOD: ... and the strand map smoothed
+FRINGE_STRANDS = 0.45  # straight and down the face this much: hair, not skin
+FRINGE_RUN = 0.15  # IOD: a column of strands at least this long counts
+FRINGE_WIDE = 0.6  # IOD: least width of a fringe
+FRINGE_LOW = -0.1  # IOD above the eyes: how low a fringe is looked for
+FRINGE_REACH = (1.6, 1.8)  # IOD: across and above the eyes
+
+
+def _fringe(ly_img: np.ndarray, f: _Frame, eyes: np.ndarray, like: np.ndarray
+            ) -> np.ndarray:
+    """Hair hanging over the forehead (IMG_9476: a blond fringe the colour of the lit skin
+    was 0.9 skin, and the skin steps blurred it): many straight strands running down the
+    face, above the eyes, and everything above them up to the hairline. Skin has no such
+    texture: pores are round, a forehead's lines run across it. 0..1."""
+    h, w = ly_img.shape
+    iod = f.iod
+    b = cv2.GaussianBlur(ly_img, (0, 0), 0.7)
+    gx = cv2.Sobel(b, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(b, cv2.CV_32F, 0, 1, ksize=3)
+    ga, gb = gx * f.ux + gy * f.uy, -gx * f.uy + gy * f.ux  # across, down the face
+    sa = max(1.0, FRINGE_AROUND * iod)
+    jaa, jbb, jab = (cv2.GaussianBlur(v, (0, 0), sa) for v in (ga * ga, gb * gb, ga * gb))
+    coh = np.sqrt((jaa - jbb) ** 2 + 4 * jab ** 2) / np.maximum(jaa + jbb, 1e-12)
+    across = jaa / np.maximum(jaa + jbb, 1e-12)  # strands down the face: light varies across
+    strands = cv2.GaussianBlur(coh * across, (0, 0), max(1.0, FRINGE_SMOOTH * iod))
+    # in the face's own frame, columns down the face, 1 px apart
+    wx, wy = FRINGE_REACH
+    nc, nr = max(2, int(2 * wx * iod)), max(2, int((wy + FRINGE_LOW) * iod))
+    gxl, gyl = np.meshgrid(np.linspace(-wx, wx, nc), np.linspace(-wy, FRINGE_LOW, nr))
+    px = (f.cx + iod * (gxl * f.ux - gyl * f.uy)).astype(np.float32)
+    py = (f.cy + iod * (gxl * f.uy + gyl * f.ux)).astype(np.float32)
+    st = cv2.remap(strands, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                   borderValue=0.0)
+    ey = cv2.remap(eyes.astype(np.float32), px, py, cv2.INTER_LINEAR,
+                   borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+    # only hair the skin's colour is at stake: dark hair is no skin already, and the
+    # edge between the face and dark hair runs down the face too
+    lk = cv2.remap(like.astype(np.float32), px, py, cv2.INTER_LINEAR,
+                   borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+    sel = ((st > FRINGE_STRANDS) & (ey < 0.3) & (lk > 0.5)).astype(np.uint8)
+    run = max(2, int(round(FRINGE_RUN * iod)))
+    k = np.ones((run, 1), np.uint8)
+    sel = cv2.dilate(cv2.erode(sel, k), k)  # columns of strands long enough
+    # a fringe is a broad band across the forehead, not a strip of short hair at the
+    # temple (e0e73: the sunlit temple's bumps beside the sideburn)
+    n, lab, st_, _ = cv2.connectedComponentsWithStats(sel, connectivity=8)
+    wide = np.zeros(n, bool)
+    wide[1:] = st_[1:, cv2.CC_STAT_WIDTH] >= FRINGE_WIDE * iod
+    sel = wide[lab].astype(np.uint8)
+    if not sel.any():
+        return np.zeros((h, w), np.float32)
+    # a fringe hangs from the hairline: all above its lowest strands is hair too
+    low = np.where(sel.any(0), nr - 1 - np.argmax(sel[::-1], 0), -1)
+    grid = (np.arange(nr)[:, None] <= low[None, :]).astype(np.float32)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32) + 0.5
+    lx, lyl = f.local(xx, yy)
+    mx = ((lx + wx) / (2 * wx) * (nc - 1)).astype(np.float32)
+    my = ((lyl + wy) / (wy + FRINGE_LOW) * (nr - 1)).astype(np.float32)
+    out = cv2.remap(grid, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=0.0)
+    return cv2.GaussianBlur(out, (0, 0), max(0.6, 0.02 * iod))
+
+
 def portrait_masks(img: np.ndarray, faces: list[Face],
                    names: tuple[str, ...] | list[str] | set[str] = PORTRAIT_NAMES
                    ) -> dict[str, np.ndarray]:
@@ -482,6 +546,7 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     lab = rgb_to_lab(np.asarray(small, np.float32))
     skin_c = np.zeros((sh, sw), np.float32)
     ly_small = np.log2(np.maximum(luminance(small), 1e-6)).astype(np.float32)
+    fringe = np.zeros((sh, sw), np.float32)
     for face in faces:
         f = _frame(face.landmarks, sw, sh)
         lx, ly = f.local(xx, yy)
@@ -511,6 +576,8 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
             if fitted is not None:
                 brows = fitted
         acc["brows"] = np.maximum(acc["brows"], brows)
+        if like is not None:
+            fringe = np.maximum(fringe, _fringe(ly_small, f, parts["eyes"], like))
         r = np.hypot(lx, (ly - 0.6) / 1.6)  # within a few face sizes (neck, hands)
         near = np.maximum(near, 1.0 - _smooth(r, 3.0, 5.0))
     mouth = acc["lips"]
@@ -520,7 +587,9 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     acc["teeth"] = mouth * _smooth(rel_l, 6.0, 14.0) * (1.0 - _smooth(chroma, 14.0, 24.0))
     acc["lips"] = mouth * (1.0 - _smooth(acc["teeth"], 0.2, 0.6))
     feature = np.maximum.reduce([acc["eyes"], acc["brows"], mouth])
-    acc["skin"] = skin_c * near * (1.0 - feature)
+    acc["skin"] = skin_c * near * (1.0 - feature) * (1.0 - fringe)
+    for k_ in ("face", "forehead"):  # a fringe over the forehead is hair, not face
+        acc[k_] = acc[k_] * (1.0 - fringe)
     # The face-shaped parts are geometric (from five landmarks); on a profile or a
     # three-quarter view they reach past the face's outline into the background (#179).
     # Keep them on the head: skin-coloured pixels plus the features, with holes of feature
@@ -548,6 +617,12 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
     if wanted_person or "skin" in names:
         pm = person_masks(img, faces, acc["skin"], PERSON_NAMES)
         out.update({k: v for k, v in pm.items() if k in wanted_person})
+        if "hair" in out and fringe.any():
+            big = fringe if s >= 1 else cv2.resize(fringe, (w, h),
+                                                    interpolation=cv2.INTER_LINEAR)
+            if "person" in pm:
+                big = big * pm["person"]
+            out["hair"] = np.maximum(out["hair"], big).astype(np.float32)
         if "person" in pm:
             # skin-coloured pixels off the person (a warm backlit sky, a wall) are not skin
             # (real-photo round 2: the skin mask was an ellipse over the sky round the head)

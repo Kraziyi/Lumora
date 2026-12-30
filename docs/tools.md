@@ -459,6 +459,15 @@ most 0.06 of the width, optional `strength`).
 - The area fades out over its outer third. It runs with the heals, on the whole frame.
 - Mark only the field. Never cover an eye, a brow, the lips or the hairline.
 
+## Light hair over the forehead
+
+A fringe the colour of the lit skin (a blond fringe in warm light) was taken for skin, and the
+skin steps blurred it. Hair over the forehead is found by its texture: many straight strands
+running down the face, of the skin's colour, in a band at least 0.6 of the eye distance wide,
+above the eyes, and everything above them to the hairline. It leaves the skin, face and
+forehead masks and joins the hair mask. Dark hair is no skin already; lines across a bare
+forehead and short hair at the temple are not a fringe.
+
 ## A hand on the face
 
 The face and skin masks take a hand or finger lying over the face for face, so the face's
