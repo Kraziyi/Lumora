@@ -1154,3 +1154,55 @@ def test_an_ai_heal_wider_than_a_mole_on_an_edge_leaves_no_disc(soft):
     lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
     assert np.abs(lo - lt)[d2 <= 3 ** 2].max() < 0.1  # the mole is gone
     assert np.abs(lo - lt)[(d2 > 6 ** 2) & (d2 <= 30 ** 2)].max() < 0.05  # no disc
+
+
+def _edge_skin(n, soft=4.0):
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    tilt = (xx - c) * 0.93 - (yy - c) * 0.37
+    clean = _skin_patch(n) * (1 - 0.6 / (1 + np.exp(np.clip(tilt / soft, -50, 50))))[
+        ..., None]
+    return clean, xx - c, yy - c
+
+
+def test_a_glints_warm_glow_on_an_edge_is_healed_with_it():
+    """9369 (2026 batch): a bright glint on the light/shade edge has a warm glow round it;
+    a heal cut down to the bright core left the glow as an orange crescent. Only a small
+    dark dot is healed at its own size; a glint keeps the AI's reach."""
+    n = 300
+    clean, dx, dy = _edge_skin(n)
+    d2 = dx ** 2 + dy ** 2
+    core = 1.2 * np.exp(-d2 / (2 * 3.0 ** 2))
+    glow = 0.25 * np.exp(-d2 / (2 * 9.0 ** 2))
+    marked = clean * np.exp(np.stack([core + glow, core + 0.4 * glow, core + 0.1 * glow],
+                                     -1))
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=14 / n,
+                                                    by="ai")])
+    rg = lambda x: cv2.GaussianBlur(np.log(x[..., 0] / x[..., 1]), (0, 0), 1.5)  # noqa: E731
+    assert np.abs(rg(out) - rg(clean))[d2 <= 14 ** 2].max() < 0.04
+
+
+def test_only_a_small_round_dark_dot_by_an_edge_is_healed_at_its_size():
+    """9362 (2026 batch): an AI heal on a bright hair strand by the light/shade edge was
+    cut down to the strand's width and copied along it: the middle went, a bright stub
+    stayed. A strand, a dark line and a faint stain keep the AI's reach; a dot is sized
+    to itself."""
+    from lumora.single.heal import _small_dark_dot
+
+    n = 300
+    clean, dx, dy = _edge_skin(n)
+    along = dx * 0.37 + dy * 0.93
+    across = dx * 0.93 - dy * 0.37
+    d2 = dx ** 2 + dy ** 2
+    spot = HealSpot(points=[(0.5, 0.5)], radius=12 / n, by="ai")
+
+    def shape(depth):
+        img = (clean * np.exp(depth)[..., None]).astype(np.float32)
+        return _small_dark_dot(img, spot, int(round(12 * 1.2)))
+
+    line = np.exp(-across ** 2 / (2 * 1.2 ** 2)) * (np.abs(along) < 12)
+    assert shape(0.35 * line) is None  # a bright strand
+    assert shape(-0.35 * line) is None  # a dark strand
+    assert shape(-0.06 * np.exp(-d2 / (2 * 6.0 ** 2))) is None  # a faint stain
+    size = shape(-0.5 * np.exp(-d2 / (2 * 2.5 ** 2)))
+    assert size is not None and 4 <= size <= 9

@@ -92,11 +92,12 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
             if edge and (_rim_darkening(out, s, grown) > AI_RIM_DARKEN_MAX
                          or _on_a_crease(out, s, grown)):
                 continue  # it would move light, not take out a mark (see ai_heal_refused)
-            if edge:
-                # healed in place, a disc wider than the mark evens out the edge inside
-                # it (9390 nose bridge): heal no more than the mark, copied along the
-                # edge where the edge runs on straight enough to match the ring
-                r = min(grown, _mark_size(out, s, r))
+            dot = _small_dark_dot(out, s, r) if edge else None
+            if dot is not None:
+                # healed in place, a disc wider than a small dark dot evens out the edge
+                # inside it (9390 nose bridge): heal no more than the dot, copied along
+                # the edge where the edge runs on straight enough to match the ring
+                r = min(grown, dot)
                 src = _along_the_edge(out, s, r, marks)
                 if src is not None:
                     s = s.model_copy(update={"by": "ai", "source": src})
@@ -364,39 +365,53 @@ def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
 
 MARK_FADE = 0.15  # share of its middle depth (over the skin round it) a mark's edge keeps
 MARK_FIT = 1.2  # a heal reaches this far past the mark's edge (its radius over the mark's)
+MARK_LONG = 2.2  # a mark this many times longer than wide is a strand or a line, not a dot
+MARK_FAINT = 0.12  # log: a mark shallower than this is a stain or a glow, not a dot
 
 
-def _mark_size(out: np.ndarray, s: HealSpot, r: int) -> int:
-    """The radius a heal of the mark at `s` needs, at most `r`: the mark is what a grey
-    closing (a dark mark) or opening (a bright one) of radius `r` takes away, and its
-    edge where the median round it falls to MARK_FADE of its middle depth. A step of
-    light is not taken away, so an edge beside the mark does not count."""
+def _small_dark_dot(out: np.ndarray, s: HealSpot, r: int) -> int | None:
+    """The radius a heal of a small, round, dark mark at `s` needs (at most `r`), or None
+    when the mark is not one: bright (a glint's warm glow reaches past its core, 9369),
+    long (a hair strand, 9362) or faint (a stain). The mark is what a grey closing of
+    radius `r` takes away, and its edge where the median round it falls to MARK_FADE of
+    its middle depth; a step of light is not taken away, so an edge beside it does not
+    count."""
     h, w = out.shape[:2]
     cx, cy = s.points[0][0] * w, s.points[0][1] * h
     pad = 3 * r + 3
     x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
     y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
     if x1 - x0 < 8 or y1 - y0 < 8:
-        return r
+        return None
     y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
     y = cv2.GaussianBlur(y, (0, 0), 1.0)
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
     d = np.hypot(xx - cx, yy - cy)
     core = d <= 1.5
-    if not core.any():
-        return r
+    rim = (d > r) & (d <= 1.5 * r)
+    if not core.any() or not rim.any():
+        return None
     dark = cv2.morphologyEx(y, cv2.MORPH_CLOSE, k) - y
     bright = y - cv2.morphologyEx(y, cv2.MORPH_OPEN, k)
-    dep = dark if np.median(dark[core]) >= np.median(bright[core]) else bright
-    rim = (d > r) & (d <= 1.5 * r)
-    base = float(np.median(dep[rim])) if rim.any() else 0.0
-    peak = float(np.median(dep[core])) - base
-    if peak <= 0:
-        return r
+    if np.median(dark[core]) < np.median(bright[core]):
+        return None
+    base = float(np.median(dark[rim]))
+    peak = float(np.median(dark[core])) - base
+    if peak < MARK_FAINT:
+        return None
+    m = np.clip(dark - base, 0, None) * (d <= r)
+    m = m * (m > 0.3 * peak)
+    tot = float(m.sum())
+    mx, my = float((m * xx).sum()) / tot, float((m * yy).sum()) / tot
+    sxy = float((m * (xx - mx) * (yy - my)).sum()) / tot
+    lo, hi = np.linalg.eigvalsh(np.array([[float((m * (xx - mx) ** 2).sum()) / tot, sxy],
+                                          [sxy, float((m * (yy - my) ** 2).sum()) / tot]]))
+    if hi > MARK_LONG ** 2 * max(lo, 1e-6):
+        return None
     for rr in range(1, r + 1):
         band = (d > rr) & (d <= rr + 1)
-        if band.any() and float(np.median(dep[band])) - base <= MARK_FADE * peak:
+        if band.any() and float(np.median(dark[band])) - base <= MARK_FADE * peak:
             return max(2, min(r, int(np.ceil(MARK_FIT * (rr + 0.5)))))
     return r
 
