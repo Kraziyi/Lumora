@@ -1,9 +1,11 @@
 """Issue #126: heal/remove spots and strokes, and sensor dust detection."""
 
+import cv2
 import numpy as np
 
+from lumora.core.color import luminance
 from lumora.core.params import EditParams
-from lumora.single.heal import HealSpot, detect_sensor_dust
+from lumora.single.heal import HealSpot, detect_sensor_dust, heal
 from lumora.single.render import render
 from tests.synthetic import detail_scene, gradient_sky_scene
 
@@ -91,3 +93,31 @@ def test_detect_sensor_dust_tool(tmp_path):
     res = run_tool("detect_sensor_dust", {"input_paths": paths})
     assert len(res["heal"]) == 1 and res["heal"][0]["by"] == "detect"
     EditParams(heal=res["heal"])  # ready to apply
+
+
+def test_a_heal_does_not_copy_a_spot_in_its_source():
+    """2026 batch (DSC00117, IMG_6115): the source a heal found for itself matched the
+    skin round the hole well, but held a small dark dot of its own, and the heal pasted
+    it in. The source patch itself must be free of spots."""
+    n, r = 200, 8
+    rng = np.random.default_rng(3)
+    clean = (np.array([0.30, 0.17, 0.11], np.float32)
+             * rng.normal(1, 0.015, (n, n, 1))).astype(np.float32)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+
+    def dot(x, y, depth=0.5, s=2.0):
+        return np.exp(-depth * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * s * s)))
+
+    r_px = round(r * 1.2)
+    marked = clean.copy()
+    for k in range(16):  # a dot in every source the search would try first, but one
+        a = 2 * np.pi * k / 16
+        if k != 5:
+            marked *= dot(c + 2.5 * r_px * np.cos(a), c + 2.5 * r_px * np.sin(a))[..., None]
+    marked *= dot(c, c)[..., None]  # the mark
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=r / n,
+                                                    by="user")])
+    low = lambda x: cv2.GaussianBlur(np.log(luminance(x)), (0, 0), 1.0)  # noqa: E731
+    hole = (xx - c) ** 2 + (yy - c) ** 2 <= r_px ** 2
+    assert (low(out) - low(clean))[hole].min() > -0.1

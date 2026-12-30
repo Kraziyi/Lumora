@@ -44,6 +44,10 @@ def _pieces(pts: list[tuple[int, int]], step: float) -> list[list[tuple[int, int
     return [dense[i:i + 2] for i in range(len(dense) - 1)]
 
 
+SOURCE_SPOT = 0.15  # log: a spot this deep in a source patch would be pasted with it
+SOURCE_SPOT_CALM = 4.0  # ... or this many times what the skin round the hole holds
+
+
 def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, int],
                  r: int, avoid: np.ndarray) -> tuple[int, int]:
     """Offset whose surroundings best match the hole's surroundings."""
@@ -55,6 +59,20 @@ def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, in
     # a smooth membrane, so the source must match the hole's low frequencies
     low = cv2.GaussianBlur(img, (0, 0), max(1.0, r / 2))
     tgt = low[y0:y1, x0:x1]
+    # a spot inside a source is not seen by the ring it is matched on (DSC00117, IMG_6115:
+    # a user heal pasted its source's own dark dot): what a closing or an opening a little
+    # under the hole's size takes away, over the area every source lies in
+    reach = int(5 * r) + 1
+    ay0, ay1 = max(0, y0 - reach), min(h, y1 + reach)
+    ax0, ax1 = max(0, x0 - reach), min(w, x1 + reach)
+    ly = cv2.GaussianBlur(np.log(np.maximum(luminance(img[ay0:ay1, ax0:ax1]), 1e-6))
+                          .astype(np.float32), (0, 0), 1.0)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(2, int(0.8 * r)) + 1,) * 2)
+    spots = np.maximum(cv2.morphologyEx(ly, cv2.MORPH_CLOSE, k) - ly,
+                       ly - cv2.morphologyEx(ly, cv2.MORPH_OPEN, k))
+    calm = float(np.median(spots[y0 - ay0:y1 - ay0, x0 - ax0:x1 - ax0][ring]))
+    limit = max(SOURCE_SPOT, SOURCE_SPOT_CALM * calm)
+    inner = hole[y0:y1, x0:x1] > 0
     best, best_cost = (0, 0), np.inf
     for dist in (2.5 * r, 3.5 * r, 5 * r):
         for k in range(16):
@@ -64,6 +82,9 @@ def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, in
                 continue
             if avoid[y0 + dy:y1 + dy, x0 + dx:x1 + dx][hole[y0:y1, x0:x1] > 0].any():
                 continue
+            sp = spots[y0 + dy - ay0:y1 + dy - ay0, x0 + dx - ax0:x1 + dx - ax0][inner]
+            if sp.size and float(sp.max()) > limit:
+                continue  # it would paste a spot of its own
             src = low[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
             cost = float(((src[ring] - tgt[ring]) ** 2).mean()) * (1 + 0.02 * dist / r)
             if cost < best_cost:
