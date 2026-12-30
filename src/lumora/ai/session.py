@@ -753,21 +753,52 @@ class EditSession:
         from lumora.single.skin_rebuild import rebuild_by_an_edge
 
         img = self.frame().data
-        w = img.shape[1]
-        found = []
-        for hs in node.params.heal:
+        h, w = img.shape[:2]
+        heals = []  # (number in the heals view, x px, y px, radius px)
+        for i, hs in enumerate(node.params.heal):
             r = ai_heal_by_an_edge(img, hs)
             if r is not None:
-                found.append((r, f"heal ({hs.points[0][0]:.4f}, {hs.points[0][1]:.4f})"))
+                heals.append((i + 1, hs.points[0][0] * w, hs.points[0][1] * h, float(r)))
         areas = node.params.retouch.skin_rebuild
-        for a, on in zip(areas, rebuild_by_an_edge(img, areas), strict=True):
-            if on:
-                found.append((a.radius * w, f"skin_rebuild ({a.x:.4f}, {a.y:.4f})"))
-        if not found:
+        on_edge = rebuild_by_an_edge(img, areas)
+        # one place to look at per area or cluster (9369: 24 on the edge, 16 listed hid
+        # three inside the first rebuild area): heals inside a rebuild area go with it,
+        # heals that overlap go together
+        places = []  # [x, y, radius, label, heal indices]
+        for a, on in zip(areas, on_edge, strict=True):
+            ax, ay, ar = a.x * w, a.y * h, a.radius * w
+            inside = [t for t in heals if np.hypot(t[1] - ax, t[2] - ay) <= ar]
+            if on or inside:
+                places.append([ax, ay, ar, f"skin_rebuild ({a.x:.4f}, {a.y:.4f})",
+                               [t[0] for t in inside]])
+        folded = {i for p in places for i in p[4]}
+        groups: list[list[tuple[int, float, float, float]]] = []
+        for t in heals:
+            if t[0] in folded:
+                continue
+            near = [g for g in groups if any(np.hypot(t[1] - u[1], t[2] - u[2])
+                                             <= t[3] + u[3] for u in g)]
+            for g in near:
+                groups.remove(g)
+            groups.append([t] + [u for g in near for u in g])
+        for g in groups:
+            g.sort(key=lambda t: t[0])
+            x, y = g[0][1], g[0][2]
+            reach = max(np.hypot(u[1] - x, u[2] - y) + u[3] for u in g)
+            places.append([x, y, reach, f"heal ({x / w:.4f}, {y / h:.4f})",
+                           [u[0] for u in g]])
+        if not places:
             return
-        found.sort(key=lambda t: -t[0])
-        names = [n for _, n in found[:EDGE_LOOK_MAX]]
-        more = len(found) - len(names)
+        places.sort(key=lambda p: -p[2])
+
+        def name(p: list) -> str:
+            ids = ", ".join(str(i) for i in p[4])
+            if p[3].startswith("skin_rebuild"):
+                return p[3] + (f" with heals {ids}" if ids else "")
+            return p[3] + (f" (heals {ids})" if len(p[4]) > 1 else f" (heal {ids})")
+
+        names = [name(p) for p in places[:EDGE_LOOK_MAX]]
+        more = len(places) - len(names)
         node.warnings = [*node.warnings, "look closely: " + ", ".join(names)
                          + (f" and {more} more" if more else "")
                          + " lie on an edge of light, where a heal or rebuild can leave a "

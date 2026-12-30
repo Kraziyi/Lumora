@@ -1233,18 +1233,29 @@ def test_heals_and_rebuild_areas_on_an_edge_of_light_are_named():
 
 
 def test_session_asks_for_a_close_look_at_heals_on_an_edge(portrait_session, monkeypatch):
-    """... and the session names them, largest first, at most EDGE_LOOK_MAX."""
+    """... and the session names them as places to look at, largest first: heals inside
+    a rebuild area go with it and heals that overlap go together (9369: 24 on the edge,
+    16 named, and three faint rims hid in "8 more" inside the first rebuild area), at
+    most EDGE_LOOK_MAX places, numbered as in the heals view."""
     import lumora.single.heal as heal_mod
+    import lumora.single.skin_rebuild as rebuild_mod
     from lumora.ai.session import EDGE_LOOK_MAX
 
     s, truth = portrait_session
-    calls = iter(range(1, 100))
-    monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: next(calls))
-    spots = [{"points": [[0.40 + 0.005 * i, 0.5]], "radius": 0.003, "by": "ai"}
-             for i in range(EDGE_LOOK_MAX + 2)]
-    n = s.tweak({"heal": spots})
-    look = [w for w in n.warnings if w.startswith("look closely")]
-    assert len(look) == 1 and "and 2 more" in look[0]
-    last = f"({spots[-1]['points'][0][0]:.4f}, 0.5000)"
-    assert look[0].startswith(f"look closely: heal {last}")  # largest first
-    assert "(0.4000," not in look[0] and "(0.4050," not in look[0]
+    w = s.frame().data.shape[1]
+    monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: 4)
+    monkeypatch.setattr(rebuild_mod, "rebuild_by_an_edge", lambda img, areas: [False])
+    apart = [{"points": [[0.20 + 0.02 * i, 0.5]], "radius": 0.002, "by": "ai"}
+             for i in range(EDGE_LOOK_MAX + 1)]
+    pair = [{"points": [[0.5, 0.3]], "radius": 0.002, "by": "ai"},
+            {"points": [[0.5 + 3 / w, 0.3]], "radius": 0.002, "by": "ai"}]
+    inside = [{"points": [[0.6, 0.7]], "radius": 0.002, "by": "ai"}]
+    n = s.tweak({"heal": apart + pair + inside, "retouch.skin_rebuild": [
+        {"x": 0.6, "y": 0.7, "radius": 0.03}]})
+    look = [x for x in n.warnings if x.startswith("look closely")]
+    assert len(look) == 1, n.warnings
+    k = len(apart)
+    first = look[0].split(": ", 1)[1]
+    assert first.startswith(f"skin_rebuild (0.6000, 0.7000) with heals {k + 3}")
+    assert f"(heals {k + 1}, {k + 2})" in look[0]  # the pair is one place
+    assert "and 3 more" in look[0]  # 1 area + 1 pair + 17 apart = 19 places, 16 named
