@@ -207,15 +207,12 @@ def _region_strength(regions: dict[str, float], get, masks: dict[str, np.ndarray
     return out
 
 
-def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
-                      amount: float, regions: dict[str, float] | None = None) -> np.ndarray:
-    if amount <= 0:
-        return img
+def refine_skin(img: np.ndarray, masks: dict[str, np.ndarray], fs: float):
+    """What the skin steps work on: log2 luminance, the face's skin (small holes filled,
+    thin hairs by the brows and the hair left out), its surfaces split at hard outlines
+    and a getter of masks at this image's size."""
     h, w = img.shape[:2]
-    fs = face_size_px(masks, current_region(h, w).full_w)
-    if fs is None or "skin" not in (masks or {}):
-        warnings.warn("skin_refine skipped: needs the 'skin' and 'face' masks", stacklevel=3)
-        return img
+
     def get(k):
         return np.clip(sample_resized(np.asarray(masks[k], np.float32), h, w), 0, 1)
     ly = np.log2(np.maximum(luminance(img), 1e-6)).astype(np.float32)
@@ -233,6 +230,19 @@ def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
     # the face only: hands, neck and shoulders keep their own texture (9362: knuckles)
     skin = _filled(get("skin"), face, ly, fs) * keep * face
     parts = _surfaces(ly, skin, fs)  # never across a hard outline (a finger on the face)
+    return ly, skin, parts, get
+
+
+def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
+                      amount: float, regions: dict[str, float] | None = None) -> np.ndarray:
+    if amount <= 0:
+        return img
+    h, w = img.shape[:2]
+    fs = face_size_px(masks, current_region(h, w).full_w)
+    if fs is None or "skin" not in (masks or {}):
+        warnings.warn("skin_refine skipped: needs the 'skin' and 'face' masks", stacklevel=3)
+        return img
+    ly, skin, parts, get = refine_skin(img, masks, fs)
     fine, mid, base = _bands(ly, skin, fs, parts)
     sig_r = max(1.0, ROUGH * fs)
     rms = np.sqrt(np.maximum(_pblur(fine * fine, skin, sig_r, parts), 0))
