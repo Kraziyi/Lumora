@@ -1132,3 +1132,25 @@ def test_session_names_rebuild_areas_off_the_skin(portrait_session):
     cheek = lm["nose"][1] + 0.08
     n2 = s.tweak({"retouch.skin_rebuild": [{"x": ex, "y": cheek, "radius": 0.02}]})
     assert not any("skin_rebuild" in w for w in n2.warnings), n2.warnings
+
+
+@pytest.mark.parametrize("soft", [4.0, 8.0])
+def test_an_ai_heal_wider_than_a_mole_on_an_edge_leaves_no_disc(soft):
+    """9390 nose bridge (2026 batch): the AI gave a 9 px mole on the soft light/shade edge
+    a 12 px heal, grown further to the shade beside it; healed in place, the whole circle
+    was evened out, the edge inside it too: a round disc with a darker rim. By an edge an
+    AI heal is no wider than the mark, and the edge round it stays as it was."""
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    tilt = (xx - c) * 0.93 - (yy - c) * 0.37  # across the edge
+    clean = _skin_patch(n) * (1 - 0.6 / (1 + np.exp(np.clip(tilt / soft, -50, 50))))[
+        ..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    marked = clean * np.exp(-0.5 * np.exp(-d2 / (2 * 2.5 ** 2)))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=12.4 / n,
+                                                    by="ai")])
+    lt = cv2.GaussianBlur(np.log(luminance(clean)), (0, 0), 1.5)
+    lo = cv2.GaussianBlur(np.log(luminance(out)), (0, 0), 1.5)
+    assert np.abs(lo - lt)[d2 <= 3 ** 2].max() < 0.1  # the mole is gone
+    assert np.abs(lo - lt)[(d2 > 6 ** 2) & (d2 <= 30 ** 2)].max() < 0.05  # no disc
