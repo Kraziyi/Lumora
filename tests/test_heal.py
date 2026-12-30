@@ -141,3 +141,28 @@ def test_a_heal_with_only_spotted_sources_still_heals():
     out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=r / n,
                                                     by="user")])
     assert np.abs(out - marked).max() > 0.01  # healed
+
+
+def test_a_heal_does_not_copy_a_faint_dot_either():
+    """IMG_6115 (2026 batch): the dot in the source was faint (0.08 log), no deeper than
+    some clean skin's grain, but plain beside the skin round the hole. A source that
+    matches about as well and holds none is taken instead."""
+    n, r = 200, 8
+    rng = np.random.default_rng(3)
+    clean = (np.array([0.30, 0.17, 0.11], np.float32)
+             * rng.normal(1, 0.01, (n, n, 1))).astype(np.float32)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    r_px = round(r * 1.2)
+    marked = clean.copy()
+    for k in range(16):
+        a = 2 * np.pi * k / 16
+        if k != 8:
+            x, y = c + 2.5 * r_px * np.cos(a), c + 2.5 * r_px * np.sin(a)
+            marked *= np.exp(-0.12 * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / 4.5))[..., None]
+    marked *= np.exp(-0.5 * np.exp(-((xx - c) ** 2 + (yy - c) ** 2) / 8.0))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=r / n,
+                                                    by="user")])
+    low = lambda x: cv2.GaussianBlur(np.log(luminance(x)), (0, 0), 1.0)  # noqa: E731
+    hole = (xx - c) ** 2 + (yy - c) ** 2 <= r_px ** 2
+    assert (low(out) - low(clean))[hole].min() > -0.025
