@@ -186,3 +186,39 @@ def test_coverage_says_how_much_of_an_area_is_on_the_skin():
         [cx, cy])[:, None, None]) < r, 0.3, masks["skin"]).astype(np.float32))
     assert rebuild_coverage([cheek], cut, N, N)[0] < ON_SKIN
     assert rebuild_coverage([cheek], None, N, N) == [None]
+
+
+def test_a_lit_fields_sparkle_keeps_its_colour_and_texture():
+    """e0e73 temple (2026 batch): an area on the light/shade edge over a pit, the lit side
+    sparkling, left a flat grey-pink disc with the median's cells in it. The colour was
+    rebuilt from the median everywhere, not only under the bumps, so the skin's own
+    fine colour went, and one texture spread for both sides of the edge (the shade's
+    calm one) clipped the lit sparkle. Skin between the bumps keeps its colour, and each
+    side keeps its own texture."""
+    img, clean, truth, masks, (cx, cy, r), _ = _scene()
+    rng = np.random.default_rng(11)
+    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
+    skin = truth["skin"]
+    lit = (xx < cx - 0.03 * FS) & skin
+    # the skin's own colour at pore scale, and a coarse sparkle on the lit side only
+    hue = cv2.GaussianBlur(rng.normal(0, 1, (N, N)).astype(np.float32), (0, 0), 1.0)
+    hue = 0.04 * hue / hue.std() * skin
+    spark = cv2.GaussianBlur(rng.normal(0, 1, (N, N)).astype(np.float32), (0, 0), 1.0)
+    spark = 0.25 * spark / spark.std() * lit
+    tint = np.stack([np.exp(hue + spark), np.exp(spark), np.exp(-hue + spark)], -1)
+    img, clean = (img * tint).astype(np.float32), (clean * tint).astype(np.float32)
+    out = _rebuilt(img, masks, _area(cx, cy, r))
+    d = np.hypot(xx - cx, yy - cy)
+    inner = (d < 0.7 * r) & skin & (np.abs(xx - cx) > 0.03 * FS)
+
+    def fine(x):
+        return x - cv2.GaussianBlur(x, (0, 0), 0.003 * FS)
+
+    def rg(x):
+        return np.log(np.maximum(x[..., 0], 1e-6) / np.maximum(x[..., 1], 1e-6))
+
+    colour = float(fine(rg(out))[inner].std()) / float(fine(rg(clean))[inner].std())
+    assert colour > 0.7, "the skin's own colour went flat"
+    on = inner & lit
+    texture = float(fine(_ly(out))[on].std()) / float(fine(_ly(clean))[on].std())
+    assert texture > 0.7, "the lit sparkle was clipped"
