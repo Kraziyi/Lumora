@@ -488,7 +488,11 @@ def _fringe(ly_img: np.ndarray, f: _Frame, eyes: np.ndarray, like: np.ndarray
     jaa, jbb, jab = (cv2.GaussianBlur(v, (0, 0), sa) for v in (ga * ga, gb * gb, ga * gb))
     coh = np.sqrt((jaa - jbb) ** 2 + 4 * jab ** 2) / np.maximum(jaa + jbb, 1e-12)
     across = jaa / np.maximum(jaa + jbb, 1e-12)  # strands down the face: light varies across
-    strands = cv2.GaussianBlur(coh * across, (0, 0), max(1.0, FRINGE_SMOOTH * iod))
+    # many strands: light rises and falls across them; a single step of light (the sun's
+    # edge down a temple) rises one way only
+    many = 1 - np.abs(cv2.GaussianBlur(ga, (0, 0), sa)) / np.maximum(
+        cv2.GaussianBlur(np.abs(ga), (0, 0), sa), 1e-12)
+    strands = cv2.GaussianBlur(coh * across * many, (0, 0), max(1.0, FRINGE_SMOOTH * iod))
     # in the face's own frame, columns down the face, 1 px apart
     wx, wy = FRINGE_REACH
     nc, nr = max(2, int(2 * wx * iod)), max(2, int((wy + FRINGE_LOW) * iod))
