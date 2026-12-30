@@ -78,6 +78,7 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
     out = np.array(img, np.float32, copy=True)
     h, w = out.shape[:2]
     holes = []
+    marks = [(x * w, y * h, max(2.0, s.radius * w * 1.2)) for s in spots for x, y in s.points]
     for s in spots:
         r = max(2, int(round(s.radius * w * 1.2)))
         if s.by == "ai" and s.type == "spot" and len(s.points) == 1:
@@ -88,10 +89,20 @@ def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
             edge = _by_an_edge(out, s, grown)
             if grown > r or edge:
                 s = s.model_copy(update={"by": "blemish"})
-            r = grown
-            if edge and (_rim_darkening(out, s, r) > AI_RIM_DARKEN_MAX
-                         or _on_a_crease(out, s, r)):
+            if edge and (_rim_darkening(out, s, grown) > AI_RIM_DARKEN_MAX
+                         or _on_a_crease(out, s, grown)):
                 continue  # it would move light, not take out a mark (see ai_heal_refused)
+            dot = _small_dark_dot(out, s, r) if edge else None
+            if dot is not None:
+                # healed in place, a disc wider than a small dark dot evens out the edge
+                # inside it (9390 nose bridge): heal no more than the dot, copied along
+                # the edge where the edge runs on straight enough to match the ring
+                r = min(grown, dot)
+                src = _along_the_edge(out, s, r, marks)
+                if src is not None:
+                    s = s.model_copy(update={"by": "ai", "source": src})
+            else:
+                r = grown
         pts = [(int(round(x * w)), int(round(y * h))) for x, y in s.points]
         for piece in _pieces(pts, 3 * r):
             holes.append((s, r, piece, _hole((h, w), piece, r)))
@@ -350,6 +361,114 @@ def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
     a3 = np.stack([xx[fit], yy[fit], np.ones(int(fit.sum()), np.float32)], 1)
     step = np.abs(y[fit] - a3 @ np.linalg.lstsq(a3, y[fit], rcond=None)[0])
     return float(np.percentile(step, 90)) > HEAL_STEP
+
+
+MARK_FADE = 0.15  # share of its middle depth (over the skin round it) a mark's edge keeps
+MARK_FIT = 1.2  # a heal reaches this far past the mark's edge (its radius over the mark's)
+MARK_LONG = 2.2  # a mark this many times longer than wide is a strand or a line, not a dot
+MARK_FAINT = 0.12  # log: a mark shallower than this is a stain or a glow, not a dot
+
+
+def _small_dark_dot(out: np.ndarray, s: HealSpot, r: int) -> int | None:
+    """The radius a heal of a small, round, dark mark at `s` needs (at most `r`), or None
+    when the mark is not one: bright (a glint's warm glow reaches past its core, 9369),
+    long (a hair strand, 9362) or faint (a stain). The mark is what a grey closing of
+    radius `r` takes away, and its edge where the median round it falls to MARK_FADE of
+    its middle depth; a step of light is not taken away, so an edge beside it does not
+    count."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    pad = 3 * r + 3
+    x0, x1 = max(0, int(cx - pad)), min(w, int(cx + pad) + 1)
+    y0, y1 = max(0, int(cy - pad)), min(h, int(cy + pad) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    y = cv2.GaussianBlur(y, (0, 0), 1.0)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    d = np.hypot(xx - cx, yy - cy)
+    core = d <= 1.5
+    rim = (d > r) & (d <= 1.5 * r)
+    if not core.any() or not rim.any():
+        return None
+    dark = cv2.morphologyEx(y, cv2.MORPH_CLOSE, k) - y
+    bright = y - cv2.morphologyEx(y, cv2.MORPH_OPEN, k)
+    if np.median(dark[core]) < np.median(bright[core]):
+        return None
+    base = float(np.median(dark[rim]))
+    peak = float(np.median(dark[core])) - base
+    if peak < MARK_FAINT:
+        return None
+    m = np.clip(dark - base, 0, None) * (d <= r)
+    m = m * (m > 0.3 * peak)
+    tot = float(m.sum())
+    mx, my = float((m * xx).sum()) / tot, float((m * yy).sum()) / tot
+    sxy = float((m * (xx - mx) * (yy - my)).sum()) / tot
+    lo, hi = np.linalg.eigvalsh(np.array([[float((m * (xx - mx) ** 2).sum()) / tot, sxy],
+                                          [sxy, float((m * (yy - my) ** 2).sum()) / tot]]))
+    if hi > MARK_LONG ** 2 * max(lo, 1e-6):
+        return None
+    for rr in range(1, r + 1):
+        band = (d > rr) & (d <= rr + 1)
+        if band.any() and float(np.median(dark[band])) - base <= MARK_FADE * peak:
+            return max(2, min(r, int(np.ceil(MARK_FIT * (rr + 0.5)))))
+    return r
+
+
+ALONG_FROM, ALONG_TO = 1.5, 4.0  # how far (heal radii) along the edge a source may lie
+ALONG_MATCH = 0.12  # ring mismatch (share of the light step across it) a source may have
+
+
+def _along_the_edge(out: np.ndarray, s: HealSpot, r: int,
+                    marks: Sequence[tuple[float, float, float]]
+                    ) -> tuple[float, float] | None:
+    """A source offset (in image fractions) for a mark by an edge of light: the spot
+    shifted along the edge whose ring (r to 2.2 r) best matches the mark's own ring in
+    smooth light, or None when none does within ALONG_MATCH of the step across the ring
+    (the edge turns, #8 on 9369) or every place holds another mark."""
+    h, w = out.shape[:2]
+    cx, cy = s.points[0][0] * w, s.points[0][1] * h
+    reach = int(np.ceil(ALONG_TO * r + 2.2 * r)) + 3
+    x0, x1 = max(0, int(cx - reach)), min(w, int(cx + reach) + 1)
+    y0, y1 = max(0, int(cy - reach)), min(h, int(cy + reach) + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    y = np.log(np.maximum(luminance(out[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+    low = cv2.GaussianBlur(y, (0, 0), max(1.0, r / 2))
+    yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+    ring = (np.hypot(xx - cx, yy - cy) > r) & (np.hypot(xx - cx, yy - cy) <= 2.2 * r)
+    gx = cv2.Sobel(low, cv2.CV_32F, 1, 0)
+    gy = cv2.Sobel(low, cv2.CV_32F, 0, 1)
+    j11, j22, j12 = (float((gx * gx)[ring].sum()), float((gy * gy)[ring].sum()),
+                     float((gx * gy)[ring].sum()))
+    th = 0.5 * np.arctan2(2 * j12, j11 - j22)
+    nx, ny = float(np.cos(th)), float(np.sin(th))
+    tx, ty = -ny, nx
+    step = float(np.percentile(low[ring], 90) - np.percentile(low[ring], 10))
+    ry, rx = np.nonzero(ring)
+    want = low[ry, rx]
+    best, best_cost = None, np.inf
+    for sign in (1, -1):
+        for dist in np.arange(ALONG_FROM * r, ALONG_TO * r + 0.5, 1.0):
+            for side in (-1, 0, 1):
+                dx = int(round(sign * dist * tx + side * nx))
+                dy = int(round(sign * dist * ty + side * ny))
+                sy, sx = ry + dy, rx + dx
+                if (sy.min() < 0 or sx.min() < 0 or sy.max() >= y1 - y0
+                        or sx.max() >= x1 - x0):
+                    continue
+                px, py = cx + dx, cy + dy
+                if any(np.hypot(mx - px, my - py) < mr + r
+                       for mx, my, mr in marks if np.hypot(mx - cx, my - cy) > 0.5):
+                    continue
+                d = low[sy, sx] - want
+                cost = float(np.sqrt(np.mean((d - d.mean()) ** 2)) + abs(d.mean()))
+                if cost < best_cost:
+                    best, best_cost = (dx, dy), cost
+    if best is None or best_cost > ALONG_MATCH * max(step, 0.05):
+        return None
+    return best[0] / w, best[1] / h
 
 
 def _mark_reach(out: np.ndarray, s: HealSpot, r: int) -> int:
