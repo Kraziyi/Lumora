@@ -479,6 +479,15 @@ pores' dark holes and bright glints, and the speckle of oily glare.
 smoothed or rebuilt patch back a clear texture. The grain is drawn from whole-image
 coordinates, so tiles agree.
 
+## Kept moles
+
+Heals leave a kept mole alone (`keep_moles`), but the skin steps (skin_refine, pore_refine,
+micro dodge and burn, colour evening, skin_rebuild) still fade it: on 9476 a mole the
+photographer wanted kept went from 44 to 37 levels. `retouch.keep_marks` (up to 32
+`[x, y, radius]`, 0..1 of the width, radius at most 0.02) cuts a soft hole at each mark in the
+face, skin and face-part masks, so those steps leave it as it is. Use detect_blemishes'
+`kept_moles` for the points.
+
 ## A hand on the face
 
 The face and skin masks take a hand or finger lying over the face for face, so the face's

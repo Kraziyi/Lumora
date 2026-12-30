@@ -120,7 +120,9 @@ def portrait_guide() -> str:
                  "patches): mark just the field in retouch.skin_rebuild ({x, y, radius} in "
                  "0..1 of the width, never over an eye, brow, lips or the hairline). Then "
                  "edit_face_closeups at 100 % for "
-                 "seams from evening, folds or dodge and burn. Body skin only with "
+                 "seams from evening, folds or dodge and burn. A mole kept (kept_moles, "
+                 "or one the photographer wants) goes in retouch.keep_marks ([x, y, radius]) "
+                 "or the skin steps fade it. Body skin only with "
                  "retouch.blemish_body true.")
     lines.append("Each turn: tone.exposure_ev is the total, not a step (send the parent's "
                  "value plus your change, or use deltas); local adjustments add up over "

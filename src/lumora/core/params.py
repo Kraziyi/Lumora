@@ -357,6 +357,12 @@ class RetouchParams(BaseModel):
                                                  description=(
         "Points (x, y in 0..1) where spots found by blemish_removal / stray_hair_removal "
         "are left alone, e.g. a spot the close-ups show is not on skin"))
+    keep_marks: list[tuple[float, float, float]] = Field(
+        default_factory=list, max_length=32, description=(
+        "Marks the skin steps leave as they are: [x, y, radius] in 0..1 (radius of the "
+        "width, at most 0.02) on each mole or beauty mark kept (detect_blemishes' "
+        "kept_moles). Heals already leave a kept mole; skin_refine, pore_refine, dodge "
+        "and burn, colour evening and skin_rebuild would still fade it"))
     not_face: list[Outline] = Field(
         default_factory=list, max_length=4, description=(
         "Outlines (3-16 points x, y in 0..1 each) drawn round a hand or finger lying over a "

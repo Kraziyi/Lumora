@@ -603,6 +603,10 @@ def render(img: np.ndarray, params: EditParams,
         from lumora.masks.portrait import without_not_face
 
         masks = without_not_face(img, masks, p.retouch.not_face)
+    if masks and p.retouch.keep_marks:  # kept moles: the skin steps leave them
+        from lumora.masks.portrait import without_marks
+
+        masks = without_marks(masks, p.retouch.keep_marks)
     img = repair_source(img, p, masks)
     if masks and p.lens != type(p.lens)():
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}

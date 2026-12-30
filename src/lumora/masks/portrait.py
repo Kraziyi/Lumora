@@ -609,6 +609,36 @@ def _snap_area(img: np.ndarray, poly: np.ndarray, band: float) -> np.ndarray:
     return out
 
 
+KEEP_MAX_RADIUS = 0.02  # of the width: a kept mark's hole in the skin steps' masks
+KEEP_FEATHER = 0.5  # the hole fades out over this share of its radius past it
+
+
+def without_marks(masks: dict[str, np.ndarray], marks: list[tuple[float, float, float]]
+                  ) -> dict[str, np.ndarray]:
+    """`masks` with a soft hole at each kept mark ([x, y, radius] in 0..1 of the width) in
+    the face, the skin and the face's parts, so the skin steps leave a kept mole as it is
+    (9476: the skin steps faded the man's mole by the eye from 44 to 37 levels; the Mac
+    cut it out of its own mask by hand). Masks are returned at their own size; others
+    are the same arrays."""
+    if not marks:
+        return masks
+    out = dict(masks)
+    for name in FACE_KEYS:
+        if name not in masks:
+            continue
+        m = np.asarray(masks[name], np.float32)
+        h, w = m.shape[:2]
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        keep = np.ones((h, w), np.float32)
+        for x, y, r in marks:
+            rad = max(1.0, min(r, KEEP_MAX_RADIUS) * w)
+            d = np.hypot(xx + 0.5 - x * w, yy + 0.5 - y * h)
+            t = np.clip((d - rad) / (KEEP_FEATHER * rad + 1.0), 0, 1)
+            keep = np.minimum(keep, t * t * (3 - 2 * t))
+        out[name] = (m * keep).astype(np.float32)
+    return out
+
+
 def without_not_face(img: np.ndarray, masks: dict[str, np.ndarray],
                      areas: list[list[tuple[float, float]]], fs: float | None = None
                      ) -> dict[str, np.ndarray]:
