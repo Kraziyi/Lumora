@@ -121,3 +121,23 @@ def test_a_heal_does_not_copy_a_spot_in_its_source():
     low = lambda x: cv2.GaussianBlur(np.log(luminance(x)), (0, 0), 1.0)  # noqa: E731
     hole = (xx - c) ** 2 + (yy - c) ** 2 <= r_px ** 2
     assert (low(out) - low(clean))[hole].min() > -0.1
+
+
+def test_a_heal_with_only_spotted_sources_still_heals():
+    """... and where every source holds a spot, the best match is still taken: the heal
+    is never left undone."""
+    n, r = 200, 8
+    rng = np.random.default_rng(3)
+    clean = (np.array([0.30, 0.17, 0.11], np.float32)
+             * rng.normal(1, 0.015, (n, n, 1))).astype(np.float32)
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    dots = np.zeros((n, n), np.float32)
+    for gy in range(4, n, 9):  # spots everywhere
+        for gx in range(4, n, 9):
+            dots += np.exp(-((xx - gx) ** 2 + (yy - gy) ** 2) / (2 * 1.5 ** 2))
+    c = n / 2
+    marked = clean * np.exp(-0.4 * dots - 1.0 * np.exp(-((xx - c) ** 2 + (yy - c) ** 2)
+                                                         / (2 * 3.0 ** 2)))[..., None]
+    out = heal(marked.astype(np.float32), [HealSpot(points=[(0.5, 0.5)], radius=r / n,
+                                                    by="user")])
+    assert np.abs(out - marked).max() > 0.01  # healed

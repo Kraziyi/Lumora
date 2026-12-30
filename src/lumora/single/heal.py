@@ -74,6 +74,7 @@ def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, in
     limit = max(SOURCE_SPOT, SOURCE_SPOT_CALM * calm)
     inner = hole[y0:y1, x0:x1] > 0
     best, best_cost = (0, 0), np.inf
+    spotted, spotted_cost = (0, 0), np.inf
     for dist in (2.5 * r, 3.5 * r, 5 * r):
         for k in range(16):
             a = 2 * np.pi * k / 16
@@ -82,14 +83,17 @@ def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, in
                 continue
             if avoid[y0 + dy:y1 + dy, x0 + dx:x1 + dx][hole[y0:y1, x0:x1] > 0].any():
                 continue
-            sp = spots[y0 + dy - ay0:y1 + dy - ay0, x0 + dx - ax0:x1 + dx - ax0][inner]
-            if sp.size and float(sp.max()) > limit:
-                continue  # it would paste a spot of its own
             src = low[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
             cost = float(((src[ring] - tgt[ring]) ** 2).mean()) * (1 + 0.02 * dist / r)
+            sp = spots[y0 + dy - ay0:y1 + dy - ay0, x0 + dx - ax0:x1 + dx - ax0][inner]
+            if sp.size and float(sp.max()) > limit:
+                # it would paste a spot of its own: only if every source would
+                if cost < spotted_cost:
+                    spotted, spotted_cost = (dx, dy), cost
+                continue
             if cost < best_cost:
                 best, best_cost = (dx, dy), cost
-    return best
+    return best if np.isfinite(best_cost) else spotted
 
 
 def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
