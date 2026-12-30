@@ -88,6 +88,34 @@ def _on_skin(skin: np.ndarray, face: np.ndarray, close: int) -> np.ndarray:
     return np.maximum(skin, cv2.morphologyEx(skin, cv2.MORPH_CLOSE, se) * (face > 0.5))
 
 
+EDGE_STEP = 0.5  # log2: light across an area's ring spreading this far is an edge of it
+
+
+def rebuild_by_an_edge(img: np.ndarray, areas: Sequence[SkinRebuildArea]) -> list[bool]:
+    """For each area, whether an edge of light runs through it (its ring's smooth light
+    spreads EDGE_STEP or more, p90 - p10): rebuilt there, e0e73's temple area left a flat
+    disc, so such areas are named for a closer look."""
+    h, w = img.shape[:2]
+    out = []
+    for a in areas:
+        r = a.radius * w
+        cx, cy = a.x * w, a.y * h
+        pad = int(1.5 * r) + 2
+        x0, x1 = int(max(0, cx - pad)), int(min(w, cx + pad + 1))
+        y0, y1 = int(max(0, cy - pad)), int(min(h, cy + pad + 1))
+        if x1 - x0 < 4 or y1 - y0 < 4 or a.strength <= 0:
+            out.append(False)
+            continue
+        ly = np.log2(np.maximum(luminance(img[y0:y1, x0:x1]), 1e-6)).astype(np.float32)
+        ly = cv2.GaussianBlur(ly, (0, 0), max(1.0, r / 6))
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        d = np.hypot(xx + 0.5 - cx, yy + 0.5 - cy) / max(r, 1.0)
+        ring = (d > 0.6) & (d <= 1.4)
+        out.append(bool(ring.any()) and float(np.percentile(ly[ring], 90)
+                                             - np.percentile(ly[ring], 10)) >= EDGE_STEP)
+    return out
+
+
 def rebuild_coverage(areas: Sequence[SkinRebuildArea], masks: dict[str, np.ndarray] | None,
                      h: int, w: int) -> list[float | None]:
     """Per area, the share of its middle (where it rebuilds at full strength) that is on

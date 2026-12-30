@@ -56,6 +56,7 @@ SESSION_VERSION = "lumora.session/3"
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
+EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
 NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync"]
@@ -438,6 +439,9 @@ class EditSession:
             self._report_ai_heals_left_undone(node)
         if node.params.retouch.skin_rebuild:
             self._report_rebuild_off_skin(node)
+        if node.params.retouch.skin_rebuild or any(
+                hs.by == "ai" and hs.type == "spot" for hs in node.params.heal):
+            self._report_edge_prints(node)
         if node.params.deblur.amount > 0:
             self._resolve_deblur(node)
         g = node.params.ground
@@ -739,6 +743,37 @@ class EditSession:
             node.warnings = [*node.warnings, "heal: AI spot(s) at " + ", ".join(undone)
                              + " left undone: they lie by an edge of light or of hair, and "
                              "a heal would move it (a dark patch, hair pulled in)"]
+
+    def _report_edge_prints(self, node: Node) -> None:
+        """Name the AI heals and skin_rebuild areas that lie on an edge of light, largest
+        first: there a heal or a rebuild can leave a round print (9390 nose bridge, 9369
+        cheek, e0e73 temple) that no measure tells from a good one, so the AI is to look at
+        exactly these, enlarged with raised contrast."""
+        from lumora.single.heal import ai_heal_by_an_edge
+        from lumora.single.skin_rebuild import rebuild_by_an_edge
+
+        img = self.frame().data
+        w = img.shape[1]
+        found = []
+        for hs in node.params.heal:
+            r = ai_heal_by_an_edge(img, hs)
+            if r is not None:
+                found.append((r, f"heal ({hs.points[0][0]:.4f}, {hs.points[0][1]:.4f})"))
+        areas = node.params.retouch.skin_rebuild
+        for a, on in zip(areas, rebuild_by_an_edge(img, areas), strict=True):
+            if on:
+                found.append((a.radius * w, f"skin_rebuild ({a.x:.4f}, {a.y:.4f})"))
+        if not found:
+            return
+        found.sort(key=lambda t: -t[0])
+        names = [n for _, n in found[:EDGE_LOOK_MAX]]
+        more = len(found) - len(names)
+        node.warnings = [*node.warnings, "look closely: " + ", ".join(names)
+                         + (f" and {more} more" if more else "")
+                         + " lie on an edge of light, where a heal or rebuild can leave a "
+                         "round print (a disc evened out, or with its own rim): view each "
+                         "enlarged with raised contrast and move, shrink or drop it if it "
+                         "shows"]
 
     def _report_rebuild_off_skin(self, node: Node) -> None:
         """Name the skin_rebuild areas that lie mostly off the skin mask: the rebuild

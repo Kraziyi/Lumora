@@ -1206,3 +1206,45 @@ def test_only_a_small_round_dark_dot_by_an_edge_is_healed_at_its_size():
     assert shape(-0.06 * np.exp(-d2 / (2 * 6.0 ** 2))) is None  # a faint stain
     size = shape(-0.5 * np.exp(-d2 / (2 * 2.5 ** 2)))
     assert size is not None and 4 <= size <= 9
+
+
+def test_heals_and_rebuild_areas_on_an_edge_of_light_are_named():
+    """2026 batch: round prints by an edge of light (9390 nose bridge, 9369 cheek, e0e73
+    temple) went unseen, and no measure tells them from good heals (190 heals measured).
+    The heals and rebuild areas that lie on an edge are named for a closer look; on flat
+    skin nothing is."""
+    from lumora.core.params import SkinRebuildArea
+    from lumora.single.heal import ai_heal_by_an_edge
+    from lumora.single.skin_rebuild import rebuild_by_an_edge
+
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    flat = _skin_patch(n)
+    edge = flat * (1 - 0.6 / (1 + np.exp(np.clip((xx - c) / 4.0, -50, 50))))[..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    spot = HealSpot(points=[(0.5, 0.5)], radius=12 / n, by="ai")
+    mark = np.exp(-0.5 * np.exp(-d2 / (2 * 2.5 ** 2)))[..., None]
+    assert ai_heal_by_an_edge((edge * mark).astype(np.float32), spot) is not None
+    assert ai_heal_by_an_edge((flat * mark).astype(np.float32), spot) is None
+    area = SkinRebuildArea(x=0.5, y=0.5, radius=15 / n)
+    assert rebuild_by_an_edge(edge, [area]) == [True]
+    assert rebuild_by_an_edge(flat, [area]) == [False]
+
+
+def test_session_asks_for_a_close_look_at_heals_on_an_edge(portrait_session, monkeypatch):
+    """... and the session names them, largest first, at most EDGE_LOOK_MAX."""
+    import lumora.single.heal as heal_mod
+    from lumora.ai.session import EDGE_LOOK_MAX
+
+    s, truth = portrait_session
+    calls = iter(range(1, 100))
+    monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: next(calls))
+    spots = [{"points": [[0.40 + 0.005 * i, 0.5]], "radius": 0.003, "by": "ai"}
+             for i in range(EDGE_LOOK_MAX + 2)]
+    n = s.tweak({"heal": spots})
+    look = [w for w in n.warnings if w.startswith("look closely")]
+    assert len(look) == 1 and "and 2 more" in look[0]
+    last = f"({spots[-1]['points'][0][0]:.4f}, 0.5000)"
+    assert look[0].startswith(f"look closely: heal {last}")  # largest first
+    assert "(0.4000," not in look[0] and "(0.4050," not in look[0]

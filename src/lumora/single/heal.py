@@ -342,6 +342,22 @@ def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
                                            or _on_a_crease(img, s, grown))
 
 
+def ai_heal_by_an_edge(img: np.ndarray, s: HealSpot) -> int | None:
+    """The radius (px) `heal` heals AI spot `s` with when it lies by an edge of light and
+    is healed (not refused), else None. Such a heal can leave a round print, a disc
+    evened out or with its own rim (9390 #0, 9369 #18, #19); no measure tells those from
+    the good ones (the Mac's 190 heals), so they are named for a closer look."""
+    if s.by != "ai" or s.type != "spot" or len(s.points) != 1:
+        return None
+    w = img.shape[1]
+    r = max(2, int(round(s.radius * w * 1.2)))
+    grown = _mark_reach(img, s, r)
+    if not _by_an_edge(img, s, grown) or ai_heal_refused(img, s):
+        return None
+    dot = _small_dark_dot(img, s, r)
+    return min(grown, dot) if dot is not None else grown
+
+
 def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:
     """Whether the ring a heal of radius `r` rebuilds from crosses a hard edge of light."""
     h, w = out.shape[:2]

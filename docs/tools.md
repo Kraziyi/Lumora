@@ -458,6 +458,11 @@ most 0.06 of the width, optional `strength`).
   redness goes.
 - The area fades out over its outer third. It runs with the heals, on the whole frame.
 - Mark only the field. Never cover an eye, a brow, the lips or the hairline.
+- The session names, largest first (at most 16), the AI heals and the rebuild areas that lie on
+  an edge of light ("look closely: ..."). There a heal or a rebuild can leave a round print: a
+  disc evened out or with its own rim. No measure tells those from good ones (190 real heals
+  measured), so look at exactly these enlarged with raised contrast, and move, shrink or drop
+  any that shows.
 
 ## Pores and skin grain
 
