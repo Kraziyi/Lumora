@@ -464,6 +464,7 @@ def _skin_colour(img: np.ndarray, sample: np.ndarray, lit_zone: np.ndarray | Non
 
 
 FRINGE_AROUND = 0.11  # IOD: how far round the strands' direction is taken
+FRINGE_MANY = 0.25  # light rising and falling across this share of the strands is many
 FRINGE_SMOOTH = 0.15  # IOD: ... and the strand map smoothed
 FRINGE_STRANDS = 0.45  # straight and down the face this much: hair, not skin
 FRINGE_RUN = 0.15  # IOD: a column of strands at least this long counts
@@ -490,8 +491,11 @@ def _fringe(ly_img: np.ndarray, f: _Frame, eyes: np.ndarray, like: np.ndarray
     across = jaa / np.maximum(jaa + jbb, 1e-12)  # strands down the face: light varies across
     # many strands: light rises and falls across them; a single step of light (the sun's
     # edge down a temple) rises one way only
+    # (one way: about 0.03 on the turned head's sunlit temple; 0.3-1 over 9476's fringe,
+    # whose lower strands are few, so only a near-pure step is let go)
     many = 1 - np.abs(cv2.GaussianBlur(ga, (0, 0), sa)) / np.maximum(
         cv2.GaussianBlur(np.abs(ga), (0, 0), sa), 1e-12)
+    many = np.clip(many / FRINGE_MANY, 0, 1)
     strands = cv2.GaussianBlur(coh * across * many, (0, 0), max(1.0, FRINGE_SMOOTH * iod))
     # in the face's own frame, columns down the face, 1 px apart
     wx, wy = FRINGE_REACH
