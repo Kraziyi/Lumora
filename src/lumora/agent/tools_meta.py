@@ -23,7 +23,7 @@ def get_task_spec(inp: TaskSpecInput) -> dict[str, Any]:
     return external.task_spec(inp.task.partition("@")[0])
 
 
-@tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput,
+@tool("list_ai_tasks", "AI decisions: every one Lumora can delegate to a model.", NoInput,
       category="meta")
 def list_ai_tasks(inp: NoInput) -> list[str]:
     from lumora.ai.task import list_tasks
