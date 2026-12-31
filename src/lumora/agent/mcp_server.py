@@ -104,7 +104,7 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
     except Exception as e:  # noqa: BLE001 - the agent needs the kind of error, not only str(e)
         raise RuntimeError(f"{type(e).__name__}: {e}") from e
     files = [Path(p) for p in (result.get("images", []) if isinstance(result, dict) else [])]
-    send, skip = _inline(REGISTRY[name].name, [p for p in files if p.is_file()], policy)
+    send, skip = _inline(REGISTRY.current(name), [p for p in files if p.is_file()], policy)
     data, refused = [], None
     for path in send:
         try:

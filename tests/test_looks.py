@@ -146,7 +146,7 @@ def test_looks_can_start_from_another_state(photo):
     n = s.node(r["photos"][0]["variants"][0]["node"])
     assert n.parent == root.id and n.params.tone.exposure_ev != .5
     assert s.state.head == head.id
-    for bad in ({"from_node": "n99"}, {"images": [str(photo), str(photo) + "x"],
+    for bad in ({"from_node": "n99"}, {"files": [str(photo), str(photo) + "x"],
                                        "from_node": root.id}):
         assert "variants" not in str(REGISTRY["edit_looks"]({"files": [str(photo)], **bad}))
 
