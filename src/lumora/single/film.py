@@ -1,27 +1,102 @@
-"""Film simulation: per-stock tone curve + color matrix + grain + halation.
+"""Film simulation: per-stock tone curve + colour + halation, and film grain.
 
 Stocks are original Lumora looks described by parameters (not copies of vendor LUTs).
 Third-party Hald CLUTs can be loaded too; check each pack's licence before bundling.
+
+Grain and halation belong to the film, not to the pixels: their size is a share of the whole
+photo's long side, so a preview looks like the export seen at that size. A look rendered from
+a cut of the photo (a face close-up) has to say so with `photo_scale`.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import numpy as np
 
 from lumora.core.params import FilmParams
 
+# about, matrix (3x3, linear RGB, rows sum to 1 for neutral greys), toe + shoulder (curve)
 STOCKS: dict[str, dict] = {
-    # id: {matrix (3x3, linear RGB), toe, shoulder}
-    "warm-negative": {"matrix": [[1.06, -0.03, -0.03], [-0.02, 1.02, 0.0], [-0.02, -0.06, 1.08]],
+    "warm-negative": {"about": "warm colour negative: gentle contrast, lifted blacks, creamy "
+                               "highlights; people, everyday light",
+                      "matrix": [[1.06, -0.03, -0.03], [-0.02, 1.02, 0.0], [-0.02, -0.06, 1.08]],
                       "toe": 0.03, "shoulder": 0.85},
-    "cool-slide": {"matrix": [[1.10, -0.08, -0.02], [-0.04, 1.08, -0.04], [0.0, -0.04, 1.04]],
+    "cool-slide": {"about": "clean and slightly cool, a little more colour, black stays black",
+                   "matrix": [[1.10, -0.08, -0.02], [-0.04, 1.08, -0.04], [0.0, -0.04, 1.04]],
                    "toe": 0.0, "shoulder": 0.95},
-    "mono-classic": {"matrix": [[0.30, 0.59, 0.11]] * 3, "toe": 0.02, "shoulder": 0.9},
-    "faded-matte": {"matrix": [[0.96, 0.03, 0.01], [0.02, 0.96, 0.02], [0.03, 0.05, 0.92]],
+    "mono-classic": {"about": "classic black and white",
+                     "matrix": [[0.30, 0.59, 0.11]] * 3, "toe": 0.02, "shoulder": 0.9},
+    "faded-matte": {"about": "faded print: matte grey blacks, muted colour",
+                    "matrix": [[0.96, 0.03, 0.01], [0.02, 0.96, 0.02], [0.03, 0.05, 0.92]],
                     "toe": 0.07, "shoulder": 0.8},
-    "night-blue": {"matrix": [[0.92, 0.04, 0.04], [0.0, 1.0, 0.0], [-0.02, 0.0, 1.12]],
+    "night-blue": {"about": "cool blue shadows for night and blue hour",
+                   "matrix": [[0.92, 0.04, 0.04], [0.0, 1.0, 0.0], [-0.02, 0.0, 1.12]],
                    "toe": 0.01, "shoulder": 0.92},
 }
+
+HALATION = 0.0025  # radius of the glow, share of the long side (12 px of 4800)
+SOFT = 0.00036  # blur of film and scanner at softness 1, share of the long side (13 um)
+
+FRAME_UM = 36000.0  # long side of a 35 mm frame
+# Every film has grain of its own. Per layer (R, G, B): power = noise at low frequencies
+# (density^2 um^2), cloud = radius of the dye clouds (um); layers = how far R-G, G-B and R-B go
+# together. "measured": from 16-bit scans of real negatives at 3.6 um per pixel, sky areas,
+# dust left out. Numbers only, from the BlueNeg data set, "Copyrighted by Tien-Tsin Wong"
+# (docs/licenses.md). "estimated": no such scan at hand, derived as `source` says.
+GRAINS: dict[str, dict] = {
+    "gold-400": {"about": "Kodak Gold 400 (today UltraMax 400): the clear grain of a fast "
+                          "everyday negative", "basis": "measured",
+                 "source": "one scan of a 1999 negative",
+                 "power": (0.119, 0.116, 0.105), "cloud": (6.0, 6.0, 9.0),
+                 "layers": (0.50, 0.68, 0.38)},
+    "gold-100": {"about": "Kodak Gold 100: finer, strongest in the red layer",
+                 "basis": "measured", "source": "one scan of a 1996 negative",
+                 "power": (0.072, 0.032, 0.013), "cloud": (5.0, 5.2, 7.6),
+                 "layers": (0.45, 0.52, 0.04)},
+    "nph-400": {"about": "Fujicolor NPH 400 of the 1990s, forerunner of Pro 400H: "
+                         "portrait negative, green layer strongest",
+                "basis": "measured", "source": "one scan of a 1996 negative",
+                "power": (0.072, 0.108, 0.051), "cloud": (5.5, 5.1, 5.9),
+                "layers": (0.52, 0.70, 0.73)},
+    "ektar-100": {"about": "Kodak Ektar 100: very fine, a thin layer seen only at full size",
+                  "basis": "estimated",
+                  "source": "gold-400 made 0.45 times as strong: Kodak's print grain index is "
+                            "46 for UltraMax 400 at 4.4x, 38 / 66 for Ektar at 8.8x / 17.8x "
+                            "(data sheets E-7023, E-4046); clouds as in gold-100",
+                  "power": (0.024, 0.023, 0.021), "cloud": (5.0, 5.0, 7.5),
+                  "layers": (0.50, 0.68, 0.38)},
+}
+# Change of light per change of density in lab scans, by display level (0..1): belongs to the
+# scanner, so it is the same for every film
+SCAN_LEVEL = (0.0, 0.10, 0.18, 0.29, 0.45, 0.59, 0.73, 0.83, 0.92, 1.0)
+SCAN_GAIN = (7.0, 7.0, 6.2, 6.0, 4.4, 3.1, 2.0, 1.3, 0.7, 0.2)
+_SCALE: ContextVar[float | None] = ContextVar("lumora_photo_scale", default=None)
+
+
+@contextmanager
+def photo_scale(long_side: float) -> Iterator[None]:
+    """Inside, what is rendered is a cut of a photo with this long side (at the cut's own
+    resolution), so film grain and halation get the size they have in the whole photo."""
+    token = _SCALE.set(float(long_side))
+    try:
+        yield
+    finally:
+        _SCALE.reset(token)
+
+
+def photo_side(h: int, w: int) -> float:
+    """Long side of the whole photo that the array (h x w) being rendered belongs to."""
+    from lumora.single.filters import current_region
+
+    r = current_region(h, w)
+    return _SCALE.get() or float(max(r.full_h, r.full_w))
+
+
+def halation_px(h: int, w: int) -> float:
+    return HALATION * photo_side(h, w)
 
 
 def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
@@ -30,17 +105,22 @@ def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
     return np.clip(y + toe * (1 - y), 0, None)
 
 
-def apply_film(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
-    """Apply an optional external LUT, then an optional built-in stock."""
+def stock_params(name: str) -> dict:
+    if name not in STOCKS:
+        raise ValueError(f"unknown film stock {name!r}; available: {sorted(STOCKS)}")
+    return STOCKS[name]
+
+
+def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
+    """Apply an optional external LUT, then an optional built-in stock with its halation.
+    Grain is a step of its own (`add_grain`): it goes on after sharpening."""
     if p.lut:
         from lumora.single.lut import apply_lut, load_lut
 
         img = apply_lut(img, load_lut(p.lut), p.lut_strength)
     if not p.stock:
         return img
-    if p.stock not in STOCKS:
-        raise ValueError(f"unknown film stock {p.stock!r}; available: {sorted(STOCKS)}")
-    s = STOCKS[p.stock]
+    s = stock_params(p.stock)
     from lumora.core.color import apply_matrix
 
     look = apply_matrix(img, np.asarray(s["matrix"], dtype=np.float32))
@@ -49,12 +129,81 @@ def apply_film(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
         from lumora.single.filters import gaussian
 
         bright = np.clip(look - 0.8, 0, None)
-        glow = gaussian(bright, 12) * np.array([1.0, 0.35, 0.15], np.float32)
+        glow = gaussian(bright, halation_px(*img.shape[:2])) * np.array([1.0, 0.35, 0.15],
+                                                                       np.float32)
         look = look + p.halation * glow
-    if p.grain > 0:
-        from lumora.single.filters import coord_noise
-
-        y = look.mean(axis=2, keepdims=True)
-        noise = coord_noise(*y.shape[:2], seed, salt=2)[..., None]
-        look = look + p.grain * 0.04 * noise * np.sqrt(y)
     return (img + (look - img) * p.strength).astype(np.float32, copy=False)
+
+
+def soften(img: np.ndarray, p: FilmParams) -> np.ndarray:
+    """Take off the hard digital edge: film and its scanner blur a little."""
+    sigma = p.softness * SOFT * photo_side(*img.shape[:2])
+    if sigma < 0.15:
+        return img
+    import cv2
+
+    return cv2.GaussianBlur(img, (0, 0), sigma, borderType=cv2.BORDER_REFLECT_101)
+
+
+def _unit_kernel(sigma: float) -> np.ndarray:
+    """Gaussian that turns white noise into unit-variance noise."""
+    r = int(np.ceil(3 * sigma))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    return (k / np.sqrt(np.sum(k ** 2))).astype(np.float32)
+
+
+def grain_params(name: str) -> dict:
+    if name not in GRAINS:
+        raise ValueError(f"unknown film grain {name!r}; available: {sorted(GRAINS)}")
+    return GRAINS[name]
+
+
+def grain_density(h: int, w: int, seed: int, film: str = "gold-400", mono: bool = False
+                  ) -> np.ndarray:
+    """Density noise of the three film layers (h x w x 3) as a scan of the whole photo at
+    this size shows it: a small picture averages the dye clouds, a large one resolves them."""
+    import cv2
+
+    from lumora.single.filters import coord_noise
+
+    g = grain_params(film)
+    um = FRAME_UM / photo_side(h, w)  # film under one pixel
+    pixel = um / np.sqrt(12)  # blur by the pixel's own area
+    sizes = [np.hypot(c, pixel) for c in g["cloud"]]
+    r = int(np.ceil(3 * max(sizes) / um))
+    white = np.stack([coord_noise(h, w, seed, salt=2 + i, pad=r)
+                      for i in range(1 if mono else 3)], axis=2)
+    if mono:
+        white = np.repeat(white, 3, axis=2)
+    else:
+        rg, gb, rb = g["layers"]
+        mix = np.linalg.cholesky([[1, rg, rb], [rg, 1, gb], [rb, gb, 1]])
+        white = white @ mix.T.astype(np.float32)
+    out = np.empty((h, w, 3), np.float32)
+    for i in range(3):
+        j = 1 if mono else i  # the green layer carries most of the lightness
+        k = _unit_kernel(sizes[j] / um)
+        n = cv2.sepFilter2D(white[..., i], -1, k, k, borderType=cv2.BORDER_REFLECT_101)
+        out[..., i] = n[r:r + h, r:r + w] * np.float32(
+            np.sqrt(g["power"][j] / (4 * np.pi)) / sizes[j])
+    return out
+
+
+def add_grain(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
+    """Film grain on the finished tones: noise in the density of the negative, turned into
+    light with the contrast a scan has at that brightness (strong in the lower mid tones,
+    hardly any in white)."""
+    if p.grain <= 0:
+        return img
+    from lumora.core.color import SRGB_TO_WORK, apply_matrix, luminance, work_to_srgb
+    from lumora.core.image import linear_to_srgb
+
+    mono = bool(p.stock) and np.ptp(np.asarray(stock_params(p.stock)["matrix"]), axis=0).max() == 0
+    level = linear_to_srgb(np.clip(luminance(img), 0, 1))
+    gain = np.interp(level, SCAN_LEVEL, SCAN_GAIN).astype(np.float32)
+    noise = grain_density(*img.shape[:2], seed, p.grain_film, mono)
+    change = np.float32(np.log(10) * p.grain) * gain[..., None] * noise
+    # the layers were measured in a scanner's colours: in the wide working space the same
+    # noise would come out far too colourful
+    scan = np.maximum(work_to_srgb(img), 0) * np.maximum(change, -1)
+    return (img + apply_matrix(scan, SRGB_TO_WORK)).astype(np.float32, copy=False)

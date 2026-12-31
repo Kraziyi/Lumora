@@ -201,6 +201,12 @@ def _seen_masks(masks: dict[str, np.ndarray], g) -> dict[str, np.ndarray]:
     return out
 
 
+def _without_grain(p: EditParams) -> EditParams:
+    """`p` without the grain it asks for: a wanted look, not damage to warn about."""
+    return p.model_copy(update={"film": p.film.model_copy(update={"grain": 0.0}),
+                                "effects": p.effects.model_copy(update={"grain": 0.0})})
+
+
 def _side_by_side(images: list[np.ndarray], gap: int = 8) -> np.ndarray:
     h = max(im.shape[0] for im in images)
     padded = [np.pad(im, ((0, h - im.shape[0]), (0, 0), (0, 0)), constant_values=1.0)
@@ -1025,6 +1031,7 @@ class EditSession:
                 and x + w <= 1 + 1e-9 and y + h <= 1 + 1e-9):
             raise ValueError(f"crop {list(crop)} must lie within 0..1 (x, y, w, h)")
         from lumora.core.io import to_display
+        from lumora.single.film import photo_scale
         from lumora.single.render import render
 
         self._ensure_root()
@@ -1043,7 +1050,8 @@ class EditSession:
             params = params.model_copy(update={
                 "lens": params.lens.model_copy(update={"defringe_mask": None}),
                 "effects": n.params.effects.model_copy(update={"vignette": 0.0})})
-            shown = to_display(render(part, params, masks=masks, meta=fr.exif))
+            with photo_scale(max(hh, ww) * max(part.shape) / max(y1 - y0, x1 - x0)):
+                shown = to_display(render(part, params, masks=masks, meta=fr.exif))
             self._write(shown.astype(np.float32), p)
         return p
 
@@ -1073,6 +1081,7 @@ class EditSession:
         import cv2
 
         from lumora.core.io import to_display
+        from lumora.single.film import photo_scale
         from lumora.single.lens import warp_mask_for_lens
         from lumora.single.render import render
 
@@ -1118,8 +1127,9 @@ class EditSession:
                     crop = cv2.resize(crop, size, interpolation=cv2.INTER_AREA)
                     sub = {k: cv2.resize(v, size, interpolation=cv2.INTER_AREA)
                            for k, v in sub.items()}
-                disp = to_display(render(crop, params, masks=sub, meta=self.frame().exif)
-                                  ).astype(np.float32)
+                with photo_scale(max(h, w) * s):
+                    disp = to_display(render(crop, params, masks=sub, meta=self.frame().exif)
+                                      ).astype(np.float32)
                 size = disp.shape[1::-1]
                 if view == "masks":
                     disp = _mask_view(disp, region("skin", box, size),
@@ -1154,6 +1164,7 @@ class EditSession:
         import cv2
 
         from lumora.core.io import to_display
+        from lumora.single.film import photo_scale
         from lumora.single.render import render
 
         self._ensure_root()
@@ -1184,8 +1195,9 @@ class EditSession:
             pair = []
             for img in (plain, healed):
                 sub = {k: v[y0:y1, x0:x1] for k, v in masks.items()}
-                d = to_display(render(img[y0:y1, x0:x1], params, masks=sub,
-                                      meta=fr.exif)).astype(np.float32)
+                with photo_scale(max(h, w)):
+                    d = to_display(render(img[y0:y1, x0:x1], params, masks=sub,
+                                          meta=fr.exif)).astype(np.float32)
                 pair.append(cv2.resize(d, (tile, tile), interpolation=cv2.INTER_CUBIC))
             t = np.ascontiguousarray(np.concatenate([pair[0], np.ones((tile, 2, 3),
                                                      np.float32), pair[1]], 1))
@@ -1636,7 +1648,7 @@ class EditSession:
         bird = bird_checks(disp, self.masks(), g) if self.birds() else {}
         colour: dict[str, Any] = {}
         damage = {} if n.parent is None else artifact_metrics(
-            self.start_view(n.params, SIDE), self._display(n.params, SIDE))
+            self.start_view(n.params, SIDE), self._display(_without_grain(n.params), SIDE))
         if n.parent is not None:
             start = self.start_view(n.params, ANALYSIS_SIDE)
             damage = {**damage, **blown_patch_metrics(disp, start)}
