@@ -1526,7 +1526,9 @@ class EditSession:
                 own = own.model_copy(update={"geometry": GeometryParams(),
                                              "effects": EffectsParams()})
             portrait = portrait_kept(self.start_view(own, SIDE),
-                                     self._display(own, SIDE), masks)
+                                     self._display(own, SIDE), masks,
+                                     [(a.x, a.y, a.radius)
+                                      for a in n.params.retouch.skin_rebuild])
         if n.params.local:
             damage = {**damage, **speckle_metrics(fr, n.params, self._masks_for(n.params),
                                                   self.frame().exif)}
