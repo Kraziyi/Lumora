@@ -14,8 +14,12 @@ skin_refine only evens the texture toward the face's own. In an area the AI mark
 - the texture finer than a pore is kept, clipped to the spread of the clean skin round
   the area, so a bump's sparkle and a pit's core go but the pores stay; hairs (long thin
   lines darker than the skin on both sides) keep their light, texture and colour;
-- the colour is rebuilt with the same median, so a bump's redness goes while the skin's
-  own hue and the colour of shade stay.
+- the texture's clip follows the light: each pixel is held to the spread of the clean
+  skin round the area at its own light level, so a sunlit side's sparkle is not clipped
+  to the shade's calm;
+- the colour is rebuilt with the same median under the bumps and spots of colour (and
+  their halo) only, so a bump's redness goes while the skin's own fine colour, a lit
+  sparkle's whiteness and the colour of shade stay.
 
 It runs on the whole frame among the repairs (after heals), so tiles need no halo.
 Nothing moves; the area fades out over its outer third.
@@ -47,6 +51,26 @@ LINE_DARK = 0.2  # log2 below the skin level round it
 CLOSE = 0.02  # ... holes in the skin mask closed (a pit, a bump's sparkle)
 ON_SKIN = 0.7  # an area with less of its middle on the skin mask is reported
 RING = 0.5  # the clean skin round an area reaches this far past its radius (of it)
+LEVEL = 0.5  # log2: the clean skin a pixel is measured against lies this near its light
+LEVEL_MIN = 50  # ... and holds at least this many pixels (else all of the ring is used)
+
+
+def _spread_by_level(v: np.ndarray, m: np.ndarray, ring: np.ndarray) -> np.ndarray:
+    """The robust spread of `v` over the `ring`, per pixel among the ring pixels whose
+    light `m` lies within LEVEL of the pixel's own: across a step of light the lit side's
+    sparkle and the shade's calm differ (e0e73 temple: 0.16 against 0.06 log2), and one
+    spread for both clipped the lit skin flat, a grey disc."""
+    mr, vr = m[ring], np.abs(v[ring])
+    whole = 1.4826 * float(np.median(vr))
+    lo, hi = float(m.min()), float(m.max())
+    levels = np.arange(lo, hi + LEVEL / 2, LEVEL / 2, dtype=np.float32)
+    if len(levels) < 2:
+        return np.full(m.shape, whole, np.float32)
+    per = np.empty(len(levels), np.float32)
+    for i, c in enumerate(levels):
+        near = np.abs(mr - c) <= LEVEL
+        per[i] = 1.4826 * float(np.median(vr[near])) if near.sum() >= LEVEL_MIN else whole
+    return np.interp(m, levels, per).astype(np.float32)
 
 
 def _median(x: np.ndarray, k: int, lo: float, hi: float) -> np.ndarray:
@@ -179,17 +203,17 @@ def rebuild_skin(img: np.ndarray, areas: Sequence[SkinRebuildArea],
                            np.ones((3, 3), np.uint8)) > 0
         low = cv2.GaussianBlur(ly_f, (0, 0), pore)
         dev = low - cv2.GaussianBlur(m, (0, 0), pore)
+        mb = cv2.GaussianBlur(m, (0, 0), pore)
         t = BUMP_MAD * max(SPREAD_MIN / BUMP_MAD, 1.4826 * float(np.median(np.abs(dev[ring]))))
         bump = cv2.dilate((np.abs(dev) > t).astype(np.uint8), np.ones((3, 3), np.uint8))
         # under the bumps: the median (which keeps a step of light in place), moved by how
         # far the clean skin between them sits off it
         clean = (1 - bump).astype(np.float32) * sel
-        mb = cv2.GaussianBlur(m, (0, 0), pore)
         under = mb + _nblur(low - mb, clean, k / 2)
         soft = cv2.GaussianBlur(bump.astype(np.float32), (0, 0), 1.0)
         low_new = low + (under - low) * np.maximum(soft, bump) * ~lines  # hairs stay
         tex = ly - cv2.GaussianBlur(ly, (0, 0), pore)
-        spread = 1.4826 * float(np.median(np.abs(tex[ring]))) + 1e-4
+        spread = _spread_by_level(tex, mb, ring) + 1e-4
         tex = np.where(lines, tex, np.clip(tex, -CLIP_MAD * spread, CLIP_MAD * spread))
         new_ly = low_new + tex
         chroma = src / y[..., None]
@@ -203,6 +227,19 @@ def rebuild_skin(img: np.ndarray, areas: Sequence[SkinRebuildArea],
             clo, chi = float(np.percentile(c, 0.2)) - 1e-3, float(np.percentile(c, 99.8)) + 1e-3
             new_c[..., i] = cv2.GaussianBlur(_median(_median(c, k, clo, chi), k, clo, chi),
                                              (0, 0), 0.7)
+        # only under the bumps (and their halo): rebuilt everywhere, the colour of a lit
+        # field's white sparkle went to the skin's median too, a flat grey-pink disc
+        # with the median's cells in it (e0e73 temple)
+        fine_c = np.stack([cv2.GaussianBlur(chroma_f[..., i], (0, 0), pore) for i in range(3)], -1)
+        # ... and under spots that stand out by colour alone (a pale or red dot in shade)
+        off = np.abs(np.log(np.maximum(fine_c, 1e-6) / np.maximum(new_c, 1e-6)))
+        tc = BUMP_MAD * np.maximum(SPREAD_MIN / BUMP_MAD, 1.4826 * np.median(
+            np.abs(off[ring] - np.median(off[ring], 0)), 0))
+        cbump = (off > np.median(off[ring], 0) + tc).any(-1)
+        halo = cv2.dilate(np.maximum(np.maximum(soft, bump), cbump).astype(np.float32),
+                          cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(pore) + 1,) * 2))
+        halo = cv2.GaussianBlur(halo, (0, 0), pore)[..., None]
+        new_c = chroma + (new_c - fine_c) * halo
         new_c = np.where(keep_c, chroma, new_c)  # a hair keeps its colour
         rebuilt = new_c * np.exp2(new_ly)[..., None]
         out[y0:y1, x0:x1] = src + (rebuilt - src) * weight[..., None]

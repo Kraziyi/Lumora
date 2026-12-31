@@ -455,7 +455,9 @@ most 0.06 of the width, optional `strength`).
 
 - On the skin only, the light under the field is made again from the skin round the bumps: an
   edge of light through it keeps its place and hardness, pores and hairs stay, and a bump's
-  redness goes.
+  redness goes. Colour is rebuilt only under the bumps and spots of colour, and the texture
+  is clipped to the clean skin at its own light level, so a sunlit side's sparkle keeps its
+  whiteness and grain (e0e73: rebuilt everywhere, it left a flat grey disc).
 - The area fades out over its outer third. It runs with the heals, on the whole frame.
 - Mark only the field. Never cover an eye, a brow, the lips or the hairline.
 
