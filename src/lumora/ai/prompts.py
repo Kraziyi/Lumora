@@ -51,6 +51,9 @@ def _guide(model: type[BaseModel], prefix: str, allowed: set[str] | None = None)
     return lines
 
 
+LIBRARY_SHOWN = 12  # versions in the prompt; tools see them all
+
+
 def parameter_guide() -> str:
     lines = []
     for section, allowed in ALLOWED_GLOBAL.items():
@@ -63,6 +66,14 @@ def parameter_guide() -> str:
                                                 for k, v in sorted(STOCKS.items())))
     lines.append("film.grain_film ids: " + "; ".join(
         f"{k} = {v['about']} ({v['basis']})" for k, v in sorted(GRAINS.items())))
+    from lumora.filmdata.library import versions
+
+    if own := [v for v in versions() if "grain" in v["confidence"]][:LIBRARY_SHOWN]:
+        lines.append("film.grain_film also takes versions of the film library, each one roll: "
+                     + "; ".join(f"{v['id']} = {v['summary']} "
+                                 f"(light: {v['light'] or 'not described'}; "
+                                 f"confidence {v['confidence']['grain']:g})"
+                                 for v in own))
     lines.append("film.grain and film.halation look the same in the preview as in the export "
                  "seen at that size: grain hardly shows in a small preview, so judge it in an "
                  "enlarged look (1 = the real strength of film.grain_film). "
