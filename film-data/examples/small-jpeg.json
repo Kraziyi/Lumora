@@ -1,0 +1,140 @@
+{
+ "format": "lumora.film_measurement/1",
+ "film": {
+  "stock": "example-negative-400",
+  "identity": "owner",
+  "edge_text": null,
+  "format": "135",
+  "process": "C-41",
+  "exposure_index": 400,
+  "push_pull": null,
+  "expired_years": null
+ },
+ "scan": {
+  "device": "unknown",
+  "kind": "lab",
+  "software": null,
+  "route": "positive",
+  "encoding": "srgb",
+  "density_zero": null,
+  "bits": 8,
+  "file": "jpeg",
+  "um_per_px": 18.6,
+  "resized": true,
+  "sharpening": "unknown",
+  "noise_reduction": "unknown",
+  "auto_correction": "unknown",
+  "edited": "unknown",
+  "dust_removal": "unknown",
+  "repeat_scans": 1
+ },
+ "sources": ["bd19c1ae96dd2947d742815061bd5d992ee933ba3eb0fa997404092fd3a596a6", "a951d9caa4def634f6d1cde2ac56f3216963ac67e38c086a33ea177fbf427ec7", "b80c77347331768584a82ca4d328a9c35f11d2cc374d9cf3e3ffd797f573f6ad", "30d71f4861525fab1e7edf0f77ed05af23a1c8cc536096d82a208f27b5fb57db"],
+ "measurements": {
+  "look": {
+   "photos": [
+    {
+     "frame": 0,
+     "medium": "film",
+     "light": "sun",
+     "tones": [9.1, 13.8, 25.0, 40.0, 59.2, 76.8, 89.8, 100.0, 100.0],
+     "darkest": [12.8, 0.3, 3.2],
+     "lightest": [100.0, -0.7, 4.5],
+     "chroma": 15.6,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [69.2, -6.7, -21.8],
+       "box": [0.1, 0.02, 0.6, 0.2]
+      },
+      {
+       "kind": "cloud",
+       "lab": [99.5, -0.4, 2.7],
+       "box": [0.5, 0.05, 0.8, 0.15]
+      },
+      {
+       "kind": "asphalt",
+       "lab": [41.3, 3.4, -3.5],
+       "box": [0.3, 0.85, 0.7, 0.98]
+      }
+     ]
+    },
+    {
+     "frame": 1,
+     "medium": "film",
+     "light": "overcast",
+     "tones": [2.1, 3.5, 17.0, 36.5, 50.5, 72.6, 83.7, 94.3, 94.9],
+     "darkest": [2.5, -0.5, 0.3],
+     "lightest": [95.3, -0.5, 3.9],
+     "chroma": 12.6,
+     "things": [
+      {
+       "kind": "cloud",
+       "lab": [78.8, -1.1, 3.6],
+       "box": [0.5, 0.05, 0.8, 0.15]
+      },
+      {
+       "kind": "foliage",
+       "lab": [32.2, -18.7, 25.1],
+       "box": [0.6, 0.4, 0.9, 0.7]
+      }
+     ]
+    },
+    {
+     "frame": 2,
+     "medium": "film",
+     "light": "shade",
+     "tones": [10.0, 11.8, 22.0, 37.8, 57.7, 77.1, 90.1, 99.6, 100.0],
+     "darkest": [10.8, -0.9, 1.0],
+     "lightest": [100.0, 0.5, 2.9],
+     "chroma": 22.7,
+     "things": [
+      {
+       "kind": "concrete",
+       "lab": [63.5, -0.9, 4.0],
+       "box": [0.2, 0.7, 0.5, 0.9]
+      },
+      {
+       "kind": "skin",
+       "lab": [61.5, 10.9, 16.6],
+       "box": [0.4, 0.3, 0.5, 0.4]
+      }
+     ]
+    },
+    {
+     "frame": 3,
+     "medium": "film",
+     "light": "indoor",
+     "tones": [6.8, 12.9, 24.2, 38.7, 59.4, 74.5, 85.1, 99.8, 99.9],
+     "darkest": [11.9, 1.2, 2.1],
+     "lightest": [100.0, -0.1, 3.1],
+     "chroma": 16.5,
+     "things": [
+      {
+       "kind": "white-paint",
+       "lab": [95.4, -0.3, 2.5],
+       "box": [0.05, 0.3, 0.25, 0.5]
+      },
+      {
+       "kind": "skin",
+       "lab": [75.7, 11.8, 18.6],
+       "box": [0.4, 0.3, 0.5, 0.4]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "provenance": {
+  "contributor": "example-person",
+  "roll": "example-roll-2",
+  "tool": "invented numbers",
+  "ai_model": null,
+  "source": "own",
+  "source_url": null,
+  "attribution": null,
+  "data_licence": "CC0-1.0",
+  "rights_confirmed": true,
+  "measured_on": "2026-12-31"
+ },
+ "notes": "Invented numbers. Small JPEG files: no grain left, but tone and colour still count."
+}

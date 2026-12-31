@@ -136,6 +136,18 @@ def _star_trails():
     return build_star_trails_request(night_sequence(n=4, rot_deg=0.0, shift=(3, 1))[0])
 
 
+def _film_areas():
+    from lumora.ai.film_areas import Sheets, build_film_areas_request
+    from lumora.filmdata.grain import Scan, find_areas
+    from tests.synthetic import film_grain
+
+    v = (0.5 + film_grain(400, 500, 10.0)).astype(np.float32)
+    areas = find_areas(Scan(v, 8, "png"), 0, 10.0)
+    sheets = Sheets(1)
+    sheets.add(v, False, list(enumerate(areas)))
+    return build_film_areas_request(areas, 10.0, sheets.images())
+
+
 def _panorama():
     from lumora.ai.panorama import build_panorama_request
     from tests.synthetic import pano_frames, pano_world
@@ -231,7 +243,7 @@ def _cull_shortlist():
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
     "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "frame_blend": _frame_blend,
-    "focus_stack": _focus, "sky_join": _sky_join,
+    "focus_stack": _focus, "film_areas": _film_areas, "sky_join": _sky_join,
     "night_sets": _night_sets,
     "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
     "emission_nebulae": _emission, "star_trails_plan": _star_trails,

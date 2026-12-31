@@ -16,9 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 MEASUREMENT = "lumora.film_measurement/1"
 PROFILE = "lumora.film_profile/1"
 
-# Edges of the frequency bands (cycles per mm on the film) used for grain and sharpness
+# Edges of the frequency bands (cycles per mm on the film) used for grain
 BAND_EDGES = (2.0, 4.0, 6.0, 9.0, 13.0, 19.0, 28.0, 40.0, 57.0, 80.0)
 BANDS = len(BAND_EDGES) - 1
+# Lightness percentiles that describe the tones of a photo
+TONES = (0.5, 2.0, 10.0, 25.0, 50.0, 75.0, 90.0, 98.0, 99.5)
 # Distance from the edge of a light source (um on the film) at which halation is read
 HALATION_UM = (10.0, 20.0, 40.0, 80.0, 160.0, 320.0)
 
@@ -72,7 +74,9 @@ class ScanInfo(Strict):
     resized: bool = Field(description="Scaled after the scan")
     sharpening: OnOff
     noise_reduction: OnOff
-    auto_correction: OnOff = Field(description="Exposure or colour corrected per frame")
+    auto_correction: OnOff = Field(description="Exposure or colour corrected per frame; "
+                                   "ordinary for lab scans")
+    edited: OnOff = Field("unknown", description="Colour or tone changed by hand after the scan")
     dust_removal: OnOff = "unknown"
     repeat_scans: int = Field(1, ge=1, le=16, description="Scans of the same frame, not moved")
 
@@ -91,28 +95,46 @@ class Region(Strict):
         return self
 
 
-class PatchReading(Strict):
-    """One colour of known light, and what the film made of it."""
-
-    id: Short = Field(description="Chart field (A1..D6) or a name for a paired area")
-    stops: Annotated[float, Field(ge=-8, le=8)] = Field(
-        description="Exposure of the frame against the normal one")
-    reference: Rgb = Field(description="Light of the patch at normal exposure, linear Rec.2020 "
-                           "D65, 0.18 = mid grey")
-    value: Rgb = Field(description="Mean of the patch in the scan, in the route's unit")
-
-
-class Patch(PatchReading):
-    region: Region
+Lightness = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+Opponent = Annotated[float, Field(ge=-128, le=128, allow_inf_nan=False)]
+Lab = tuple[Lightness, Opponent, Opponent]
+Light = Literal["sun", "shade", "overcast", "low-sun", "dusk", "night", "indoor", "flash",
+                "unknown"]
+# Things that are grey or white in life show the film's cast; the rest show its colours
+Grey = Literal["concrete", "asphalt", "white-paint", "cloud", "snow", "grey-stone", "paper",
+               "metal"]
+Thing = Literal["blue-sky", "foliage", "grass", "skin", "water", "sand", "soil", "brick", "wood"]
 
 
-class Chart(Strict):
-    """Tone and colour: readings of patches whose light is known."""
+class ThingReading(Strict):
+    """The colour of one thing the AI recognised."""
 
-    kind: Literal["colorchecker-24", "grey-card", "step-wedge", "paired-digital"]
-    reference_from: Literal["measured", "maker", "digital-raw"]
-    light: Literal["daylight", "flash", "tungsten", "led", "mixed"]
-    patches: list[Patch] = Field(min_length=3, max_length=1000)
+    kind: Grey | Thing
+    lab: Lab = Field(description="Median CIELAB (D65)")
+    box: tuple[Share, Share, Share, Share] = Field(description="x0, y0, x1, y1")
+
+
+class LookPhoto(Strict):
+    """What one finished photo says about tone and colour. One photo says little: its light
+    and subject are in it too. Many photos by several people leave what the film adds."""
+
+    frame: int = Field(ge=0, le=99, description="File number in `sources`")
+    medium: Literal["film", "digital"] = Field(
+        "film", description="digital: the same person's ordinary photos, for comparison")
+    light: Light
+    tones: list[Lightness] = Field(min_length=len(TONES), max_length=len(TONES),
+                                   description=f"L* at the percentiles {TONES}")
+    darkest: Lab = Field(description="Median of the darkest 2 %")
+    lightest: Lab = Field(description="Median of the lightest 2 %")
+    chroma: Annotated[float, Field(ge=0, le=180, allow_inf_nan=False)] = Field(
+        description="Mean chroma")
+    things: list[ThingReading] = Field(default_factory=list, max_length=20)
+
+
+class Look(Strict):
+    """Tone and colour, read from ordinary photos."""
+
+    photos: list[LookPhoto] = Field(min_length=1, max_length=100)
 
 
 class Band(Strict):
@@ -161,32 +183,12 @@ class Halation(HalationReading):
     regions: list[Region] = Field(min_length=1, max_length=50)
 
 
-class SharpnessReading(Strict):
-    """Contrast left per frequency band: lens, film and scanner together."""
-
-    mtf: list[Annotated[float, Field(ge=0, le=2, allow_inf_nan=False)] | None] = Field(
-        min_length=BANDS, max_length=BANDS)
-
-
-class Sharpness(SharpnessReading):
-    regions: list[Region] = Field(min_length=1, max_length=50)
-
-
-class Base(Strict):
-    """Film without light and film with all light."""
-
-    unexposed: Rgb | None = Field(None, description="Edge or an unexposed frame")
-    fully_exposed: Rgb | None = Field(None, description="Fogged leader")
-
-
 class Measurements(Strict):
     """Leave out what the scans cannot show. A missing entry is a good answer."""
 
-    chart: Chart | None = None
+    look: Look | None = None
     grain: Grain | None = None
     halation: Halation | None = None
-    sharpness: Sharpness | None = None
-    base: Base | None = None
 
     @model_validator(mode="after")
     def _something(self) -> Measurements:
@@ -231,40 +233,29 @@ class FilmMeasurement(Strict):
             raise ValueError("the same scan is listed twice in sources")
         if self.provenance.source == "dataset" and not self.provenance.source_url:
             raise ValueError("source dataset needs source_url")
-        if s.route == "positive" and any(not 0 <= v <= 1 for rgb in self._values() for v in rgb):
+        m = self.measurements
+        levels = m.grain.levels if m.grain else []
+        if s.route == "positive" and any(not 0 <= v <= 1 for lv in levels for v in lv.mean):
             raise ValueError("route positive: values are encoded RGB from 0 to 1")
-        if any(r.frame >= len(self.sources) for r in self._regions()):
-            raise ValueError("a region names a frame that is not in sources")
+        if m.look and s.route != "positive":
+            raise ValueError("look is read from finished pictures (route positive)")
+        frames = [r.frame for lv in levels for r in lv.regions]
+        frames += [r.frame for r in m.halation.regions] if m.halation else []
+        frames += [p.frame for p in m.look.photos] if m.look else []
+        if any(f >= len(self.sources) for f in frames):
+            raise ValueError("a reading names a frame that is not in sources")
+        if m.look and len({p.frame for p in m.look.photos}) != len(m.look.photos):
+            raise ValueError("a photo is read twice in look")
         nyquist = 500 / s.um_per_px
-        m = self.measurements
-        bands = [lv.bands for lv in m.grain.levels] if m.grain else []
-        bands += [m.sharpness.mtf] if m.sharpness else []
-        for row in bands:
-            if any(b is not None and hi > nyquist
-                   for b, hi in zip(row, BAND_EDGES[1:], strict=True)):
-                raise ValueError(f"bands above {nyquist:.0f} cycles/mm cannot come from pixels "
-                                 f"of {s.um_per_px} um; set them to null")
+        if any(b is not None and hi > nyquist * 1.001 for lv in levels
+               for b, hi in zip(lv.bands, BAND_EDGES[1:], strict=True)):
+            raise ValueError(f"bands above {nyquist:.0f} cycles/mm cannot come from pixels "
+                             f"of {s.um_per_px} um; set them to null")
         return self
-
-    def _values(self) -> list[Rgb]:
-        m = self.measurements
-        out = [p.value for p in m.chart.patches] if m.chart else []
-        out += [lv.mean for lv in m.grain.levels] if m.grain else []
-        out += [v for v in (m.base.unexposed, m.base.fully_exposed) if v] if m.base else []
-        return out
-
-    def _regions(self) -> list[Region]:
-        m = self.measurements
-        out = [p.region for p in m.chart.patches] if m.chart else []
-        for lv in m.grain.levels if m.grain else []:
-            out += lv.regions
-        for part in (m.halation, m.sharpness):
-            out += part.regions if part else []
-        return out
 
 
 Grade = Literal["reference", "usable", "hint", "unusable"]
-Status = Literal["verified", "supported", "provisional", "estimated", "hint"]
+Status = Literal["supported", "provisional", "one-person", "estimated"]
 
 
 class Merged(Strict):
@@ -280,8 +271,26 @@ class Merged(Strict):
                                    description="Files that disagree and wait for a person")
 
 
-class ChartMerged(Merged):
-    data: list[PatchReading] = Field(description="Film response on the fixed grid of lights")
+class Offset(Strict):
+    """How far this film lies from ordinary digital photos, in CIELAB."""
+
+    dL: Opponent
+    da: Opponent
+    db: Opponent
+
+
+class LookData(Strict):
+    tones: list[Opponent] = Field(min_length=len(TONES), max_length=len(TONES),
+                                  description=f"L* offset at the percentiles {TONES}")
+    cast: list[tuple[Lightness, Opponent, Opponent]] = Field(
+        description="Of greys: lightness, a* and b* offset")
+    things: dict[str, Offset] = Field(description="Offset per kind of thing")
+    baseline: Short = Field(description="Digital photos it was compared with")
+
+
+class LookMerged(Merged):
+    photos: int = Field(ge=0)
+    data: LookData
 
 
 class GrainMerged(Merged):
@@ -292,14 +301,6 @@ class HalationMerged(Merged):
     data: HalationReading
 
 
-class SharpnessMerged(Merged):
-    data: SharpnessReading
-
-
-class BaseMerged(Merged):
-    data: Base
-
-
 class Variant(Strict):
     """One way this film can look. Values are only merged inside a variant."""
 
@@ -308,11 +309,9 @@ class Variant(Strict):
     scanner: Slug | None = Field(None, description="positive: scanner family")
     process: Literal["C-41", "E-6", "ECN-2", "BW", "cross"]
     push_pull: Num = 0
-    chart: ChartMerged | None = None
+    look: LookMerged | None = None
     grain: GrainMerged | None = None
     halation: HalationMerged | None = None
-    sharpness: SharpnessMerged | None = None
-    base: BaseMerged | None = None
 
 
 class FilmProfile(Strict):

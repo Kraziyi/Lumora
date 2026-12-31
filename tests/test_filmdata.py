@@ -10,8 +10,8 @@ from lumora.filmdata import FilmMeasurement, FilmProfile, check_measurement
 from lumora.filmdata.schema import json_schema, stocks
 
 DATA = Path(__file__).parents[1] / "film-data"
-FULL = json.loads((DATA / "examples" / "calibration-roll.json").read_text(encoding="utf-8"))
-OLD = json.loads((DATA / "examples" / "old-scans.json").read_text(encoding="utf-8"))
+FULL = json.loads((DATA / "examples" / "lab-tiff.json").read_text(encoding="utf-8"))
+SMALL = json.loads((DATA / "examples" / "small-jpeg.json").read_text(encoding="utf-8"))
 
 
 def check(doc):
@@ -28,25 +28,48 @@ def changed(doc, path, value):
     return doc
 
 
-def test_examples_show_the_best_case_and_the_ordinary_one():
-    best = check(FULL)
-    assert best["ok"] and not best["warnings"]
-    assert {k: g["grade"] for k, g in best["grades"].items()} == {
-        "chart": "reference", "grain": "reference", "base": "reference"}
-    old = check(OLD)
-    assert {k: g["grade"] for k, g in old["grades"].items()} == {"grain": "usable"}
+def grades(doc):
+    return {k: g["grade"] for k, g in check(doc)["grades"].items()}
+
+
+def best_grain():
+    """The lab scan as it would be from a linear scanner, every frame scanned twice."""
+    doc = copy.deepcopy(FULL)
+    del doc["measurements"]["look"]
+    doc["scan"] |= {"route": "density", "encoding": "linear", "density_zero": "open-gate",
+                    "bits": 16, "sharpening": "off", "noise_reduction": "off",
+                    "repeat_scans": 2}
+    for lv in doc["measurements"]["grain"]["levels"]:
+        lv["scanner_noise_removed"] = True
+    return doc
+
+
+def test_look_and_grain_are_judged_apart():
+    """A small JPEG has no grain to give and is still welcome for tone and colour."""
+    assert check(FULL)["ok"] and not check(FULL)["warnings"]
+    assert grades(FULL) == {"look": "reference", "grain": "usable"}
+    assert grades(SMALL) == {"look": "usable"}
+    assert grades(changed(FULL, "scan.file", "jpeg")) == {"look": "reference", "grain": "hint"}
+    assert grades(best_grain()) == {"grain": "reference"}
+
+
+def test_a_few_photos_are_not_a_vote():
+    got = check(SMALL)["grades"]["look"]
+    assert got["photos"] == 4
+    assert any("10 photos" in w for w in got["why"])
 
 
 @pytest.mark.parametrize(("path", "value", "part", "grade"), [
-    ("film.identity", "guess", "chart", "hint"),
-    ("film.identity", "owner", "grain", "usable"),
-    ("film.expired_years", 12, "chart", "usable"),
-    ("scan.file", "jpeg", "grain", "hint"),
+    ("film.identity", "guess", "look", "hint"),
+    ("film.identity", "owner", "look", "usable"),
+    ("film.identity", "guess", "grain", "hint"),
+    ("film.expired_years", 12, "look", "hint"),
+    ("film.push_pull", 1, "look", "hint"),
+    ("scan.edited", "on", "look", "hint"),
+    ("scan.device", "unknown", "look", "usable"),
     ("scan.sharpening", "on", "grain", "hint"),
-    ("scan.noise_reduction", "unknown", "grain", "usable"),
-    ("scan.auto_correction", "on", "chart", "hint"),
+    ("scan.resized", True, "grain", "hint"),
     ("measurements.grain.levels.1.frames_agree", 18, "grain", "hint"),
-    ("measurements.chart.light", "led", "chart", "usable"),
 ])
 def test_a_weakness_lowers_the_grade_and_says_why(path, value, part, grade):
     got = check(changed(FULL, path, value))["grades"][part]
@@ -54,15 +77,8 @@ def test_a_weakness_lowers_the_grade_and_says_why(path, value, part, grade):
     assert got["why"]
 
 
-def test_one_exposure_of_a_chart_is_not_a_reference():
-    doc = copy.deepcopy(FULL)
-    c = doc["measurements"]["chart"]
-    c["patches"] = [p for p in c["patches"] if p["stops"] == 0]
-    assert check(doc)["grades"]["chart"]["grade"] == "usable"
-
-
 def test_sharpened_grain_is_noticed_even_when_the_file_says_off():
-    doc = copy.deepcopy(FULL)
+    doc = best_grain()
     for band in doc["measurements"]["grain"]["levels"][0]["bands"][4:6]:
         band["power"] = [1e-6] * 3
     got = check(doc)["grades"]["grain"]
@@ -71,7 +87,7 @@ def test_sharpened_grain_is_noticed_even_when_the_file_says_off():
 
 
 def test_a_wiped_flat_scan_has_no_grain_to_give():
-    doc = copy.deepcopy(OLD)
+    doc = copy.deepcopy(FULL)
     for lv in doc["measurements"]["grain"]["levels"]:
         lv["flat_blocks"] = 0.95
     assert check(doc)["grades"]["grain"]["grade"] == "unusable"
@@ -80,13 +96,16 @@ def test_a_wiped_flat_scan_has_no_grain_to_give():
 @pytest.mark.parametrize(("path", "value"), [
     ("grade", "reference"),  # nobody grades their own work
     ("film.camera_serial", "123"),
+    ("measurements.look.photos.0.file_name", "IMG_0001.jpg"),
+    ("measurements.look.photos.0.things.0.kind", "anna"),
+    ("measurements.look.photos.0.frame", 1),  # read twice
     ("sources.0", "IMG_0001.jpg"),
     ("provenance.data_licence", "all rights reserved"),
     ("provenance.rights_confirmed", False),
     ("scan.um_per_px", 12.0),  # bands above what such pixels resolve
     ("measurements.grain.levels.0.regions.0.frame", 60),
     ("measurements.grain.levels.0.mean.0", float("nan")),
-    ("scan.density_zero", None),
+    ("scan.route", "density"),  # needs a linear scan
 ])
 def test_wrong_files_are_refused(path, value):
     got = check(changed(FULL, path, value))
@@ -122,14 +141,16 @@ def test_every_submission_and_profile_in_the_repo_is_valid():
         assert profile.stock == path.stem
 
 
-def test_a_profile_holds_what_a_measurement_gives():
-    m = FilmMeasurement.model_validate(FULL).measurements
-    known = {"status": "provisional", "grade": "reference", "contributors": 1, "rolls": 1,
+def test_a_profile_holds_what_merging_gives():
+    known = {"status": "supported", "grade": "usable", "contributors": 3, "rolls": 4,
              "measurements": ["0" * 64]}
-    patches = [p.model_dump(exclude={"region"}) for p in m.chart.patches]
-    levels = [{"mean": lv.mean, "bands": [b and b.model_dump() for b in lv.bands]}
-              for lv in m.grain.levels]
+    levels = [{"mean": lv["mean"], "bands": lv["bands"]}
+              for lv in FULL["measurements"]["grain"]["levels"]]
+    look = {"tones": [1.5] * 9, "cast": [[30, -1.0, 2.0], [80, 0.0, 1.0]],
+            "things": {"foliage": {"dL": 2, "da": -3, "db": 4}}, "baseline": "test"}
     FilmProfile.model_validate({
-        "format": "lumora.film_profile/1", "stock": "example-slide-100", "built_with": "test",
-        "variants": [{"id": "density", "route": "density", "process": "E-6",
-                      "chart": known | {"data": patches}, "grain": known | {"data": levels}}]})
+        "format": "lumora.film_profile/1", "stock": "example-negative-400",
+        "built_with": "test", "variants": [{
+            "id": "positive-noritsu", "route": "positive", "scanner": "noritsu",
+            "process": "C-41", "look": known | {"photos": 48, "data": look},
+            "grain": known | {"data": levels}}]})

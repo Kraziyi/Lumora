@@ -18,6 +18,7 @@ MAX_BYTES = 2_000_000
 LOSSY = {"jpeg", "other-lossy"}
 CLIPPED = 0.02  # share of clipped pixels above which a grain level says nothing
 FLAT = 0.05  # share of lifeless 8x8 blocks: compression or noise reduction ate the grain
+PERSON_PHOTOS = 10  # fewer photos of one person say more about the photos than the film
 AGREE = 2.0  # frames of one roll may differ this much in grain power
 
 
@@ -52,7 +53,7 @@ def _common(g: _Grade, m: FilmMeasurement) -> None:
     g.cap("usable", f.expired_years is None or f.push_pull is None,
           "age or development is not known")
     g.cap("usable", bool(f.expired_years), "the film was out of date")
-    g.cap("hint", f.process == "unknown", "the development process is not known")
+    g.cap("usable", f.process == "unknown", "the development process is not known")
 
 
 def _grain(m: FilmMeasurement) -> dict[str, Any]:
@@ -80,21 +81,24 @@ def _grain(m: FilmMeasurement) -> dict[str, Any]:
     return g.result()
 
 
-def _chart(m: FilmMeasurement) -> dict[str, Any]:
-    g, s, c = _Grade(), m.scan, m.measurements.chart
-    _common(g, m)
-    stops = {p.stops for p in c.patches}
-    colours = {p.id for p in c.patches}
-    g.cap("hint", s.auto_correction == "on", "each frame was corrected on its own")
-    g.cap("usable", s.auto_correction == "unknown", "correction per frame is not known")
-    g.cap("hint", s.encoding == "unknown", "the colour space is not known")
-    g.cap("usable", s.density_zero == "unknown", "the zero of the density is not known")
-    g.cap("usable", c.kind != "colorchecker-24", "no colour chart")
-    g.cap("usable", len(colours) < 24, "fewer than 24 colours")
-    g.cap("usable", len(stops) < 5 or max(stops) - min(stops) < 4,
-          "fewer than 5 exposures over 4 stops")
-    g.cap("usable", c.light in ("led", "mixed"), "light with gaps in its spectrum")
-    return g.result()
+def _look(m: FilmMeasurement) -> dict[str, Any]:
+    """Compression, size and an unknown scanner do not spoil tone and colour."""
+    g, s, f = _Grade(), m.scan, m.film
+    photos = [p for p in m.measurements.look.photos if p.medium == "film"]
+    g.cap("unusable", not photos, "no film photo in the file")
+    g.cap("hint", f.identity == "guess", "the film's name is a guess")
+    g.cap("usable", f.identity == "owner", "the film's name rests on memory")
+    g.cap("hint", s.edited == "on", "the colour was changed by hand after the scan")
+    g.cap("usable", s.edited == "unknown", "later changes by hand are not known")
+    g.cap("hint", f.process == "cross" or bool(f.push_pull) or bool(f.expired_years),
+          "cross-processed, pushed, pulled or out-of-date film has a look of its own")
+    g.cap("usable", s.device == "unknown", "the scanner is not known")
+    result = g.result()
+    result["photos"] = len(photos)
+    if 0 < len(photos) < PERSON_PHOTOS:
+        result["why"].append(f"counts as one person's vote from {PERSON_PHOTOS} photos on, "
+                             "all their rolls of this film together")
+    return result
 
 
 def _halation(m: FilmMeasurement) -> dict[str, Any]:
@@ -106,25 +110,7 @@ def _halation(m: FilmMeasurement) -> dict[str, Any]:
     return g.result()
 
 
-def _sharpness(m: FilmMeasurement) -> dict[str, Any]:
-    g, s = _Grade(), m.scan
-    _common(g, m)
-    g.cap("usable", True, "lens and scanner are part of the reading")
-    g.cap("hint", s.sharpening != "off" or s.resized or s.file in LOSSY,
-          "sharpened, resized or lossy scan")
-    return g.result()
-
-
-def _base(m: FilmMeasurement) -> dict[str, Any]:
-    g, s = _Grade(), m.scan
-    _common(g, m)
-    g.cap("hint", s.route == "positive", "scanners move the black point of finished pictures")
-    g.cap("usable", s.density_zero != "open-gate", "density was not measured against open gate")
-    return g.result()
-
-
-_GRADERS = {"chart": _chart, "grain": _grain, "halation": _halation, "sharpness": _sharpness,
-            "base": _base}
+_GRADERS = {"look": _look, "grain": _grain, "halation": _halation}
 
 
 def derive_grades(m: FilmMeasurement) -> dict[str, dict[str, Any]]:

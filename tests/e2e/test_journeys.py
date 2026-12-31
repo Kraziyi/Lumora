@@ -844,17 +844,38 @@ def test_j20_wide_angle_night(cli, tmp_path):
     assert read_image(out).data.shape == (480, 720, 3)
 
 
-def test_j22_a_film_measurement_is_checked_before_it_is_sent(cli, tmp_path):
-    """An AI checks its measurement file: a good one gets grades, a wrong one gets reasons."""
-    example = Path(__file__).parents[2] / "film-data" / "examples" / "old-scans.json"
-    args = json.dumps({"path": str(example)})
-    got = cli("tool", "run", "check_film_measurement", args).json()
-    assert got["ok"] and got["grades"]["grain"]["grade"] == "usable"
+def test_j22_film_scans_become_a_file_to_send(cli, tmp_path):
+    """Scans of a roll: areas are proposed, chosen, measured and written without a file name;
+    a file with a mistake gets reasons."""
+    import cv2
 
-    doc = json.loads(example.read_text(encoding="utf-8"))
+    from tests.synthetic import film_grain
+
+    files = []
+    for i in range(2):
+        img = 0.55 + film_grain(700, 900, 10.0, seed=i)
+        img[350:] = 0.3 + 0.2 * np.random.default_rng(i).random((350, 900, 3))  # leaves
+        files.append(str(tmp_path / f"secret-name-{i}.png"))
+        cv2.imwrite(files[-1], (np.clip(img, 0, 1) * 255).round().astype(np.uint8))
+    prep = cli("tool", "run", "prepare_film_areas",
+               json.dumps({"files": files, "um_per_px": 10.0})).json()
+    assert prep["usable"] and len(prep["images"]) == 2
+    out = tmp_path / "roll.json"
+    args = {"request": prep["request"], "output_path": str(out), "contributor": "someone",
+            "roll": "roll-1", "rights_confirmed": True,
+            "film": {"stock": "kodak-gold-200", "identity": "box", "format": "135",
+                     "process": "C-41"},
+            "scan": {"device": "unknown", "kind": "lab", "resized": False,
+                     "sharpening": "unknown", "noise_reduction": "unknown",
+                     "auto_correction": "unknown"}}
+    got = cli("tool", "run", "measure_film_grain", json.dumps(args)).json()
+    assert got["ok"] and got["grades"]["grain"]["grade"] == "usable"
+    assert got["levels"][0]["frames"] == 2 and got["levels"][0]["frames_agree"] < 1.3
+    assert "secret-name" not in out.read_text(encoding="utf-8")
+
+    doc = json.loads(out.read_text(encoding="utf-8"))
     doc["provenance"]["rights_confirmed"] = False
     wrong = tmp_path / "wrong.json"
     wrong.write_text(json.dumps(doc), encoding="utf-8")
-    args = json.dumps({"path": str(wrong)})
-    got = cli("tool", "run", "check_film_measurement", args).json()
+    got = cli("tool", "run", "check_film_measurement", json.dumps({"path": str(wrong)})).json()
     assert not got["ok"] and "rights_confirmed" in got["errors"][0]

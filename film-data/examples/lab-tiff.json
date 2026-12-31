@@ -1,0 +1,498 @@
+{
+ "format": "lumora.film_measurement/1",
+ "film": {
+  "stock": "example-negative-400",
+  "identity": "box",
+  "edge_text": null,
+  "format": "135",
+  "process": "C-41",
+  "exposure_index": 400,
+  "push_pull": 0,
+  "expired_years": 0
+ },
+ "scan": {
+  "device": "Noritsu HS-1800",
+  "kind": "lab",
+  "software": null,
+  "route": "positive",
+  "encoding": "srgb",
+  "density_zero": null,
+  "bits": 8,
+  "file": "tiff",
+  "um_per_px": 6.0,
+  "resized": false,
+  "sharpening": "unknown",
+  "noise_reduction": "unknown",
+  "auto_correction": "on",
+  "edited": "off",
+  "dust_removal": "unknown",
+  "repeat_scans": 1
+ },
+ "sources": ["53df839d4f7f5be47952013059bbb9765d414f423d257c799332b02cb26f9dd6", "3ac006d492de5ae0e08455f0f2f6aad0c9d898b94d46a05acb56453307e8768a", "b7652d629a4209b76d84992451e86580d2de8f1167badf04ecf4adf2b96d9154", "3d440b86bf66fbe691b3f26a7609bda7a18f93632f7934594f31f6a1613c59ec", "a889d77d5649e937bb183a08e7d9fe674bb38a839ac707c4ee110fc05f3d7382", "e3d4d98a7ce18a49ce77f01d5ff35f1839fcb06c45babda4b06a57125556e83c", "8dc525a2cade17c76b0d3a852896d10c0b522e7863c0ce144a56b20b8fc084e1", "1b29016dfc5da80386c49a8e88e6c4b4c079e4d4acf22ac3adeb0c1a64f3d8f7", "953c34361bb282621c49abe03e6d831aab3175e5dfee4a610a3e89e0d4cd36f6", "ac76b525d7ad06b4f72c1a2068ad96d594fe2dcc2a3ced16d28b1e02eabf52fa", "8ccf45a835318b190d6c45a4b25ba21b06b1e218788ac65568b6638376cf7b7b", "dd0d6c770c232bb5f508fe715945dc2c4e8dd8a33f40c480acf8694d426a9507"],
+ "measurements": {
+  "look": {
+   "photos": [
+    {
+     "frame": 0,
+     "medium": "film",
+     "light": "sun",
+     "tones": [8.3, 16.8, 27.3, 43.5, 61.8, 77.1, 93.8, 100.0, 100.0],
+     "darkest": [15.8, -0.2, 2.0],
+     "lightest": [100.0, 1.2, 3.5],
+     "chroma": 12.5,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [69.1, -6.7, -24.8],
+       "box": [0.1, 0.02, 0.6, 0.2]
+      },
+      {
+       "kind": "concrete",
+       "lab": [58.7, -2.1, 3.8],
+       "box": [0.2, 0.7, 0.5, 0.9]
+      },
+      {
+       "kind": "foliage",
+       "lab": [40.4, -16.5, 26.9],
+       "box": [0.6, 0.4, 0.9, 0.7]
+      }
+     ]
+    },
+    {
+     "frame": 1,
+     "medium": "film",
+     "light": "sun",
+     "tones": [4.1, 10.2, 18.9, 34.9, 54.8, 69.9, 84.8, 95.6, 97.1],
+     "darkest": [9.2, -0.9, 2.0],
+     "lightest": [96.6, -0.0, 4.4],
+     "chroma": 16.2,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [68.5, -4.7, -32.5],
+       "box": [0.1, 0.02, 0.6, 0.2]
+      },
+      {
+       "kind": "cloud",
+       "lab": [95.1, -1.9, -2.0],
+       "box": [0.5, 0.05, 0.8, 0.15]
+      },
+      {
+       "kind": "asphalt",
+       "lab": [43.4, 2.4, 0.7],
+       "box": [0.3, 0.85, 0.7, 0.98]
+      }
+     ]
+    },
+    {
+     "frame": 2,
+     "medium": "film",
+     "light": "overcast",
+     "tones": [6.4, 8.5, 19.4, 37.7, 55.6, 72.5, 85.6, 94.0, 96.1],
+     "darkest": [7.5, -1.6, 1.1],
+     "lightest": [95.0, 0.6, 4.2],
+     "chroma": 7.5,
+     "things": [
+      {
+       "kind": "cloud",
+       "lab": [93.5, 1.0, -1.9],
+       "box": [0.5, 0.05, 0.8, 0.15]
+      },
+      {
+       "kind": "foliage",
+       "lab": [38.3, -17.9, 26.3],
+       "box": [0.6, 0.4, 0.9, 0.7]
+      }
+     ]
+    },
+    {
+     "frame": 3,
+     "medium": "film",
+     "light": "shade",
+     "tones": [2.5, 5.1, 20.4, 32.2, 52.5, 68.4, 86.1, 93.0, 94.4],
+     "darkest": [4.1, -0.5, 1.2],
+     "lightest": [94.0, -0.6, 4.4],
+     "chroma": 9.6,
+     "things": [
+      {
+       "kind": "concrete",
+       "lab": [53.4, 3.4, 7.3],
+       "box": [0.2, 0.7, 0.5, 0.9]
+      },
+      {
+       "kind": "skin",
+       "lab": [71.8, 16.3, 19.0],
+       "box": [0.4, 0.3, 0.5, 0.4]
+      }
+     ]
+    },
+    {
+     "frame": 4,
+     "medium": "film",
+     "light": "indoor",
+     "tones": [1.1, 6.0, 18.5, 31.7, 49.0, 69.6, 85.4, 93.8, 94.9],
+     "darkest": [5.0, -0.1, 2.5],
+     "lightest": [94.8, 0.2, 5.6],
+     "chroma": 18.5,
+     "things": [
+      {
+       "kind": "white-paint",
+       "lab": [86.4, 1.6, 5.3],
+       "box": [0.05, 0.3, 0.25, 0.5]
+      },
+      {
+       "kind": "skin",
+       "lab": [72.1, 12.4, 18.4],
+       "box": [0.4, 0.3, 0.5, 0.4]
+      }
+     ]
+    },
+    {
+     "frame": 5,
+     "medium": "film",
+     "light": "low-sun",
+     "tones": [6.9, 13.5, 25.1, 42.8, 56.6, 79.7, 93.6, 99.0, 100.0],
+     "darkest": [12.5, 0.1, 3.8],
+     "lightest": [100.0, 0.6, 4.4],
+     "chroma": 10.8,
+     "things": [
+      {
+       "kind": "foliage",
+       "lab": [34.0, -15.9, 25.9],
+       "box": [0.6, 0.4, 0.9, 0.7]
+      },
+      {
+       "kind": "blue-sky",
+       "lab": [78.2, -6.4, -21.7],
+       "box": [0.1, 0.02, 0.6, 0.2]
+      }
+     ]
+    },
+    {
+     "frame": 6,
+     "medium": "film",
+     "light": "sun",
+     "tones": [2.0, 9.5, 20.2, 34.8, 52.6, 72.0, 84.2, 92.8, 97.0],
+     "darkest": [8.5, 0.1, 2.1],
+     "lightest": [93.8, -1.2, 2.5],
+     "chroma": 14.3,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [80.3, -6.5, -25.7],
+       "box": [0.1, 0.02, 0.6, 0.2]
+      },
+      {
+       "kind": "concrete",
+       "lab": [56.1, -2.7, 6.6],
+       "box": [0.2, 0.7, 0.5, 0.9]
+      },
+      {
+       "kind": "foliage",
+       "lab": [42.3, -16.0, 25.0],
+       "box": [0.6, 0.4, 0.9, 0.7]
+      }
+     ]
+    },
+    {
+     "frame": 7,
+     "medium": "film",
+     "light": "sun",
+     "tones": [0.2, 3.6, 16.4, 34.1, 50.3, 68.6, 84.1, 92.8, 96.4],
+     "darkest": [2.6, -0.2, 1.9],
+     "lightest": [93.8, 0.6, 2.4],
+     "chroma": 20.5,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [57.5, -4.3, -25.4],
+       "box": [0.1, 0.02, 0.6, 0.2]
+      },
+      {
+       "kind": "cloud",
+       "lab": [90.7, 1.7, 6.2],
+       "box": [0.5, 0.05, 0.8, 0.15]
+      },
+      {
+       "kind": "asphalt",
+       "lab": [47.2, 1.3, 6.8],
+       "box": [0.3, 0.85, 0.7, 0.98]
+      }
+     ]
+    },
+    {
+     "frame": 8,
+     "medium": "film",
+     "light": "overcast",
+     "tones": [11.3, 12.0, 23.5, 40.3, 59.2, 75.2, 90.6, 99.1, 100.0],
+     "darkest": [11.0, 0.1, 3.0],
+     "lightest": [100.0, 0.1, 3.6],
+     "chroma": 18.9,
+     "things": [
+      {
+       "kind": "cloud",
+       "lab": [86.7, 2.1, 1.1],
+       "box": [0.5, 0.05, 0.8, 0.15]
+      },
+      {
+       "kind": "foliage",
+       "lab": [33.2, -17.4, 20.4],
+       "box": [0.6, 0.4, 0.9, 0.7]
+      }
+     ]
+    },
+    {
+     "frame": 9,
+     "medium": "film",
+     "light": "shade",
+     "tones": [5.4, 8.7, 18.7, 38.2, 52.4, 74.1, 87.1, 97.8, 98.0],
+     "darkest": [7.7, -0.2, 1.2],
+     "lightest": [98.8, -0.2, 0.9],
+     "chroma": 13.5,
+     "things": [
+      {
+       "kind": "concrete",
+       "lab": [57.9, 0.7, 3.3],
+       "box": [0.2, 0.7, 0.5, 0.9]
+      },
+      {
+       "kind": "skin",
+       "lab": [67.1, 14.1, 17.6],
+       "box": [0.4, 0.3, 0.5, 0.4]
+      }
+     ]
+    },
+    {
+     "frame": 10,
+     "medium": "film",
+     "light": "indoor",
+     "tones": [0.9, 5.1, 12.3, 31.4, 49.0, 65.6, 82.0, 89.5, 89.6],
+     "darkest": [4.1, -0.9, 1.3],
+     "lightest": [90.5, -0.1, 2.4],
+     "chroma": 19.2,
+     "things": [
+      {
+       "kind": "white-paint",
+       "lab": [86.7, 0.7, 6.3],
+       "box": [0.05, 0.3, 0.25, 0.5]
+      },
+      {
+       "kind": "skin",
+       "lab": [61.8, 15.2, 20.2],
+       "box": [0.4, 0.3, 0.5, 0.4]
+      }
+     ]
+    },
+    {
+     "frame": 11,
+     "medium": "film",
+     "light": "low-sun",
+     "tones": [3.3, 7.7, 20.7, 40.3, 54.6, 73.0, 87.6, 95.8, 100.0],
+     "darkest": [6.7, -0.1, 2.0],
+     "lightest": [96.8, -0.7, 2.3],
+     "chroma": 15.7,
+     "things": [
+      {
+       "kind": "foliage",
+       "lab": [35.3, -14.5, 24.5],
+       "box": [0.6, 0.4, 0.9, 0.7]
+      },
+      {
+       "kind": "blue-sky",
+       "lab": [71.1, -8.4, -18.7],
+       "box": [0.1, 0.02, 0.6, 0.2]
+      }
+     ]
+    }
+   ]
+  },
+  "grain": {
+   "levels": [
+    {
+     "mean": [0.31, 0.35, 0.4],
+     "bands": [
+      {
+       "power": [2.7e-07, 2.57e-07, 2.16e-07],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [2.42e-07, 2.3e-07, 1.94e-07],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [2.09e-07, 1.98e-07, 1.67e-07],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.64e-07, 1.56e-07, 1.32e-07],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.13e-07, 1.07e-07, 9.03e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [6e-08, 5.7e-08, 4.8e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [2.21e-08, 2.1e-08, 1.76e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [4.76e-09, 4.52e-09, 3.81e-09],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [4.51e-10, 4.28e-10, 3.61e-10],
+       "corr": [0.5, 0.6, 0.4]
+      }
+     ],
+     "scanner_noise_removed": false,
+     "lag1": 0.5,
+     "flat_blocks": 0,
+     "clipped": 0,
+     "area_mm2": 8,
+     "frames_agree": 1.2,
+     "regions": [
+      {
+       "frame": 0,
+       "box": [0.1, 0.05, 0.155, 0.133]
+      },
+      {
+       "frame": 1,
+       "box": [0.4, 0.05, 0.455, 0.133]
+      }
+     ]
+    },
+    {
+     "mean": [0.52, 0.62, 0.72],
+     "bands": [
+      {
+       "power": [1.98e-07, 1.88e-07, 1.58e-07],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.77e-07, 1.69e-07, 1.42e-07],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.53e-07, 1.45e-07, 1.22e-07],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.21e-07, 1.15e-07, 9.65e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [8.28e-08, 7.87e-08, 6.63e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [4.4e-08, 4.18e-08, 3.52e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.62e-08, 1.54e-08, 1.29e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [3.49e-09, 3.32e-09, 2.79e-09],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [3.3e-10, 3.14e-10, 2.64e-10],
+       "corr": [0.5, 0.6, 0.4]
+      }
+     ],
+     "scanner_noise_removed": false,
+     "lag1": 0.5,
+     "flat_blocks": 0,
+     "clipped": 0,
+     "area_mm2": 8,
+     "frames_agree": 1.2,
+     "regions": [
+      {
+       "frame": 2,
+       "box": [0.1, 0.05, 0.155, 0.133]
+      },
+      {
+       "frame": 3,
+       "box": [0.4, 0.05, 0.455, 0.133]
+      }
+     ]
+    },
+    {
+     "mean": [0.8, 0.84, 0.86],
+     "bands": [
+      {
+       "power": [8.1e-08, 7.7e-08, 6.48e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [7.26e-08, 6.9e-08, 5.81e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [6.26e-08, 5.94e-08, 5e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [4.93e-08, 4.69e-08, 3.95e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [3.39e-08, 3.22e-08, 2.71e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.8e-08, 1.71e-08, 1.44e-08],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [6.62e-09, 6.29e-09, 5.29e-09],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.43e-09, 1.36e-09, 1.14e-09],
+       "corr": [0.5, 0.6, 0.4]
+      },
+      {
+       "power": [1.35e-10, 1.28e-10, 1.08e-10],
+       "corr": [0.5, 0.6, 0.4]
+      }
+     ],
+     "scanner_noise_removed": false,
+     "lag1": 0.5,
+     "flat_blocks": 0,
+     "clipped": 0,
+     "area_mm2": 8,
+     "frames_agree": 1.2,
+     "regions": [
+      {
+       "frame": 4,
+       "box": [0.1, 0.05, 0.155, 0.133]
+      },
+      {
+       "frame": 5,
+       "box": [0.4, 0.05, 0.455, 0.133]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "provenance": {
+  "contributor": "example-person",
+  "roll": "example-roll-1",
+  "tool": "invented numbers",
+  "ai_model": null,
+  "source": "own",
+  "source_url": null,
+  "attribution": null,
+  "data_licence": "CC0-1.0",
+  "rights_confirmed": true,
+  "measured_on": "2026-12-31"
+ },
+ "notes": "Invented numbers. TIFF files from the lab: grain as well as tone and colour."
+}

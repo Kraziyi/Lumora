@@ -57,255 +57,15 @@
    "title": "Band",
    "type": "object"
   },
-  "Base": {
-   "additionalProperties": false,
-   "description": "Film without light and film with all light.",
-   "properties": {
-    "unexposed": {
-     "anyOf": [
-      {
-       "maxItems": 3,
-       "minItems": 3,
-       "prefixItems": [
-        {
-         "maximum": 6,
-         "minimum": -1,
-         "type": "number"
-        },
-        {
-         "maximum": 6,
-         "minimum": -1,
-         "type": "number"
-        },
-        {
-         "maximum": 6,
-         "minimum": -1,
-         "type": "number"
-        }
-       ],
-       "type": "array"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Edge or an unexposed frame",
-     "title": "Unexposed"
-    },
-    "fully_exposed": {
-     "anyOf": [
-      {
-       "maxItems": 3,
-       "minItems": 3,
-       "prefixItems": [
-        {
-         "maximum": 6,
-         "minimum": -1,
-         "type": "number"
-        },
-        {
-         "maximum": 6,
-         "minimum": -1,
-         "type": "number"
-        },
-        {
-         "maximum": 6,
-         "minimum": -1,
-         "type": "number"
-        }
-       ],
-       "type": "array"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Fogged leader",
-     "title": "Fully Exposed"
-    }
-   },
-   "title": "Base",
-   "type": "object"
-  },
-  "BaseMerged": {
-   "additionalProperties": false,
-   "properties": {
-    "status": {
-     "enum": [
-      "verified",
-      "supported",
-      "provisional",
-      "estimated",
-      "hint"
-     ],
-     "title": "Status",
-     "type": "string"
-    },
-    "grade": {
-     "enum": [
-      "reference",
-      "usable",
-      "hint",
-      "unusable"
-     ],
-     "title": "Grade",
-     "type": "string"
-    },
-    "contributors": {
-     "minimum": 0,
-     "title": "Contributors",
-     "type": "integer"
-    },
-    "rolls": {
-     "minimum": 0,
-     "title": "Rolls",
-     "type": "integer"
-    },
-    "spread": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Robust relative spread between rolls",
-     "title": "Spread"
-    },
-    "measurements": {
-     "description": "SHA-256 of the measurement files used",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Measurements",
-     "type": "array"
-    },
-    "held_out": {
-     "description": "Files that disagree and wait for a person",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Held Out",
-     "type": "array"
-    },
-    "data": {
-     "$ref": "#/$defs/Base"
-    }
-   },
-   "required": [
-    "status",
-    "grade",
-    "contributors",
-    "rolls",
-    "measurements",
-    "data"
-   ],
-   "title": "BaseMerged",
-   "type": "object"
-  },
-  "ChartMerged": {
-   "additionalProperties": false,
-   "properties": {
-    "status": {
-     "enum": [
-      "verified",
-      "supported",
-      "provisional",
-      "estimated",
-      "hint"
-     ],
-     "title": "Status",
-     "type": "string"
-    },
-    "grade": {
-     "enum": [
-      "reference",
-      "usable",
-      "hint",
-      "unusable"
-     ],
-     "title": "Grade",
-     "type": "string"
-    },
-    "contributors": {
-     "minimum": 0,
-     "title": "Contributors",
-     "type": "integer"
-    },
-    "rolls": {
-     "minimum": 0,
-     "title": "Rolls",
-     "type": "integer"
-    },
-    "spread": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Robust relative spread between rolls",
-     "title": "Spread"
-    },
-    "measurements": {
-     "description": "SHA-256 of the measurement files used",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Measurements",
-     "type": "array"
-    },
-    "held_out": {
-     "description": "Files that disagree and wait for a person",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Held Out",
-     "type": "array"
-    },
-    "data": {
-     "description": "Film response on the fixed grid of lights",
-     "items": {
-      "$ref": "#/$defs/PatchReading"
-     },
-     "title": "Data",
-     "type": "array"
-    }
-   },
-   "required": [
-    "status",
-    "grade",
-    "contributors",
-    "rolls",
-    "measurements",
-    "data"
-   ],
-   "title": "ChartMerged",
-   "type": "object"
-  },
   "GrainMerged": {
    "additionalProperties": false,
    "properties": {
     "status": {
      "enum": [
-      "verified",
       "supported",
       "provisional",
-      "estimated",
-      "hint"
+      "one-person",
+      "estimated"
      ],
      "title": "Status",
      "type": "string"
@@ -386,11 +146,10 @@
    "properties": {
     "status": {
      "enum": [
-      "verified",
       "supported",
       "provisional",
-      "estimated",
-      "hint"
+      "one-person",
+      "estimated"
      ],
      "title": "Status",
      "type": "string"
@@ -555,91 +314,81 @@
    "title": "LevelReading",
    "type": "object"
   },
-  "PatchReading": {
+  "LookData": {
    "additionalProperties": false,
-   "description": "One colour of known light, and what the film made of it.",
    "properties": {
-    "id": {
-     "description": "Chart field (A1..D6) or a name for a paired area",
+    "tones": {
+     "description": "L* offset at the percentiles (0.5, 2.0, 10.0, 25.0, 50.0, 75.0, 90.0, 98.0, 99.5)",
+     "items": {
+      "maximum": 128,
+      "minimum": -128,
+      "type": "number"
+     },
+     "maxItems": 9,
+     "minItems": 9,
+     "title": "Tones",
+     "type": "array"
+    },
+    "cast": {
+     "description": "Of greys: lightness, a* and b* offset",
+     "items": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+       {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "number"
+       },
+       {
+        "maximum": 128,
+        "minimum": -128,
+        "type": "number"
+       },
+       {
+        "maximum": 128,
+        "minimum": -128,
+        "type": "number"
+       }
+      ],
+      "type": "array"
+     },
+     "title": "Cast",
+     "type": "array"
+    },
+    "things": {
+     "additionalProperties": {
+      "$ref": "#/$defs/Offset"
+     },
+     "description": "Offset per kind of thing",
+     "title": "Things",
+     "type": "object"
+    },
+    "baseline": {
+     "description": "Digital photos it was compared with",
      "maxLength": 80,
-     "title": "Id",
+     "title": "Baseline",
      "type": "string"
-    },
-    "stops": {
-     "description": "Exposure of the frame against the normal one",
-     "maximum": 8,
-     "minimum": -8,
-     "title": "Stops",
-     "type": "number"
-    },
-    "reference": {
-     "description": "Light of the patch at normal exposure, linear Rec.2020 D65, 0.18 = mid grey",
-     "maxItems": 3,
-     "minItems": 3,
-     "prefixItems": [
-      {
-       "maximum": 6,
-       "minimum": -1,
-       "type": "number"
-      },
-      {
-       "maximum": 6,
-       "minimum": -1,
-       "type": "number"
-      },
-      {
-       "maximum": 6,
-       "minimum": -1,
-       "type": "number"
-      }
-     ],
-     "title": "Reference",
-     "type": "array"
-    },
-    "value": {
-     "description": "Mean of the patch in the scan, in the route's unit",
-     "maxItems": 3,
-     "minItems": 3,
-     "prefixItems": [
-      {
-       "maximum": 6,
-       "minimum": -1,
-       "type": "number"
-      },
-      {
-       "maximum": 6,
-       "minimum": -1,
-       "type": "number"
-      },
-      {
-       "maximum": 6,
-       "minimum": -1,
-       "type": "number"
-      }
-     ],
-     "title": "Value",
-     "type": "array"
     }
    },
    "required": [
-    "id",
-    "stops",
-    "reference",
-    "value"
+    "tones",
+    "cast",
+    "things",
+    "baseline"
    ],
-   "title": "PatchReading",
+   "title": "LookData",
    "type": "object"
   },
-  "SharpnessMerged": {
+  "LookMerged": {
    "additionalProperties": false,
    "properties": {
     "status": {
      "enum": [
-      "verified",
       "supported",
       "provisional",
-      "estimated",
-      "hint"
+      "one-person",
+      "estimated"
      ],
      "title": "Status",
      "type": "string"
@@ -696,8 +445,13 @@
      "title": "Held Out",
      "type": "array"
     },
+    "photos": {
+     "minimum": 0,
+     "title": "Photos",
+     "type": "integer"
+    },
     "data": {
-     "$ref": "#/$defs/SharpnessReading"
+     "$ref": "#/$defs/LookData"
     }
    },
    "required": [
@@ -706,38 +460,41 @@
     "contributors",
     "rolls",
     "measurements",
+    "photos",
     "data"
    ],
-   "title": "SharpnessMerged",
+   "title": "LookMerged",
    "type": "object"
   },
-  "SharpnessReading": {
+  "Offset": {
    "additionalProperties": false,
-   "description": "Contrast left per frequency band: lens, film and scanner together.",
+   "description": "How far this film lies from ordinary digital photos, in CIELAB.",
    "properties": {
-    "mtf": {
-     "items": {
-      "anyOf": [
-       {
-        "maximum": 2,
-        "minimum": 0,
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "maxItems": 9,
-     "minItems": 9,
-     "title": "Mtf",
-     "type": "array"
+    "dL": {
+     "maximum": 128,
+     "minimum": -128,
+     "title": "Dl",
+     "type": "number"
+    },
+    "da": {
+     "maximum": 128,
+     "minimum": -128,
+     "title": "Da",
+     "type": "number"
+    },
+    "db": {
+     "maximum": 128,
+     "minimum": -128,
+     "title": "Db",
+     "type": "number"
     }
    },
    "required": [
-    "mtf"
+    "dL",
+    "da",
+    "db"
    ],
-   "title": "SharpnessReading",
+   "title": "Offset",
    "type": "object"
   },
   "Variant": {
@@ -790,10 +547,10 @@
      "title": "Push Pull",
      "type": "number"
     },
-    "chart": {
+    "look": {
      "anyOf": [
       {
-       "$ref": "#/$defs/ChartMerged"
+       "$ref": "#/$defs/LookMerged"
       },
       {
        "type": "null"
@@ -816,28 +573,6 @@
      "anyOf": [
       {
        "$ref": "#/$defs/HalationMerged"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "sharpness": {
-     "anyOf": [
-      {
-       "$ref": "#/$defs/SharpnessMerged"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "base": {
-     "anyOf": [
-      {
-       "$ref": "#/$defs/BaseMerged"
       },
       {
        "type": "null"

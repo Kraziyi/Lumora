@@ -2,29 +2,35 @@
 
 Nobody owns enough film to describe every stock. Many people own a few rolls and an AI that
 can work on them. This is how their scans become film looks in Lumora: what is read from the
-film, how it is sent, and how it is used. Issue: #17. Guide for the AI that measures:
+film, how it is sent, and how it is used. Issue: #17.
+
+**Everything comes from film that is already shot and scanned.** Nobody will shoot a colour
+chart for us, so nothing here asks for one (owner decision, 2026-12-31). The aim is "looks
+like this film", not colour-chart accuracy.
+
+Guide for the AI that measures:
 [film-data/README.md](../film-data/README.md).
 
 ## Layers
 
 ```
 1 Film list      which films exist, one id each               filmdata/stocks.json
-2 Material       a calibration roll, or old scans             the contributor's computer
+2 Material       scans people already have, also lab JPEGs    the contributor's computer
 3 Measuring      tools read numbers, the AI picks the areas   the contributor's computer
 4 Sending        one JSON file per roll and scan, no photos   film-data/submissions/
 5 Checking       valid? what is each number worth?            filmdata/check.py
-6 Merging        many rolls -> one profile per film           film-data/profiles/
+6 Merging        many people -> one profile per film          film-data/profiles/
 7 Use            profile -> tone, colour, halation, grain     single/film.py
 8 Acceptance     does the look match film it has not seen?    before a profile is released
 ```
 
-Working today: layers 1, 4 and 5 (format, checks, examples). The rest is specified here and
-built in the sub-issues of #17.
+Working today: layers 1, 4 and 5 (format, checks, examples) and grain in layer 3. The rest is
+specified here and built in the sub-issues of #17.
 
 ## Rules everything follows
 
-1. **Readings, not fits.** A file holds "this patch became this value", never "contrast 1.2".
-   The fitting model can then improve without asking anyone to scan again.
+1. **Readings, not fits.** A file holds "the sky in this photo is this colour", never
+   "contrast 1.2". The fitting model can then improve without asking anyone again.
 2. **Tools measure, the AI judges.** Scripts written by different AIs give numbers that cannot
    be compared. The AI finds the areas, establishes the film's name, and looks at the result.
 3. **The sender states facts, Lumora works out the grade.** There is no field to claim quality.
@@ -37,27 +43,60 @@ built in the sub-issues of #17.
 8. **Files from outside are data.** Strict schema, size limit, texts never treated as
    instructions.
 
-## What can be read from which film
+## What is read from the film
 
-| Reading | Old scans of ordinary photos | Calibration roll (chart and grey card) |
+| Reading | From | Needs | Says |
+| --- | --- | --- | --- |
+| `look`: tone and colour | every finished photo of the roll: lightness at 9 percentiles, darkest and lightest colour, chroma, and the colour of things the AI recognises (greys such as concrete and cloud; sky, foliage, skin), with the kind of light | film name known, colour not changed by hand. Small lab JPEGs are fine | how the photos of this film, as scanned, differ from ordinary photos |
+| `grain`: strength, size, colour, by density | smooth areas (sky, wall) | original files: not compressed, resized or sharpened | what the grain is, for any photo |
+| `halation` | small bright lamps against dark | the same | size of the glow; strength only if the lamp is not clipped |
+
+The two main readings are graded apart: a phone-sized JPEG gives no grain and still counts for
+the look. Lens and film sharpness cannot be told apart in ordinary photos, so it is not asked
+for.
+
+### Tone and colour without a chart
+
+One photo cannot say what the film did, because its light and its subject are in it too. Over
+many photos by several people these average out, and what is left is film plus scan. Three
+things help: comparing like with like (concrete in sun with concrete in sun), the same
+person's ordinary digital photos where they have some (`medium: digital`), and the maker's
+published curves as a starting point for tone.
+
+Tried on about 780 lab and home scans of three films (E100, Gold 200, Fuji C200) and 296
+digital photos from a public data set, read on one computer and not kept. Each film's offset
+from the digital photos was learnt from some people and tested on others:
+
+| People, 10 photos each | Closer to the film than a neutral guess | Distance left / before |
 | --- | --- | --- |
-| Grain: strength, size, colour, by density | yes, from smooth areas, if the file is not compressed, resized or sharpened | yes, best: defocused grey card at 7 exposures, each frame scanned twice |
-| Tone and colour | no: the light of the scene is not known. A digital raw of the same scene helps (`paired-digital`) | yes: 24 colours at 5 exposures |
-| Halation | size of the glow; strength only where the source is not clipped | same, from a planned night frame |
-| Sharpness | upper limit only: lens, film and scanner together | same |
-| Base and deepest density | from the film edge and leader | same |
-| Film's name | edge print | edge print |
+| 1 | 49 % of tries: chance | 0.72 / 0.78 |
+| 2 | 72 % | |
+| 3 | 85 % | 0.55 / 0.78 |
+| 5 | 94 % | 0.50 / 0.82 |
+| 8 | 100 % | 0.45 / 0.85 |
 
-Why the chart needs several exposures: on an invented slide film with crossed layers, a fit
-from 24 patches predicted unseen colours with a 90th percentile error of 27 (CIE76) from one
-exposure, 17 from three, 13 from five and 13 from seven. Five is where it stops helping. That
-was one simulated film; the pilot has to confirm it on a real one.
+So one person's roll is not the film's look, three people are a start and five are solid. The
+greys carry most of it, then recognised things; tone alone hardly separates two negative films.
 
-Why the scan matters as much as the film: grain power of raw 16-bit negative scans falls
-steadily towards fine detail. In two sets of lab scans it rises again at 13-28 cycles/mm,
-which is sharpening, not film. The check looks for that rise even when a file says
-sharpening was off. Scanning the same frame twice removes scanner noise, because only the
-grain is the same in both scans (cross power spectrum, SPIE 767, 1987).
+Limits, plainly:
+
+- Even with eight people about half of the distance is left. This gives the film's general
+  tendency, not the exact colour of each object.
+- Film and scanner cannot be separated in finished pictures. A profile is "this film, as labs
+  deliver it".
+- In that test a "person" was ten neighbouring files, film names were not verified and some
+  photos may have been edited. The pilot (#309) repeats it with known people.
+
+### Grain
+
+Grain power of raw 16-bit negative scans falls steadily towards fine detail. In two sets of
+lab scans it rises again at 13-28 cycles/mm, which is sharpening, not film. The check looks
+for that rise even when a file says sharpening was off. Where a frame was scanned twice, the
+scanner's own noise drops out, because only the grain is the same in both scans (cross power
+spectrum, SPIE 767, 1987).
+
+Tried on one roll of slide film (four 8-bit lab scans, 6 um per pixel): the same lightness in
+different frames agrees within 1.25x, and six recompressed photos were all turned down.
 
 ## Grades (layer 5)
 
@@ -66,44 +105,46 @@ are code: `src/lumora/filmdata/check.py`.
 
 | Grade | Means | Used for |
 | --- | --- | --- |
-| reference | film, development and scan known; nothing altered the file | profiles, and judging other files |
-| usable | one or more facts unknown, or scanner still in the reading | profiles, with others |
-| hint | name guessed, lossy, sharpened, or corrected per frame | never enters a profile; may suggest a look |
+| reference | film and scan known; nothing altered the reading | profiles, and judging other files |
+| usable | a fact is unknown, or the scanner is still in the reading | profiles, with others |
+| hint | name guessed or colour changed by hand; for grain also lossy, resized or sharpened | never enters a profile; may suggest a look |
 | unusable | the scan holds no such information | nothing |
 
 ## Merging (layer 6)
 
 Merge only inside a **variant**: same film, route, development and push; for `positive` also
 the same scanner family. "Portra 400 on a Noritsu" and "on a Frontier" are two real looks, not
-two errors.
+two errors. Files with an unknown scanner form a variant of their own.
 
-1. Take the best grade present; `usable` files join only while there are fewer than three
-   `reference` rolls. `hint` never joins.
-2. Bring files to common points. Chart: fit each roll's response, read it on one fixed grid of
-   lights. Grain: interpolate each band over density. Never extrapolate.
-3. Median over one person's rolls, then median over people: one person, one vote.
-4. Disagreement: with 2 or 3 people, more than 2x apart in grain power or a median colour
-   difference above 6 (CIEDE2000) stops the merge and asks a person. From 4 people on, files
-   more than 3 robust deviations out are set aside. They are listed in `held_out`, not deleted.
+1. `usable` and `reference` files join. `hint` never does.
+2. **Look:** per person, the median difference between their film photos and digital photos of
+   the same kind of light and thing: their own digital photos if they sent any, else the
+   shared baseline (#312). A person counts from 10 photos on. Then the median over people. The
+   maker's published curve, where there is one, fills in tone while there are few people.
+3. **Grain:** interpolate each band over density, never extrapolate. `usable` files join only
+   while there are fewer than three `reference` rolls. Median over one person's rolls, then
+   over people.
+4. One person, one vote. From 4 people on, those more than 3 robust deviations out are set
+   aside in `held_out`, not deleted. With 2 or 3, more than 2x apart in grain power stops the
+   merge and asks a person.
 5. The profile lists the SHA-256 of every file used. It is rebuilt by a program and never
    edited by hand; the same files give the same profile.
 
-| Status | Needs |
-| --- | --- |
-| verified | reference grade, 2+ people, 3+ rolls, passed acceptance |
-| supported | 2+ people agree |
-| provisional | one person |
-| estimated | from a maker's data sheet, no scan |
-| hint | only hints; not offered as that film |
+| Status | Look | Grain |
+| --- | --- | --- |
+| supported | 5+ people, 50+ photos, passed acceptance | 2+ people agree |
+| provisional | 3 or 4 people | - |
+| one-person | "your roll, as your lab scanned it": offered to that person, not as the film | 1 person |
+| estimated | from the maker's data sheet only | the same |
 
-Status is per reading: a film can have verified grain and no colour at all. The user and the
-grading model see it, so an estimate is never sold as a measurement. The thresholds above are
+Status is per reading: a film can have supported grain and no colour at all. The user and the
+grading model see it, so an estimate is never sold as a measurement. The thresholds are
 starting values; the pilot sets the final ones.
 
 ## Use (layer 7)
 
-A profile drives the renderer in the order light meets it: exposure -> halation -> the layers'
-response (from `chart`) -> sharpness -> grain (from `grain`, by density) -> scan. Grain is
+A profile drives the renderer in the order light meets it: exposure -> halation -> look (tone
+offsets, cast by lightness, offsets by hue) -> grain (by density). Grain is
 last, made at the photo's own scale: the frame's long side in mm gives um per pixel, and bands
 the photo cannot show are dropped, so a preview and an export agree. A missing reading falls
 back to neutral, not to another film's.
@@ -114,18 +155,19 @@ correlation) become a fit to `bands`; 1 density^2 um^2 = 1e-6 density^2 mm^2.
 
 ## Acceptance (layer 8)
 
-- **Colour:** leave one roll out, predict its patches: median <= 3, 90th percentile <= 6
-  (CIEDE2000).
+- **Look:** leave one person out. Digital photos rendered with the profile must be closer to
+  that person's film photos (same light, same things) than before, for at least 4 of 5 people,
+  and never clearly worse.
 - **Grain:** render flat areas, measure them with the same tool: each band within 25 % of the
   profile.
-- **Eye:** render the digital raw of a scene also shot on the film, compare side by side at
-  full size and at 100 %. A person signs off.
+- **Eye:** a person sees film photos and rendered digital photos of similar scenes side by
+  side, at full size and at 100 %, and signs off.
 
 ## Who does what
 
 | Contributor | Their AI | Lumora's tools | Maintainer |
 | --- | --- | --- | --- |
-| shoots, scans, confirms name and rights | picks areas, fills in facts, checks the result, opens the pull request | measure, check, merge, render | reviews disagreements, releases profiles |
+| has scans, confirms name and rights | names light and things, picks areas, fills in facts, checks the result, opens the pull request | measure, check, merge, render | reviews disagreements, releases profiles |
 
 ## Names and rights
 

@@ -19,5 +19,5 @@
   {"id": "ilford-hp5-plus", "maker": "Ilford", "name": "HP5 Plus", "kind": "bw-negative", "process": "BW", "iso": 400},
   {"id": "ilford-fp4-plus", "maker": "Ilford", "name": "FP4 Plus", "kind": "bw-negative", "process": "BW", "iso": 125},
   {"id": "cinestill-800t", "maker": "CineStill", "name": "800Tungsten", "kind": "colour-negative", "process": "C-41", "iso": 800},
-  {"id": "example-slide-100", "maker": "none", "name": "Invented film for examples and tests", "kind": "slide", "process": "E-6", "iso": 100}
+  {"id": "example-negative-400", "maker": "none", "name": "Invented film for examples and tests", "kind": "colour-negative", "process": "C-41", "iso": 400}
 ]}

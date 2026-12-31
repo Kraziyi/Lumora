@@ -127,6 +127,7 @@ def _load_builtin() -> None:
     import lumora.ai.caption  # noqa: F401
     import lumora.ai.cull  # noqa: F401
     import lumora.ai.emission  # noqa: F401
+    import lumora.ai.film_areas  # noqa: F401
     import lumora.ai.focus  # noqa: F401
     import lumora.ai.frame_blend  # noqa: F401
     import lumora.ai.framing  # noqa: F401

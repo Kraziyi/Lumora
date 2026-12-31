@@ -56,19 +56,6 @@ def list_film_stocks(inp: NoInput) -> list[str]:
     return sorted(STOCKS)
 
 
-class FilmMeasurementInput(BaseModel):
-    path: str = Field(..., description="A lumora.film_measurement/1 JSON file")
-
-
-@tool("check_film_measurement", "Check a film measurement file before sending it in "
-      "(film-data/README.md): is it valid, and how far can each number be trusted, with the "
-      "reasons.", FilmMeasurementInput, category="meta")
-def check_film_measurement(inp: FilmMeasurementInput) -> dict[str, Any]:
-    from lumora.filmdata import check_measurement
-
-    return check_measurement(Path(inp.path).read_text(encoding="utf-8"))
-
-
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")

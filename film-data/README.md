@@ -6,59 +6,56 @@ numbers per roll. **Your photos stay on your computer.**
 Design and reasons: [docs/film-data.md](../docs/film-data.md). Films we know:
 [stocks.json](../src/lumora/filmdata/stocks.json).
 
-> **Status:** the file format and the check work now. The measuring tools are being built (see
-> #17). Until they are in, shoot and scan as described and keep the files; do not send numbers
+> **Status:** grain can be measured now (`prepare_film_areas`, `measure_film_grain`). The tool
+> for tone and colour is being built (#303). Until then do not send tone and colour numbers
 > from a script of your own, they cannot be compared with others'.
 
-## Two ways to help
+## What you need
 
-### A. Old scans
+Film you have **already shot and had scanned**. No chart, no special roll, no new scan.
 
-Good for grain, halation and the film's edge. **Not for colour**: nobody knows what light was
-in front of the camera.
+| Your files | Give |
+| --- | --- |
+| Lab JPEGs, also small ones | tone and colour |
+| Original TIFF, or large JPEGs straight from the scanner | tone and colour; from TIFF also grain |
+| Raw or linear scans of negatives | grain, the best kind |
+| Screenshots, photos from a chat app, photos you graded yourself | nothing useful |
 
-A roll is worth measuring if you know the film's name from the edge print, the box or the
-lab's note, and the scans are original files: not from a chat app or website, not resized.
-TIFF is best. Ask the lab for "no sharpening, no grain reduction".
+You need to know which film it is: from the edge print, the box, the lab's note, or because
+you are sure. **Ten photos or more** of one film make your files count as one vote for its
+colour; several rolls are better. The whole roll is better than the best pictures. Three
+people with ten photos each give a first look for a film, five a solid one.
 
-### B. A calibration roll (the one that gives colour)
-
-One fresh roll, one sunny hour, and a 24-patch colour chart, a grey card, a tripod and a
-digital camera that shoots raw. 29 frames:
-
-| Frames | What | How |
-| --- | --- | --- |
-| 10 | colour chart, in focus | -2, -1, 0, +1, +2 stops, each twice. Direct sun, no colour nearby, chart fills half the frame |
-| 14 | grey card, **out of focus** | -3 to +3 stops, each twice. Fills the frame, evenly lit |
-| 2 | small bright lamps against dark | at night: halation |
-| 2 | a sharp black/white edge, slightly tilted | best aperture, tripod: sharpness |
-| 1 | lens cap on | unexposed film |
-
-- Change shutter speed, not aperture. Note frame number and stops.
-- Next to every chart frame, take one digital raw in the same light.
-- Use the other 7 frames for ordinary scenes, each with a digital raw beside it. They test
-  the finished look.
-- Develop normally, no push. Keep the film edges and the leader.
-
-**Scan** flat and linear, 16-bit TIFF or raw, at 4000 dpi or more, with sharpening, noise
-reduction, dust removal and automatic exposure and colour **off**. Same settings for every
-frame. Scan each frame twice without moving the film. Lab scans are welcome as a second file:
-same roll, `route: positive`.
+It helps, and is never required: the scanner's name (ask the lab), and some of your ordinary
+digital photos from the same trips, not graded.
 
 ## Instructions for the AI
 
 1. **Establish the facts, ask the person what you cannot see.** Film name and how it is known,
-   development, age, scanner, software settings. Write `unknown` or `null` when nobody knows.
+   development, age, scanner, whether anyone changed the colours afterwards. Write `unknown`
+   or `null` when nobody knows.
    A folder name, or how the picture looks, is `guess`.
 2. **Ask for consent.** The person has the right to use these scans and agrees to publish the
    numbers under CC0-1.0, with a public handle they choose.
 3. **Look at the scans at 100 %** before measuring. Blocky or smeared smooth areas mean there
    is no grain left to measure. Say so and stop; that is a good result.
-4. **Choose areas for grain.** Smooth and evenly lit: clear sky, a wall, a defocused
-   background. Not cloud, water, mist, skin or cloth. No dust or scratches. No channel at its
-   lowest or highest value. At least 1.5 mm on the film each. From dark, middle and light
-   parts, each from two frames or more: if they differ more than twofold, one was not flat.
-5. **Measure with Lumora's tools only.** Do not correct, round off or fill in numbers.
+4. **Tone and colour** (when #303 is in): for each photo say what the light was, and mark
+   things whose colour is known in life: concrete, asphalt, white paint, cloud; blue sky,
+   foliage, skin. Only what you are sure of. Do not leave out photos because they look wrong.
+   **Grain:** keep only areas that are smooth and evenly lit: clear sky, a wall, a defocused
+   background. Not cloud, water, mist, skin or cloth. No dust or scratches. Best are dark,
+   middle and light areas, each from two frames or more.
+5. **Measure with Lumora's tools only.** Do not correct, round off or fill in numbers. Grain:
+
+   ```bash
+   lumora tool run prepare_film_areas '{"files": ["01.tif", "02.tif"]}'
+   lumora tool run measure_film_grain @facts.json
+   ```
+
+   The first answers with pictures of numbered areas and a request folder. `facts.json` holds
+   `request`, `plan` (`{"keep": [ids]}`), `film`, `scan`, `contributor`, `roll`,
+   `rights_confirmed` and `output_path`. `usable: false` means the scans hold no grain: a good
+   answer, stop there.
 6. **Check:**
    `lumora tool run check_film_measurement '{"path": "measurement.json"}'`
    Tell the person each grade and its reasons. Fix wrong facts, never facts that are true but
@@ -78,7 +75,7 @@ is two files with the same `roll`.
 | `film` | id, how the name is known, format, development, age |
 | `scan` | scanner, route, bit depth, um per pixel, what was switched on |
 | `sources` | SHA-256 of each scan, to notice duplicates |
-| `measurements` | any of `chart`, `grain`, `halation`, `sharpness`, `base` |
+| `measurements` | any of `look`, `grain`, `halation` |
 | `provenance` | handle, roll, tool version, licence, consent |
 
 - `scan.um_per_px`: frame width in mm x 1000 / pixels across the *film frame*
@@ -87,9 +84,8 @@ is two files with the same `roll`.
   finished picture, values 0..1.
 - Everything else: [schema](schema/film_measurement-1.schema.json).
 
-Copy one of these and replace the numbers. Both are invented:
-[calibration-roll.json](examples/calibration-roll.json),
-[old-scans.json](examples/old-scans.json).
+Two examples, both invented: [lab-tiff.json](examples/lab-tiff.json) (tone, colour and grain),
+[small-jpeg.json](examples/small-jpeg.json) (small files: tone and colour only).
 
 ## Send it
 
@@ -102,8 +98,9 @@ and paste the JSON.
 
 ## What happens next
 
-Files for the same film, route, development and scanner are merged: median per person, then
-over people. One person makes a film `provisional`, two that agree make it `supported`.
+Files for the same film, development and scanner are merged: median per person, then over
+people. Tone and colour are `provisional` from three people and `supported` from five; grain
+is `supported` when two agree. Before that, your own files still give you *your* roll's look.
 Profiles in [profiles/](profiles) are built by a program; do not edit them.
 
 ## Licence
