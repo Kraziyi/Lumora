@@ -113,8 +113,23 @@ are code: `src/lumora/filmdata/check.py`.
 ## Merging (layer 6)
 
 Merge only inside a **variant**: same film, route, development and push; for `positive` also
-the same scanner family. "Portra 400 on a Noritsu" and "on a Frontier" are two real looks, not
-two errors. Files with an unknown scanner form a variant of their own.
+the same kind of scan. That is the machine for a lab scan (Noritsu, Frontier) and the inversion
+software for a home scan (FlexColor, Negative Lab Pro), whatever the scanner or camera. "Portra
+400 on a Noritsu" and "on a Frontier" are two real looks, not two errors. Files whose kind of
+scan is unknown form a variant of their own.
+
+**The scanner's colour must not pass for the film's.** Grain comes mainly from the film; the
+scan decides how much of it survives. Colour comes from both, most of all with negatives,
+where the picture only exists after someone inverted it. So:
+
+- A look from one kind of scan is named after it ("Gold 200 on a Noritsu"), however many people
+  sent it.
+- The film's **general** look (`scanner: null`) is the median over kinds of scan, one vote each,
+  and needs at least 3 of them, beside the numbers of people below. Files with an unknown kind
+  count as one kind together.
+- `scanners` in the profile says how many kinds a look rests on.
+- A shift that shows in every film from one kind of scan is that scan's, not the films'. The
+  merge reports it once three films came through the same kind.
 
 1. `usable` and `reference` files join. `hint` never does.
 2. **Look:** per person, the median difference between their film photos and digital photos of

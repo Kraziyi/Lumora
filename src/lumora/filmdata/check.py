@@ -16,6 +16,7 @@ from lumora.filmdata.schema import FilmMeasurement, Grade, GrainLevel, stocks
 ORDER: tuple[Grade, ...] = ("unusable", "hint", "usable", "reference")
 MAX_BYTES = 2_000_000
 LOSSY = {"jpeg", "other-lossy"}
+HOME = {"film-scanner", "flatbed", "camera"}  # the person inverts, not a lab machine
 CLIPPED = 0.02  # share of clipped pixels above which a grain level says nothing
 FLAT = 0.05  # share of lifeless 8x8 blocks: compression or noise reduction ate the grain
 PERSON_PHOTOS = 10  # fewer photos of one person say more about the photos than the film
@@ -93,6 +94,9 @@ def _look(m: FilmMeasurement) -> dict[str, Any]:
     g.cap("hint", f.process == "cross" or bool(f.push_pull) or bool(f.expired_years),
           "cross-processed, pushed, pulled or out-of-date film has a look of its own")
     g.cap("usable", s.device == "unknown", "the scanner is not known")
+    g.cap("usable", s.kind in HOME and not s.software and f.process != "E-6",
+          "a home scan of a negative gets its colour from the inversion software, which is not "
+          "named")
     result = g.result()
     result["photos"] = len(photos)
     if 0 < len(photos) < PERSON_PHOTOS:

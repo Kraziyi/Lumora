@@ -450,6 +450,12 @@
      "title": "Photos",
      "type": "integer"
     },
+    "scanners": {
+     "description": "Kinds of scan behind it: lab machines, or inversion software of home scans",
+     "minimum": 0,
+     "title": "Scanners",
+     "type": "integer"
+    },
     "data": {
      "$ref": "#/$defs/LookData"
     }
@@ -461,6 +467,7 @@
     "rolls",
     "measurements",
     "photos",
+    "scanners",
     "data"
    ],
    "title": "LookMerged",
@@ -528,7 +535,7 @@
       }
      ],
      "default": null,
-     "description": "positive: scanner family",
+     "description": "positive: lab machine or, for home scans, inversion software; null = over several kinds",
      "title": "Scanner"
     },
     "process": {

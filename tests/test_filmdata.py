@@ -53,6 +53,15 @@ def test_look_and_grain_are_judged_apart():
     assert grades(best_grain()) == {"grain": "reference"}
 
 
+def test_a_home_scan_of_a_negative_names_its_inversion_software():
+    home = changed(changed(FULL, "scan.kind", "camera"), "scan.device", "Hasselblad")
+    got = check(home)["grades"]["look"]
+    assert got["grade"] == "usable" and "inversion software" in got["why"][0]
+    assert grades(changed(home, "scan.software", "FlexColor"))["look"] == "reference"
+    slide = changed(home, "film.process", "E-6")  # a slide needs no inversion
+    assert grades(slide)["look"] == "reference"
+
+
 def test_a_few_photos_are_not_a_vote():
     got = check(SMALL)["grades"]["look"]
     assert got["photos"] == 4
@@ -152,5 +161,5 @@ def test_a_profile_holds_what_merging_gives():
         "format": "lumora.film_profile/1", "stock": "example-negative-400",
         "built_with": "test", "variants": [{
             "id": "positive-noritsu", "route": "positive", "scanner": "noritsu",
-            "process": "C-41", "look": known | {"photos": 48, "data": look},
+            "process": "C-41", "look": known | {"photos": 48, "scanners": 1, "data": look},
             "grain": known | {"data": levels}}]})

@@ -726,6 +726,7 @@
       }
      ],
      "default": null,
+     "description": "Scan or inversion software (e.g. FlexColor, Negative Lab Pro). It makes the colour of a home scan. null = not known",
      "title": "Software"
     },
     "route": {

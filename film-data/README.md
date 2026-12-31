@@ -26,15 +26,17 @@ you are sure. **Ten photos or more** of one film make your files count as one vo
 colour; several rolls are better. The whole roll is better than the best pictures. Three
 people with ten photos each give a first look for a film, five a solid one.
 
-It helps, and is never required: the scanner's name (ask the lab), and some of your ordinary
+It helps, and is never required: the scanner's name (ask the lab), and for scans you made
+yourself also the software that turned the negative into a picture, because that decides much
+of the colour. If you do not know, write that. Also some of your ordinary
 digital photos from the same trips, not graded.
 
 ## Instructions for the AI
 
 1. **Establish the facts, ask the person what you cannot see.** Film name and how it is known,
-   development, age, scanner, whether anyone changed the colours afterwards. Write `unknown`
-   or `null` when nobody knows.
-   A folder name, or how the picture looks, is `guess`.
+   development, age, scanner or camera, inversion software, whether anyone changed the
+   colours afterwards. Write `unknown` or `null` when nobody knows. A folder name, or how the
+   picture looks, is `guess`.
 2. **Ask for consent.** The person has the right to use these scans and agrees to publish the
    numbers under CC0-1.0, with a public handle they choose.
 3. **Look at the scans at 100 %** before measuring. Blocky or smeared smooth areas mean there

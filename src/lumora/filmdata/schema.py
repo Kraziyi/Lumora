@@ -61,7 +61,9 @@ class ScanInfo(Strict):
 
     device: Short = Field(description="Maker and model, or 'unknown'")
     kind: Literal["lab", "film-scanner", "flatbed", "camera", "cinema", "unknown"]
-    software: Short | None = None
+    software: Short | None = Field(
+        None, description="Scan or inversion software (e.g. FlexColor, Negative Lab Pro). It "
+                          "makes the colour of a home scan. null = not known")
     route: Literal["density", "positive"] = Field(
         description="density: linear scan, values = -log10(transmittance). positive: a finished "
                     "picture, values = encoded RGB 0..1. The two are never merged")
@@ -290,6 +292,8 @@ class LookData(Strict):
 
 class LookMerged(Merged):
     photos: int = Field(ge=0)
+    scanners: int = Field(ge=0, description="Kinds of scan behind it: lab machines, or "
+                                            "inversion software of home scans")
     data: LookData
 
 
@@ -306,7 +310,8 @@ class Variant(Strict):
 
     id: Slug = Field(description="E.g. density, positive-noritsu, positive-noritsu-push1")
     route: Literal["density", "positive"]
-    scanner: Slug | None = Field(None, description="positive: scanner family")
+    scanner: Slug | None = Field(None, description="positive: lab machine or, for home "
+                                "scans, inversion software; null = over several kinds")
     process: Literal["C-41", "E-6", "ECN-2", "BW", "cross"]
     push_pull: Num = 0
     look: LookMerged | None = None
