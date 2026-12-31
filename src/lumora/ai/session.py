@@ -63,6 +63,7 @@ PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
 MASK_MOST_PCT = 80  # a cut-out thing that fills more of the photo is worth a doubt
+GONE_MAX = 6  # things ground cleaning took away named in a warning
 EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
@@ -497,6 +498,15 @@ class EditSession:
                 node.parent and self.node(node.parent).params.ground == g):
             node.warnings = [*node.warnings, "ground rebuilt: tracks and marks were replaced by "
                              "made-up ground; tell the photographer (contests may forbid it)"]
+            gone = self.ground_removed(node.params)
+            if gone:
+                names = ", ".join(f"({x:.2f}, {y:.2f})" for x, y in gone[:GONE_MAX])
+                more = f" and {len(gone) - GONE_MAX} more" if len(gone) > GONE_MAX else ""
+                node.warnings = [*node.warnings, f"ground cleaning took away what stood out at "
+                                 f"{names}{more}: look at each before and after "
+                                 "(prepare_review enlarges them). A stain may go; a thing (a "
+                                 "board, a pole, a branch) must stay: cut it out with "
+                                 "segment_object and subtract it in ground.mask"]
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
@@ -925,6 +935,24 @@ class EditSession:
                 "mask": name, "length": round(m.length_px / max(img.shape[:2]), 6),
                 "deg": round(m.deg, 1)})
         node.params = node.params.model_copy(update={"deblur": new})
+
+    def ground_removed(self, params: EditParams) -> list[tuple[float, float]]:
+        """Centres of what ground cleaning takes away, 0..1 of the picture as shown."""
+        from lumora.masks.render import named_in, rasterize
+        from lumora.single.ground import removed
+        from lumora.single.lens import shown_points
+
+        g = params.ground
+        if not g.clean and not g.debris:
+            return []
+        img = np.asarray(self.frame().data, np.float32)
+        masks = self._masks_for(params) or {}
+        if any(k not in masks for k in named_in(g.mask)):
+            return []
+        boxes = removed(img, rasterize(g.mask, img, masks), g.clean, g.debris)
+        at = shown_points(np.array([(x + w / 2, y + h / 2) for x, y, w, h in boxes]),
+                          params.geometry, *img.shape[1::-1])
+        return [(float(x), float(y)) for x, y in at if 0 <= x <= 1 and 0 <= y <= 1]
 
     def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
         from lumora.masks.render import named_in

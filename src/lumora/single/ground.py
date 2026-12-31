@@ -30,6 +30,8 @@ GRAIN_SCALE = 0.002  # of the diagonal: finer than this is grain and ripples, an
 ROUGH = 1.25  # times the grain of clean ground
 SHIFTS = (0.11, 0.17, 0.23, 0.31, 0.4, 0.5, 0.62, 0.75)  # of the width, both ways
 STRIP = 800
+GONE = 0.3  # natural log: a print or track is lighter than this, a thing or deep stain is not
+GONE_LENGTH = 0.006  # of the diagonal: shorter is a grain, a twig or a flake
 _W = np.array([0.2627, 0.678, 0.0593], np.float32)
 
 
@@ -208,6 +210,32 @@ def _carry(full: np.ndarray, before: np.ndarray, after: np.ndarray) -> np.ndarra
                         full[a:b])
         out[top:end] = done[top - a:end - a]
     return out
+
+
+def removed(img: np.ndarray, area: np.ndarray, amount: float,
+            debris: float = 0.0) -> list[tuple[float, float, float, float]]:
+    """What stood out clearly and is gone after cleaning, largest first: boxes (x, y, w, h)
+    in 0..1. Prints and tracks are softer than this; a deep stain, a board, a pole or a
+    branch is not, and which of them it is takes a look at the picture."""
+    if (not amount and not debris) or not (area > 0.5).any():
+        return []
+    f = min(1.0, SIDE / max(img.shape[:2]))
+    size = tuple(max(1, round(n * f)) for n in img.shape[1::-1])
+    small = cv2.resize(np.asarray(img, np.float32), size, interpolation=cv2.INTER_AREA)
+    on = cv2.resize(np.asarray(area, np.float32), size, interpolation=cv2.INTER_AREA)
+    after = _clean(small, np.clip(on, 0, 1), amount, debris)
+    diag = float(np.hypot(*size))
+    change = np.abs(_blur((_log(after) - _log(small)) @ _W, max(0.7, 0.0004 * diag)))
+    # parts of one thing, such as the ends of a board, are one place
+    join = _disc(GONE_LENGTH * diag)
+    seen = (change > GONE).astype(np.uint8)
+    _, label, stats, _ = cv2.connectedComponentsWithStats(seen)
+    long = stats[:, 2:4].max(1) >= GONE_LENGTH * diag
+    long[0] = False
+    _, _, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.dilate(long[label].astype(np.uint8), join))
+    boxes = sorted(stats[1:].tolist(), key=lambda b: -b[4])
+    return [(x / size[0], y / size[1], w / size[0], h / size[1]) for x, y, w, h, _ in boxes]
 
 
 def clean_ground(img: np.ndarray, area: np.ndarray, amount: float,

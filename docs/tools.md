@@ -33,6 +33,10 @@ The person always says what they want ("portrait close-up, natural skin", "流�
 2. `guide {query: "<the person's words>"}`: ranked fragment ids from English and Chinese
    aliases, plus a suggested selection (the best match and matched fragments that go
    with it, e.g. `look/film` with `landscape/snow`). Optional; the AI may pick ids itself.
+   Jobs named in the words ("去痘", "black and white", "crop") come back as `tasks`: the tools
+   to call, the plan fields to set and one line of advice, from
+   `src/lumora/playbooks/tasks.toml`. An entry without a tool for the job says so. When nothing
+   matches, `next` lists the known jobs and points to `list_tools`.
 3. `guide {ids: [...]}`: the fragments and everything they include (`base/every-photo`,
    `base/night`, …) merged into one ordered step list (`must` / `should` / `optional`, the
    tools of each step), grading hints, pitfalls; steps whose tools do not exist yet are only
@@ -539,8 +543,12 @@ name `bird_eye` sets it by hand.
 - `ground.debris` (0..1) also fills small dark bits. It takes small plants too, so use it only
   where there are none, or leave them out of the mask.
 - `ground.mask` is the bare ground: a mask name (default `foreground`) or a drawn mask. Dunes with
-  large ripples, plants and buildings are best left out. A plan may set the two strengths, not
-  the mask.
+  large ripples, plants and buildings are best left out. A plan may set it too: cut out boards,
+  poles and branches with `segment_object` and subtract them: `{components: [{shape: {type:
+  named, name: foreground}}, {op: subtract, shape: {type: named, name: board}}]}`.
+- A warning lists the places where something that stood out went, and `prepare_review` enlarges
+  the largest three (`close_why`: `removed`). It cannot tell a stain from a thing, and faint
+  tracks go unlisted: look at each place.
 - Photos over 2600 px are cleaned on a smaller copy and the change is carried over, so an export
   matches its preview.
 - Real ground is replaced by made-up ground. The state's `warnings` say `ground rebuilt`: tell the
