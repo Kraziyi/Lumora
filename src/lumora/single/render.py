@@ -76,6 +76,7 @@ from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, regio
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
 from lumora.single.light import apply_light, light_fields
 from lumora.single.palette import apply_palette
+from lumora.single.pore_refine import apply_pore_refine, pore_halo
 from lumora.single.skin_colour import (
     apply_calibration,
     apply_selective_color,
@@ -270,6 +271,8 @@ def _late_halo(p: EditParams, h: int, w: int,
         px += micro_halo(masks, w)
     if p.retouch.skin_refine > 0:
         px += refine_halo(masks, w)
+    if p.retouch.pore_refine > 0 or p.retouch.skin_grain > 0:
+        px += max(pore_halo(masks, w), refine_halo(masks, w))
     if p.retouch.shine_reduction > 0:
         px += shine_halo(masks, w)
     px += backdrop_halo(p.backdrop, diag)
@@ -387,6 +390,8 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         local = blend(out, local, adj.blend)
         out = out + (local - out) * m[..., None]
     out = apply_skin_refine(out, masks, p.retouch.skin_refine, p.retouch.skin_refine_regions)
+    out = apply_pore_refine(out, masks, p.retouch.pore_refine, p.retouch.skin_grain,
+                            p.retouch.pore_refine_regions)
     out = apply_dodge_burn(out, masks, p.retouch)
     out = apply_editorial(out, masks, p.retouch)
     out = whiten_sclera(out, masks, p.retouch.sclera_whitening)
@@ -594,6 +599,10 @@ def render(img: np.ndarray, params: EditParams,
                 pass
         if shifted is None:
             img = shift_cpu(img, shift)
+    if masks and p.retouch.not_face:  # a hand on the face is no face (the model says where)
+        from lumora.masks.portrait import without_not_face
+
+        masks = without_not_face(img, masks, p.retouch.not_face)
     img = repair_source(img, p, masks)
     if masks and p.lens != type(p.lens)():
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}

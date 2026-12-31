@@ -330,15 +330,22 @@ def _fit_brows(ly_img: np.ndarray, skin_like: np.ndarray, f: _Frame, turn: float
         # follow the arc out to the tail and in to the head, column by column: the darkest
         # valley near where the brow so far points (hair beyond the temple is darker, but
         # off the arc; a fading tail is only a shallow valley)
-        for order in (range(int(body[keep].max()) + 1, len(cols)),
-                      range(int(body[keep].min()) - 1, -1, -1)):
+        top = int(np.min(at[body[keep]]))  # the arch's highest row
+        for out_, order in ((True, range(int(body[keep].max()) + 1, len(cols))),
+                            (False, range(int(body[keep].min()) - 1, -1, -1))):
             miss = 0
+            last = int(at[body[keep].max()])
             for i in order:
                 sel = on.copy()
                 deg = 2 if sel.sum() >= 10 else 1
                 c = np.polyfit(cols[sel], yat[sel], deg)
                 r0 = int(round((np.polyval(c, cols[i]) - rows[0]) / step))
                 lo_r, hi_r = max(1, r0 - win), min(len(rows) - 1, r0 + win + 1)
+                if out_:
+                    # past the arch a tail only falls toward the eye: rising again it has
+                    # left the brow for the temple's hair or marks (e0e73: half a pixel
+                    # of landmark shift ran the band across the temple to the hairline)
+                    lo_r = max(lo_r, top, last - 1)
                 if lo_r >= hi_r:
                     break
                 k = lo_r + int(np.argmin(tail[lo_r:hi_r, i]))
@@ -349,6 +356,7 @@ def _fit_brows(ly_img: np.ndarray, skin_like: np.ndarray, f: _Frame, turn: float
                 if -v > BROW_TAIL_DARK and v < a_ - 0.5 * BROW_TAIL_DARK \
                         and v < b_ - 0.5 * BROW_TAIL_DARK:
                     on[i], yat[i], at[i], miss = True, rows[k], k, 0
+                    last = k if out_ else last
                 else:
                     miss += 1
                     if miss > 2:
@@ -555,4 +563,86 @@ def portrait_masks(img: np.ndarray, faces: list[Face],
                                                                        "face") else \
                 cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
         out[k] = np.clip(m, 0, 1).astype(np.float32)
+    return out
+
+
+
+NOT_FACE_BAND = 0.03  # of the face size: how far the outline may move from the one drawn
+NOT_FACE_SIDE = 512  # the outline is snapped at most this large: previews and full agree
+FACE_KEYS = tuple(k for k in PORTRAIT_NAMES
+                  if k not in ("person", "background", "hair", "clothes"))
+
+
+def _snap_area(img: np.ndarray, poly: np.ndarray, band: float) -> np.ndarray:
+    """The drawn outline `poly` (pixels of `img`) moved to the edge of what it holds:
+    GrabCut, sure inside the outline shrunk by `band` and sure outside it grown by `band`,
+    on the area round it at most NOT_FACE_SIDE large. uint8 0/1 at `img`'s size."""
+    h, w = img.shape[:2]
+    out = np.zeros((h, w), np.uint8)
+    x0, y0 = np.maximum(poly.min(0) - 2 * band, 0).astype(int)
+    x1, y1 = np.minimum(poly.max(0) + 2 * band + 1, (w, h)).astype(int)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return out
+    s = min(1.0, NOT_FACE_SIDE / max(x1 - x0, y1 - y0))
+    sw, sh = max(8, round((x1 - x0) * s)), max(8, round((y1 - y0) * s))
+    part = cv2.resize(img[y0:y1, x0:x1], (sw, sh), interpolation=cv2.INTER_AREA)
+    rough = np.zeros((sh, sw), np.uint8)
+    cv2.fillPoly(rough, [np.round((poly - (x0, y0)) * (sw / (x1 - x0), sh / (y1 - y0)))
+                         .astype(np.int32)], 1)
+    b = max(1, round(band * s))
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * b + 1,) * 2)
+    seeds = np.full((sh, sw), cv2.GC_BGD, np.uint8)
+    seeds[cv2.dilate(rough, k) > 0] = cv2.GC_PR_BGD
+    seeds[rough > 0] = cv2.GC_PR_FGD
+    seeds[cv2.erode(rough, k) > 0] = cv2.GC_FGD
+    disp = np.clip(to_display(part), 0, 1).astype(np.float32)
+    bgr = np.ascontiguousarray((disp * 255 + 0.5).astype(np.uint8)[..., ::-1])
+    cv2.setRNGSeed(0)
+    try:
+        cv2.grabCut(bgr, seeds, None, np.zeros((1, 65)), np.zeros((1, 65)), 5,
+                    cv2.GC_INIT_WITH_MASK)
+        fg = ((seeds == cv2.GC_FGD) | (seeds == cv2.GC_PR_FGD)).astype(np.uint8)
+    except cv2.error:  # one side has no colours to learn: keep the outline drawn
+        fg = rough
+    fg = _fill_holes(fg)  # a nail, a crease's shadow inside the hand
+    out[y0:y1, x0:x1] = cv2.resize(fg, (x1 - x0, y1 - y0), interpolation=cv2.INTER_NEAREST)
+    return out
+
+
+def without_not_face(img: np.ndarray, masks: dict[str, np.ndarray],
+                     areas: list[list[tuple[float, float]]], fs: float | None = None
+                     ) -> dict[str, np.ndarray]:
+    """`masks` with each of `areas` (an outline of x, y in 0..1, drawn round a hand or
+    finger lying over the face: retouch.not_face) taken out of the face, the skin and the
+    face's parts. The outline is snapped to the hand's own edge within NOT_FACE_BAND of the
+    face size (Mac, 9362: the finger's outline is broken where it meets the face, so no
+    split by light could follow it). Masks are returned at their own size; others are the
+    same arrays. `fs`: the face's size in pixels of `img` when the masks show only part of
+    it (a crop)."""
+    if not areas or "face" not in masks:
+        return masks
+    img = np.asarray(img, np.float32)
+    h, w = img.shape[:2]
+    face = np.asarray(masks["face"], np.float32)
+    if fs is None:
+        fs = float(np.sqrt((face > 0.5).sum() * (h * w) / face.size))
+    if fs < 8:
+        return masks
+    cut = np.zeros((h, w), np.uint8)
+    for area in areas:
+        if len(area) < 3:
+            continue
+        poly = np.array([(x * w, y * h) for x, y in area], np.float32)
+        cut |= _snap_area(img, poly, NOT_FACE_BAND * fs)
+    if not cut.any():
+        return masks
+    keep_full = 1 - cv2.GaussianBlur(cut.astype(np.float32), (0, 0), 1.0)
+    out = dict(masks)
+    for name in FACE_KEYS:
+        if name not in masks:
+            continue
+        m = np.asarray(masks[name], np.float32)
+        keep = keep_full if m.shape == (h, w) else cv2.resize(
+            keep_full, m.shape[1::-1], interpolation=cv2.INTER_AREA)
+        out[name] = (m * keep).astype(np.float32)
     return out

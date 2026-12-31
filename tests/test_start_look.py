@@ -19,8 +19,16 @@ from lumora.core.params import (
 )
 from lumora.single.base import colour_terms
 from lumora.single.camera_look import fit_camera_look, start_look
-from lumora.single.grading import FACE_EV_MAX, face_exposure
+from lumora.single.grading import (
+    FACE_EV_MAX,
+    FACE_LARGE,
+    FACE_SMALL,
+    auto_tone,
+    face_exposure,
+    face_say,
+)
 from lumora.single.render import render
+from tests.synthetic import portrait_scene
 
 RAW = {"raw": True}
 
@@ -136,6 +144,97 @@ def test_a_face_moves_the_exposure_only_when_it_is_off():
                              (want / 16, FACE_EV_MAX, FACE_EV_MAX), (want * 2, -1.0, -0.5)):
         ev = face_exposure(np.full((60, 60, 3), level, np.float32), skin)
         assert low <= ev <= high, level
+
+
+def _dusk_with_a_person(size: int):
+    """A dusk, brighter above, and someone in the shade, `size` of 400 pixels tall."""
+    import cv2
+
+    from lumora.masks.portrait import Face
+
+    img = np.repeat(np.linspace(0.15, 0.04, 400, dtype=np.float32)[:, None, None], 600, 1)
+    img = np.repeat(img, 3, axis=2)
+    if not size:
+        return img, []
+    person, truth = portrait_scene(400, 400)
+    small = cv2.resize(person * 0.04, (size, size), interpolation=cv2.INTER_AREA)
+    img[400 - size:, 100:100 + size] = small
+    marks = {k: ((100 + x * size) / 600, (400 - size + y * size) / 400)
+             for k, (x, y) in truth["landmarks"].items()}
+    return img, [Face.from_landmarks(marks)]
+
+
+@pytest.mark.parametrize("name", ["a.dng", "a.tif", "a.jpg"])
+def test_people_in_a_scene_do_not_set_its_exposure(tmp_path, monkeypatch, name):
+    """A few people by a lake at dusk: their dark faces raised the start by 1 EV and washed
+    out the sky and the mountains (real photo, 2026-12-29). A portrait still counts."""
+    from lumora.core.image import Frame
+
+    exif = dict(RAW) if name == "a.dng" else {}
+
+    def start(size: int) -> float:
+        img, faces = _dusk_with_a_person(size)
+        p = tmp_path / str(size) / name
+        p.parent.mkdir()
+        p.write_bytes(b"not decoded in this test")
+        monkeypatch.setattr(EditSession, "frame", lambda self: Frame(img, exif=exif))
+        monkeypatch.setattr(EditSession, "camera_view", lambda self, side=512: _camera(img))
+        monkeypatch.setattr(EditSession, "faces", lambda self: faces)
+        s = EditSession.open(p)
+        s._ensure_root()
+        return s.root.params.tone.exposure_ev
+
+    scene = start(0)
+    assert abs(start(50) - scene) < 0.1
+    assert start(400) > scene + 0.3
+
+
+@pytest.mark.parametrize("name,camera,darker", [
+    ("a.jpg", True, False), ("a.dng", True, False), ("a.dng", False, True)])
+def test_pale_skin_does_not_darken_a_finished_picture(tmp_path, monkeypatch, name, camera,
+                                                      darker):
+    """A film scan and a beauty-app export with light skin started 1 and 0.5 EV darker (real
+    photos, 2026-12-29). Their light was someone's choice; a RAW without a picture has none."""
+    from lumora.core.image import Frame
+    from lumora.masks.portrait import Face
+
+    img, truth = portrait_scene(400, 400)
+    skin = truth["skin"] | truth["face"]
+    img = np.where(skin[..., None], np.clip(img * 2.2, 0, 0.95), img).astype(np.float32)
+    p = tmp_path / name
+    p.write_bytes(b"not decoded in this test")
+    raw = name == "a.dng"
+    monkeypatch.setattr(EditSession, "frame", lambda self: Frame(img, exif=dict(RAW) if raw
+                                                                 else {}))
+    shown = np.clip(work_to_srgb(img), 0, 1) if camera else None
+    monkeypatch.setattr(EditSession, "camera_view", lambda self, side=512: shown)
+    monkeypatch.setattr(EditSession, "faces",
+                        lambda self: [Face.from_landmarks(truth["landmarks"])])
+    s = EditSession.open(p)
+    s._ensure_root()
+    if raw:
+        assert s.root.extra["base_look"]["decided_by"] == ("camera" if camera else "general")
+    ev = s.root.params.tone.exposure_ev
+    assert ev < -0.3 if darker else ev == 0
+
+
+def test_a_face_in_deep_shade_does_not_outweigh_its_size():
+    """The say of a small face counts after the limit: a face 4 stops too dark still moved
+    the picture by the full 1 EV when only a third of it was to count (same photo)."""
+    from types import SimpleNamespace
+
+    skin = np.zeros((60, 60), np.float32)
+    skin[20:40, 20:40] = 1
+    dark = np.full((60, 60, 3), 0.18 * 2 ** 0.7 / 32, np.float32)
+    third = FACE_SMALL + (FACE_LARGE - FACE_SMALL) / 3
+    # an upright picture: heights are fractions of the long side there
+    say = face_say([SimpleNamespace(box=(0.4, 0.5, 0.05, third / 1.5))], (600, 400))
+    assert say == pytest.approx(1 / 3, abs=0.01)
+    assert face_exposure(dark, skin) == FACE_EV_MAX
+    assert face_exposure(dark, skin, say) == pytest.approx(FACE_EV_MAX / 3, abs=0.01)
+    whole, some, none = (auto_tone(dark, skin=skin, say=x).tone.exposure_ev for x in (1, say, 0))
+    assert none == auto_tone(dark).tone.exposure_ev
+    assert some == pytest.approx(none + (whole - none) / 3, abs=0.01)
 
 
 def test_old_sessions_keep_their_white_balance():

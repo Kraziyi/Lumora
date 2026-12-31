@@ -238,3 +238,35 @@ def test_brow_mask_keeps_its_place_without_a_clear_brow():
     m = portrait_masks(img, [_face(truth)])["brows"]
     assert m[truth["brows"]].mean() > 0.8
     assert m[truth["skin"]].mean() < 0.05
+
+
+
+@pytest.mark.parametrize("shift", [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (-0.5, -0.5)])
+def test_brow_tail_does_not_run_up_the_temple(shift):
+    """e0e73 (Mac, 2026-12-29): half a pixel of landmark shift at mask size ran the
+    fitted brow band past the tail, up across the temple's hair and marks to the
+    hairline; cut out of the skin, the marks there were left by skin_rebuild. Past its
+    arch a tail only falls toward the eye, so a faint dark streak rising on from it (the
+    near side of a turned face, where the search reaches far) is not brow."""
+    import cv2
+
+    from lumora.masks import portrait
+
+    h = w = 480
+    iod, cx, cy = 100.0, 260.0, 240.0
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    lx, ly = (xx - cx) / iod, (yy - cy) / iod
+    ax = np.abs(lx)
+    rng = np.random.default_rng(0)
+    img = cv2.GaussianBlur(rng.normal(0, 0.05, (h, w)).astype(np.float32), (0, 0), 1.0)
+    half = np.where(ax < 0.5, 0.055, 0.055 - 0.12 * (ax - 0.5))
+    brow = (np.abs(ly - (-0.5 + 0.3 * (ax - 0.4) ** 2)) < half) & (ax > 0.12) & (ax < 0.68)
+    img -= 0.9 * brow * np.where(ax < 0.5, 1.0, 1.0 - 2.8 * (ax - 0.5))  # the tail fades
+    streak = (np.abs(ly - (-0.477 - 0.2 * (ax - 0.68))) < 0.02) & (ax > 0.66) & (lx < 0)
+    img = cv2.GaussianBlur(img - 0.3 * streak, (0, 0), 0.7).astype(np.float32)
+    f = portrait._Frame(cx + shift[0], cy + shift[1], iod, 1.0, 0.0, (0.25, 0.6), (0, 1.05),
+                        0.35, 1.6)
+    m = portrait._fit_brows(img, np.ones((h, w), np.float32), f, 0.25)
+    assert m is not None and m[brow].mean() > 0.9
+    assert m[streak & (ax > 0.85)].mean() < 0.2
+    assert (cx - xx)[m > 0.5].max() / iod < 1.0

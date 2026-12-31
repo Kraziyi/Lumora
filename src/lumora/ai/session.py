@@ -436,6 +436,8 @@ class EditSession:
         if any(hs.by == "ai" and hs.type == "spot" for hs in node.params.heal):
             self._refuse_ai_heals_off_skin(node)
             self._report_ai_heals_left_undone(node)
+        if node.params.retouch.skin_rebuild:
+            self._report_rebuild_off_skin(node)
         if node.params.deblur.amount > 0:
             self._resolve_deblur(node)
         g = node.params.ground
@@ -454,17 +456,18 @@ class EditSession:
         if self.root is not None:
             return self.root
         from lumora.core.raw import is_raw
-        from lumora.single.grading import auto_tone, face_exposure, merge_auto_tone
+        from lumora.single.grading import auto_tone, face_exposure, face_say, merge_auto_tone
 
         img = self.frame().data
-        skin = None
-        if self.faces():  # portraits: expose for the skin (#183)
+        skin, say = None, face_say(self.faces(), img.shape)
+        if say:  # portraits: expose for the skin (#183)
             from lumora.masks.portrait import portrait_masks
 
             skin = portrait_masks(img, self.faces(), ("skin",)).get("skin")
         # outside the lock from here on. A finished picture (the camera's JPEG) and a RAW,
         # which gets the look of the camera's JPEG, keep the exposure the photographer
-        # chose; only a file without a look of its own is exposed by its histogram.
+        # chose: a face may lift it, never darken it. Only a file without a look of its own is
+        # exposed by its histogram.
         extra: dict[str, Any] = {}
         label = "as the camera rendered it"
         if is_raw(self.image):
@@ -481,11 +484,12 @@ class EditSession:
             shown = render(downscale(img, CAMERA_SIDE), params, meta=self.frame().exif)
         elif self.image.suffix.lower() in (".tif", ".tiff"):
             label = "neutral start with per-image auto exposure"
-            params, shown = merge_auto_tone(EditParams(), auto_tone(img, skin=skin)), None
+            params, shown = merge_auto_tone(EditParams(), auto_tone(img, skin=skin, say=say)), None
         else:
             params, shown = EditParams(), img
         if skin is not None and shown is not None:
-            ev = face_exposure(shown, skin)
+            own = extra.get("base_look", {}).get("decided_by") != "general"
+            ev = face_exposure(shown, skin, say, darken=not own)
             if ev:
                 params = params.model_copy(update={"tone": params.tone.model_copy(update={
                     "exposure_ev": round(params.tone.exposure_ev + ev, 3)})})
@@ -740,6 +744,28 @@ class EditSession:
             node.warnings = [*node.warnings, "heal: AI spot(s) at " + ", ".join(undone)
                              + " left undone: they lie by an edge of light or of hair, and "
                              "a heal would move it (a dark patch, hair pulled in)"]
+
+    def _report_rebuild_off_skin(self, node: Node) -> None:
+        """Name the skin_rebuild areas that lie mostly off the skin mask: the rebuild
+        leaves them nearly as they are (e0e73: the fitted brow band ran across the
+        temple, so the bumps there stayed without a word)."""
+        from lumora.single.skin_rebuild import ON_SKIN, rebuild_coverage
+
+        if not self.faces():
+            return
+        m = self.masks()
+        if "skin" not in m:
+            return
+        h, w = m["skin"].shape[:2]
+        areas = node.params.retouch.skin_rebuild
+        off = [f"({a.x:.4f}, {a.y:.4f}) {c:.0%}"
+               for a, c in zip(areas, rebuild_coverage(areas, m, h, w), strict=True)
+               if a.strength > 0 and c is not None and c < ON_SKIN]
+        if off:
+            node.warnings = [*node.warnings, "retouch.skin_rebuild: area(s) at "
+                             + ", ".join(off) + " on the skin mask; the rest (counted as "
+                             "brow, hair, eye or not skin) is left as it is, so marks there "
+                             "stay: check the skin and brows masks"]
 
     def _resolve_deblur(self, node: Node) -> None:
         """Measure the movement deblur.amount is to undo, once per edit; a blur that is too

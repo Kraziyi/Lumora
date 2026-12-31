@@ -77,6 +77,11 @@ THRESHOLDS: dict[str, tuple[float, str]] = {
     "detail_lost_pct": (30.0, "the features lost {v:.0f} % of their definition against the "
                         "original (> {t:g} %): skin smoothing or dodge and burn runs them "
                         "together; lower it round that feature (skin_refine_regions)"),
+    "edges_lost_pct": (25.0, "the skin's own edges (the nose's ridge and wing, the line of "
+                       "shade along a cheekbone or the jaw) lost {v:.0f} % of their "
+                       "steepness (> {t:g} %): smoothing took the face's form; lower "
+                       "skin_refine / pore_refine on the nose (skin_refine_regions) and keep "
+                       "skin locals off it"),
     "modelling_lost_pct": (20.0, "the face lost {v:.0f} % of its modelling (light and shade "
                            "shaping it) against the original (> {t:g} %): it reads flat"),
     "added_marks": (0, "the retouch made {v:.0f} dark or light mark(s) on the skin that the "

@@ -36,10 +36,20 @@ FACE_EV_OK = 0.5  # a face this close to right keeps the exposure of the picture
 FACE_EV_MAX = 1.0
 CLIP_ROOM = 0.005
 SKIN_WEIGHT = 0.8  # how much the skin, rather than the whole scene, sets exposure
+# Height of the largest face, of the picture's short side: below the first, people are part
+# of a scene and its light is what the photo is about; from the second on it is a portrait.
+FACE_SMALL, FACE_LARGE = 0.08, 0.14
+
+
+def face_say(faces, shape: tuple[int, ...]) -> float:
+    """0..1: how much the faces decide the exposure of a picture of `shape` (H x W)."""
+    h, w = shape[:2]
+    tall = max((f.box[3] * h / min(h, w) for f in faces), default=0.0)
+    return float(np.clip((tall - FACE_SMALL) / (FACE_LARGE - FACE_SMALL), 0, 1))
 
 
 def auto_tone(img: np.ndarray, target_mid: float = 0.18,
-              skin: np.ndarray | None = None) -> EditParams:
+              skin: np.ndarray | None = None, say: float = 1.0) -> EditParams:
     """Per-image exposure, highlights and shadows from the luminance histogram.
 
     Exposure brings the robust log-average luminance (the scene "key") to middle grey,
@@ -51,6 +61,7 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
     at SKIN_ZONE_TARGET instead of the scene's key to middle grey, so a face against a
     bright sky or a dark room is exposed for the face (issue #183), and only the skin's own
     highlights decide the highlight pull, so a bright background may go to white.
+    say: how much of that applies (`face_say`), 0 for none.
     """
     y2 = _analysis_luminance(img, flat=False)
     y = y2.ravel()
@@ -59,7 +70,7 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
     log_avg = float(np.exp(np.mean(np.log(np.maximum(core, 1e-5))))) if core.size else 0.18
     ev = float(np.log2(target_mid / max(log_avg, 1e-6)))
     hi_pixels = y
-    if skin is not None:
+    if skin is not None and say > 0:
         import cv2
 
         m = cv2.resize(np.asarray(skin, np.float32), y2.shape[::-1],
@@ -67,11 +78,15 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
         if m.sum() >= 50:
             skin_y = float(np.median(y[m]))
             ev_skin = float(np.log2(0.18 * 2 ** (SKIN_ZONE_TARGET - 5) / max(skin_y, 1e-6)))
-            ev = SKIN_WEIGHT * ev_skin + (1 - SKIN_WEIGHT) * ev
+            for_skin = SKIN_WEIGHT * ev_skin + (1 - SKIN_WEIGHT) * ev
+            # both limited first: a face in deep shade must not outweigh a small say
+            scene, face = np.clip([ev, for_skin], EV_MIN, EV_MAX)
+            ev = float(scene + say * (face - scene))
             # Only the person's highlights decide the pull: pulling a bright sky or window
             # behind a portrait turns it grey (real-photo finding, 2026-12-21); a
             # background that goes to white is the usual backlit/high-key portrait look.
-            hi_pixels = y[m]
+            if say >= 0.5:
+                hi_pixels = y[m]
     ev = float(np.clip(ev, EV_MIN, EV_MAX))
     gain = 2.0**ev
     p_hi = float(np.percentile(hi_pixels, 99.5)) * gain
@@ -86,10 +101,13 @@ def auto_tone(img: np.ndarray, target_mid: float = 0.18,
                                       shadows=round(shadows, 3)))
 
 
-def face_exposure(img: np.ndarray, skin: np.ndarray) -> float:
+def face_exposure(img: np.ndarray, skin: np.ndarray, say: float = 1.0,
+                  darken: bool = True) -> float:
     """Stops that bring a face to where skin belongs, for a picture (linear, as shown) that is
     already exposed: 0 when the face is about right, at most FACE_EV_MAX, and never so much
-    that more than CLIP_ROOM of the picture burns out on top of what already has."""
+    that more than CLIP_ROOM of the picture burns out on top of what already has. say: how
+    much the face decides (`face_say`). darken: whether a bright face may pull the picture
+    down; not when someone chose its light, as pale skin is often what they wanted."""
     import cv2
 
     from lumora.core.color import luminance
@@ -101,14 +119,14 @@ def face_exposure(img: np.ndarray, skin: np.ndarray) -> float:
         return 0.0
     want = 0.18 * 2 ** (SKIN_ZONE_TARGET - 5)
     ev = SKIN_WEIGHT * float(np.log2(want / max(float(np.median(y[m])), 1e-6)))
-    if abs(ev) < FACE_EV_OK:
+    if abs(ev) < FACE_EV_OK or (ev < 0 and not darken):
         return 0.0
     if ev > 0:
         top = np.asarray(img).max(axis=2)
         left = 1 - float((top >= 0.99).mean()) - CLIP_ROOM
         room = np.log2(0.99 / max(float(np.quantile(top, left)), 1e-6)) if left > 0 else 0.0
         ev = min(ev, max(float(room), 0.0))
-    return float(np.clip(ev, -FACE_EV_MAX, FACE_EV_MAX))
+    return say * float(np.clip(ev, -FACE_EV_MAX, FACE_EV_MAX))
 
 
 def auto_base(img: np.ndarray, target_mid: float = 0.18) -> EditParams:
