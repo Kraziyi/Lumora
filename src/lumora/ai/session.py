@@ -928,17 +928,20 @@ class EditSession:
             "heal": [], "local": local, "geometry": GeometryParams(),
             "effects": EffectsParams(), "lens": without_optics(lens),
             "deblur": type(params.deblur)(), "ground": type(params.ground)(),
-            "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": []})})
+            "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": [],
+                                                        "keep_marks": []})})
 
     def _cut_masks(self, params: EditParams, masks: dict[str, np.ndarray]
                    ) -> dict[str, np.ndarray]:
         """`masks` as the retouch of `params` uses them, in the photo's own frame."""
-        if not masks or not params.retouch.not_face:
+        if not masks:
             return masks
-        from lumora.masks.portrait import without_not_face
+        from lumora.masks.portrait import without_marks, without_not_face
 
-        return without_not_face(np.asarray(self.frame().data, np.float32), masks,
-                                params.retouch.not_face)
+        if params.retouch.not_face:
+            masks = without_not_face(np.asarray(self.frame().data, np.float32), masks,
+                                     params.retouch.not_face)
+        return without_marks(masks, params.retouch.keep_marks)
 
     def preview_crop(self, node_id: str | None, crop: tuple[float, float, float, float],
                      max_side: int = PREVIEW_SIDE) -> Path:
