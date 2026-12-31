@@ -38,7 +38,7 @@ class FilmStripInput(BaseModel):
 
 @tool("make_film_strips", "Film-strip sheet: 1-72 finished photos on strips of 35 mm film "
       "(sprocket holes, frame numbers, the film's name on the edge) "
-     "and give them that film's colour: a "
+      "and give them that film's colour: a "
       "contact-sheet look for sharing. Never changes the photos themselves; writes no EXIF or "
       "GPS.", FilmStripInput, category="export")
 def make_film_strips(inp: FilmStripInput) -> dict[str, Any]:
