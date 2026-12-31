@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from lumora.filmdata.names import MAKERS_ZH, find_film, says
-from lumora.filmdata.schema import FilmVersion, stocks
+from lumora.filmdata.schema import FilmVersion, known_films
 
 SHIPPED = Path(__file__).with_name("versions")
 UNNAMED = "unnamed"
@@ -25,7 +25,7 @@ _ID = re.compile(r"[a-z0-9-]+/[a-z0-9-]+")
 
 def place(v: FilmVersion) -> str:
     """Where a version belongs: `<film>/<scene>-<light>[-<scanner>].json`."""
-    return f"{v.film.stock or UNNAMED}/{v.name.text}.json"
+    return f"{v.film.id or UNNAMED}/{v.name.text}.json"
 
 
 def fits(path: Path, v: FilmVersion) -> bool:
@@ -113,7 +113,7 @@ def versions(film: str | None = None) -> list[dict[str, Any]]:
     have = _readable()
     replaced = {v.replaces for _, v in have.values() if v.replaces}
     films: dict[str, list[str]] = {}
-    known, exact = stocks(), find_film(film or "")
+    known, exact = known_films(), find_film(film or "")
     for key in have:
         folder = key.split("/")[0]
         s = known.get(folder, {})
@@ -129,7 +129,7 @@ def versions(film: str | None = None) -> list[dict[str, Any]]:
             path, v = have[key]
             out.append({
                 "id": key, "default": i == 0 and folder != UNNAMED,
-                "film": known.get(v.film.stock or "", {}).get("name") or v.film.stock,
+                "film": known.get(v.film.id or "", {}).get("name") or v.film.id,
                 "own": SHIPPED not in path.parents, **v.about.model_dump(),
                 "confidence": {k: c.value for k, c in v.confidence.items()}})
     return out

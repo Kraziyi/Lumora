@@ -146,7 +146,7 @@ def test_a_photo_with_its_grain_compressed_away_is_turned_down(tmp_path):
 def args(prep, tmp_path, **more):
     return {"request": prep["request"], "output_path": str(tmp_path / "out.json"),
             "rights_confirmed": True,
-            "film": {"stock": "kodak-gold-200", "identity": "box", "format": "135",
+            "film": {"id": "kodak-gold-200", "identity": "box", "format": "135",
                      "process": "C-41"},
             "scan": {"device": "unknown", "kind": "lab", "resized": False,
                      "sharpening": "off", "noise_reduction": "off", "auto_correction": "on"},
@@ -166,7 +166,7 @@ def test_without_consent_it_stays_in_the_persons_own_library(tmp_path, monkeypat
     monkeypatch.setenv("LUMORA_FILMS", str(tmp_path / "films"))
     f = write(tmp_path / "a.png", scene())
     prep = run_tool("prepare_film_grain", {"files": [f], "um_per_px": 10.0})
-    film = args(prep, tmp_path)["film"] | {"stock": "柯达 Gold 200"}  # the tool finds the id
+    film = args(prep, tmp_path)["film"] | {"id": "柯达 Gold 200"}  # the tool finds the id
     got = run_tool("submit_film_grain", args(prep, tmp_path, output_path=None, film=film,
                                              rights_confirmed=False))
     assert got["place"] == "kodak-gold-200/undescribed-unknown-light.json"

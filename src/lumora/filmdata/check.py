@@ -16,7 +16,7 @@ from lumora.filmdata.schema import (
     FilmVersion,
     Grade,
     GrainLevel,
-    stocks,
+    known_films,
 )
 
 ORDER: tuple[Grade, ...] = ("unusable", "hint", "usable", "reference")
@@ -138,7 +138,7 @@ def _no_constant(name: str) -> None:
 
 
 def check_version(text: str) -> dict[str, Any]:
-    """{ok, errors, warnings, stock, place, grades, publishable} for the text of one version file.
+    """{ok, errors, warnings, film, place, grades, publishable} for the text of one version file.
 
     The file comes from outside: it is only read as data, and its texts are not repeated in
     the result.
@@ -156,17 +156,17 @@ def check_version(text: str) -> dict[str, Any]:
         return {"ok": False, "errors": [f"not valid JSON: {e}"[:200]]}
     from lumora.filmdata.library import place
 
-    known, stock = stocks(), m.film.stock
+    known, film = known_films(), m.film.id
     warnings, errors = [], []
-    if stock is not None and stock not in known:
-        if found := find_film(stock):
-            errors.append(f"film.stock: this film is in the list as {' or '.join(found)}")
+    if film is not None and film not in known:
+        if found := find_film(film):
+            errors.append(f"film.id: this film is in the list as {' or '.join(found)}")
         else:
-            near = similar(stock)
-            warnings.append("this film is not in stocks.json yet; add it in the same pull request"
+            near = similar(film)
+            warnings.append("this film is not in films.json yet; add it in the same pull request"
                             + (f". Or is it {' or '.join(near)}?" if near else ""))
-    elif stock and m.film.process not in (known[stock]["process"], "unknown", "cross"):
-        warnings.append(f"this film is normally developed in {known[stock]['process']}")
+    elif film and m.film.process not in (known[film]["process"], "unknown", "cross"):
+        warnings.append(f"this film is normally developed in {known[film]['process']}")
     grades = derive_grades(m)
     for part, grade in grades.items():
         grade["confidence"] = m.confidence[part].value
@@ -174,7 +174,7 @@ def check_version(text: str) -> dict[str, Any]:
         if grade["confidence"] > grade["at_most"]:
             errors.append(f"confidence.{part}: {grade['confidence']:g} is above "
                           f"{grade['at_most']:g}, the most for these readings")
-    return {"ok": not errors, "errors": errors, "warnings": warnings, "stock": stock,
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "film": film,
             "place": place(m),
             "publishable": m.provenance.rights_confirmed and m.provenance.data_licence is not None,
             "grades": grades}

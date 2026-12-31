@@ -14,7 +14,7 @@ colour-chart accuracy.
 ## Layers
 
 ```
-1 Film list    which films exist, one id each               filmdata/stocks.json
+1 Film list    which films exist, one id each               filmdata/films.json
 2 Measuring    tools read numbers, the AI picks the areas   the contributor's computer
 3 Describing   the AI says what the roll looks like         the contributor's computer
 4 Version      numbers + description + confidence, 1 file   filmdata/versions/<film>/<version>.json
@@ -34,7 +34,7 @@ film's name, drawn on a photo. **Tone and colour** have a place in the file; mea
 2. **Tools measure, the AI judges.** Scripts written by different AIs give numbers that cannot
    be compared. The AI picks the areas, describes the roll and says how sure it is.
 3. **The film's name comes from the person or the film's edge.** The AI never guesses it from
-   the pictures. Nobody knows? `stock: null`, and the version goes to `unnamed/`.
+   the pictures. Nobody knows? `id: null`, and the version goes to `unnamed/`.
 4. **The scanner is optional.** What matters for choosing is what the roll looks like: light,
    cast, contrast, colour, grain. If the scanner is known, note it.
 5. **Sizes are on the film** (um, cycles/mm), so scan resolution does not matter.
@@ -122,7 +122,7 @@ are judgement, not measured; #309 corrects them.
 
 ```
 filmdata/versions/
-  fujifilm-velvia-50/          one folder per film, its id in stocks.json
+  fujifilm-velvia-50/          one folder per film, its id in films.json
     seaside-sunset-noritsu.json
     cherry-blossom-sunny.json
     cherry-blossom-sunny-2.json
@@ -150,7 +150,7 @@ reference from the names alone (owner decision, 2026-12-31):
 - A name once given stays, because edits store it.
 
 Nobody invents a folder either. The film may be given as people say it ("RVP 50", "Velvia 50",
-"富士 RVP"): `stocks.json` holds the names in use, and the tool finds the id. A name that fits
+"富士 RVP"): `films.json` holds the names in use, and the tool finds the id. A name that fits
 several films ("Velvia") is asked back; a near miss is never taken, because RVP 100F is not
 RVP 100. The check answers with the `place` a file belongs, and refuses a second id for a film
 that is in the list.

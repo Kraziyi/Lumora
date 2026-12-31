@@ -5,7 +5,7 @@ makes a **version** of that film: one small file. You can use it on your own pho
 If you like, send it in, and others can choose it too. **Your photos stay on your computer.**
 
 Design and reasons: [docs/film-data.md](../docs/film-data.md). Films we know:
-[stocks.json](../src/lumora/filmdata/stocks.json).
+[films.json](../src/lumora/filmdata/films.json).
 
 > **Status:** grain works from start to end. The tool for tone and colour is being built
 > (#303). Until then do not write tone and colour numbers by hand or with your own script.
@@ -35,7 +35,7 @@ negative into a picture, say so.
    development, age, whether anyone changed the colours afterwards; scanner, lens and filter if known. Leave out
    or write `unknown` when nobody knows. Give the film's name as the person says it; the tool
    finds the id, and asks when the name fits several films. **Never guess the film from its
-   look**: then `stock` is `null` and `identity` is `unknown`.
+   look**: then `id` is `null` and `identity` is `unknown`.
 2. **Ask whether it may be published.** For their own use nothing is needed. To send it in, the
    person has the right to use these scans and agrees to publish the numbers under CC0-1.0:
    `rights_confirmed: true`. Never assume it. A public handle is only for those who want credit.
@@ -104,7 +104,7 @@ Two examples, both invented: [lab-tiff.json](examples/lab-tiff.json) (tone, colo
 `src/lumora/filmdata/versions/<film id>/<scene>-<light>[-<scanner>].json` (`unnamed/` for an
 unknown film),
 and nothing else. The check says the exact name (`place`); do not invent one. For a film missing
-from `stocks.json`, add its line too, with the other names people use for it. In the text, say what
+from `films.json`, add its line too, with the other names people use for it. In the text, say what
 this version adds to those already there.
 
 To correct a version, send a new file with `replaces` and say what was wrong. Do not change

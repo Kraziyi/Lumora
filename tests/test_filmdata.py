@@ -8,7 +8,7 @@ import pytest
 
 from lumora.filmdata import FilmVersion, check_version, library
 from lumora.filmdata.names import film_id, find_film
-from lumora.filmdata.schema import json_schema, stocks
+from lumora.filmdata.schema import json_schema, known_films
 
 DATA = Path(__file__).parents[1] / "film-data"
 FULL = json.loads((DATA / "examples" / "lab-tiff.json").read_text(encoding="utf-8"))
@@ -62,9 +62,9 @@ def test_nobody_needs_to_know_the_scanner():
 
 
 def test_an_unknown_film_has_no_name_and_is_welcome():
-    doc = changed(changed(FULL, "film.stock", None), "film.identity", "unknown")
+    doc = changed(changed(FULL, "film.id", None), "film.identity", "unknown")
     assert check(doc)["ok"]
-    assert not check(changed(FULL, "film.stock", None))["ok"]
+    assert not check(changed(FULL, "film.id", None))["ok"]
     assert not check(changed(FULL, "film.identity", "unknown"))["ok"]
 
 
@@ -182,7 +182,7 @@ def test_a_name_that_fits_two_films_is_asked_and_a_near_one_is_not_taken():
 
 
 def test_a_second_folder_for_a_known_film_is_refused():
-    got = check(changed(FULL, "film.stock", "fuji-rvp-50"))
+    got = check(changed(FULL, "film.id", "fuji-rvp-50"))
     assert not got["ok"] and "fujifilm-velvia-50" in got["errors"][0]
 
 
@@ -216,7 +216,7 @@ def test_every_version_in_the_repo_may_be_there():
         got = check_version(path.read_text(encoding="utf-8"))
         assert got["ok"] and got["publishable"], (path, got["errors"])
         assert library.fits(path, library.read(path)), f"belongs in {got['place']}"
-        assert got["stock"] is None or got["stock"] in stocks()
+        assert got["film"] is None or got["film"] in known_films()
         for sha in library.read(path).sources:
             assert seen.setdefault(sha, path.stem) == path.stem, "the same scan twice"
     for film, version in json.loads(
@@ -300,7 +300,7 @@ def test_a_damaged_file_does_not_hide_the_others(own):
 
 
 def test_an_unnamed_film_has_no_default(own):
-    doc = changed(changed(FULL, "film.stock", None), "film.identity", "unknown")
+    doc = changed(changed(FULL, "film.id", None), "film.identity", "unknown")
     key = own("mystery", doc, library.UNNAMED)
     assert not library.versions()[0]["default"]
     assert library.resolve(key) == key

@@ -214,7 +214,7 @@
    "additionalProperties": false,
    "description": "What was in the camera and how it was developed.",
    "properties": {
-    "stock": {
+    "id": {
      "anyOf": [
       {
        "maxLength": 64,
@@ -225,8 +225,8 @@
        "type": "null"
       }
      ],
-     "description": "Id from src/lumora/filmdata/stocks.json; null = the person does not know. Never guessed from the pictures",
-     "title": "Stock"
+     "description": "Id from src/lumora/filmdata/films.json; null = the person does not know. Never guessed from the pictures",
+     "title": "Id"
     },
     "identity": {
      "description": "How the film's name is known; owner = the person says so",
@@ -325,7 +325,7 @@
     }
    },
    "required": [
-    "stock",
+    "id",
     "identity",
     "format",
     "process"

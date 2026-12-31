@@ -6,7 +6,7 @@
   "scanner": null
  },
  "film": {
-  "stock": "example-negative-400",
+  "id": "example-negative-400",
   "identity": "owner",
   "edge_text": null,
   "format": "135",

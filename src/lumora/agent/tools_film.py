@@ -156,7 +156,7 @@ def _name(given: VersionName | None, scan: ScanFacts) -> dict[str, Any]:
 
 
 class NamedFilm(FilmInfo):
-    stock: str | None = Field(max_length=80, description="The film as the person or the film's "  # type: ignore[assignment]
+    id: str | None = Field(max_length=80, description="The film as the person or the film's "  # type: ignore[assignment]
                               "edge says it (RVP 50, Gold 200); the tool finds its id. null = "
                               "not known. Never guessed from the pictures")
 
@@ -198,7 +198,7 @@ def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     from lumora.filmdata.names import film_id
     from lumora.filmdata.schema import VERSION, FilmVersion
 
-    stock = film_id(inp.film.stock) if inp.film.stock else None
+    film = film_id(inp.film.id) if inp.film.id else None
     out = Path(inp.output_path) if inp.output_path else None
     if out and out.suffix.lower() != ".json":
         raise ValueError("output_path must end in .json")
@@ -243,7 +243,7 @@ def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     kind = "jpeg" if "jpeg" in kinds else kinds[0]
     doc = {
         "format": VERSION, "name": _name(plan.name, inp.scan),
-        "film": inp.film.model_dump() | {"stock": stock},
+        "film": inp.film.model_dump() | {"id": film},
         "capture": inp.capture.model_dump(),
         "scan": {**facts, "route": route, "bits": min(bits), "um_per_px": um,
                  "encoding": "linear" if route == "density" else facts["encoding"],
@@ -289,4 +289,4 @@ def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
             "levels": [{"mean": lv["mean"], "frames": len({r["frame"] for r in lv["regions"]}),
                         "frames_agree": lv["frames_agree"]} for lv in levels],
             "warnings": warnings, **{k: v for k, v in check_version(text).items()
-                                     if k in ("ok", "stock", "place", "grades", "publishable")}}
+                                     if k in ("ok", "film", "place", "grades", "publishable")}}

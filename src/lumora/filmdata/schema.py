@@ -44,7 +44,7 @@ class Strict(BaseModel):
 class FilmInfo(Strict):
     """What was in the camera and how it was developed."""
 
-    stock: Slug | None = Field(description="Id from src/lumora/filmdata/stocks.json; null = the "
+    id: Slug | None = Field(description="Id from src/lumora/filmdata/films.json; null = the "
                                "person does not know. Never guessed from the pictures")
     identity: Literal["edge-print", "box", "lab-note", "owner", "unknown"] = Field(
         description="How the film's name is known; owner = the person says so")
@@ -299,8 +299,8 @@ class FilmVersion(Strict):
     @model_validator(mode="after")
     def _consistent(self) -> FilmVersion:
         s = self.scan
-        if (self.film.stock is None) != (self.film.identity == "unknown"):
-            raise ValueError("identity unknown goes with stock null, and only then")
+        if (self.film.id is None) != (self.film.identity == "unknown"):
+            raise ValueError("identity unknown goes with id null, and only then")
         read = {n for n in Measurements.model_fields if getattr(self.measurements, n)}
         if set(self.confidence) != read:
             raise ValueError(f"confidence is needed for exactly {sorted(read)}")
@@ -334,10 +334,10 @@ class FilmVersion(Strict):
 Grade = Literal["reference", "usable", "hint", "unusable"]
 
 
-def stocks() -> dict[str, dict[str, Any]]:
+def known_films() -> dict[str, dict[str, Any]]:
     """Film ids with maker, name, other names in use, kind, process and nominal ISO."""
-    path = Path(__file__).with_name("stocks.json")
-    return {s["id"]: s for s in json.loads(path.read_text(encoding="utf-8"))["stocks"]}
+    path = Path(__file__).with_name("films.json")
+    return {s["id"]: s for s in json.loads(path.read_text(encoding="utf-8"))["films"]}
 
 
 def json_schema(model: type[BaseModel]) -> str:

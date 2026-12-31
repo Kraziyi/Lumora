@@ -11,7 +11,7 @@ body:
     id: stock
     attributes:
       label: Film id
-      description: From src/lumora/filmdata/stocks.json, or the film's full name if it is missing there; "unknown" if nobody knows
+      description: From src/lumora/filmdata/films.json, or the film's full name if it is missing there; "unknown" if nobody knows
       placeholder: kodak-portra-400
     validations:
       required: true

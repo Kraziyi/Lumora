@@ -1,4 +1,4 @@
-{"stocks": [
+{"films": [
   {"id": "kodak-portra-160", "maker": "Kodak", "name": "Portra 160", "kind": "colour-negative", "process": "C-41", "iso": 160, "aliases": ["炮塔160", "波特拉160"]},
   {"id": "kodak-portra-400", "maker": "Kodak", "name": "Portra 400", "kind": "colour-negative", "process": "C-41", "iso": 400, "aliases": ["炮塔400", "波特拉400"]},
   {"id": "kodak-portra-800", "maker": "Kodak", "name": "Portra 800", "kind": "colour-negative", "process": "C-41", "iso": 800, "aliases": ["炮塔800", "波特拉800"]},

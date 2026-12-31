@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from difflib import get_close_matches
 
-from lumora.filmdata.schema import stocks
+from lumora.filmdata.schema import known_films
 
 # Makers and brand words say nothing that the rest of the name does not
 _MAKERS = ("kodak", "fujifilm", "fujichrome", "fujicolor", "fuji", "ilford", "cinestill",
@@ -29,7 +29,7 @@ def _plain(name: str) -> str:
 def _names() -> dict[str, list[str]]:
     """Plain name -> the films it may mean."""
     out: dict[str, list[str]] = {}
-    for key, s in stocks().items():
+    for key, s in known_films().items():
         for name in {_plain(n) for n in (key, s["name"], *s["aliases"])} - {""}:
             out.setdefault(name, []).append(key)
     return out
@@ -37,7 +37,7 @@ def _names() -> dict[str, list[str]]:
 
 def find_film(name: str) -> list[str]:
     """Ids of the films a name may mean: one = clear, several = ask, none = not in the list."""
-    if name in stocks():
+    if name in known_films():
         return [name]
     return _names().get(_plain(name), [])
 

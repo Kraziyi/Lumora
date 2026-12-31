@@ -870,7 +870,7 @@ def test_j22_film_scans_become_a_version_that_photos_can_use(cli, tmp_path, monk
             "plan": {"keep": keep, "reason": "Even wall in both frames.", "confidence": 0.6,
                      "name": {"scene": "forest-path", "light": "overcast"},
                      "about": {"summary": "Fine grain."}},
-            "film": {"stock": "kodak-gold-200", "identity": "box", "format": "135",
+            "film": {"id": "kodak-gold-200", "identity": "box", "format": "135",
                      "process": "C-41"}}
     got = cli("tool", "run", "submit_film_grain", json.dumps(args)).json()
     out = Path(got["output_path"])

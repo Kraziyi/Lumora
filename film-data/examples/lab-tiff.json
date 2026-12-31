@@ -6,7 +6,7 @@
   "scanner": "noritsu"
  },
  "film": {
-  "stock": "example-negative-400",
+  "id": "example-negative-400",
   "identity": "box",
   "edge_text": null,
   "format": "135",
