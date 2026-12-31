@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-HUES = ("hue_deg", "warm_hue", "cool_hue")
+HUES = ("hue_deg", "warm_hue_deg", "cool_hue_deg")
 CURVE_X = np.linspace(0, 1, 17)
 
 

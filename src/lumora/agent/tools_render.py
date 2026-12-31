@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from lumora.agent.registry import tool
 from lumora.agent.tools_common import NoInput
+from lumora.core.names import Renamed
 from lumora.core.params import EditParams
 
 
@@ -22,7 +23,7 @@ class RenderInput(BaseModel):
                                    "(default: only when the place is sensitive)")
 
 
-@tool("render_image", "Render edit parameters onto a RAW/TIFF/JPEG and write a new file "
+@tool("render_image", "Render edit parameters into a new file: from a RAW/TIFF/JPEG "
       "(.tif = 16-bit, .jpg/.png = 8-bit; sRGB profile and the source's EXIF, GPS unless "
       "strip_gps). Never overwrites the source.", RenderInput)
 def render_image(inp: RenderInput) -> dict[str, Any]:
@@ -53,7 +54,7 @@ def export_look_lut(inp: BakeLutInput) -> dict[str, Any]:
 def list_film_stocks(inp: NoInput) -> dict[str, str]:
     from lumora.single.film import STOCKS
 
-    return {k: v["about"] for k, v in sorted(STOCKS.items())}
+    return {k: v.about for k, v in STOCKS.items()}
 
 
 class ListFilmGrainsInput(BaseModel):
@@ -80,8 +81,10 @@ def list_film_grains(inp: ListFilmGrainsInput) -> dict[str, Any]:
     return {**built_in, "library": [v for v in versions(inp.film) if "grain" in v["confidence"]]}
 
 
-class DustInput(BaseModel):
-    input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
+class DustInput(Renamed):
+    OLD_NAMES = {"input_paths": "files"}
+
+    files: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")
 
 
@@ -93,7 +96,7 @@ def detect_sensor_dust_tool(inp: DustInput) -> dict[str, Any]:
     from lumora.core.raw import load
     from lumora.single.heal import detect_sensor_dust
 
-    frames = [load(Path(p), half_size=True).data for p in inp.input_paths]
+    frames = [load(Path(p), half_size=True).data for p in inp.files]
     return {"heal": [s.model_dump() for s in detect_sensor_dust(frames)]}
 
 
@@ -101,8 +104,8 @@ class AutoToneInput(BaseModel):
     input_path: str
 
 
-@tool("auto_tone", "Suggest per-image exposure, highlights and shadows from the histogram "
-      "of a RAW/TIFF/JPEG (returns EditParams.tone; merge it into the group's params).",
+@tool("auto_tone", "Exposure, highlights, shadows from the histogram: suggested per image "
+      "for a RAW/TIFF/JPEG (returns EditParams.tone; merge it into the group's params).",
       AutoToneInput)
 def auto_tone_tool(inp: AutoToneInput) -> dict[str, Any]:
     from lumora.core.raw import load

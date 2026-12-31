@@ -89,7 +89,8 @@ def _check_polyline(pts, what: str, n: int) -> None:
 
 
 class BackgroundTask(AITask[BackgroundRequest, BackgroundPlan]):
-    name = "background_plan"
+    name = "background"
+    old_names = ("background_plan",)
     output = BackgroundPlan
 
     def system(self) -> str:
@@ -163,7 +164,7 @@ def build_background_request(img: np.ndarray, prompt: str | None = None,
                              max_side: int = 1024) -> BackgroundRequest:
     import cv2
 
-    from lumora.ai.frames import downscale, overlay_jpeg, thumbnail_jpeg
+    from lumora.core.frames import downscale, overlay_jpeg, thumbnail_jpeg
     from lumora.single.background import (
         estimate_vignette,
         fit_surface,

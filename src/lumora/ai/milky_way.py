@@ -116,7 +116,8 @@ Answer with one JSON object only:
 
 
 class MilkyWayTask(AITask[MilkyWayRequest, MilkyWayPlan]):
-    name = "milky_way_plan"
+    name = "milky_way"
+    old_names = ("milky_way_plan",)
     output = MilkyWayPlan
 
     def system(self) -> str:
@@ -170,7 +171,7 @@ MILKY_WAY_TASK = register_task(MilkyWayTask())
 def build_milky_way_request(img: np.ndarray, prompt: str | None = None,
                             max_side: int = 1024,
                             mask: np.ndarray | None = None) -> MilkyWayRequest:
-    from lumora.ai.frames import downscale, overlay_jpeg, thumbnail_jpeg
+    from lumora.core.frames import downscale, overlay_jpeg, thumbnail_jpeg
     from lumora.multi.astro_stack import sky_mask_from_image, star_quality
     from lumora.single.gradient import fit_sky_background, gradient_strength, horizon_glow_pct
 

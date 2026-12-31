@@ -18,6 +18,7 @@ from lumora.core.params import (
     FilmParams,
     GeometryParams,
     LocalAdjustment,
+    ScriptedStep,
 )
 from lumora.core.psd import PsdLayer
 from lumora.single.render import _resolve_mask, render
@@ -29,6 +30,15 @@ def _placed(mask: np.ndarray, params: EditParams) -> np.ndarray:
     """A mask of the lens-corrected frame, straightened and cropped like the picture."""
     grey = np.repeat(mask[..., None], 3, axis=2).astype(np.float32)
     return np.clip(render(grey, EditParams(geometry=params.geometry), device="cpu")[..., 1], 0, 1)
+
+
+def _touched(step: ScriptedStep, img: np.ndarray, masks, lens) -> np.ndarray:
+    """1 where a scripted step changed the photo, in the lens-corrected frame."""
+    from lumora.single.lens import warp_mask_for_lens
+    from lumora.single.scripted import apply_scripted
+
+    changed = np.abs(apply_scripted(img, [step], masks) - img).max(axis=2) > 1e-6
+    return warp_mask_for_lens(changed.astype(np.float32), lens)
 
 
 def _name(adj: LocalAdjustment, i: int) -> str:
@@ -53,6 +63,21 @@ def edit_layers(img: np.ndarray, params: EditParams, final: np.ndarray, *,
     before = EditParams(base=params.base, lens=params.lens, geometry=params.geometry)
     yield PsdLayer("Before the edit",
                    render(img, before, masks=masks, meta=meta, device=device))
+
+    for i, step in enumerate(params.scripted):
+        if step.strength <= 0:
+            continue
+        # by itself on the repaired photo, so it can be hidden, masked or painted on
+        done = params.scripted[:i + 1]
+        repaired = before.model_copy(update={
+            "heal": params.heal, "ground": params.ground, "deblur": params.deblur,
+            "retouch": before.retouch.model_copy(update={
+                k: getattr(params.retouch, k) for k in ("skin_rebuild", "not_face",
+                                                        "keep_marks")}), "scripted": done})
+        yield PsdLayer(f"{step.id} {step.note}".strip(),
+                       render(img, repaired, masks=masks, meta=meta, device=device),
+                       _placed(_touched(step, img, masks, params.lens), params),
+                       group="Scripted steps")
 
     local = params.local
     yield PsdLayer("Edit", final if not local else render(

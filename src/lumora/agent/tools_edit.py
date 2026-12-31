@@ -10,9 +10,12 @@ from lumora.agent.registry import Decision, tool
 from lumora.agent.tools_common import ImageInput
 from lumora.ai.looks import LookSpec
 from lumora.core.export import ExportOptions
+from lumora.core.names import Renamed
 
 
-class PrepareEditInput(BaseModel):
+class PrepareEditInput(Renamed):
+    OLD_NAMES = {"image_side": "max_side"}
+
     input_path: str
     prompt: str | None = None
     genre_hint: str | None = None
@@ -24,7 +27,7 @@ class PrepareEditInput(BaseModel):
     include_spec: bool = Field(False, description="Also return instructions + schema")
     guide: list[str] | None = Field(None, description="Guide fragment ids (guide tool); "
                                     "remembered for later turns")
-    image_side: int | None = Field(None, ge=256, le=2048, description=(
+    max_side: int | None = Field(None, ge=256, le=2048, description=(
         "Preview pixels; default 1024 for the first look, then 512 (as submit_edit returns)"))
 
 
@@ -36,7 +39,7 @@ class PrepareEditInput(BaseModel):
       "stages; 2-4 variants; or one clarifying question) or a bare plan. Without a prompt a "
       "fresh photo gets a base grade.", PrepareEditInput,
       category="ai",
-      decision=Decision("How to edit this photo (scene, issues, look, prompt).", "grading",
+      decision=Decision("How to edit this photo (scene, issues, look, prompt).", "edit",
                         "rule-based grade"))
 def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
     from lumora.ai import external
@@ -45,13 +48,13 @@ def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
 
     if inp.guide is not None:
         EditSession.open(inp.input_path).set_guide(inp.guide)
-    if inp.from_node is None and inp.kind == "edit" and inp.image_side is None:
+    if inp.from_node is None and inp.kind == "edit" and inp.max_side is None:
         return external.describe(prepare_edit(inp.input_path, inp.prompt, inp.genre_hint,
                                               inp.finish),
                                  inp.include_spec)
     s = EditSession.open(inp.input_path)
     return external.describe(s.prepare(inp.prompt, inp.kind, inp.from_node, inp.n_variants,
-                                       inp.genre_hint, inp.image_side, inp.finish),
+                                       inp.genre_hint, inp.max_side, inp.finish),
                              inp.include_spec)
 
 
@@ -97,7 +100,7 @@ class AutoEditInput(BaseModel):
 @tool("auto_edit", "Edit by Lumora's built-in models (or its rule) without you deciding. "
       "Records the step in the edit history.",
       AutoEditInput, category="ai",
-      decision=Decision("How to edit this photo, by a built-in provider.", "grading",
+      decision=Decision("How to edit this photo, by a built-in provider.", "edit",
                         "rule-based grade"))
 def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
     from lumora.ai.edit import edit_with_providers
@@ -119,9 +122,10 @@ def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
     return [{**n.summary(), "decided_by": n.by} for n in s.path()[1:]] if s.state.head else []
 
 
-@tool("undo_edit", "Move HEAD back to the parent state (nothing is deleted).", ImageInput,
+@tool("edit_undo", "Move HEAD back to the parent state (nothing is deleted).", ImageInput,
+      old_names=("undo_edit",),
       category="ai")
-def undo_edit_tool(inp: ImageInput) -> dict[str, Any]:
+def edit_undo_tool(inp: ImageInput) -> dict[str, Any]:
     from lumora.ai.edit import undo_edit
 
     return {"params": undo_edit(inp.input_path).model_dump()}
@@ -271,8 +275,10 @@ def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
 
 
-class LooksInput(BaseModel):
-    images: list[str] = Field(description="One photo, or several that become one set")
+class LooksInput(Renamed):
+    OLD_NAMES = {"images": "files"}
+
+    files: list[str] = Field(description="One photo, or several that become one set")
     looks: list[str | LookSpec] = Field(["violet_gold"], description=(
         "violet_gold, rose_blue, gold_teal, coral_blue, or your own two colours"))
     strengths: list[float] = Field([0.4, 0.7], description=(
@@ -291,16 +297,18 @@ def edit_looks_tool(inp: LooksInput) -> dict[str, Any]:
     from lumora.ai.looks import try_looks
 
     try:
-        return try_looks(inp.images, inp.looks, inp.strengths, inp.match_set,
+        return try_looks(inp.files, inp.looks, inp.strengths, inp.match_set,
                          inp.from_node)
     except (KeyError, OSError, ValueError) as e:
         return {"rejected": True, "reason": str(e)}
 
 
-class ExportManyInput(ExportOptions):
+class ExportManyInput(ExportOptions, Renamed):
+    OLD_NAMES = {"images": "files", "out_dir": "output_dir"}
+
     device: str | None = None
-    images: list[str]
-    out_dir: str
+    files: list[str]
+    output_dir: str
     format: Literal["jpg", "png", "tif"] = Field("jpg", description="tif = 16-bit")
     recipes: list[str] | None = Field(None, description=(
         "Write one file per named recipe instead: web (2048 px, sharpened), wide (Display P3), "
@@ -314,7 +322,7 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
     from lumora.ai.batch import export
 
     try:
-        res = export(inp.images, inp.out_dir, inp.format, opts=inp, recipes=inp.recipes,
+        res = export(inp.files, inp.output_dir, inp.format, opts=inp, recipes=inp.recipes,
                      device=inp.device)
     except ValueError as e:
         return {"rejected": True, "reason": str(e)}
@@ -326,8 +334,8 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
       "previews may leave this machine, and which config files set that. Calls no model.",
       FolderInput, category="meta")
 def ai_config_tool(inp: FolderInput) -> dict[str, Any]:
-    from lumora.ai.config import ConfigError
     from lumora.ai.providers import describe_chain
+    from lumora.core.config import ConfigError
 
     try:
         return describe_chain(inp.folder)
@@ -402,9 +410,11 @@ def edit_tweak_tool(inp: TweakInput) -> dict[str, Any]:
     return {**_node_result(s, n), "locks": s.state.locks}
 
 
-class LockInput(BaseModel):
+class LockInput(Renamed):
+    OLD_NAMES = {"paths": "fields"}
+
     input_path: str
-    paths: list[str] = Field(description="Sections or fields, e.g. white_balance, "
+    fields: list[str] = Field(description="Sections or fields, e.g. white_balance, "
                                           "tone.exposure_ev, local")
     unlock: bool = False
 
@@ -415,7 +425,7 @@ def edit_lock_tool(inp: LockInput) -> dict[str, Any]:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
-    return {"locks": s.unlock(*inp.paths) if inp.unlock else s.lock(*inp.paths)}
+    return {"locks": s.unlock(*inp.fields) if inp.unlock else s.lock(*inp.fields)}
 
 
 class StrengthInput(BaseModel):

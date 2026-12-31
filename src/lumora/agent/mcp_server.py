@@ -57,7 +57,7 @@ IMAGES_SCHEMA = {
     "description": "Inline previews: auto = only images not shown before in this "
                    "conversation (navigation tools: none); none; all = every image again. "
                    "Skipped images stay listed by path in `unchanged_images`."}
-NAVIGATION_TOOLS = frozenset({"edit_checkout", "edit_select", "undo_edit"})
+NAVIGATION_TOOLS = frozenset({"edit_checkout", "edit_select", "edit_undo"})
 _shown: set[str] = set()
 
 
@@ -95,7 +95,8 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
         hint = closest(name)
         raise ValueError(f"unknown tool {name!r}" + (f"; did you mean {hint!r}?" if hint else ""))
     args = dict(arguments or {})
-    policy = args.pop("images", "auto")
+    # some tools once took their photos as `images`: a list is theirs, a word is the policy
+    policy = "auto" if isinstance(args.get("images"), list) else args.pop("images", "auto")
     if policy not in ("auto", "none", "all"):
         raise ValueError(f"images must be auto, none or all, not {policy!r}")
     try:
@@ -103,7 +104,7 @@ def call(name: str, arguments: dict[str, Any] | None) -> list[Any]:
     except Exception as e:  # noqa: BLE001 - the agent needs the kind of error, not only str(e)
         raise RuntimeError(f"{type(e).__name__}: {e}") from e
     files = [Path(p) for p in (result.get("images", []) if isinstance(result, dict) else [])]
-    send, skip = _inline(name, [p for p in files if p.is_file()], policy)
+    send, skip = _inline(REGISTRY.current(name), [p for p in files if p.is_file()], policy)
     data, refused = [], None
     for path in send:
         try:

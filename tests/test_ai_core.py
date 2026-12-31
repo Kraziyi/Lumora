@@ -377,7 +377,7 @@ def test_openai_adapter_requires_its_key(monkeypatch):
 # ---- generic tasks ------------------------------------------------------------------------
 
 def _cand(i, **kw):
-    from lumora.ai.meteor import MeteorCandidate
+    from lumora.multi.meteor_filters import MeteorCandidate
 
     base = dict(id=f"c{i}", length_px=120, frames_present=1, straightness=0.99,
                 crop_jpeg=b"\xff\xd8fake")

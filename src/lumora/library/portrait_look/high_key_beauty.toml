@@ -1,0 +1,18 @@
+id = "high_key_beauty"
+about = "bright, airy, low contrast; soft fill, smooth highlight shoulder on skin"
+zh = "高调美妆"
+
+[adjustments.tone]
+exposure_ev = 0.4
+contrast = -0.2
+shadows = 0.4
+blacks = 0.15
+
+[adjustments.retouch]
+skin_highlight_rolloff = 0.5
+shine_reduction = 0.6
+micro_dodge_burn = 0.4
+
+[targets]
+"skin_zone.p50" = [6.0, 7.6]
+skin_clipped_pct = [0.0, 0.5]

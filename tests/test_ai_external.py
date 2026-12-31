@@ -96,7 +96,8 @@ def test_built_in_providers_fall_back_to_rules_and_record(photo, monkeypatch):
 
 
 def test_any_task_roundtrips_through_a_request_folder(tmp_path):
-    from lumora.ai.meteor import MeteorCandidate, MeteorReviewRequest
+    from lumora.ai.meteor import MeteorReviewRequest
+    from lumora.multi.meteor_filters import MeteorCandidate
 
     req = MeteorReviewRequest(shower="geminids", candidates=[
         MeteorCandidate(id="m1", length_px=200, crop_jpeg=b"\xff\xd8one"),
@@ -144,7 +145,7 @@ def test_agent_tools_cover_the_external_flow(photo):
     assert ok["step"] == 1
     assert REGISTRY["edit_history"]({"input_path": str(photo)})[0]["decided_by"] == \
         "external-agent"
-    assert np.isclose(REGISTRY["undo_edit"]({"input_path": str(photo)})["params"]["color"][
+    assert np.isclose(REGISTRY["edit_undo"]({"input_path": str(photo)})["params"]["color"][
         "temperature_shift"], 0)
 
 

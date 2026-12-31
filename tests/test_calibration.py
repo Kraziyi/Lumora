@@ -188,7 +188,7 @@ def test_a_prepared_request_remembers_them(shoot, tmp_path):
 
 
 def test_brackets_made_with_iso_or_aperture_are_understood():
-    from lumora.ai.frames import exif_exposures
+    from lumora.core.frames import exif_exposures
     from lumora.core.image import Frame
 
     def frame(**exif):

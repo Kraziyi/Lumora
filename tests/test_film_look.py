@@ -26,7 +26,7 @@ def test_slide_film_keeps_greys_and_adds_contrast(stock):
     out = apply_film(np.repeat(steps[None, :, None], 3, 2), FilmParams(stock=stock))[0]
     assert np.ptp(out[1]) < 1e-3 and np.ptp(out[3]) < 1e-3
     assert out[3].mean() == pytest.approx(1, abs=1e-3)
-    assert out[1].mean() == pytest.approx(STOCKS[stock]["mid"], abs=2e-3)
+    assert out[1].mean() == pytest.approx(STOCKS[stock].mid, abs=2e-3)
     assert out[0].mean() < 0.02 and out[2].mean() > 0.6  # an S-curve
     assert np.ptp(out[0]) < 0.004  # the film's tint in the shadows stays a trace
 
@@ -50,7 +50,7 @@ def test_every_stock_says_what_it_is():
     guide = "\n".join(parameter_guide()) if not isinstance(parameter_guide(), str) \
         else parameter_guide()
     for name, s in STOCKS.items():
-        assert s["about"] in guide, name
+        assert s.about in guide, name
 
 
 def test_grain_in_the_preview_is_the_grain_of_the_export_seen_small():

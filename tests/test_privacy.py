@@ -130,7 +130,7 @@ def test_the_option_is_mentioned_once(face, tmp_path):
 
 
 def test_settings(face, tmp_path, monkeypatch):
-    from lumora.ai.config import ConfigError
+    from lumora.core.config import ConfigError
 
     assert privacy.face_policy() == "send"
     _policy(tmp_path, "blur")

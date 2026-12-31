@@ -78,7 +78,8 @@ Answer with one JSON object only:
 
 
 class PanoramaTask(AITask[PanoramaRequest, PanoramaPlan]):
-    name = "panorama_plan"
+    name = "panorama"
+    old_names = ("panorama_plan",)
     output = PanoramaPlan
 
     def system(self) -> str:
@@ -154,8 +155,7 @@ def candidate_projections(fov_h: float, fov_v: float) -> list[str]:
 def _preview_jpeg(res: dict[str, np.ndarray], max_side: int = 768) -> bytes:
     import cv2
 
-    from lumora.ai.frames import downscale
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import downscale, encode_jpeg
     from lumora.core.io import to_display
     from lumora.multi.panorama import largest_valid_rect
 
@@ -173,7 +173,7 @@ def build_panorama_request(frames: Sequence[np.ndarray], prompt: str | None = No
                            model=None) -> tuple[PanoramaRequest, Any]:
     """Estimate cameras on (downscaled) frames and package a request. Returns (request,
     model) so the caller can store the model for the stitch."""
-    from lumora.ai.frames import contact_sheet, downscale
+    from lumora.core.frames import contact_sheet, downscale
     from lumora.multi.panorama import estimate_cameras, render_panorama
 
     if not 2 <= len(frames) <= MAX_FRAMES:
@@ -194,7 +194,7 @@ def build_panorama_request(frames: Sequence[np.ndarray], prompt: str | None = No
 
 def _skies(frames: Sequence[np.ndarray], kept: list[int]) -> list[np.ndarray] | None:
     """Sky masks of the frames, or None unless every kept frame shows sky and ground."""
-    from lumora.ai.frames import downscale
+    from lumora.core.frames import downscale
     from lumora.masks.semantic import compute_masks
 
     out = []

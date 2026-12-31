@@ -81,7 +81,8 @@ Answer with one JSON object only: {"keep": [int, ...], "reason": str, "about": {
 
 
 class FilmAreasTask(AITask[FilmAreasRequest, FilmAreasPlan]):
-    name = "film_areas"
+    name = "film_grain"
+    old_names = ("film_areas",)
     output = FilmAreasPlan
 
     def system(self) -> str:

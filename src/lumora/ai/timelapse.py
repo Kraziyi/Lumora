@@ -113,7 +113,8 @@ Answer with one JSON object only:
 
 
 class TimelapsePlanTask(AITask[TimelapseRequest, TimelapsePlan]):
-    name = "timelapse_plan"
+    name = "timelapse"
+    old_names = ("timelapse_plan",)
     output = TimelapsePlan
 
     def system(self) -> str:
@@ -194,7 +195,7 @@ def chart_jpeg(brightness: np.ndarray, scene: np.ndarray, steps: Sequence[int],
                w: int = 640, h: int = 240) -> bytes:
     import cv2
 
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import encode_jpeg
 
     img = np.full((h, w, 3), 24, np.uint8)
     n = len(brightness)
@@ -231,7 +232,7 @@ def build_timelapse_request(frames: Sequence[np.ndarray], ev: Sequence[float] | 
                             ) -> TimelapseRequest:
     """Measure a sequence (ideally already downscaled) and package it for a model.
     whites: as-shot white (K, tint) per frame, from RAW files."""
-    from lumora.ai.frames import contact_sheet
+    from lumora.core.frames import contact_sheet
     from lumora.timelapse.deflicker import frame_brightness
     from lumora.timelapse.exposure import checked_ev, white_steps
     from lumora.timelapse.holygrail import detect_steps
@@ -263,7 +264,7 @@ def check_chart_jpeg(before: np.ndarray, after: np.ndarray, w: int = 640, h: int
     """Brightness per frame before (grey) and after (green), each around its own mean."""
     import cv2
 
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import encode_jpeg
 
     img = np.full((h, w, 3), 24, np.uint8)
     curves = [before - np.mean(before), after - np.mean(after)]

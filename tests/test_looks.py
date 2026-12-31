@@ -68,14 +68,14 @@ def test_looks_do_not_pile_up(photo):
     b = try_looks([photo], ["gold_teal"], [.3])["photos"][0]["variants"][0]["node"]
     s = EditSession.open(photo)
     assert s.node(b).parent == s.node(a).parent
-    assert s.node(b).params.palette.cool_hue == LOOKS["gold_teal"].palette["cool_hue"]
+    assert s.node(b).params.palette.cool_hue_deg == LOOKS["gold_teal"].palette["cool_hue_deg"]
 
 
 def test_the_dose_of_a_chosen_look_can_still_be_changed(photo):
     n = try_looks([photo], ["violet_gold"], [.8])["photos"][0]["variants"][0]["node"]
     half = EditSession.open(photo).strength(n, .5)
     assert half.params.palette.amount == pytest.approx(.4)
-    assert half.params.palette.cool_hue == pytest.approx(276)
+    assert half.params.palette.cool_hue_deg == pytest.approx(276)
 
 
 def test_one_evening_across_photos_with_different_light(tmp_path):
@@ -93,7 +93,8 @@ def test_one_evening_across_photos_with_different_light(tmp_path):
 
     assert spread(fitted) < .7 * spread([look] * 3)
     for p in fitted:
-        assert abs(p.cool_hue - look.cool_hue) <= 30 and abs(p.warm_hue - look.warm_hue) <= 30
+        assert abs(p.cool_hue_deg - look.cool_hue_deg) <= 30
+        assert abs(p.warm_hue_deg - look.warm_hue_deg) <= 30
         assert p.amount == look.amount
 
 
@@ -103,7 +104,7 @@ def test_a_photo_without_warm_light_does_not_steer_the_set():
     look = PaletteParams(amount=.6)
     assert side_hues(cold, cold)["warm"] is None
     fitted = match_set([cold, warm, warm], look)
-    assert [p.warm_hue for p in fitted] == [look.warm_hue] * 3
+    assert [p.warm_hue_deg for p in fitted] == [look.warm_hue_deg] * 3
 
 
 def test_a_set_gets_a_row_per_photo_and_a_locked_palette_is_left_alone(tmp_path):
@@ -115,24 +116,24 @@ def test_a_set_gets_a_row_per_photo_and_a_locked_palette_is_left_alone(tmp_path)
 
 
 @pytest.mark.parametrize("bad", [
-    {"looks": ["purple_rain"]}, {"strengths": [1.4]}, {"strengths": []}, {"images": []}])
+    {"looks": ["purple_rain"]}, {"strengths": [1.4]}, {"strengths": []}, {"files": []}])
 def test_the_tool_refuses_what_it_does_not_know(photo, bad):
-    r = REGISTRY["edit_looks"]({"images": [str(photo)], **bad})
+    r = REGISTRY["edit_looks"]({"files": [str(photo)], **bad})
     assert r.get("rejected"), r
 
 
 def test_own_colours_work_as_a_look(photo):
-    r = REGISTRY["edit_looks"]({"images": [str(photo)], "strengths": [.5], "looks": [
-        {"name": "copper", "warm_hue": 18, "cool_hue": 205}]})
+    r = REGISTRY["edit_looks"]({"files": [str(photo)], "strengths": [.5], "looks": [
+        {"name": "copper", "warm_hue_deg": 18, "cool_hue_deg": 205}]})
     s = EditSession.open(photo)
     p = s.node(r["photos"][0]["variants"][0]["node"]).params.palette
-    assert (p.warm_hue, p.cool_hue) == (18, 205)
+    assert (p.warm_hue_deg, p.cool_hue_deg) == (18, 205)
     assert "copper" in s.node(r["photos"][0]["variants"][0]["node"]).label
 
 
 def test_a_dyed_variant_says_so(photo):
-    r = REGISTRY["edit_looks"]({"images": [str(photo)], "strengths": [1.0], "looks": [
-        {"name": "loud", "warm_hue": 28, "cool_hue": 276, "saturation": 1.0}]})
+    r = REGISTRY["edit_looks"]({"files": [str(photo)], "strengths": [1.0], "looks": [
+        {"name": "loud", "warm_hue_deg": 28, "cool_hue_deg": 276, "saturation": 1.0}]})
     assert any("colourful" in c for c in r["photos"][0]["variants"][0]["checks"])
 
 
@@ -140,14 +141,14 @@ def test_looks_can_start_from_another_state(photo):
     s = EditSession.open(photo)
     root = s._ensure_root()
     head = s.tweak({"tone.exposure_ev": .5}, lock=False)
-    r = REGISTRY["edit_looks"]({"images": [str(photo)], "strengths": [.4], "from_node": root.id})
+    r = REGISTRY["edit_looks"]({"files": [str(photo)], "strengths": [.4], "from_node": root.id})
     s = EditSession.open(photo)
     n = s.node(r["photos"][0]["variants"][0]["node"])
     assert n.parent == root.id and n.params.tone.exposure_ev != .5
     assert s.state.head == head.id
-    for bad in ({"from_node": "n99"}, {"images": [str(photo), str(photo) + "x"],
+    for bad in ({"from_node": "n99"}, {"files": [str(photo), str(photo) + "x"],
                                        "from_node": root.id}):
-        assert "variants" not in str(REGISTRY["edit_looks"]({"images": [str(photo)], **bad}))
+        assert "variants" not in str(REGISTRY["edit_looks"]({"files": [str(photo)], **bad}))
 
 
 def test_a_tall_crop_is_as_large_on_the_sheet_as_a_wide_one():

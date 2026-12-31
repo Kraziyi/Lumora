@@ -246,7 +246,7 @@ def build_astro_request(frames: Sequence[np.ndarray], prompt: str | None = None,
     sky_only: the land does not matter (it moves through tracked frames) and is not checked.
     lens: the frames' lens at their size, if known (for wide-angle registration).
     px_scale: full-size pixels per pixel of `frames` (2 for half-size RAW decodes)."""
-    from lumora.ai.frames import contact_sheet, downscale, overlay_jpeg, stretch
+    from lumora.core.frames import contact_sheet, downscale, overlay_jpeg, stretch
     from lumora.multi.astro_stack import sky_mask_from_motion, star_quality
     from lumora.multi.frame_checks import frame_checks
     from lumora.multi.skywarp import measure_registration
@@ -287,8 +287,8 @@ def _still_sky(img: np.ndarray) -> np.ndarray | None:
     stars, and in tracked frames the land moves."""
     import cv2
 
-    from lumora.ai.frames import downscale
     from lumora.ai.sky_join import find_sky
+    from lumora.core.frames import downscale
 
     small = downscale(np.asarray(img, np.float32), 1024)
     mask, _ = find_sky(small)

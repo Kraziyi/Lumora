@@ -90,7 +90,7 @@ def build_emission_request(img: np.ndarray, guide: np.ndarray | None = None,
                            max_side: int = 1024) -> EmissionRequest:
     import cv2
 
-    from lumora.ai.frames import downscale, stretch, thumbnail_jpeg
+    from lumora.core.frames import downscale, stretch, thumbnail_jpeg
     from lumora.single.emission import measure
 
     h, w = img.shape[:2]

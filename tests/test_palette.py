@@ -48,7 +48,7 @@ def test_greys_leaves_and_lightness_stay():
 @pytest.mark.parametrize("warm,cool", [(28, 276), (30, 192), (335, 225)])
 def test_a_smooth_sky_gets_no_edges(warm, cool):
     """Any smooth path through the colours stays smooth: no step grows much."""
-    p = PaletteParams(amount=1, warm_hue=warm, cool_hue=cool, saturation=0.3)
+    p = PaletteParams(amount=1, warm_hue_deg=warm, cool_hue_deg=cool, saturation=0.3)
     t = np.linspace(0, 1, 2000)[:, None]
     ends = [PINK, BLUE, (0.97, 0.85, 0.6), (0.5, 0.45, 0.6), LEAF, (0.35, 0.6, 0.65)]
     for i, a in enumerate(ends):

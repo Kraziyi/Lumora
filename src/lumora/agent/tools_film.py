@@ -64,14 +64,14 @@ class PrepareFilmGrainInput(BaseModel):
       "Then call submit_film_grain. `usable: false` means the scans hold no grain "
       "(compressed or clipped): stop there.", PrepareFilmGrainInput, category="meta",
       decision=Decision("Which areas are really smooth (sky, wall) and which are cloud, "
-                        "water, skin or cloth.", "film_areas",
+                        "water, skin or cloth.", "film_grain",
                         "areas whose slow variation fits grain; low confidence"))
 def prepare_film_grain(inp: PrepareFilmGrainInput) -> dict[str, Any]:
     from dataclasses import asdict
 
     from lumora.ai import external
     from lumora.ai.film_areas import FILM_AREAS_TASK, Sheets, build_film_areas_request
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.filmdata import grain
     from lumora.filmdata.check import CLIPPED, FLAT
     from lumora.filmdata.library import names_in_use
@@ -163,7 +163,7 @@ class NamedFilm(FilmInfo):
 
 class SubmitFilmGrainInput(BaseModel):
     request: str = Field(..., description="Request folder from prepare_film_grain")
-    plan: dict[str, Any] | None = Field(None, description="Answer to the film_areas task: {keep, "
+    plan: dict[str, Any] | None = Field(None, description="Answer to the film_grain task: {keep, "
                                         "reason, about, name, confidence}; left out: the rule "
                                         "decides")
     film: NamedFilm
@@ -187,7 +187,7 @@ class SubmitFilmGrainInput(BaseModel):
       "it as a version of its film (lumora.film_version/1) into the person's own library, where "
       "film.grain_film can use it at once. Numbers and a description only: no picture, file name "
       "or place.", SubmitFilmGrainInput, category="meta",
-      decision=Decision("Which areas are really smooth.", "film_areas", "rule plan"))
+      decision=Decision("Which areas are really smooth.", "film_grain", "rule plan"))
 def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     import hashlib
 

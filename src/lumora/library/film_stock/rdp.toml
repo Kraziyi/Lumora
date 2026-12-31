@@ -1,0 +1,16 @@
+id = "rdp"
+about = "slide film in the manner of Fujichrome Provia 100F: neutral greys, moderate contrast, clear and slightly cool, natural colour; people, cities, daylight"
+zh = "富士 Provia 风格反转片"
+source = "follows the published character of the film, not measured on it"
+confidence = "low"
+
+# linear RGB; grey stays grey when every row has the same sum
+matrix = [
+  [1.02, -0.02, 0.0],
+  [-0.01, 1.02, -0.01],
+  [0.0, -0.02, 1.02],
+]
+# slide film: contrast per channel, where middle grey lands, extra colourfulness
+gamma = [1.20, 1.18, 1.13]
+mid = 0.18
+colour = 0.10

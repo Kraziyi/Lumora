@@ -55,7 +55,7 @@ def test_a_grade_that_dyes_everything_is_named_and_a_natural_one_is_not():
     assert colour_metrics(_dusk(), _dusk()) == {"colour_push_pct": 0.0, "white_cast": 0.0}
 
 
-@pytest.mark.parametrize("hues", [{}, {"warm_hue": 335, "cool_hue": 225}])
+@pytest.mark.parametrize("hues", [{}, {"warm_hue_deg": 335, "cool_hue_deg": 225}])
 def test_a_strong_palette_moves_hues_without_dyeing(hues):
     m = colour_metrics(_edit(palette={"amount": .8, **hues}), _dusk())
     assert run_checks({"colour": m}) == [], m

@@ -13,13 +13,14 @@ they end where the middle of the set ends.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field, field_validator
 
+from lumora.core.library import Entry, Library
+from lumora.core.names import Renamed
 from lumora.core.params import PaletteParams
 
 STRENGTHS = (0.4, 0.7)
@@ -34,32 +35,32 @@ BAR = 34  # px above each picture for its label
 GAP = 8  # px between pictures
 
 
-@dataclass(frozen=True)
-class Look:
-    description: str
+class Look(Entry):
     palette: dict[str, float]
 
-
-LOOKS: dict[str, Look] = {
-    "violet_gold": Look("dusk: violet shade, golden light", {
-        "warm_hue": 28, "cool_hue": 276, "shade": 0.5}),
-    "rose_blue": Look("soft pink light, blue shade", {
-        "warm_hue": 335, "cool_hue": 225, "shade": 0.5}),
-    "gold_teal": Look("golden light, teal shade", {
-        "warm_hue": 28, "cool_hue": 192, "shade": 0.5}),
-    "coral_blue": Look("coral light, clean blue shade", {
-        "warm_hue": 12, "cool_hue": 225, "shade": 0.5}),
-}
+    @field_validator("palette")
+    @classmethod
+    def _known(cls, v: dict[str, float]) -> dict[str, float]:
+        if unknown := set(v) - set(PaletteParams.model_fields) | (set(v) & {"amount"}):
+            raise ValueError(f"unknown {', '.join(sorted(unknown))} (the strength is not part "
+                             "of a look)")
+        PaletteParams.model_validate(v)
+        return v
 
 
-class LookSpec(BaseModel):
+LOOKS = Library("colour_look", Look, "look")
+
+
+class LookSpec(Renamed):
     """Two colours of your own instead of a named look; hues as in `palette`."""
 
     model_config = ConfigDict(extra="forbid")
 
+    OLD_NAMES = {"warm_hue": "warm_hue_deg", "cool_hue": "cool_hue_deg"}
+
     name: str = Field("own colours", max_length=24)
-    warm_hue: float = Field(ge=0, le=360)
-    cool_hue: float = Field(ge=0, le=360)
+    warm_hue_deg: float = Field(ge=0, le=360)
+    cool_hue_deg: float = Field(ge=0, le=360)
     balance: float = Field(0.0, ge=-1, le=1)
     saturation: float = Field(0.0, ge=-1, le=1)
     shade: float = Field(0.5, ge=0, le=1)
@@ -68,9 +69,8 @@ class LookSpec(BaseModel):
 def _named(look: str | LookSpec) -> tuple[str, dict[str, float]]:
     if isinstance(look, LookSpec):
         return look.name, look.model_dump(exclude={"name"})
-    if look not in LOOKS:
-        raise ValueError(f"no look '{look}'; there are: " + ", ".join(LOOKS))
-    return look, dict(LOOKS[look].palette)
+    entry = LOOKS.find(look)
+    return entry.id, dict(entry.palette)
 
 
 # ---- one look across a set ------------------------------------------------------------------
@@ -107,7 +107,7 @@ def match_set(pictures: Sequence[np.ndarray], look: PaletteParams) -> list[Palet
             continue
         # the hue with the least distance to all others: one odd photo does not pull it
         goal = min(have, key=lambda h: sum(_away(h, o) for o in have))
-        field = f"{side}_hue"
+        field = f"{side}_hue_deg"
         for i, im in enumerate(pictures):
             if ends[i][side] is None:
                 continue
@@ -244,7 +244,7 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
             shot = s._display(n.params, SHOT_SIDE)
             shots.append((f"{name} {x:g}  ({n.id})", shot))
             v: dict[str, Any] = {"node": n.id, "look": name, "strength": x,
-                                 "warm_hue": p.warm_hue, "cool_hue": p.cool_hue}
+                                 "warm_hue_deg": p.warm_hue_deg, "cool_hue_deg": p.cool_hue_deg}
             colour = s._colour(n.params, cv2.resize(shot, start.shape[1::-1],
                                                    interpolation=cv2.INTER_AREA), start)
             if found := run_checks(colour):

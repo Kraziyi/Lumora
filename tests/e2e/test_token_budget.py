@@ -136,7 +136,7 @@ def test_no_image_is_sent_twice(big_photo):
 def test_navigation_sends_no_image(big_photo):
     m = grade_three_turns(big_photo)
     m("edit_checkout", {"input_path": str(big_photo), "node": "n1"})
-    m("undo_edit", {"input_path": str(big_photo)})
+    m("edit_undo", {"input_path": str(big_photo)})
     assert all(not c.images for c in m.calls[-2:]), m.report()
 
 

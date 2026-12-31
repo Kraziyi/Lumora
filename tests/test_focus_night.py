@@ -187,7 +187,7 @@ def test_request_without_areas_reads_as_before():
 
 @pytest.fixture
 def night_files(pair, tmp_path):
-    from lumora.ai.frames import save_mask
+    from lumora.core.frames import save_mask
     from lumora.core.io import write_linear_tiff
 
     frames, t = pair
@@ -236,7 +236,7 @@ def test_tool_refuses_poor_alignment(night_files, tmp_path):
 ])
 def test_unusable_areas_are_one_line_errors(night_files, tmp_path, change, msg):
     from lumora.agent.tools import run_tool
-    from lumora.ai.frames import save_mask
+    from lumora.core.frames import save_mask
 
     files, areas = night_files
     paths = {"subject": areas["take"][1]["path"],

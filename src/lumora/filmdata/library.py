@@ -56,7 +56,7 @@ def same_scans(v: FilmVersion, but: Path | None = None) -> list[str]:
 
 
 def own_folder() -> Path:
-    from lumora.ai.config import user_config_path
+    from lumora.core.config import user_config_path
 
     env = os.environ.get("LUMORA_FILMS")
     return Path(env) if env else user_config_path().parent / "films"

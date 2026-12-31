@@ -31,12 +31,12 @@ class PrepareTimelapseInput(BaseModel):
       "then call plan_timelapse with the request and plan.", PrepareTimelapseInput,
       category="timelapse",
       decision=Decision("Keyframes and range prompts, how much of the day-to-night change "
-                        "to keep, deflicker window, stabilisation.", "timelapse_plan",
+                        "to keep, deflicker window, stabilisation.", "timelapse",
                         "even keyframes; keep half of a holy-grail ramp; stabilise on "
                         "jitter"))
 def prepare_timelapse_tool(inp: PrepareTimelapseInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.ai.timelapse import TIMELAPSE_TASK, build_timelapse_request
     from lumora.timelapse.exposure import as_shot_whites
 
@@ -96,7 +96,7 @@ class RenderTimelapseInput(BaseModel):
       "request (its stored answer, or plan), given directly, a built-in provider, or the "
       "rule fallback.", RenderTimelapseInput, category="timelapse",
       decision=Decision("Keyframes, brightness ramp, deflicker window, stabilisation.",
-                        "timelapse_plan", "rule plan"))
+                        "timelapse", "rule plan"))
 def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
     import json
 
@@ -104,7 +104,6 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
 
     from lumora.accel.render_context import RenderContext
     from lumora.ai import external
-    from lumora.ai.frames import downscale
     from lumora.ai.session import EditSession
     from lumora.ai.task import TaskError
     from lumora.ai.timelapse import (
@@ -113,6 +112,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
         build_timelapse_request,
         check_chart_jpeg,
     )
+    from lumora.core.frames import downscale
     from lumora.core.io import to_display, write_output
     from lumora.core.raw import load
     from lumora.single.render import render
@@ -202,7 +202,7 @@ def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
         "black": black.round(5).tolist()}), encoding="utf-8")
     result["exposure"] = {**check, "chart_path": str(chart), "data_path": str(data)}
     if key_views:
-        from lumora.ai.frames import contact_sheet
+        from lumora.core.frames import contact_sheet
 
         cols = int(np.ceil(np.sqrt(len(key_views))))
         jpg, _ = contact_sheet(key_views, [f"key {k}" for k in keys],

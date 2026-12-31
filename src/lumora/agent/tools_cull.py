@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from lumora.agent.registry import Decision, tool
 from lumora.agent.tools_common import _decide, _rule_confidence
+from lumora.core.names import Renamed
 
 _PICK = Decision("Which frames of each group to keep, how to rate them, whether to merge.",
                  "cull_group", "best technical score per burst, whole sets for merges, "
@@ -224,7 +225,7 @@ class PreparePicksInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
 
 
-_TOP = Decision("Which kept photos deserve a careful edit.", "cull_shortlist",
+_TOP = Decision("Which kept photos deserve a careful edit.", "cull_picks",
                 "highest technical score")
 
 
@@ -263,7 +264,7 @@ def cull_picks(inp: CullPicksInput) -> dict[str, Any]:
         if inp.request is not None:
             if inp.plan is None:
                 return {"rejected": True, "reason": "give the plan that answers the request"}
-            cat, req, out = _answer("cull_shortlist", inp.request, inp.plan)
+            cat, req, out = _answer("cull_picks", inp.request, inp.plan)
             by = inp.decided_by
         elif inp.folder is not None:
             cat = _catalog(inp.folder)
@@ -276,9 +277,11 @@ def cull_picks(inp: CullPicksInput) -> dict[str, Any]:
     return {**apply_shortlist(cat, req, out, by), "decided_by": by, "message": out.message}
 
 
-class CullSetInput(BaseModel):
+class CullSetInput(Renamed):
+    OLD_NAMES = {"photos": "files"}
+
     folder: str
-    photos: list[str] = Field(..., description="File names in the folder")
+    files: list[str] = Field(..., description="File names in the folder")
     keep: bool | None = None
     rating: int | None = Field(None, ge=-1, le=5, description="-1 = reject")
     label: Literal["red", "yellow", "green", "blue", "purple"] | None = None
@@ -286,17 +289,17 @@ class CullSetInput(BaseModel):
     unlock: bool = Field(False, description="Give the photos back to the AI instead")
 
 
-@tool("cull_set", "The person's own culling choice for some photos (keep, rating, label). It is "
+@tool("cull_set", "The person's own culling choice: keep, rating, label for some photos. It is "
       "locked: neither the AI nor the rules change it until unlocked.", CullSetInput,
       category="cull")
 def cull_set(inp: CullSetInput) -> dict[str, Any]:
     cat = _catalog(inp.folder)
-    unknown = [n for n in inp.photos if n not in cat.photos]
+    unknown = [n for n in inp.files if n not in cat.photos]
     if unknown:
         return {"rejected": True, "reason": f"not in the catalog: {', '.join(unknown[:5])}"}
     if inp.unlock:
-        cat.unlock(inp.photos)
-        return {"unlocked": inp.photos}
+        cat.unlock(inp.files)
+        return {"unlocked": inp.files}
     if inp.keep is None and inp.rating is None:
         return {"rejected": True, "reason": "give keep, a rating, or unlock"}
     keep = inp.keep if inp.keep is not None else inp.rating >= 3
@@ -304,8 +307,8 @@ def cull_set(inp: CullSetInput) -> dict[str, Any]:
     if keep and rating < 0:
         return {"rejected": True, "reason": "keep contradicts rating -1 (reject)"}
     cat.decide({n: {"keep": keep, "rating": rating, "label": inp.label, "reason": inp.reason}
-                for n in inp.photos}, "photographer", person=True)
-    return {"set": inp.photos, "keep": keep, "rating": rating, "locked": True}
+                for n in inp.files}, "photographer", person=True)
+    return {"set": inp.files, "keep": keep, "rating": rating, "locked": True}
 
 
 class CullFolderInput(BaseModel):

@@ -288,8 +288,8 @@ def _structure(y: np.ndarray) -> float:
 def read_night(files: Sequence[Path]) -> tuple[list[Path], list[NightFrame], list[np.ndarray],
                                                dict[str, float]]:
     """(files in shooting order, measurements, small pictures, focus travel per settings)."""
-    from lumora.ai.frames import downscale
     from lumora.core.color import luminance
+    from lumora.core.frames import downscale
     from lumora.core.raw import load
     from lumora.multi.astro_stack import detect_stars, star_quality
 
@@ -365,7 +365,7 @@ def build_night_sets_request(files: Sequence[Path], prompt: str | None = None
                              ) -> tuple[NightSetsRequest, list[Path]]:
     """Measure the frames and package them for a model; also returns them in shooting order,
     which is how the request numbers them."""
-    from lumora.ai.frames import contact_sheet, stretch
+    from lumora.core.frames import contact_sheet, stretch
 
     if len(files) < 2:
         raise ValueError("give the photos of the evening (at least 2)")

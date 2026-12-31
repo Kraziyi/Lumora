@@ -386,7 +386,7 @@ class TorchRender:
         return (x * torch.where(y < 1, ny / y, 1.0)[..., None]).cpu().numpy()
 
     def film(self, img, p):
-        from lumora.single.film import halation_px, slide, stock_params
+        from lumora.single.film import STOCKS, halation_px, slide
 
         x = self.upload(img)
         if p.lut:
@@ -396,15 +396,15 @@ class TorchRender:
             x = self.lut(x, lut, p.lut_strength)
         if not p.stock:
             return x.cpu().numpy()
-        s = stock_params(p.stock)
-        look = (x @ self.tensor(s["matrix"]).T).clamp_min(0)
-        if "gamma" in s:
+        s = STOCKS.find(p.stock)
+        look = (x @ self.tensor(s.matrix).T).clamp_min(0)
+        if s.gamma:
             look = slide(look, s, _y(look)[..., None], look.amax(-1, keepdim=True),
-                         look.amin(-1, keepdim=True), self.tensor(s["gamma"]))
+                         look.amin(-1, keepdim=True), self.tensor(s.gamma))
         else:
-            if s["shoulder"] < 1:
-                look = look / (look + s["shoulder"] * (1 - look).clamp_min(0) + 1e-6)
-            look = look + s["toe"] * (1 - look)
+            if s.shoulder < 1:
+                look = look / (look + s.shoulder * (1 - look).clamp_min(0) + 1e-6)
+            look = look + s.toe * (1 - look)
         if p.halation:
             glow = _gaussian((look - 0.8).clamp_min(0), halation_px(*x.shape[:2]))
             look += p.halation * (glow * self.tensor([1, 0.35, 0.15]))

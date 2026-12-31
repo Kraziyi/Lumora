@@ -49,8 +49,9 @@ class ReviewMeteorsInput(BaseModel):
 def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
     from pathlib import Path
 
-    from lumora.ai.meteor import MeteorCandidate, MeteorReviewRequest, review_meteors
+    from lumora.ai.meteor import MeteorReviewRequest, review_meteors
     from lumora.ai.providers import build_chain
+    from lumora.multi.meteor_filters import MeteorCandidate
 
     cands = []
     for c in inp.candidates:
@@ -104,8 +105,9 @@ class DetectMeteorsInput(BaseModel):
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import requests_root, save_mask
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
+    from lumora.ai.request import requests_root
+    from lumora.core.frames import save_mask
     from lumora.multi.meteors import detect_in_files, meteor_device, to_candidates
 
     device = meteor_device(inp.device)  # validate before reading any frame
@@ -277,7 +279,7 @@ class PrepareCompositeInput(BaseModel):
       category="astro",
       decision=Decision("Which meteors to composite, blend mode, brightness and sky "
                         "registration.",
-                        "meteor_composite_plan", "all meteors reviewed with confidence >= "
+                        "meteor_composite", "all meteors reviewed with confidence >= "
                                                  "0.5, lighten, brightness 1; wide-angle "
                                                  "registration when the rigid one misses "
                                                  "the corners by 1 px"))
@@ -302,8 +304,8 @@ def _composite_sky(review_request: str, det: dict[str, Any], base, spec: LensInp
                    ) -> dict[str, Any]:
     """What registering meteor frames to the base needs: the frames (loaded on demand), the
     sky mask and the lens."""
-    from lumora.ai.frames import LazyFrames, read_mask
     from lumora.core.exif import read_exif
+    from lumora.core.frames import LazyFrames, read_mask
 
     return {"frames": LazyFrames(det["files"]),
             "sky_mask": read_mask(Path(review_request) / det["sky_mask"], base.shape[:2]),
@@ -347,7 +349,7 @@ class CompositeMeteorsInput(BaseModel):
       "when the plan registers through the lens (wide).",
       CompositeMeteorsInput, category="astro",
       decision=Decision("Which meteors to composite, blend mode, brightness and sky "
-                        "registration.", "meteor_composite_plan", "rule plan"))
+                        "registration.", "meteor_composite", "rule plan"))
 def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request, select_meteors

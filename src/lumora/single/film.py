@@ -14,43 +14,44 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Annotated
 
 import numpy as np
+from pydantic import Field, model_validator
 
+from lumora.core.library import Entry, Library
 from lumora.core.params import FilmParams
 
-# Two kinds of stock. All: about, matrix (3x3, linear RGB, rows sum to 1 for neutral greys).
-#   toe + shoulder: soft curve.
-#   gamma (one per channel, above 1 = contrast) + mid (where middle grey 0.18 lands) +
-#   colour (extra colourfulness, less on what is colourful already): slide film.
-STOCKS: dict[str, dict] = {
-    "warm-negative": {"about": "warm colour negative: gentle contrast, lifted blacks, creamy "
-                               "highlights; people, everyday light",
-                      "matrix": [[1.06, -0.03, -0.03], [-0.02, 1.02, 0.0], [-0.02, -0.06, 1.08]],
-                      "toe": 0.03, "shoulder": 0.85},
-    "cool-slide": {"about": "clean and slightly cool, a little more colour, black stays black",
-                   "matrix": [[1.10, -0.08, -0.02], [-0.04, 1.08, -0.04], [0.0, -0.04, 1.04]],
-                   "toe": 0.0, "shoulder": 0.95},
-    "mono-classic": {"about": "classic black and white",
-                     "matrix": [[0.30, 0.59, 0.11]] * 3, "toe": 0.02, "shoulder": 0.9},
-    "faded-matte": {"about": "faded print: matte grey blacks, muted colour",
-                    "matrix": [[0.96, 0.03, 0.01], [0.02, 0.96, 0.02], [0.03, 0.05, 0.92]],
-                    "toe": 0.07, "shoulder": 0.8},
-    "night-blue": {"about": "cool blue shadows for night and blue hour",
-                   "matrix": [[0.92, 0.04, 0.04], [0.0, 1.0, 0.0], [-0.02, 0.0, 1.12]],
-                   "toe": 0.01, "shoulder": 0.92},
-    "rvp": {"about": "slide film in the manner of Fujichrome Velvia 50: strong contrast, deep "
-                     "shadows with a trace of magenta, very rich greens, reds and blues; "
-                     "landscapes in soft light. Hard on skin and on photos that are contrasty "
-                     "already (strength 0.5-0.7)",
-            "matrix": [[1.03, -0.03, 0.0], [-0.05, 1.05, 0.0], [0.02, -0.05, 1.03]],
-            "gamma": [1.42, 1.48, 1.42], "mid": 0.165, "colour": 0.60},
-    "rdp": {"about": "slide film in the manner of Fujichrome Provia 100F: neutral greys, "
-                     "moderate contrast, clear and slightly cool, natural colour; people, "
-                     "cities, daylight",
-            "matrix": [[1.02, -0.02, 0.0], [-0.01, 1.02, -0.01], [0.0, -0.02, 1.02]],
-            "gamma": [1.20, 1.18, 1.13], "mid": 0.18, "colour": 0.10},
-}
+Gamma = Annotated[float, Field(ge=0.5, le=3)]
+
+
+class Stock(Entry):
+    """A film look: colour matrix on linear RGB, then a soft curve (toe, shoulder) or, with
+    `gamma`, the contrast of slide film."""
+
+    matrix: list[tuple[float, float, float]] = Field(min_length=3, max_length=3)
+    toe: float = Field(0.0, ge=0, le=0.5)
+    shoulder: float = Field(1.0, ge=0.1, le=1)
+    gamma: tuple[Gamma, Gamma, Gamma] | None = Field(None, description=(
+        "Slide film: contrast per channel (above 1 = more), instead of toe and shoulder"))
+    mid: float = Field(0.18, ge=0.05, le=0.5, description=(
+        "Slide film: where middle grey 0.18 lands"))
+    colour: float = Field(0.0, ge=0, le=1, description=(
+        "Slide film: extra colourfulness, less on what is colourful already"))
+
+    @model_validator(mode="after")
+    def _one_curve(self) -> Stock:
+        if self.gamma is None and {"mid", "colour"} & self.model_fields_set:
+            raise ValueError("mid and colour need gamma")
+        if self.gamma is not None:
+            if {"toe", "shoulder"} & self.model_fields_set:
+                raise ValueError("give gamma, or toe and shoulder, not both")
+            if min(self.mid - 0.18 ** g for g in self.gamma) <= 0:
+                raise ValueError("mid is too dark for this gamma")
+        return self
+
+
+STOCKS = Library("film_stock", Stock, "film stock")
 
 HALATION = 0.0025  # radius of the glow, share of the long side (12 px of 4800)
 SOFT = 0.00036  # blur of film and scanner at softness 1, share of the long side (13 um)
@@ -114,14 +115,14 @@ def halation_px(h: int, w: int) -> float:
     return HALATION * photo_side(h, w)
 
 
-def slide(x, s: dict, y, hi, lo, gamma):
+def slide(x, s: Stock, y, hi, lo, gamma):
     """Slide film on linear RGB `x` (a NumPy array or a tensor, like all arguments).
     y, hi, lo: luminance, largest and smallest channel of each pixel. Greys stay grey at
     middle grey and white; between, `gamma` per channel leaves the film's own tint."""
-    more = 1 + s["colour"] * (1 - ((hi - lo) / (hi + 1e-6)).clip(0, 1))
+    more = 1 + s.colour * (1 - ((hi - lo) / (hi + 1e-6)).clip(0, 1))
     x = (y + (x - y) * more).clip(0)
     a = 0.18 ** gamma
-    c = a * (1 - s["mid"]) / (s["mid"] - a)
+    c = a * (1 - s.mid) / (s.mid - a)
 
     def curve(v):
         v = v ** gamma
@@ -138,12 +139,6 @@ def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
     return np.clip(y + toe * (1 - y), 0, None)
 
 
-def stock_params(name: str) -> dict:
-    if name not in STOCKS:
-        raise ValueError(f"unknown film stock {name!r}; available: {sorted(STOCKS)}")
-    return STOCKS[name]
-
-
 def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
     """Apply an optional external LUT, then an optional built-in stock with its halation.
     Grain is a step of its own (`add_grain`): it goes on after sharpening."""
@@ -153,16 +148,16 @@ def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
         img = apply_lut(img, load_lut(p.lut), p.lut_strength)
     if not p.stock:
         return img
-    s = stock_params(p.stock)
+    s = STOCKS.find(p.stock)
     from lumora.core.color import apply_matrix, luminance
 
-    look = apply_matrix(img, np.asarray(s["matrix"], dtype=np.float32))
-    if "gamma" in s:
+    look = apply_matrix(img, np.asarray(s.matrix, dtype=np.float32))
+    if s.gamma:
         look = np.maximum(look, 0)
         look = slide(look, s, luminance(look)[..., None], look.max(axis=2, keepdims=True),
-                     look.min(axis=2, keepdims=True), np.asarray(s["gamma"], np.float32))
+                     look.min(axis=2, keepdims=True), np.asarray(s.gamma, np.float32))
     else:
-        look = _curve(look, s["toe"], s["shoulder"])
+        look = _curve(look, s.toe, s.shoulder)
     if p.halation > 0:
         from lumora.single.filters import gaussian
 
@@ -252,7 +247,7 @@ def add_grain(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     from lumora.core.color import SRGB_TO_WORK, apply_matrix, luminance, work_to_srgb
     from lumora.core.image import linear_to_srgb, srgb_to_linear
 
-    mono = bool(p.stock) and np.ptp(np.asarray(stock_params(p.stock)["matrix"]), axis=0).max() == 0
+    mono = bool(p.stock) and np.ptp(np.asarray(STOCKS.find(p.stock).matrix), axis=0).max() == 0
     noise = np.float32(p.grain) * grain_density(*img.shape[:2], seed, p.grain_film, mono)
     tone = grain_params(p.grain_film).get("tone")
     if tone:  # a library version: as strong in the display values as its own scans show it

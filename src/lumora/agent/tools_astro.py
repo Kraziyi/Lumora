@@ -52,8 +52,9 @@ class PrepareAstroInput(PrepareFramesInput):
 def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.astro import ASTRO_TASK, build_astro_request
-    from lumora.ai.frames import load_frames, requests_root
+    from lumora.ai.request import requests_root
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import load_frames
     from lumora.core.raw import is_raw
     from lumora.multi.frame_checks import frame_masks
 
@@ -108,10 +109,10 @@ class StackAstroInput(BaseModel):
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
     from lumora.accel.device import compute_device
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
-    from lumora.ai.frames import load_compact, save_mask
     from lumora.ai.task import TaskError
     from lumora.core.calibrate import CalibrationError
     from lumora.core.exif import read_exif
+    from lumora.core.frames import load_compact, save_mask
     from lumora.core.io import write_output
     from lumora.multi.frame_checks import frame_masks
 
@@ -247,12 +248,12 @@ def align_sky_tool(inp: AlignSkyInput) -> dict[str, Any]:
       "plain lighten blend with the detected sky tinted. Decide, then call "
       "stack_star_trails with the request and plan.", PrepareFramesInput, category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
-                        "foreground source and horizon.", "star_trails_plan",
+                        "foreground source and horizon.", "star_trails",
                         "drop bright-sky frames; fill gaps when arcs do not join; level; "
                         "median foreground"))
 def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.ai.star_trails import STAR_TRAILS_TASK, build_star_trails_request
 
     small, meta = _small_sequence(inp.files, max_side=1024)
@@ -298,16 +299,16 @@ class StackStarTrailsInput(BaseModel):
       "is extended.", StackStarTrailsInput,
       category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
-                        "foreground source and horizon.", "star_trails_plan", "rule plan"))
+                        "foreground source and horizon.", "star_trails", "rule plan"))
 def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
     from lumora.accel.device import compute_device
-    from lumora.ai.frames import StreamFrames
     from lumora.ai.star_trails import (
         STAR_TRAILS_TASK,
         build_star_trails_request,
         execute_star_trails,
     )
     from lumora.ai.task import TaskError
+    from lumora.core.frames import StreamFrames
     from lumora.core.io import write_output
     from lumora.multi.startrail import hours_for_angle, turned_angle
 
@@ -364,9 +365,9 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
 def _extended_trails(inp: StackStarTrailsInput, files: list[str], plan, by: str, layers
                      ) -> dict[str, Any]:
     """The second picture of stack_star_trails, longer than photographed, or why not."""
-    from lumora.ai.frames import StreamFrames
     from lumora.core.exif import read_exif
     from lumora.core.export import Credit
+    from lumora.core.frames import StreamFrames
     from lumora.core.io import write_output
     from lumora.multi.sky_turn import SkyTurnError
     from lumora.multi.trail_extend import capture_seconds, extend_star_trails, focal_guesses

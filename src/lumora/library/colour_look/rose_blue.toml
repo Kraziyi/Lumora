@@ -1,0 +1,8 @@
+id = "rose_blue"
+about = "soft pink light, blue shade"
+zh = "粉蓝"
+
+[palette]
+warm_hue_deg = 335
+cool_hue_deg = 225
+shade = 0.5

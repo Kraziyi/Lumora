@@ -284,7 +284,7 @@ def test_j6_light_painting_keeps_one_light_and_one_person(cli, tmp_path):
 def test_j6_night_focus_stack_then_grade(cli, tmp_path):
     """A night pair (moved stars, a lamp and a person in one frame) focus-stacked with masks
     through a prepared request, refused when the frames do not line up, then graded."""
-    from lumora.ai.frames import save_mask
+    from lumora.core.frames import save_mask
     from lumora.core.io import read_image, write_linear_tiff
     from tests.synthetic import night_focus_pair
 
@@ -474,7 +474,7 @@ def test_j11_night_sky_cleanup_is_sky_only(cli, tmp_path):
 
     # optional H-alpha step on the cleaned sky, with a guide image and the sky mask
     guide = tmp_path / "guide.png"
-    from lumora.ai.frames import save_mask
+    from lumora.core.frames import save_mask
 
     save_mask(np.ones(img.shape[:2], np.float32), guide)
     ha = cli("tool", "run", "enhance_emission_nebulae", json.dumps(

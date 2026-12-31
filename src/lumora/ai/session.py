@@ -25,6 +25,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -34,7 +35,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from lumora.ai import external
 from lumora.ai.answer import EDIT, Answer
@@ -48,8 +49,9 @@ from lumora.ai.plan import (
     is_locked,
     lock_violations,
 )
-from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
+from lumora.ai.request import Turn, build_request
 from lumora.ai.task import TaskError, run_task
+from lumora.core.frames import downscale, encode_jpeg
 from lumora.core.names import UnknownName, leaf_paths, unknown
 from lumora.core.params import (
     EditParams,
@@ -57,6 +59,7 @@ from lumora.core.params import (
     GeometryParams,
     RetouchParams,
     ToneParams,
+    current_path,
 )
 
 SESSION_VERSION = "lumora.session/3"
@@ -68,7 +71,8 @@ GONE_MAX = 6  # things ground cleaning took away named in a warning
 EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
-NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync"]
+NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync",
+                   "script"]
 
 
 class Rating(BaseModel):
@@ -121,6 +125,12 @@ class SessionState(BaseModel):
     caption: dict[str, Any] | None = None  # confirmed by the user; written into exports
     caption_suggestion: dict[str, Any] | None = None  # from the `caption` task; never written
     old_raw_area: bool = False  # masks and spots were placed on the RAW crop of session/2
+
+    @field_validator("locks")
+    @classmethod
+    def _current_locks(cls, v: list[str]) -> list[str]:
+        """A lock saved under a former parameter name still holds."""
+        return [current_path(p) for p in v]
 
 
 def _parse_value(current: Any, value: Any) -> Any:
@@ -305,11 +315,21 @@ def _upgrade(state: SessionState) -> SessionState:
     return state
 
 
+def _find_scripted(state: SessionState, d: Path) -> SessionState:
+    """The stored changes of scripted steps lie beside the session, also after the photo's
+    folder was moved."""
+    for n in state.nodes.values():
+        for st in n.params.scripted:
+            if not Path(st.file).is_file():
+                st.file = str(d / "scripted" / st.id / re.split(r"[\\/]", st.file)[-1])
+    return state
+
+
 def _read_state(p: Path) -> SessionState:
     for attempt in range(20):  # Windows: the file may be mid-replace for a moment
         try:
             state = SessionState.model_validate_json(p.read_text(encoding="utf-8"))
-            return _upgrade(state)
+            return _find_scripted(_upgrade(state), p.parent)
         except PermissionError:
             if attempt == 19:
                 raise
@@ -514,12 +534,27 @@ class EditSession:
                                  "(prepare_review enlarges them). A stain may go; a thing (a "
                                  "board, a pole, a branch) must stay: cut it out with "
                                  "segment_object and subtract it in ground.mask"]
+        if node.params.scripted and node.parent:
+            self._report_stale_scripts(node)
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
             node.changed = changed_paths(self.node(node.parent).params, node.params)
         self.state.nodes[node.id] = node
         return node
+
+    def _report_stale_scripts(self, node: Node) -> None:
+        """A script worked on the photo as the repairs had left it."""
+        from lumora.ai.scripted import repairs_mark
+
+        before = self.node(node.parent).params
+        stale = [st.id for st in node.params.scripted
+                 if st.made_on and repairs_mark(node.params, st.id) != st.made_on
+                 and repairs_mark(before, st.id) == st.made_on]
+        if stale:
+            node.warnings = [*node.warnings, f"the repairs before scripted step "
+                             f"{', '.join(stale)} changed: look at its place; if it no longer "
+                             "fits, make it anew (prepare_script with step)"]
 
     def _ensure_root(self) -> Node:
         if self.root is not None:
@@ -637,7 +672,7 @@ class EditSession:
 
         import cv2
 
-        from lumora.ai.frames import thumbnail_jpeg
+        from lumora.core.frames import thumbnail_jpeg
         from lumora.masks import segment
         from lumora.single.lens import source_points
 
@@ -940,7 +975,7 @@ class EditSession:
         else:
             new = d.model_copy(update={
                 "mask": name, "length": round(m.length_px / max(img.shape[:2]), 6),
-                "deg": round(m.deg, 1)})
+                "angle_deg": round(m.deg, 1)})
         node.params = node.params.model_copy(update={"deblur": new})
 
     def ground_removed(self, params: EditParams) -> list[tuple[float, float]]:
@@ -968,6 +1003,7 @@ class EditSession:
                 or params.protect.skin > 0 or params.protect.feathers > 0
                 or params.light.haze > 0
                 or any(r.mask is not None and named_in(r.mask) for r in params.light.rays)
+                or any(x.mask is not None and named_in(x.mask) for x in params.scripted)
                 or params.deblur.amount > 0 or params.lens.defringe_mask
                 or ((params.ground.clean > 0 or params.ground.debris > 0)
                     and named_in(params.ground.mask))):
@@ -1047,7 +1083,7 @@ class EditSession:
                     update={"components": parts})})
             local.append(la)
         return data, masks, params.model_copy(update={
-            "heal": [], "local": local, "geometry": GeometryParams(),
+            "heal": [], "scripted": [], "local": local, "geometry": GeometryParams(),
             "effects": EffectsParams(), "lens": without_optics(lens),
             "deblur": type(params.deblur)(), "ground": type(params.ground)(),
             "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": [],
@@ -1774,7 +1810,8 @@ class EditSession:
         is measured against."""
         root = self._ensure_root().params
         return self._display(root.model_copy(update={
-            "geometry": params.geometry, "lens": params.lens, "heal": params.heal}), max_side)
+            "geometry": params.geometry, "lens": params.lens, "heal": params.heal,
+            "scripted": params.scripted}), max_side)
 
     def apply_plan_answer(self, answer: Answer, node_id: str, by: str, prompt: str | None,
                           extra: dict[str, Any]) -> dict[str, Any]:
@@ -1844,6 +1881,7 @@ class EditSession:
         self._ensure_root()
         head = self.node()
         d = head.params.model_dump(mode="json")
+        changes = {current_path(p): v for p, v in changes.items()}
         for path, value in changes.items():
             try:
                 _set_path(d, path, value)
@@ -1867,7 +1905,7 @@ class EditSession:
 
     @_mutation
     def lock(self, *paths: str) -> list[str]:
-        for p in paths:
+        for p in map(current_path, paths):
             if not is_locked(p, self.state.locks):
                 self.state.locks = [lk for lk in self.state.locks
                                     if not lk.startswith(p + ".")] + [p]
@@ -1875,6 +1913,7 @@ class EditSession:
 
     @_mutation
     def unlock(self, *paths: str) -> list[str]:
+        paths = tuple(map(current_path, paths))
         self.state.locks = [lk for lk in self.state.locks
                             if not any(lk == p or lk.startswith(p + ".") for p in paths)]
         return self.state.locks

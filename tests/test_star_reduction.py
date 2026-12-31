@@ -197,7 +197,7 @@ def test_a_sky_without_stars_is_returned_unchanged():
     np.testing.assert_array_equal(reduce_stars(flat, 0.7, keep_bright=0.05), flat)
 
 
-# ---- the milky_way_plan task and its execution ------------------------------------------------
+# ---- the milky_way task and its execution ------------------------------------------------
 
 def test_plan_default_is_off_and_the_rule_does_not_turn_it_on():
     from lumora.ai.milky_way import MILKY_WAY_TASK, MilkyWayPlan, build_milky_way_request

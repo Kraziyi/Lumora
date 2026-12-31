@@ -56,7 +56,7 @@ def make_film_strips(inp: FilmStripInput) -> dict[str, Any]:
         plan_layout,
         split_rows,
     )
-    from lumora.single.film import stock_params
+    from lumora.single.film import STOCKS
     from lumora.single.pipeline import _load_sized
     from lumora.single.render import render
 
@@ -71,7 +71,7 @@ def make_film_strips(inp: FilmStripInput) -> dict[str, Any]:
         raise ValueError(f"stocks: give one film, or one for each of the {len(order)} strips")
     stocks = inp.stocks * len(order) if len(inp.stocks) == 1 else inp.stocks
     for s in stocks:
-        stock_params(s)
+        STOCKS.find(s)
     signature = None
     if inp.signature_path:
         raw = cv2.imdecode(np.fromfile(inp.signature_path, np.uint8), cv2.IMREAD_UNCHANGED)

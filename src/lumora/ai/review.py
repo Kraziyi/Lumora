@@ -131,7 +131,8 @@ _FACE_DAMAGE = {"detail_lost_pct", "edges_lost_pct", "modelling_lost_pct", "adde
 
 
 class ReviewTask(AITask[ReviewRequest, ReviewResult]):
-    name = "qa_review"
+    name = "review"
+    old_names = ("qa_review",)
     output = ReviewResult
 
     def system(self) -> str:
@@ -332,7 +333,7 @@ def _close_look(before: np.ndarray, after: np.ndarray, at: tuple[float, float]) 
     """The same place of both pictures side by side, enlarged."""
     import cv2
 
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import encode_jpeg
 
     h, w = after.shape[:2]
     side = min(round(CLOSE_PX * max(h, w) / SIDE), h, w)
@@ -350,10 +351,9 @@ def _close_look(before: np.ndarray, after: np.ndarray, at: tuple[float, float]) 
 
 def build_review_request(session, node_id: str | None = None, prompt: str | None = None
                          ) -> ReviewRequest:
-    from lumora.ai.frames import downscale
     from lumora.ai.plan import flatten
-    from lumora.ai.request import encode_jpeg
     from lumora.ai.session import _side_by_side
+    from lumora.core.frames import downscale, encode_jpeg
 
     n = session.node(node_id)
     after = session.display(n.params, SIDE)
@@ -394,7 +394,7 @@ def _record(session, node_id: str, res: ReviewResult, by: str, prompt: str | Non
                            **report, "checks_before": before}
     if res.plan is not None:
         done = session.apply_plan_answer(Answer(plan=res.plan, message=res.message), node_id, by,
-                                         prompt, extra={"task": "qa_review", "review": report})
+                                         prompt, extra={"task": "review", "review": report})
         out.update({k: done[k] for k in ("nodes", "head", "warnings", "images", "compare",
                                          "metrics", "checks", "clamped") if k in done})
     session.note_review(node_id, {**report, "by": by})

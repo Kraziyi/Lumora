@@ -1,0 +1,12 @@
+id = "cleanup_commercial"
+about = "commercial beauty cleanup: fainter marks too, freckles and folds clearly lighter, evener skin; texture still kept, nothing reshaped"
+zh = "商业修肤"
+
+[adjustments.retouch]
+blemish_removal = 0.8
+freckles = 0.85
+smile_lines = 0.9
+micro_dodge_burn = 0.45
+skin_color_evening = 0.45
+under_eye = 0.5
+skin_refine = 0.35

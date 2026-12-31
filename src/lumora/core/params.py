@@ -8,10 +8,11 @@ Every default value is an identity: `render(img, EditParams())` returns `img` un
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from lumora.core.names import Renamed, current_name
 from lumora.masks.spec import MaskSpec
 
 HSL_BANDS = ("red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta")
@@ -159,7 +160,7 @@ class LensProfile(BaseModel):
     vignetting_ev: tuple[float, ...] = (0.0,)
 
 
-class LensParams(BaseModel):
+class LensParams(Renamed):
     """Lens corrections: a measured profile, manual values on top of it, and removal of
     colour fringes. Radii are normalised to the half-diagonal."""
 
@@ -171,9 +172,11 @@ class LensParams(BaseModel):
     ca_blue: float = Field(0.0, ge=-1, le=1, description="Lateral CA, blue channel scale")
     defringe_purple: float = Field(0.0, ge=0, le=1, description="Remove purple edge fringes")
     defringe_green: float = Field(0.0, ge=0, le=1, description="Remove green edge fringes")
-    purple_hue: tuple[float, float] = Field(
+    OLD_NAMES = {"purple_hue": "purple_hue_deg", "green_hue": "green_hue_deg"}
+
+    purple_hue_deg: tuple[float, float] = Field(
         (290.0, 345.0), description="CIELAB hue range treated as purple, degrees")
-    green_hue: tuple[float, float] = Field(
+    green_hue_deg: tuple[float, float] = Field(
         (138.0, 195.0), description="CIELAB hue range treated as green, degrees")
     defringe_mask: str | None = Field(None, description="Only inside this named mask")
 
@@ -217,17 +220,19 @@ class StarParams(BaseModel):
     fwhm_px: float = Field(3.0, ge=1, le=12, description="Typical star size in pixels")
 
 
-class PaletteParams(BaseModel):
-    """Draw the photo's own light together into two colours: warm light toward `warm_hue`,
-    cool light toward `cool_hue`. Each colour moves the more the closer it is already, by a
+class PaletteParams(Renamed):
+    """Draw the photo's own light together into two colours: warm light toward `warm_hue_deg`,
+    cool light toward `cool_hue_deg`. Each colour moves the more the closer it is already, by a
     smooth function of the colour, so no patch gets an edge. Greys stay grey, greens and
     colours far from both stay as they are, and lightness does not change. Hues as in
     `grading`."""
 
     amount: float = Field(0.0, ge=0, le=1, description=(
         "0 = the photo, 0.3-0.5 natural, 1 = strongest"))
-    warm_hue: float = Field(28.0, ge=0, le=360, description="28 gold, 12 coral, 335 rose")
-    cool_hue: float = Field(276.0, ge=0, le=360, description="276 violet, 225 blue, 192 teal")
+    OLD_NAMES = {"warm_hue": "warm_hue_deg", "cool_hue": "cool_hue_deg"}
+
+    warm_hue_deg: float = Field(28.0, ge=0, le=360, description="28 gold, 12 coral, 335 rose")
+    cool_hue_deg: float = Field(276.0, ge=0, le=360, description="276 violet, 225 blue, 192 teal")
     balance: float = Field(0.0, ge=-1, le=1, description=(
         "Where warm begins: + counts more of a cool photo's faint warmth as warm light"))
     saturation: float = Field(0.0, ge=-1, le=1, description="Of the colours that move")
@@ -459,8 +464,10 @@ class ProtectParams(BaseModel):
         "is found; 0 lets a look recolour the bird"))
 
 
-class DeblurParams(BaseModel):
+class DeblurParams(Renamed):
     """Undo a slight movement of the subject (lumora.single.deblur, issue #120)."""
+
+    OLD_NAMES = {"deg": "angle_deg"}
 
     amount: float = Field(0.0, ge=0, le=1, description=(
         "Take a slight motion blur (3-25 px) out of the bird or main subject; its length and "
@@ -468,7 +475,7 @@ class DeblurParams(BaseModel):
     mask: str = Field("bird", description="Named mask; 'subject' when there is no 'bird'")
     length: float = Field(0.0, ge=0, le=0.05, description=(
         "Measured movement, fraction of the longer side"))
-    deg: float = Field(0.0, ge=0, le=180, description="Measured direction, counter-clockwise")
+    angle_deg: float = Field(0.0, ge=0, le=180, description="Measured direction, counter-clockwise")
 
 
 class GroundParams(BaseModel):
@@ -634,6 +641,19 @@ class HealSpot(BaseModel):
                             "again when those change")
 
 
+class ScriptedStep(BaseModel):
+    """Pixels made outside by an AI's own script (lumora.single.scripted), adopted with
+    submit_script. Applied after every other repair and before the grade."""
+
+    id: str
+    file: str = Field(..., description="The stored change; written by submit_script")
+    strength: float = Field(1.0, ge=0, le=1)
+    mask: str | MaskSpec | None = Field(None, description=(
+        "Show the change only here; null = everywhere it was adopted"))
+    note: str = ""
+    made_on: str = Field("", description="Which repairs the picture held that was handed out")
+
+
 def _mix_base(a: BaseParams, b: BaseParams, mixed: dict, t: float) -> dict:
     """Two camera looks fade into each other; a switch would show as a jump in a timelapse."""
     if a.profile != "camera" or b.profile != "camera":
@@ -684,6 +704,7 @@ class EditParams(BaseModel):
     local: list[LocalAdjustment] = []
     light: LightParams = LightParams()
     heal: list[HealSpot] = []
+    scripted: list[ScriptedStep] = []
     film: FilmParams = FilmParams()
     geometry: GeometryParams = GeometryParams()
     effects: EffectsParams = EffectsParams()
@@ -704,3 +725,16 @@ class EditParams(BaseModel):
         merged["base"] = _mix_base(self.base, other.base, merged["base"], t)
         merged["local"] = a["local"] if t < 0.5 else b["local"]
         return EditParams.model_validate(merged)
+
+
+def current_path(path: str) -> str:
+    """Today's name of a dotted parameter path ("palette.warm_hue" was renamed)."""
+    model: Any = EditParams
+    out = []
+    for key in path.split("."):
+        if isinstance(model, type) and issubclass(model, BaseModel):
+            key = current_name(model, key)
+            field = model.model_fields.get(key)
+            model = field.annotation if field else None
+        out.append(key)
+    return ".".join(out)
