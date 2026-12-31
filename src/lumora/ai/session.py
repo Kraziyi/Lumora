@@ -764,10 +764,17 @@ class EditSession:
         # one place to look at per area or cluster (9369: 24 on the edge, 16 listed hid
         # three inside the first rebuild area): heals inside a rebuild area go with it,
         # heals that overlap go together
+        # heals where areas overlap go with the nearest one only (9369: heal 22 was listed
+        # under two areas)
+        near = {}
+        for t in heals:
+            d = [np.hypot(t[1] - a.x * w, t[2] - a.y * h) / (a.radius * w) for a in areas]
+            if d and min(d) <= 1:
+                near[t[0]] = int(np.argmin(d))
         places = []  # [x, y, radius, label, heal indices]
-        for a, on in zip(areas, on_edge, strict=True):
+        for k, (a, on) in enumerate(zip(areas, on_edge, strict=True)):
             ax, ay, ar = a.x * w, a.y * h, a.radius * w
-            inside = [t for t in heals if np.hypot(t[1] - ax, t[2] - ay) <= ar]
+            inside = [t for t in heals if near.get(t[0]) == k]
             if on or inside:
                 places.append([ax, ay, ar, f"skin_rebuild ({a.x:.4f}, {a.y:.4f})",
                                [t[0] for t in inside]])

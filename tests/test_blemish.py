@@ -1259,3 +1259,20 @@ def test_session_asks_for_a_close_look_at_heals_on_an_edge(portrait_session, mon
     assert first.startswith(f"skin_rebuild (0.6000, 0.7000) with heals {k + 3}")
     assert f"(heals {k + 1}, {k + 2})" in look[0]  # the pair is one place
     assert "and 3 more" in look[0]  # 1 area + 1 pair + 17 apart = 19 places, 16 named
+
+
+def test_a_heal_where_rebuild_areas_overlap_is_named_once(portrait_session, monkeypatch):
+    """9369 (Mac): heal 22 sat where two rebuild areas overlap and was named under both; it
+    goes with the nearest area only."""
+    import lumora.single.heal as heal_mod
+    import lumora.single.skin_rebuild as rebuild_mod
+
+    s, _ = portrait_session
+    monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: 4)
+    monkeypatch.setattr(rebuild_mod, "rebuild_by_an_edge", lambda img, areas: [False] * len(areas))
+    n = s.tweak({"heal": [{"points": [[0.62, 0.7]], "radius": 0.002, "by": "ai"}],
+                 "retouch.skin_rebuild": [{"x": 0.6, "y": 0.7, "radius": 0.03},
+                                          {"x": 0.63, "y": 0.7, "radius": 0.02}]})
+    look = next(x for x in n.warnings if x.startswith("look closely"))
+    assert look.count("heals 1") == 1, look
+    assert "skin_rebuild (0.6300, 0.7000) with heals 1" in look
