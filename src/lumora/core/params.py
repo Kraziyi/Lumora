@@ -388,6 +388,17 @@ class RetouchParams(BaseModel):
         "evened toward it and bumps' small domes flattened, pores and edges of light kept "
         "(luminance only). 0.3-0.5 polished, 0.7-0.9 high-end beauty. Needs the 'skin' "
         "and 'face' masks"))
+    pore_refine: float = Field(0.0, ge=0, le=1, description=(
+        "Press coarse pores and the speckle of oily glare down (bright and dark alike, "
+        "pore size only): the face's light and shade, the nose's edges and highlight and "
+        "the skin's finest grain stay, line-like edges and creases are kept. Unlike "
+        "skin_refine it acts on skin that is coarse all over. 0.3-0.5 polished, 0.6-0.9 "
+        "commercial; per region with pore_refine_regions. Needs the 'skin' and 'face' "
+        "masks"))
+    skin_grain: float = Field(0.0, ge=0, le=1, description=(
+        "Fine, even luminance grain on the face's skin only: gives smoothed or rebuilt "
+        "skin back a clear texture so it does not look like plastic (0.3-0.6). Needs the "
+        "'skin' and 'face' masks"))
     skin_rebuild: list[SkinRebuildArea] = Field(
         default_factory=list, max_length=MAX_REBUILD_AREAS, description=(
         "Areas where a dense cluster of bumps, pits or acne (that heals leave alone: healed "
@@ -402,6 +413,11 @@ class RetouchParams(BaseModel):
         "nose, round the mouth and on even skin, so features stay distinct. 'brow_tail' "
         "is the skin by the brows (their fine tail hairs), 'rest' the skin in no other "
         "region (temples, beside the ears)"))
+    pore_refine_regions: dict[SkinRegion, RegionStrength] = Field(
+        default_factory=dict, description=(
+        "pore_refine's strength per region, 0..1.5 (1 = as pore_refine), apart from "
+        "skin_refine's: the nose can keep its pores pressed while skin_refine stays low "
+        "there to keep the tip's highlight"))
     micro_dodge_burn: float = Field(0.0, ge=0, le=1, description=(
         "Even small light/dark patches and creases of the skin (luminance only, pores "
         "kept); 1 removes most of them. Needs the 'skin' and 'face' masks"))
