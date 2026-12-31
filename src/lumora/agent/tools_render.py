@@ -48,7 +48,7 @@ def export_look_lut(inp: BakeLutInput) -> dict[str, Any]:
     return {"output_path": str(bake_look(inp.params, inp.output_path, inp.size))}
 
 
-@tool("list_film_stocks", "Film simulations for FilmParams.stock: id -> what it looks like.",
+@tool("list_film_stocks", "Film looks: FilmParams.stock id -> what it looks like.",
       NoInput, category="meta")
 def list_film_stocks(inp: NoInput) -> dict[str, str]:
     from lumora.single.film import STOCKS
