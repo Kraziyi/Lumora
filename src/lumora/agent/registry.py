@@ -90,7 +90,8 @@ def tool(name: str, description: str, input_model: type[BaseModel], *,
     if category not in CATEGORIES:
         raise ValueError(f"unknown tool category {category!r}")
 
-    if name.startswith("prepare_") and "get_task_spec" not in description:
+    if (name.startswith("prepare_") and "get_task_spec" not in description
+            and decision and decision.task):
         description += (" Call get_task_spec once per task per conversation. Refetch only "
                         "when spec_id changes, or pass include_spec=true for the full spec.")
 
