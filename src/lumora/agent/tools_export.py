@@ -19,15 +19,21 @@ class ExportLayersInput(BaseModel):
     node: str | None = Field(None, description="State to export (default HEAD)")
     regions: list[str] = Field([], description="Masks to also cut the finished picture into, "
                                                "e.g. sky, foreground, or one you made")
-    color_space: ColorSpace = "srgb"
+    color_space: ColorSpace = Field("srgb", description="Of the PSD, with its ICC profile")
     max_side: int | None = Field(None, ge=16)
-    strip_gps: bool | None = None
+    strip_gps: bool | None = Field(None, description=(
+        "Leave out the location; null = decide by what the photo shows"))
 
 
 @tool("edit_export_layers", "Layered 16-bit PSD of an edit for Photoshop: the photo before the "
       "edit, the global edit, every local adjustment behind its own mask, and regions as "
       "separate layers.", ExportLayersInput, category="export")
 def edit_export_layers_tool(inp: ExportLayersInput) -> dict[str, Any]:
+    """A state as a layered 16-bit PSD for Photoshop: the photo before the edit, the global
+    edit, each local adjustment with its mask (group "Local adjustments"), and `regions` (sky,
+    foreground, any named mask) as cut-outs of the finished picture. Left as it is, the stack
+    shows the finished picture. Needs the `psd` extra; `composite_meteors` writes one with
+    `layers_path`, every meteor on its own layer."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -49,6 +55,8 @@ class PrepareCaptionInput(BaseModel):
       "the preview, then call submit_caption.", PrepareCaptionInput, category="export",
       decision=_CAPTION)
 def prepare_caption_tool(inp: PrepareCaptionInput) -> dict[str, Any]:
+    """Suggest a title, caption and keywords from the preview; the suggestion is kept, not
+    written."""
     from lumora.ai import external
     from lumora.ai.caption import prepare_caption
 
@@ -76,17 +84,19 @@ def submit_caption_tool(inp: SubmitCaptionInput) -> dict[str, Any]:
 
 class SetCaptionInput(BaseModel):
     input_path: str
-    title: str | None = None
-    caption: str | None = None
-    keywords: list[str] | None = None
+    title: str | None = Field(None, description="null leaves it as it is")
+    caption: str | None = Field(None, description="null leaves it as it is")
+    keywords: list[str] | None = Field(None, description="Replaces the whole list; null leaves it")
     use_suggestion: bool = Field(False, description="Take the suggested words for the fields "
                                                     "not given here")
-    clear: bool = False
+    clear: bool = Field(False, description="Remove title, caption and keywords")
 
 
 @tool("set_caption", "Set the title, caption and keywords written into every export of a photo. "
       "Only call it with words the user gave or agreed to.", SetCaptionInput, category="export")
 def set_caption_tool(inp: SetCaptionInput) -> dict[str, Any]:
+    """The words the user gave or agreed to; every later export carries them (XMP), with the
+    author, copyright and contact of `[export]` in `config.toml`."""
     from lumora.ai.caption import confirm_caption
 
     try:
@@ -108,10 +118,12 @@ class SoftProofInput(BaseModel):
       "reproduce, as a share of the picture and a marked image. Changes nothing.",
       SoftProofInput, category="export")
 def soft_proof_tool(inp: SoftProofInput) -> dict[str, Any]:
+    """Colours of an edit a printer cannot reproduce (its ICC profile): share of the picture
+    and a marked image; needs the `proof` extra."""
     from pathlib import Path
 
-    from lumora.ai.request import encode_jpeg
     from lumora.ai.session import EditSession
+    from lumora.core.frames import encode_jpeg
     from lumora.core.io import to_display
     from lumora.single.proof import out_of_gamut, proof_view
 

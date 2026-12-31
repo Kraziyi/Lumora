@@ -1,0 +1,13 @@
+id = "mono-classic"
+about = "classic black and white"
+zh = "经典黑白"
+source = "a simple look made for Lumora, not measured on a film"
+
+# linear RGB; grey stays grey when every row has the same sum
+matrix = [
+  [0.3, 0.59, 0.11],
+  [0.3, 0.59, 0.11],
+  [0.3, 0.59, 0.11],
+]
+toe = 0.02
+shoulder = 0.9

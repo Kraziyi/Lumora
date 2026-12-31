@@ -1,0 +1,16 @@
+# Cleanup levels are retouching only, laid over any look, so two versions of one edit differ
+# only in how far the face is cleaned (yi 2026-12-22: compare both). Folds at 0.4 did not show;
+# evening and micro dodge and burn at 0.6 left soft-lit cheeks flat and grey; under_eye 0.7
+# left a pale area beside the nose, 0.5 did not.
+id = "cleanup_natural"
+about = "natural cleanup: acne and marks healed, freckles and folds only faded, pores kept"
+zh = "自然修肤"
+
+[adjustments.retouch]
+blemish_removal = 0.5
+freckles = 0.3
+smile_lines = 0.6
+micro_dodge_burn = 0.3
+skin_color_evening = 0.3
+under_eye = 0.4
+skin_refine = 0.0

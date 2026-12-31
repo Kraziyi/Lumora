@@ -168,7 +168,7 @@ def find_sky(ground: np.ndarray) -> tuple[np.ndarray | None, str]:
     """Rough sky mask (H x W, 0..1) of the foreground and how it was found: by the
     segmentation model when its weights are there, by its stars, by brightness (no stars show in
     twilight), or by colour."""
-    from lumora.ai.frames import downscale
+    from lumora.core.frames import downscale
     from lumora.masks import segment
     from lumora.masks.semantic import compute_masks
     from lumora.multi.astro_stack import sky_mask_from_image
@@ -204,7 +204,7 @@ def find_sky(ground: np.ndarray) -> tuple[np.ndarray | None, str]:
 def build_sky_join_request(sky: np.ndarray, ground: np.ndarray, prompt: str | None = None,
                            mask: np.ndarray | None = None) -> SkyJoinRequest:
     """Measure small copies, make a first join and package both for a model."""
-    from lumora.ai.frames import downscale, overlay_jpeg, stretch, thumbnail_jpeg
+    from lumora.core.frames import downscale, overlay_jpeg, stretch, thumbnail_jpeg
 
     if sky.shape != ground.shape:
         raise ValueError(f"the sky stack and the foreground differ in size: {sky.shape[:2]} and "

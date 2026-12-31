@@ -1,0 +1,19 @@
+id = "matte_editorial"
+about = "magazine matte: lifted blacks, rolled highlights, muted colour"
+zh = "杂志哑光"
+
+[adjustments.curve]
+master = [[0.0, 0.07], [0.25, 0.26], [0.75, 0.74], [1.0, 0.95]]
+
+[adjustments.color]
+saturation = -0.15
+
+[adjustments.grading]
+shadows = { hue_deg = 200.0, saturation = 0.1 }
+
+[adjustments.retouch]
+skin_highlight_rolloff = 0.4
+
+[targets]
+"skin_zone.p50" = [5.0, 7.3]
+skin_clipped_pct = [0.0, 0.5]

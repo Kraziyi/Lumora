@@ -165,9 +165,9 @@ def _land(run: Steps, positions: Sequence[Sequence[tuple[str, NightFrame]]],
 def _average(run: Steps, files: list[str], target: Path, options: dict[str, Any]) -> str:
     """Frames of equal exposure and focus as one linear picture: the mean, from five frames on
     without what only one of them shows."""
-    from lumora.ai.frames import load_compact
     from lumora.ai.pipeline import _files_in, _key
     from lumora.core.calibrate import Calibration, CalibrationError
+    from lumora.core.frames import load_compact
     from lumora.core.io import write_output
     from lumora.multi.astro_stack import combine
 
@@ -191,8 +191,8 @@ def _average(run: Steps, files: list[str], target: Path, options: dict[str, Any]
 
 def _focus(run: Steps, files: list[str], options: dict[str, Any]) -> str:
     """Focus positions into one picture, aligned on the land: the stars moved between them."""
-    from lumora.ai.frames import save_mask
     from lumora.ai.sky_join import find_sky
+    from lumora.core.frames import save_mask
     from lumora.core.raw import is_raw, load
 
     if not any(is_raw(Path(f)) for f in files):

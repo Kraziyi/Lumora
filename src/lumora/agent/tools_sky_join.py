@@ -43,8 +43,11 @@ def _read(sky_path: str, ground_path: str):
       "measurements. Decide, then call join_sky.",
       PrepareSkyJoinInput, category="astro", decision=Decision(*_DECISION, _RULE))
 def prepare_sky_join_tool(inp: PrepareSkyJoinInput) -> dict[str, Any]:
+    """Prepare joining a stacked (tracked) sky to a foreground shot on its own: both pictures,
+    the detected sky in red, a first join, how far the camera moved, exposure difference, reach
+    of the smeared land."""
     from lumora.ai import external
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.ai.sky_join import SKY_JOIN_TASK, build_sky_join_request
 
     sky, ground = _read(inp.sky_path, inp.ground_path)
@@ -60,9 +63,10 @@ def prepare_sky_join_tool(inp: PrepareSkyJoinInput) -> dict[str, Any]:
 
 
 class JoinSkyInput(BaseModel):
-    sky_path: str | None = None
-    ground_path: str | None = None
-    mask_path: str | None = None
+    sky_path: str | None = Field(None, description="The stacked, tracked sky")
+    ground_path: str | None = Field(None, description="The picture with the sharp land")
+    mask_path: str | None = Field(None, description=(
+        "Your own sky mask, white = sky, instead of the found skyline"))
     output_path: str
     request: str | None = None
     plan: dict[str, Any] | None = Field(None, description=(
@@ -80,9 +84,17 @@ class JoinSkyInput(BaseModel):
       "prepare_sky_join, given directly, from a built-in provider, or the rule.",
       JoinSkyInput, category="astro", decision=Decision(*_DECISION, _RULE))
 def join_sky_tool(inp: JoinSkyInput) -> dict[str, Any]:
-    from lumora.ai.frames import save_mask
+    """One picture from `sky_path` (`stack_astro` with `separate_ground: false`, or its
+    `<out>_sky` layer) and `ground_path` (one frame, `merge_hdr` or `stack_focus` output; same
+    camera and lens, same size). Finds the camera's move from the ridge seen in both, follows
+    the skyline to the pixel (trees included), removes the smeared land above it and gives the
+    stars there their light back, brings the sky to the level of the foreground's own sky. Land
+    away from the skyline is bit-identical. Writes `<out>_matte.png` (share of the new sky) for
+    sky-only steps; `join` reports `moved_px`, `match_ev`, `reach_px`, `background_error_pct`,
+    `filled_pct`, `uncovered_pct`, `crop`."""
     from lumora.ai.sky_join import SKY_JOIN_TASK, build_sky_join_request, execute_sky_join
     from lumora.ai.task import TaskError
+    from lumora.core.frames import save_mask
     from lumora.core.io import write_output
 
     out = Path(inp.output_path)

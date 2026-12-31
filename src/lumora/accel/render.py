@@ -386,7 +386,7 @@ class TorchRender:
         return (x * torch.where(y < 1, ny / y, 1.0)[..., None]).cpu().numpy()
 
     def film(self, img, p):
-        from lumora.single.film import halation_px, stock_params
+        from lumora.single.film import STOCKS, halation_px
 
         x = self.upload(img)
         if p.lut:
@@ -400,11 +400,11 @@ class TorchRender:
             x = self.lut(x, look(p.look_film, p.look_cast), p.strength)
         if not p.stock:
             return x.cpu().numpy()
-        s = stock_params(p.stock)
-        look = (x @ self.tensor(s["matrix"]).T).clamp_min(0)
-        if s["shoulder"] < 1:
-            look = look / (look + s["shoulder"] * (1 - look).clamp_min(0) + 1e-6)
-        look = look + s["toe"] * (1 - look)
+        s = STOCKS.find(p.stock)
+        look = (x @ self.tensor(s.matrix).T).clamp_min(0)
+        if s.shoulder < 1:
+            look = look / (look + s.shoulder * (1 - look).clamp_min(0) + 1e-6)
+        look = look + s.toe * (1 - look)
         if p.halation:
             glow = _gaussian((look - 0.8).clamp_min(0), halation_px(*x.shape[:2]))
             look += p.halation * (glow * self.tensor([1, 0.35, 0.15]))

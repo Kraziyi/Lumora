@@ -171,7 +171,7 @@ class Catalog:
         return {"read": len(read), "photos": len(self.photos), "skipped": skipped}
 
     def _read(self, p: Path, detect: Detector) -> dict[str, Any]:
-        from lumora.ai.frames import downscale, thumbnail_jpeg
+        from lumora.core.frames import downscale, thumbnail_jpeg
         from lumora.cull.bird import bird_metrics
         from lumora.cull.measure import MEASURE_SIDE, load_preview, measure
 
@@ -205,7 +205,7 @@ class Catalog:
         if not boxes:
             hp.unlink(missing_ok=True)
             return
-        from lumora.ai.frames import thumbnail_jpeg
+        from lumora.core.frames import thumbnail_jpeg
 
         h, w = img.shape[:2]
         x0 = min(b[0] for b in boxes[:6])

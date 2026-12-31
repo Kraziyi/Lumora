@@ -6,12 +6,15 @@ no embedded metadata), plus numbers and a short EXIF summary.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 import cv2
 import numpy as np
 
+from lumora.core.frames import downscale, encode_jpeg
 from lumora.core.params import EditParams
 
 Mode = Literal["auto", "prompt", "refine"]
@@ -60,23 +63,11 @@ class GradingRequest:
     base_preview_jpeg: bytes | None = None  # the starting point, for reference
 
 
-def downscale(img: np.ndarray, max_side: int) -> np.ndarray:
-    h, w = img.shape[:2]
-    s = max_side / max(h, w)
-    if s >= 1:
-        return img
-    return cv2.resize(img, (max(1, round(w * s)), max(1, round(h * s))),
-                      interpolation=cv2.INTER_AREA)
+def requests_root(files: Sequence[str | Path]) -> Path:
+    """Request folders for a set of files live in the first file's state dir."""
+    from lumora.core.state import state_dir_for
 
-
-def encode_jpeg(display: np.ndarray, quality: int = 85) -> bytes:
-    """sRGB-encoded float [0, 1] RGB -> JPEG bytes (no metadata)."""
-    u8 = (np.clip(display, 0, 1) * 255.0 + 0.5).astype(np.uint8)
-    ok, enc = cv2.imencode(".jpg", cv2.cvtColor(u8, cv2.COLOR_RGB2BGR),
-                           [cv2.IMWRITE_JPEG_QUALITY, quality])
-    if not ok:
-        raise ValueError("JPEG encoding failed")
-    return enc.tobytes()
+    return state_dir_for(files[0]) / "requests"
 
 
 def image_stats(display: np.ndarray) -> dict[str, Any]:

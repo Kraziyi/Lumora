@@ -125,7 +125,7 @@ def test_prepare_then_process_milky_way_with_an_ai_plan(mw_file, tmp_path):
 
 def test_a_given_mask_is_the_sky(tmp_path):
     from lumora.agent.tools import run_tool
-    from lumora.ai.frames import save_mask
+    from lumora.core.frames import save_mask
     from lumora.core.io import read_image, write_linear_tiff
     from tests.synthetic import sky_and_foreground
 

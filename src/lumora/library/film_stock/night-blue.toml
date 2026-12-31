@@ -1,0 +1,13 @@
+id = "night-blue"
+about = "cool blue shadows for night and blue hour"
+zh = "夜晚蓝调"
+source = "a simple look made for Lumora, not measured on a film"
+
+# linear RGB; grey stays grey when every row has the same sum
+matrix = [
+  [0.92, 0.04, 0.04],
+  [0.0, 1.0, 0.0],
+  [-0.02, 0.0, 1.12],
+]
+toe = 0.01
+shoulder = 0.92

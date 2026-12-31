@@ -26,6 +26,9 @@ class FilmVersionInput(BaseModel):
       "trusted, with the reasons, where does it belong (`place`), is the scan in the library.",
       FilmVersionInput, category="meta")
 def check_film_version(inp: FilmVersionInput) -> dict[str, Any]:
+    """Check a version of a film before it is sent in ([film-data](../film-data/README.md)):
+    valid, publishable, grade per reading with reasons, the most confidence it may claim, where
+    the file belongs, same scans already in the library."""
     from lumora.filmdata import check_version
     from lumora.filmdata.library import fits, free_place, read, same_scans
 
@@ -67,11 +70,14 @@ class PrepareFilmGrainInput(BaseModel):
                         "water, skin or cloth.", "film_grain",
                         "areas whose slow variation fits grain; low confidence"))
 def prepare_film_grain(inp: PrepareFilmGrainInput) -> dict[str, Any]:
+    """Start measuring film grain: the smoothest areas in the scans of one roll, numbered,
+    with their contrast raised; `usable: false` when compression, clipping or scene detail leaves
+    no grain."""
     from dataclasses import asdict
 
     from lumora.ai import external
     from lumora.ai.film_areas import FILM_AREAS_TASK, Sheets, build_film_areas_request
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.filmdata import grain
     from lumora.filmdata.check import CLIPPED, FLAT
     from lumora.filmdata.library import names_in_use
@@ -168,8 +174,8 @@ class SubmitVersionInput(BaseModel):
     plan: dict[str, Any] | None = Field(None, description="Answer to the AI task of the request; "
                                         "left out: the rule decides")
     film: NamedFilm | None = Field(None, description="Needed unless add_to is given")
-    capture: CaptureInfo = CaptureInfo()
-    scan: ScanFacts = ScanFacts()
+    capture: CaptureInfo = Field(CaptureInfo(), description="How the roll was shot, if known")
+    scan: ScanFacts = Field(ScanFacts(), description="How it was scanned, if known")
     contributor: Slug | None = Field(None, description="Public handle, only if the person wants "
                                      "credit in the file")
     rights_confirmed: bool = Field(False, description="The person said they may use these scans "
@@ -179,9 +185,10 @@ class SubmitVersionInput(BaseModel):
                                "not published, made from the same roll and kind of files: the "
                                "new readings go into it. Film, scan and name stay as they are")
     replaces: str | None = Field(None, description="Id of the version this one corrects")
-    ai_model: str | None = Field(None, max_length=80)
+    ai_model: str | None = Field(None, max_length=80, description="The model that answered")
     source_url: str | None = Field(None, description="Only for a public data set")
-    attribution: str | None = Field(None, max_length=400)
+    attribution: str | None = Field(None, max_length=400,
+                                    description="The credit that data set asks for")
     output_path: str | None = Field(None, description="The .json file to write, not "
                                     "overwritten; default: the person's own library, "
                                     "named <scene>-<light>[-<scanner>]")
@@ -272,6 +279,10 @@ def _store(inp: SubmitVersionInput, plan: Any, by: str | None, part: str, readin
       "or place.", SubmitVersionInput, category="meta",
       decision=Decision("Which areas are really smooth.", "film_grain", "rule plan"))
 def submit_film_grain(inp: SubmitVersionInput) -> dict[str, Any]:
+    """Measure grain in the chosen areas (power in 9 bands of cycles/mm, correlation of the
+    colours, by lightness) and write it with a description as a version into the person's own film
+    library, named scene-light-scanner, usable at once as `film.grain_film`; publishable only with
+    consent."""
     from lumora.ai.task import TaskError
     from lumora.filmdata import grain
 
@@ -341,9 +352,12 @@ class PrepareFilmLookInput(BaseModel):
       decision=Decision("What is grey in life, what is sky or leaves, and in which light.",
                         "film_look", "names nothing; only lightness is read"))
 def prepare_film_look(inp: PrepareFilmLookInput) -> dict[str, Any]:
+    """Start measuring a film's tone and colour: the finished photos of one roll, small, for the
+    AI to say the light and mark things whose colour in life is known."""
     from lumora.ai import external
     from lumora.ai.film_look import FILM_LOOK_TASK, SIDE, FilmLookRequest
-    from lumora.ai.frames import requests_root, thumbnail_jpeg
+    from lumora.ai.request import requests_root
+    from lumora.core.frames import thumbnail_jpeg
     from lumora.filmdata.library import names_in_use
     from lumora.filmdata.look import read_photo
 
@@ -362,6 +376,9 @@ def prepare_film_look(inp: PrepareFilmLookInput) -> dict[str, Any]:
       "description only: no picture, file name or place.", SubmitVersionInput, category="meta",
       decision=Decision("What the photos show.", "film_look", "rule plan"))
 def submit_film_look(inp: SubmitVersionInput) -> dict[str, Any]:
+    """Read lightness, cast of greys and colour of things (CIELAB) and write them as a version,
+    or add them to one from the same roll (`add_to`); usable at once as `film.look_film`; answers
+    which greys and colours it could read and whose curve the contrast starts from."""
     from lumora.ai.task import TaskError
     from lumora.filmdata import grain
     from lumora.filmdata.colour import look_numbers

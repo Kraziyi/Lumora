@@ -19,7 +19,7 @@ def test_every_stock_says_what_it_is():
     guide = "\n".join(parameter_guide()) if not isinstance(parameter_guide(), str) \
         else parameter_guide()
     for name, s in STOCKS.items():
-        assert s["about"] in guide, name
+        assert s.about in guide, name
 
 
 def test_grain_in_the_preview_is_the_grain_of_the_export_seen_small():

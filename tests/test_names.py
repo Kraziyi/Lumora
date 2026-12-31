@@ -29,7 +29,11 @@ def photo(tmp_path):
 def test_a_prepare_tool_and_its_task_share_a_word():
     for name, t in REGISTRY.items():
         if name.startswith("prepare_"):
-            assert t.decision and t.decision.task == name.removeprefix("prepare_"), name
+            assert t.decision, name
+            if t.decision.task is not None:  # prepare_script: the script is the AI's own
+                assert t.decision.task == name.removeprefix("prepare_"), name
+    assert [n for n, t in REGISTRY.items() if n.startswith("prepare_")
+            and t.decision.task is None] == ["prepare_script"]
 
 
 def test_every_task_a_tool_names_exists():

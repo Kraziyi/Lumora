@@ -25,7 +25,7 @@ from lumora.agent.tools_common import (
 class PrepareHDRInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
-    exposures: list[float] | None = None
+    exposures: list[float] | None = Field(None, description="Seconds per frame; null = from EXIF")
     calibration: CalibrationInput | None = _calibration_field()
     prompt: str | None = None
 
@@ -38,10 +38,13 @@ class PrepareHDRInput(BaseModel):
                         "hdr", "radiance if EXIF exposures, middle exposure as "
                                      "reference, deghost when motion is found"))
 def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
+    """Prepare an HDR decision: per-frame thumbnails + motion map, exposure, clipped/crushed
+    and motion fractions."""
     from lumora.ai import external
-    from lumora.ai.frames import exif_exposures, load_frames, requests_root
     from lumora.ai.hdr import HDR_TASK, build_hdr_request
+    from lumora.ai.request import requests_root
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import exif_exposures, load_frames
 
     try:
         frames = load_frames(inp.files, half_size=True, calibration=_calibration(inp.calibration))
@@ -60,11 +63,11 @@ class MergeHDRInput(BaseModel):
     output_path: str
     request: str | None = None
     plan: dict[str, Any] | None = None
-    exposures: list[float] | None = None
+    exposures: list[float] | None = Field(None, description="Seconds per frame; null = from EXIF")
     calibration: CalibrationInput | None = _calibration_field()
     provider: str | None = None
     decided_by: str = "external-agent"
-    align: bool = True
+    align: bool = Field(True, description="Align hand-held frames first")
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -76,10 +79,12 @@ class MergeHDRInput(BaseModel):
       decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
                         "hdr", "rule plan"))
 def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
-    from lumora.ai.frames import exif_exposures, load_frames
+    """Merge a bracket per plan (radiance merge or exposure fusion, deghosting), linear TIFF or
+    preview."""
     from lumora.ai.hdr import HDR_TASK, build_hdr_request, execute_hdr
     from lumora.ai.task import TaskError
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import exif_exposures, load_frames
     from lumora.core.io import write_output
 
     try:
@@ -100,7 +105,7 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
             plan, by = _decide(HDR_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except (TaskError, CalibrationError) as e:
         return {"rejected": True, "reason": str(e)}
-    from lumora.ai.checks import capture_merge
+    from lumora.multi.observe import capture_merge
 
     with capture_merge() as quality:
         out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
@@ -141,7 +146,7 @@ class FocusAreasInput(BaseModel):
 
 
 class PrepareFocusInput(PrepareFramesInput):
-    areas: FocusAreasInput | None = None
+    areas: FocusAreasInput | None = Field(None, description="What must be sharp, or must not")
     calibration: CalibrationInput | None = _calibration_field()
 
 
@@ -154,10 +159,15 @@ class PrepareFocusInput(PrepareFramesInput):
                         "drop frames soft everywhere or misaligned; most magnified frame "
                         "as reference"))
 def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
+    """Prepare a focus-stack decision: thumbnails + focus map (which frame each pixel comes
+    from), coverage, sharpness, magnification (breathing), alignment quality; optional `areas`
+    (see below) stored in the request and reused; a frame that supplies a whole area cannot be
+    dropped."""
     from lumora.ai import external
     from lumora.ai.focus import FOCUS_TASK, build_focus_request, load_areas
-    from lumora.ai.frames import load_frames, requests_root
+    from lumora.ai.request import requests_root
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import load_frames
     from lumora.multi.focus import FocusAreaError
 
     context: dict[str, Any] = {"files": [str(Path(f).resolve()) for f in inp.files],
@@ -182,8 +192,8 @@ class StackFocusInput(BaseModel):
     plan: dict[str, Any] | None = None
     provider: str | None = None
     decided_by: str = "external-agent"
-    align: bool = True
-    areas: FocusAreasInput | None = None
+    align: bool = Field(True, description="Align the frames first (focus breathing, movement)")
+    areas: FocusAreasInput | None = Field(None, description="What must be sharp, or must not")
     calibration: CalibrationInput | None = _calibration_field()
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
@@ -199,6 +209,9 @@ class StackFocusInput(BaseModel):
       decision=Decision("Reference frame, frames to exclude, whether to align.", "focus",
                         "rule plan"))
 def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
+    """Affine alignment (focus breathing) + sharpness map + pyramid blend, no hard seams or
+    halos. Night stacks with different sky, light or people per frame use `areas`; if the
+    alignment area does not align, the result is `rejected` and nothing is written."""
     from lumora.ai.focus import (
         FOCUS_TASK,
         build_focus_request,
@@ -206,9 +219,9 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
         execute_focus_areas,
         load_areas,
     )
-    from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import load_frames
     from lumora.core.io import write_output
     from lumora.multi.focus import FocusAreaError
 
@@ -230,7 +243,7 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
             areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
             req = build_focus_request([f.data for f in frames], areas=areas)
             plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        from lumora.ai.checks import capture_merge
+        from lumora.multi.observe import capture_merge
 
         with capture_merge() as quality:
             data = [f.data for f in frames]
@@ -265,9 +278,13 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
                         "plane up to 75 degrees, cylindrical for a wide row, else "
                         "spherical; automatic crop"))
 def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    """Prepare a panorama decision: estimated cameras (which frames connect, total field of
+    view, pairwise confidence), a numbered contact sheet and a quick stitch per candidate
+    projection (green box = auto crop)"""
     from lumora.ai import external
-    from lumora.ai.frames import downscale, load_frames, requests_root
     from lumora.ai.panorama import PANORAMA_TASK, build_panorama_request
+    from lumora.ai.request import requests_root
+    from lumora.core.frames import downscale, load_frames
 
     frames = [downscale(f.data, 1600) for f in load_frames(inp.files, half_size=True)]
     try:
@@ -286,8 +303,8 @@ class StitchPanoramaInput(BaseModel):
     plan: dict[str, Any] | None = None
     provider: str | None = None
     decided_by: str = "external-agent"
-    scale: float = 1.0
-    save_mask: bool = False
+    scale: float = Field(1.0, description="Size of the result, 1 = full resolution")
+    save_mask: bool = Field(False, description="Also write where the panorama has pixels")
     linear: bool = True
     preview: PreviewOpts | None = PreviewOpts()
 
@@ -301,9 +318,14 @@ class StitchPanoramaInput(BaseModel):
       decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
                         "compensation and crop.", "panorama", "rule plan"))
 def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
-    from lumora.ai.frames import load_frames, save_mask
+    """Linear float stitch: rotation-only camera model (SIFT, bundle adjustment, wave
+    correction), chosen projection, linear gain compensation, graph-cut seams, multi-band or
+    feather blend, crop; `skyline: true` in the plan keeps seams from running along the skyline
+    and matches ground and sky brightness apart when they differ (`ground_gains`); optional
+    downscaled output and coverage mask."""
     from lumora.ai.panorama import PANORAMA_TASK, build_panorama_request, execute_panorama
     from lumora.ai.task import TaskError
+    from lumora.core.frames import load_frames, save_mask
     from lumora.core.io import write_output
     from lumora.multi.panorama import PanoModel
 
@@ -325,7 +347,7 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
             frames = [f.data for f in load_frames(files)]
             req, model = build_panorama_request(frames)
             plan, by = _decide(PANORAMA_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        from lumora.ai.checks import capture_merge
+        from lumora.multi.observe import capture_merge
 
         with capture_merge() as quality:
             res = execute_panorama(frames, plan, model, scale=inp.scale)

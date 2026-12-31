@@ -39,7 +39,7 @@ def test_stack_checks(name, tmp_path):
 
 
 def test_seam_cost():
-    from lumora.ai.checks import seam_metrics
+    from lumora.multi.observe import seam_metrics
 
     a = detail_scene()
     m = np.full(a.shape[:2], 255, np.uint8)

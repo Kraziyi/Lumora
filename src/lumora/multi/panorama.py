@@ -310,7 +310,7 @@ def _seam_masks(frames, model, projection, masks_full, corners_full, seam_megapi
         imgs_f = [im + _skyline_band(sk)[..., None] * SKYLINE_COST * (i % 3)
                   for i, (im, sk) in enumerate(zip(imgs_f, warped, strict=True))]
     um = finder.find(imgs_f, corners, um)
-    from lumora.ai.checks import observe_seams
+    from lumora.multi.observe import observe_seams
 
     cuts = [m.get() if isinstance(m, cv2.UMat) else m for m in um]
     observe_seams(imgs, corners, masks, cuts)

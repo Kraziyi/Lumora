@@ -34,14 +34,14 @@ API keys are never stored here: providers read them from environment variables.
 from __future__ import annotations
 
 import os
-import sys
 import tomllib
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-CONFIG_ENV = "LUMORA_CONFIG"
+from lumora.core.config import ConfigError, merge, project_config_path, user_config_path
+
 SECRET_KEYS = ("api_key", "key", "token", "secret", "password")
 
 TEMPLATE = '''# Lumora AI configuration. API keys stay in environment variables, never here.
@@ -89,10 +89,6 @@ mode = "auto"
 # [export.recipes.web]       # built in: web, wide, print
 # max_side = 2048
 '''
-
-
-class ConfigError(ValueError):
-    pass
 
 
 AIMode = Literal["off", "auto", "review", "ai"]
@@ -153,24 +149,6 @@ class AIConfig(BaseModel):
         return out
 
 
-def user_config_path() -> Path:
-    if os.environ.get(CONFIG_ENV):
-        return Path(os.environ[CONFIG_ENV]).expanduser()
-    if sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return base / "lumora" / "config.toml"
-
-
-def project_config_path(folder: Path | str) -> Path:
-    from lumora.core.state import state_dir
-
-    return state_dir(folder) / "config.toml"
-
-
 def _read(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
@@ -187,18 +165,11 @@ def _read(path: Path) -> dict[str, Any]:
     return ai
 
 
-def _merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
-    out = dict(a)
-    for k, v in b.items():
-        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
-    return out
-
-
 def load_config(folder: Path | str | None = None) -> AIConfig:
     """The effective configuration for photos in `folder` (user file + project file + env)."""
     data = _read(user_config_path())
     if folder is not None:
-        data = _merge(data, _read(project_config_path(folder)))
+        data = merge(data, _read(project_config_path(folder)))
     from lumora.ai.providers import ENV_VAR, parse_chain
 
     if os.environ.get(ENV_VAR):

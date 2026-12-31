@@ -1,0 +1,8 @@
+id = "violet_gold"
+about = "dusk: violet shade, golden light"
+zh = "紫金"
+
+[palette]
+warm_hue_deg = 28
+cool_hue_deg = 276
+shade = 0.5

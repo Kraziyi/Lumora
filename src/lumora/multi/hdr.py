@@ -115,7 +115,7 @@ def merge_radiance(frames: list[np.ndarray], exposure_s: Sequence[float] | None,
                    align: bool = True, ref_index: int | None = None,
                    deghost: bool = False, *, device: str | None = None) -> np.ndarray:
     """Linear HDR merge, scaled to the reference exposure. exposure_s=None: estimate."""
-    from lumora.ai.checks import observe_stack
+    from lumora.multi.observe import observe_stack
 
     if align:
         _, ref0 = _resolve(frames, exposure_s, ref_index)
@@ -163,7 +163,7 @@ def fuse(frames: list[np.ndarray], align: bool = True, deghost: bool = False,
     deghost=True replaces moving areas in every frame with the reference frame re-exposed
     to that frame's exposure, so only the reference's copy of a moving object survives.
     """
-    from lumora.ai.checks import observe_stack
+    from lumora.multi.observe import observe_stack
 
     ref0 = ref_index if ref_index is not None else len(frames) // 2
     if align:

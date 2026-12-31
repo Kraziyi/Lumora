@@ -50,10 +50,17 @@ class PrepareAstroInput(PrepareFramesInput):
                         "reject outlier frames; sigma clip; automatic sky mask; "
                         "wide-angle registration when the rigid one misses the corners by 1 px"))
 def prepare_astro_stack_tool(inp: PrepareAstroInput) -> dict[str, Any]:
+    """Prepare an astro-stack decision: stretched contact sheet, reference frame + auto sky
+    mask, per-frame stars / FWHM / elongation / background / noise, how many pixels a rigid
+    registration misses in the centre, edges and corners (`registration`, on the frames that
+    moved most), and checks (#83): `exposure_ev` (sky vs sequence median), `ground_shift_px`
+    (tripod bumped), `ground_ev` / `glare_pct` (car lights, headlamps). `frame_masks` mask
+    parts of single frames; the request lists which frames have masks."""
     from lumora.ai import external
     from lumora.ai.astro import ASTRO_TASK, build_astro_request
-    from lumora.ai.frames import load_frames, requests_root
+    from lumora.ai.request import requests_root
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import load_frames
     from lumora.core.raw import is_raw
     from lumora.multi.frame_checks import frame_masks
 
@@ -106,12 +113,27 @@ class StackAstroInput(BaseModel):
       decision=Decision("Frames to reject, reference, rejection method, sky/ground split, "
                         "horizon and sky registration.", "astro_stack", "rule plan"))
 def stack_astro_tool(inp: StackAstroInput) -> dict[str, Any]:
+    """Sky registered on stars (phase correlation + ECC, sky only) + sigma-clipped stack,
+    ground stacked untracked, feathered blend; wide lenses (#78): one rotation and shift cannot
+    align the corners, so with `registration: wide` in the plan the rotation is found on the
+    star sphere through the lens (`lens`, default from EXIF, crop factor included) plus a
+    smooth field of local shifts (refraction, distortion; needs `lumora[astro]`), and
+    `registration` returns the worst star offsets before and after; optional separate
+    sky/ground layers and the soft sky mask (`matte_path`, usable as `mask_path` of sky-only
+    steps). Frames are held as float16 and computed in float32 strips, so memory does not grow
+    with frame count. Uses the GPU by default when there is one (`device`: auto/cpu/cuda/mps,
+    default `LUMORA_DEVICE`, else auto) and returns the `device` used. `frame_masks: [{frame,
+    polygons: [[[x, y], ...]] (0..1) or mask_path}]` removes an area from one frame only: each
+    overlap pattern is re-stacked without the masked frames and pasted back, identical to
+    stacking without that frame inside the area and unchanged outside; at most 8 patterns; the
+    reference cannot be masked. Masks use that frame's pixel coordinates; draw them a little
+    larger in the sky."""
     from lumora.accel.device import compute_device
     from lumora.ai.astro import ASTRO_TASK, build_astro_request, execute_astro
-    from lumora.ai.frames import load_compact, save_mask
     from lumora.ai.task import TaskError
     from lumora.core.calibrate import CalibrationError
     from lumora.core.exif import read_exif
+    from lumora.core.frames import load_compact, save_mask
     from lumora.core.io import write_output
     from lumora.multi.frame_checks import frame_masks
 
@@ -187,11 +209,12 @@ class SkyFrameSpec(LensInput):
 
 
 class AlignSkyInput(BaseModel):
-    frames: list[SkyFrameSpec] = Field(min_length=1)
+    frames: list[SkyFrameSpec] = Field(min_length=1, description=(
+        "One entry per sky, the first is the reference"))
     output_path: str = Field(description="JSON file to write the alignment to")
     reference: int | None = Field(None, description="Index of the reference frame; "
                                   "default: the widest lens")
-    fit_k1: bool = True
+    fit_k1: bool = Field(True, description="Also fit the lens distortion of each frame")
     max_side: int = Field(2400, ge=400, description="Stars are found on a copy this size")
 
 
@@ -203,6 +226,11 @@ class AlignSkyInput(BaseModel):
       "unsolved. Measurement only: the lens projection and focal length are inputs.",
       AlignSkyInput, category="astro")
 def align_sky_tool(inp: AlignSkyInput) -> dict[str, Any]:
+    """Align frames of different cameras and lenses (rectilinear or fisheye, tracked or not)
+    onto one sky by star patterns: per frame the refined lens (projection, focal length in
+    pixels, distortion k1) and the rotation into the reference camera, written as JSON; frames
+    sharing no stars with the rest are marked unsolved. Measures only; projection and focal
+    length are inputs."""
     import json
 
     import cv2
@@ -251,8 +279,11 @@ def align_sky_tool(inp: AlignSkyInput) -> dict[str, Any]:
                         "drop bright-sky frames; fill gaps when arcs do not join; level; "
                         "median foreground"))
 def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    """Prepare a star-trails decision: numbered contact sheet + a straight lighten of the whole
+    sequence (sky tinted), per-frame sky background / stars / streaks, star motion between
+    frames vs arc length per frame (gaps), hours and degrees captured."""
     from lumora.ai import external
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.ai.star_trails import STAR_TRAILS_TASK, build_star_trails_request
 
     small, meta = _small_sequence(inp.files, max_side=1024)
@@ -280,8 +311,9 @@ class StackStarTrailsInput(BaseModel):
     linear: bool = True
     target_degrees: float | None = Field(
         None, gt=0, le=360, description="Wanted trail angle: reports the shooting time it needs")
-    sequence_dir: str | None = None
-    sequence_format: str = "tif"
+    sequence_dir: str | None = Field(None, description=(
+        "Also write the growing trails here, one picture per frame, for a video"))
+    sequence_format: str = Field("tif", description="tif or jpg, for sequence_dir")
     extend_to_degrees: float | None = Field(
         None, gt=0, le=360, description="Only when the person asks for longer trails than were "
         "photographed: also write <output>_extended_<n>deg, labelled as extended")
@@ -300,14 +332,19 @@ class StackStarTrailsInput(BaseModel):
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
                         "foreground source and horizon.", "star_trails", "rule plan"))
 def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
+    """Sky lighten stack: fills gaps with the rotation measured from stars, removes per-frame
+    sky brightness changes, optional fade; ground from median / lighten / one chosen frame
+    (light painting); each frame read once; optional growing-trails sequence for timelapse;
+    `turned` = hours and degrees captured, `target_degrees` adds the shooting time a wanted
+    angle needs."""
     from lumora.accel.device import compute_device
-    from lumora.ai.frames import StreamFrames
     from lumora.ai.star_trails import (
         STAR_TRAILS_TASK,
         build_star_trails_request,
         execute_star_trails,
     )
     from lumora.ai.task import TaskError
+    from lumora.core.frames import StreamFrames
     from lumora.core.io import write_output
     from lumora.multi.startrail import hours_for_angle, turned_angle
 
@@ -364,9 +401,9 @@ def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
 def _extended_trails(inp: StackStarTrailsInput, files: list[str], plan, by: str, layers
                      ) -> dict[str, Any]:
     """The second picture of stack_star_trails, longer than photographed, or why not."""
-    from lumora.ai.frames import StreamFrames
     from lumora.core.exif import read_exif
     from lumora.core.export import Credit
+    from lumora.core.frames import StreamFrames
     from lumora.core.io import write_output
     from lumora.multi.sky_turn import SkyTurnError
     from lumora.multi.trail_extend import capture_seconds, extend_star_trails, focal_guesses

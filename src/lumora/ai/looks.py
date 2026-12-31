@@ -13,13 +13,13 @@ they end where the middle of the set ends.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, field_validator
 
+from lumora.core.library import Entry, Library
 from lumora.core.names import Renamed
 from lumora.core.params import PaletteParams
 
@@ -35,22 +35,20 @@ BAR = 34  # px above each picture for its label
 GAP = 8  # px between pictures
 
 
-@dataclass(frozen=True)
-class Look:
-    description: str
+class Look(Entry):
     palette: dict[str, float]
 
+    @field_validator("palette")
+    @classmethod
+    def _known(cls, v: dict[str, float]) -> dict[str, float]:
+        if unknown := set(v) - set(PaletteParams.model_fields) | (set(v) & {"amount"}):
+            raise ValueError(f"unknown {', '.join(sorted(unknown))} (the strength is not part "
+                             "of a look)")
+        PaletteParams.model_validate(v)
+        return v
 
-LOOKS: dict[str, Look] = {
-    "violet_gold": Look("dusk: violet shade, golden light", {
-        "warm_hue_deg": 28, "cool_hue_deg": 276, "shade": 0.5}),
-    "rose_blue": Look("soft pink light, blue shade", {
-        "warm_hue_deg": 335, "cool_hue_deg": 225, "shade": 0.5}),
-    "gold_teal": Look("golden light, teal shade", {
-        "warm_hue_deg": 28, "cool_hue_deg": 192, "shade": 0.5}),
-    "coral_blue": Look("coral light, clean blue shade", {
-        "warm_hue_deg": 12, "cool_hue_deg": 225, "shade": 0.5}),
-}
+
+LOOKS = Library("colour_look", Look, "look")
 
 
 class LookSpec(Renamed):
@@ -71,9 +69,8 @@ class LookSpec(Renamed):
 def _named(look: str | LookSpec) -> tuple[str, dict[str, float]]:
     if isinstance(look, LookSpec):
         return look.name, look.model_dump(exclude={"name"})
-    if look not in LOOKS:
-        raise ValueError(f"no look '{look}'; there are: " + ", ".join(LOOKS))
-    return look, dict(LOOKS[look].palette)
+    entry = LOOKS.find(look)
+    return entry.id, dict(entry.palette)
 
 
 # ---- one look across a set ------------------------------------------------------------------

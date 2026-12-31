@@ -27,7 +27,7 @@ language switch link at the top; keep both in sync whenever either changes.
   `lumora/ai/providers/<provider>.py`. New models implement `GradingProvider` (or
   `VisionLanguageProvider.complete`) and register in the provider registry.
 - Model output is untrusted: it only reaches `EditParams` through `apply_plan` (whitelist,
-  clamping, mask resolution). Models never get file paths, lens or LUT-file control.
+  clamping, mask resolution). A plan never names files, a lens or a LUT file.
   Straighten/crop is proposed only through the `framing` task (owner decision 2026-12-12):
   geometry fields the user set by hand (`set_geometry`) are locked and never overwritten.
 - Only a downscaled preview, statistics, parameters and an EXIF summary may leave the machine,
@@ -37,15 +37,29 @@ language switch link at the top; keep both in sync whenever either changes.
   working space: Rec.2020 primaries, D65 (`lumora.core.color`). Use `luminance()` from there,
   never hard-coded Rec.709 weights. Convert to sRGB (with gamut mapping) only at export.
   Exception (owner decision 2026-12-15): long stacking sequences are held as float16 arrays
-  (`lumora.ai.frames.load_compact`) and converted to float32 strip by strip to compute.
+  (`lumora.core.frames.load_compact`) and converted to float32 strip by strip to compute.
 - Tonal/color changes go through `EditParams` + `lumora.single.render.render`. Never bake
   AI color decisions into pixels.
+- One exception (owner decision 2026-12-31): an AI may change pixels with a script of its own,
+  as a step *before* the grade (`prepare_script` / `submit_script`, `lumora.ai.scripted`).
+  Lumora hands the full-size picture to a script on the same computer, adopts only what
+  changed inside a mask, checks and stores it, and never runs the script. It is for repairs,
+  not for colour. No other position in the pipeline without a new owner decision.
 - New capabilities must be registered as tools in a `lumora/agent/tools_*.py` module so the agent and
   MCP clients can use them. Give each a `category` and, where it involves a judgement, a
-  `Decision` naming the AI task and its rule fallback; list it in `docs/tools.md`. Tools take
+  `Decision` naming the AI task and its rule fallback. Say each fact once, beside the code:
+  the description for the AI that calls it, the function's docstring for more, a description
+  for every argument; then `python -m lumora.agent.tool_table` rewrites the table in
+  `docs/tools.md`. Tools take
   and return JSON only; multi-image results are written with `lumora.core.io.write_output`.
+- Layers: `core`, `accel`, `masks`, `single`, `multi`, `timelapse`, `cull`, `engines` and
+  `playbooks` measure and execute; they never import `lumora.ai`, `lumora.agent` or the CLI
+  (`tests/test_layers_of_code.py`).
 - Names follow `docs/naming.md`: one idea, one name. A published name is never dropped; a
   renamed tool, argument, parameter or task keeps its former name as an alias.
+- Looks and other data that can grow lie in `lumora/library/<kind>/`, one TOML file per entry
+  with the header of `lumora.core.library.Entry`, never in Python tables. A person's own
+  entries lie beside their config file and need no code.
 - External GPL tools (Siril, darktable, enfuse, Hugin) are called as subprocesses through
   `lumora/engines`. Do not vendor or import their source.
 - Before adding a model or library, check its licence and update `docs/licenses.md`.

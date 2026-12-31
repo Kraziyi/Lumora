@@ -1,0 +1,8 @@
+id = "coral_blue"
+about = "coral light, clean blue shade"
+zh = "珊瑚蓝"
+
+[palette]
+warm_hue_deg = 12
+cool_hue_deg = 225
+shade = 0.5

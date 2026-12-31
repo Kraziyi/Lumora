@@ -46,7 +46,7 @@ zh = "去路人、去杂物"
 aliases = ["remove people", "remove person", "remove tourists", "tourists", "passers-by", "remove object", "remove objects", "clutter", "power lines", "trash", "路人", "游客", "杂物", "电线", "垃圾", "去水印", "消除"]
 tools = ["blend_frames"]
 fields = ["heal"]
-how = "Small things on plain surroundings: heal spots or strokes. Several frames of one view: blend_frames with median takes out people who moved. Lumora does not invent what a large object hid: crop, darken it, or say so. Tell the photographer that something was removed."
+how = "Small things on plain surroundings: heal spots or strokes. Several frames of one view: blend_frames with median takes out people who moved. What a large object hid: crop, darken it, or rebuild it with a script of your own (prepare_script). Tell the photographer that something was removed."
 
 [[tasks]]
 id = "clean_ground"
@@ -182,3 +182,12 @@ aliases = ["batch", "whole set", "same look", "consistent", "sync", "批量", "�
 tools = ["edit_batch", "edit_sync", "edit_export_many"]
 fields = []
 how = "edit_batch takes one plan per scene; edit_sync copies chosen settings of a finished photo to others."
+
+[[tasks]]
+id = "own_script"
+title = "A script of your own"
+zh = "自己写脚本处理"
+aliases = ["own script", "custom script", "python script", "write a script", "opencv", "numpy", "脚本", "自己写", "自定义步骤", "写代码"]
+tools = ["prepare_script", "submit_script"]
+fields = []
+how = "For what no tool does on this one photo: rebuild what a thing hid, clean an odd pattern. Try the tools first; colour and light stay in the grade. Copy real pixels from beside the place, keep their grain, feather the mask, 16 bits. Look at the enlarged before and after, fix the script and submit the same step again. Never on a person's face or body shape. Tell the photographer."

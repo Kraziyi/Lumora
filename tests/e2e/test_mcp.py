@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 
 import anyio
+import cv2
+import numpy as np
 import pytest
 
 from tests.e2e.conftest import lumora_exe
@@ -65,7 +67,7 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         film = _text(await s.call_tool("guide", {"query": "雪地做成胶片感"}))
         assert {"look/film", "landscape/snow"} <= set(film["ids"])
         info = _text(await s.call_tool("list_tools", {"names": ["detect_meteors"]}))
-        assert info[0]["input_schema"] == REGISTRY["detect_meteors"].input_model.model_json_schema()
+        assert info[0]["input_schema"] == REGISTRY["detect_meteors"].input_schema()
         bad = await s.call_tool("detect_meteor", {})
         assert bad.isError and "detect_meteors" in bad.content[0].text
         bad = await s.call_tool("get_task_spec", {"task": "gradin"})
@@ -116,7 +118,22 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         exp = _text(await s.call_tool("edit_render", {"input_path": str(photo),
                                                       "output_path": str(out)}))
         assert exp["output"] == str(out)
-        print("J2: exported, closing")
+        print("J2: exported")
+        # a script of the AI's own, as a step under the grade (its picture stays a path)
+        out_ = await s.call_tool("prepare_script", {"input_path": str(photo)})
+        step = _text(out_)
+        picture = cv2.imread(step["picture"], cv2.IMREAD_UNCHANGED)
+        assert picture.dtype == np.uint16 and sum(c.type == "image" for c in out_.content) == 1
+        h, w = picture.shape[:2]
+        picture[h // 4:h // 2, w // 4:w // 2] //= 2
+        cv2.imwrite(step["save_beside"], picture)
+        got = _text(await s.call_tool("submit_script", {
+            "input_path": str(photo), "step": step["step"], "result_path": step["save_beside"],
+            "note": "darker square"}))
+        assert "new edge" in str(got["warnings"]) and got["checks"]["changed_pct"] > 5
+        log = _text(await s.call_tool("edit_log", {"input_path": str(photo)}))
+        assert log["nodes"][-1]["kind"] == "script" and log["head"] == got["node"]
+        print("J2: own script, closing")
 
     anyio.run(_session_calls, cli.env, tmp_path, journey)
     assert out.is_file()

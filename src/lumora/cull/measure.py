@@ -218,7 +218,7 @@ def measure(frame: Frame, faces: list | None = None, night: bool | None = None,
             bird: dict[str, Any] | None = None) -> dict[str, Any]:
     """All measurements of one photo. faces: detected faces ([] or None = none); bird: what
     lumora.cull.bird measured on the main bird."""
-    from lumora.ai.frames import downscale
+    from lumora.core.frames import downscale
 
     img = downscale(frame.data, MEASURE_SIDE)
     lin = np.clip(luminance(img), 0, None).astype(np.float32)
