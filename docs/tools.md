@@ -18,7 +18,8 @@ Listing every tool with its full input schema cost ~37k tokens before the agent 
 `list_tools`, `guide`, about 3.6k tokens). The description of `list_tools` indexes
 every other tool in one line each, grouped by category. The agent calls `list_tools` with
 `names` (or `category`) for full schemas, or calls any tool by name directly; arguments are
-validated either way and a misspelt name gets the closest match. `list_tools` with no
+validated either way. A wrong tool, argument, parameter, state, task or guide id gets the
+closest right name and, where there is one, the tool that lists them (`lumora/core/names.py`). `list_tools` with no
 arguments returns the short index. Set `LUMORA_MCP_TOOLS=all` for clients that need every
 tool listed up front. The core set lives in `lumora/agent/disclosure.py`; a new tool needs
 nothing extra, its index line is the first sentence of its description (`prepare_x -> y` for a

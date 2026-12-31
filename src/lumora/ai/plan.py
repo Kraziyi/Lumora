@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from lumora.ai.task import TaskError, extract_json
 from lumora.core.image import srgb_to_linear
 from lumora.core.mix import mix_sections
+from lumora.core.names import did_you_mean
 from lumora.core.params import BlendMode, EditParams, LocalAdjustment
 from lumora.masks.render import named_in, smoothstep
 from lumora.masks.spec import LinearGradientMask, LuminanceRangeMask, MaskComponent, MaskSpec
@@ -220,7 +221,8 @@ def sanitize(model: type[BaseModel], data: Any, path: str, warnings: list[str],
         where = f"{path}.{key}" if path else key
         field = model.model_fields.get(key)
         if field is None or (allowed is not None and key not in allowed):
-            warnings.append(f"{where}: not an editable field; ignored")
+            hint = did_you_mean(key, allowed or model.model_fields) if field is None else ""
+            warnings.append(f"{where}: not an editable field; ignored{hint}")
             continue
         sub = _sub_model(field.annotation)
         if sub is not None:

@@ -80,12 +80,10 @@ def index_text(exclude: frozenset[str] = CORE) -> str:
 
 
 def closest(name: str) -> str | None:
-    import difflib
-
     from lumora.agent.tools import REGISTRY
+    from lumora.core.names import closest_name
 
-    found = difflib.get_close_matches(name, list(REGISTRY), n=1, cutoff=0.6)
-    return found[0] if found else None
+    return closest_name(name, REGISTRY)
 
 
 def describe(names: list[str] | None = None, category: str | None = None) -> list[dict[str, Any]]:

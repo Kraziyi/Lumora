@@ -50,6 +50,7 @@ from lumora.ai.plan import (
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
+from lumora.core.names import UnknownName, leaf_paths, unknown
 from lumora.core.params import (
     EditParams,
     EffectsParams,
@@ -447,7 +448,13 @@ class EditSession:
             raise KeyError("this photo has no edit yet")
         if node_id in self.state.nodes:
             return self.state.nodes[node_id]
-        raise KeyError(f"no state '{node_id}' in this edit; see `lumora ai log`")
+        known = list(self.state.nodes)
+        if not known:
+            raise UnknownName(f"no state '{node_id}': this photo has no edit yet")
+        raise UnknownName(f"no state '{node_id}' in this edit; its states are "
+                          f"{', '.join(known[-8:])}"
+                          + (f" and {len(known) - 8} older ones" if len(known) > 8 else "")
+                          + "; edit_log (lumora ai log) describes them")
 
     @property
     def root(self) -> Node | None:
@@ -1841,7 +1848,7 @@ class EditSession:
             try:
                 _set_path(d, path, value)
             except KeyError as e:
-                raise KeyError(f"unknown parameter '{path}'") from e
+                raise unknown("parameter", path, leaf_paths(d)) from e
         params = EditParams.model_validate(d)
         if params.film.lut and params.film.lut != head.params.film.lut:
             from lumora.single.lut import load_lut

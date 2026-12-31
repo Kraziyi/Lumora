@@ -68,6 +68,8 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         assert info[0]["input_schema"] == REGISTRY["detect_meteors"].input_model.model_json_schema()
         bad = await s.call_tool("detect_meteor", {})
         assert bad.isError and "detect_meteors" in bad.content[0].text
+        bad = await s.call_tool("get_task_spec", {"task": "gradin"})
+        assert bad.isError and "did you mean 'grading'" in bad.content[0].text
         print("J2: lazy tools")
         jobs = _text(await s.call_tool("guide", {"query": "去痘"}))["tasks"]
         assert "detect_blemishes" in jobs[0]["tools"]

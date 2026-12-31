@@ -12,6 +12,8 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from lumora.core.names import closest_name, unknown
+
 CATEGORIES = {
     "meta": "Discover tools and AI tasks",
     "cull": "Culling: scan, group, choose, rate and hand off a shoot",
@@ -89,7 +91,7 @@ def catalog(category: str | None = None) -> list[dict[str, Any]]:
 def run_tool(name: str, args: dict[str, Any]) -> Any:
     """Validate `args` against the tool's input model and run it."""
     if name not in REGISTRY:
-        raise KeyError(f"unknown tool {name!r}; see `lumora tool list`")
+        raise unknown("tool", name, REGISTRY, "list_tools (lumora tool list) lists them")
     return REGISTRY[name](args)
 
 
@@ -104,8 +106,6 @@ def _models(annotation: Any) -> list[type[BaseModel]]:
 
 def unknown_fields(model: type[BaseModel], raw: Any, prefix: str = "") -> list[str]:
     """Messages for keys in RAW that MODEL (or its nested models) does not have."""
-    import difflib
-
     if not isinstance(raw, dict):
         return []
     fields = model.model_fields
@@ -114,8 +114,8 @@ def unknown_fields(model: type[BaseModel], raw: Any, prefix: str = "") -> list[s
     for key, value in raw.items():
         path = f"{prefix}{key}"
         if key not in names:
-            close = difflib.get_close_matches(key, sorted(names), n=1, cutoff=0.6)
-            hint = f" (did you mean '{prefix}{close[0]}'?)" if close else ""
+            near = closest_name(key, sorted(names))
+            hint = f" (did you mean '{prefix}{near}'?)" if near else ""
             out.append(f"unknown argument '{path}'{hint}")
             continue
         field = fields.get(key) or next(f for f in fields.values() if f.alias == key)
@@ -138,7 +138,9 @@ def validate_args(name: str, model: type[BaseModel], raw: Any) -> BaseModel:
             loc = ".".join(str(x) for x in err["loc"] if not str(x).startswith("function-"))
             if err["type"] == "missing":
                 problems.append(f"missing argument '{loc}'")
-            else:
+            elif err["type"] != "extra_forbidden":  # unknown_fields named it already
+                problems.append(f"'{loc}': {' '.join(err['msg'].split())}")
+            elif not any(f"'{loc}'" in p for p in problems):
                 problems.append(f"'{loc}': {' '.join(err['msg'].split())}")
         inp = None
     if problems:
