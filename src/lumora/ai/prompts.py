@@ -153,6 +153,10 @@ def portrait_guide() -> str:
                  "on the face in retouch.not_face (a list of [x, y], close to its edge) so "
                  "the face's retouch leaves it alone. "
                  "Judge the whole face at normal size too.")
+    lines.append("Before the first skin step look at edit_face_closeups {view: 'masks'}: red "
+                 "is what the skin steps change. Hair, a hand or glasses in red would be "
+                 "smoothed: outline them in retouch.not_face, or cut the right skin with "
+                 "segment_object (name 'skin'); then look again.")
     lines.append("Features, never all the way: retouch.under_eye softens dark circles "
                  "(0.3-0.6 natural), teeth_whitening takes out yellow, eye_brighten lifts "
                  "the iris; check them on edit_face_closeups.")
