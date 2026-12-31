@@ -19,7 +19,7 @@ class FilmMeasurementInput(BaseModel):
     path: str = Field(..., description="A lumora.film_measurement/1 JSON file")
 
 
-@tool("check_film_measurement", "Grade a film file. Checks a measurement before it is "
+@tool("check_film_measurement", "Grade film data. Checks a measurement before it is "
       "sent in (film-data/README.md): is it valid, and how far can each number be trusted, "
       "with the reasons.", FilmMeasurementInput, category="meta")
 def check_film_measurement(inp: FilmMeasurementInput) -> dict[str, Any]:

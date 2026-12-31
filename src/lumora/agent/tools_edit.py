@@ -322,9 +322,9 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
             "failed": [r for r in res if "error" in r]}
 
 
-@tool("ai_config", "Built-in model settings: which models Lumora would ask (in order), whether "
-      "previews may leave this machine, and which config files set that. Calls no model.", FolderInput,
-      category="meta")
+@tool("ai_config", "AI model settings: which models Lumora would ask (in order), whether "
+      "previews may leave this machine, and which config files set that. Calls no model.",
+      FolderInput, category="meta")
 def ai_config_tool(inp: FolderInput) -> dict[str, Any]:
     from lumora.ai.config import ConfigError
     from lumora.ai.providers import describe_chain
