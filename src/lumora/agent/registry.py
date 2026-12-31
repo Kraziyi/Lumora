@@ -73,6 +73,10 @@ class Registry(dict[str, Tool]):
                 return t
         raise KeyError(name)
 
+    def current(self, name: str) -> str:
+        """Today's name of a tool."""
+        return name if name in self.keys() else self[name].name
+
     def __contains__(self, name: object) -> bool:
         return super().__contains__(name) or any(name in t.old_names for t in self.values())
 

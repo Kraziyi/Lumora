@@ -110,7 +110,7 @@ def match_set(pictures: Sequence[np.ndarray], look: PaletteParams) -> list[Palet
             continue
         # the hue with the least distance to all others: one odd photo does not pull it
         goal = min(have, key=lambda h: sum(_away(h, o) for o in have))
-        field = f"{side}_hue"
+        field = f"{side}_hue_deg"
         for i, im in enumerate(pictures):
             if ends[i][side] is None:
                 continue
