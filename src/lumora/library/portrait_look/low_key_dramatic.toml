@@ -1,0 +1,17 @@
+id = "low_key_dramatic"
+about = "dark, sculpted; keep the lighting ratio, darker surroundings"
+zh = "低调戏剧光"
+
+[adjustments.tone]
+exposure_ev = -0.3
+contrast = 0.3
+shadows = -0.3
+blacks = -0.2
+
+[adjustments.effects]
+vignette = -0.4
+
+[targets]
+"skin_zone.p50" = [4.5, 6.6]
+lighting_ratio_ev = [0.6, 3.0]
+separation_ev = [0.3, 6.0]

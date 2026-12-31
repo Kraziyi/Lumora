@@ -59,8 +59,8 @@ def parameter_guide() -> str:
     from lumora.single.film import GRAINS, STOCKS
 
     lines.append("hsl bands: " + ", ".join(HSL_BANDS))
-    lines.append("film.stock ids: " + "; ".join(f"{k} = {v['about']}"
-                                                for k, v in sorted(STOCKS.items())))
+    lines.append("film.stock ids: " + "; ".join(f"{k} = {v.about}"
+                                                for k, v in STOCKS.items()))
     lines.append("film.grain_film ids: " + "; ".join(
         f"{k} = {v['about']} ({v['basis']})" for k, v in sorted(GRAINS.items())))
     lines.append("film.grain and film.halation look the same in the preview as in the export "

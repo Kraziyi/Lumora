@@ -1,0 +1,16 @@
+id = "clean_commercial"
+about = "clean and true: even skin, no shine, natural colour"
+zh = "干净商业"
+
+[adjustments.color]
+vibrance = 0.1
+
+[adjustments.retouch]
+shine_reduction = 0.7
+micro_dodge_burn = 0.4
+skin_color_evening = 0.4
+skin_highlight_rolloff = 0.3
+
+[targets]
+"skin_zone.p50" = [5.5, 7.3]
+skin_clipped_pct = [0.0, 0.3]

@@ -54,6 +54,9 @@ language switch link at the top; keep both in sync whenever either changes.
   (`tests/test_layers_of_code.py`).
 - Names follow `docs/naming.md`: one idea, one name. A published name is never dropped; a
   renamed tool, argument, parameter or task keeps its former name as an alias.
+- Looks and other data that can grow lie in `lumora/library/<kind>/`, one TOML file per entry
+  with the header of `lumora.core.library.Entry`, never in Python tables. A person's own
+  entries lie beside their config file and need no code.
 - External GPL tools (Siril, darktable, enfuse, Hugin) are called as subprocesses through
   `lumora/engines`. Do not vendor or import their source.
 - Before adding a model or library, check its licence and update `docs/licenses.md`.

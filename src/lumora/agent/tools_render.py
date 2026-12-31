@@ -54,7 +54,7 @@ def export_look_lut(inp: BakeLutInput) -> dict[str, Any]:
 def list_film_stocks(inp: NoInput) -> dict[str, str]:
     from lumora.single.film import STOCKS
 
-    return {k: v["about"] for k, v in sorted(STOCKS.items())}
+    return {k: v.about for k, v in STOCKS.items()}
 
 
 @tool("list_film_grains", "Film grains: FilmParams.grain_film id -> what the grain looks like and "

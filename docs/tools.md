@@ -160,6 +160,27 @@ the two; land that is as bright as the sky behind it (the skyline then follows t
 thin bright things on lit rock may soften. Sky the smeared land covered nearly all the time is
 filled in without stars and reported (`filled_pct`). Stars in water stay those of the foreground.
 
+## Looks of your own
+
+Film looks (`film_stock`), colour looks (`colour_look`) and portrait looks (`portrait_look`) are
+files, one per look: the built-in ones in `src/lumora/library/<kind>/`, your own in
+`library/<kind>/` beside your config file (`lumora doctor` prints the folders and what could not
+be read). To add one, copy a built-in file, change `id` (also the file's name), `about` and the
+values. It is offered to the AI at once. An own file with a built-in id takes its place; ids in
+`replaces` keep older edits working.
+
+```toml
+# library/colour_look/plum_amber.toml
+id = "plum_amber"
+about = "late dusk: plum shade, amber light"
+zh = "梅子琥珀"
+
+[palette]
+warm_hue_deg = 45
+cool_hue_deg = 310
+shade = 0.5
+```
+
 ## Tools
 
 | Category | Tool | What it does | AI decision point (task / fallback) |
