@@ -56,14 +56,18 @@ def parameter_guide() -> str:
     for section, allowed in ALLOWED_GLOBAL.items():
         ann = EditParams.model_fields[section].annotation
         lines += _guide(ann, section, allowed)
-    from lumora.single.film import STOCKS
+    from lumora.single.film import GRAINS, STOCKS
 
     lines.append("hsl bands: " + ", ".join(HSL_BANDS))
     lines.append("film.stock ids: " + "; ".join(f"{k} = {v['about']}"
                                                 for k, v in sorted(STOCKS.items())))
+    lines.append("film.grain_film ids: " + "; ".join(
+        f"{k} = {v['about']} ({v['basis']})" for k, v in sorted(GRAINS.items())))
     lines.append("film.grain and film.halation look the same in the preview as in the export "
                  "seen at that size: grain hardly shows in a small preview, so judge it in an "
-                 "enlarged look (0.2 fine slide film, 0.5 fast film).")
+                 "enlarged look (1 = the real strength of film.grain_film). "
+                 "For a real film look add film.softness 0.6-1 and keep detail.sharpen_amount "
+                 "low: crisp digital edges give the grain away as added.")
     lines.append("curve points are [input, output] pairs in display (sRGB-encoded) space, "
                  "0..1, monotone; [] means identity.")
     lines.append("Layer controls of a local edit: blend luminosity = change lightness only "
@@ -147,7 +151,9 @@ def portrait_guide() -> str:
                  "wrong and fix it, then look again: edit_face_closeups {view: 'heals'} shows "
                  "each heal spot enlarged, before | after, numbered. A bad heal is worse than "
                  "the spot: a disc, a rim, a smear, a paler or flatter patch, hair cut "
-                 "through, a heal on an eye corner, lip line, jewellery or fabric. Put its x, "
+                 "through, a heal on an eye corner, lip line, jewellery or fabric (a 'look "
+                 "closely' warning names the heals and rebuild areas on an edge of light, "
+                 "where discs happen: enlarge exactly those with raised contrast). Put its x, "
                  "y in retouch.heal_skip (keep blemish_removal); point heal at acne still "
                  "left, starting with detect_blemishes' doubtful spots (acne on a shadow's "
                  "edge the rules leave alone; centred at full size, strongest contrast "
@@ -156,7 +162,9 @@ def portrait_guide() -> str:
                  "patches): mark just the field in retouch.skin_rebuild ({x, y, radius} in "
                  "0..1 of the width, never over an eye, brow, lips or the hairline). Then "
                  "edit_face_closeups at 100 % for "
-                 "seams from evening, folds or dodge and burn. Body skin only with "
+                 "seams from evening, folds or dodge and burn. A mole kept (kept_moles, "
+                 "or one the photographer wants) goes in retouch.keep_marks ([x, y, radius]) "
+                 "or the skin steps fade it. Body skin only with "
                  "retouch.blemish_body true.")
     lines.append("Each turn: tone.exposure_ev is the total, not a step (send the parent's "
                  "value plus your change, or use deltas); local adjustments add up over "
@@ -188,6 +196,14 @@ def portrait_guide() -> str:
                  "A hand or finger lying on the face is taken for face: outline the part "
                  "on the face in retouch.not_face (a list of [x, y], close to its edge) so "
                  "the face's retouch leaves it alone. "
+                 "Smoothing strengths act per pixel, so a small face takes less: under "
+                 "about 400 px across at full size halve them (a 300 px face looked "
+                 "airbrushed where a 1000 px one was fine). Lifting shadows on the skin "
+                 "flattens the nose: lift the face with exposure and keep shadows small "
+                 "(+0.1). After the skin steps, compare the nose tip's highlight with the "
+                 "original; if it fell, a small local dodge on it gives it back. Light hair "
+                 "over the forehead (a blond fringe) must stay out of the skin mask: if "
+                 "the skin steps soften it, cut it out with segment_object. "
                  "Judge the whole face at normal size too.")
     lines.append("Before the first skin step look at edit_face_closeups {view: 'masks'}: red "
                  "is what the skin steps change. Hair, a hand or glasses in red would be "

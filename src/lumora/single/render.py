@@ -262,6 +262,10 @@ def _late_halo(p: EditParams, h: int, w: int,
                 around += 3 * sigma + 2 * (sigma // 4) + 2
         widest = max(widest, around)
     px += widest
+    if p.film.softness > 0:
+        from lumora.single.film import SOFT, photo_side
+
+        px += int(np.ceil(4 * p.film.softness * SOFT * photo_side(h, w))) + 1
     if p.film.stock and p.film.halation > 0:
         from lumora.single.film import halation_px
 
@@ -416,6 +420,10 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     elif p.detail.sharpen_amount:
         out = sharpen(out, p.detail.sharpen_amount, p.detail.sharpen_radius,
                       p.detail.sharpen_masking)
+    if p.film.softness > 0:
+        from lumora.single.film import soften
+
+        out = soften(out, p.film)
     if p.film.grain > 0:  # last: neither sharpened nor kept off protected skin
         from lumora.single.film import add_grain
 
@@ -609,6 +617,10 @@ def render(img: np.ndarray, params: EditParams,
         from lumora.masks.portrait import without_not_face
 
         masks = without_not_face(img, masks, p.retouch.not_face)
+    if masks and p.retouch.keep_marks:  # kept moles: the skin steps leave them
+        from lumora.masks.portrait import without_marks
+
+        masks = without_marks(masks, p.retouch.keep_marks)
     img = repair_source(img, p, masks)
     if masks and p.lens != type(p.lens)():
         masks = {k: warp_mask_for_lens(v, p.lens) for k, v in masks.items()}

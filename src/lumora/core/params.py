@@ -194,7 +194,9 @@ class EffectsParams(BaseModel):
     vignette_midpoint: float = Field(0.5, ge=0, le=1)
     vignette_roundness: float = Field(0.0, ge=-1, le=1)
     vignette_feather: float = Field(0.5, ge=0, le=1)
-    grain: float = Field(0.0, ge=0, le=1)
+    grain: float = Field(0.0, ge=0, le=1, description=(
+        "Plain even noise, e.g. against banding. For a film look use film.grain instead, "
+        "not both"))
     grain_size: float = Field(1.0, ge=0.5, le=4)
 
 
@@ -362,6 +364,12 @@ class RetouchParams(BaseModel):
                                                  description=(
         "Points (x, y in 0..1) where spots found by blemish_removal / stray_hair_removal "
         "are left alone, e.g. a spot the close-ups show is not on skin"))
+    keep_marks: list[tuple[float, float, float]] = Field(
+        default_factory=list, max_length=32, description=(
+        "Marks the skin steps leave as they are: [x, y, radius] in 0..1 (radius of the "
+        "width, at most 0.02) on each mole or beauty mark kept (detect_blemishes' "
+        "kept_moles). Heals already leave a kept mole; skin_refine, pore_refine, dodge "
+        "and burn, colour evening and skin_rebuild would still fade it"))
     not_face: list[Outline] = Field(
         default_factory=list, max_length=4, description=(
         "Outlines (3-16 points x, y in 0..1 each) drawn round a hand or finger lying over a "
@@ -541,10 +549,18 @@ class LocalAdjustment(BaseModel):
 
 
 class FilmParams(BaseModel):
-    stock: str | None = Field(None, description="Film look id, see lumora.single.film")
-    strength: float = Field(1.0, ge=0, le=1)
-    grain: float = Field(0.0, ge=0, le=1)
+    stock: str | None = Field(None, description="Film look id, see list_film_stocks")
+    strength: float = Field(1.0, ge=0, le=1, description=(
+        "Of the stock's colour, curve and halation; not the grain or softness"))
+    grain: float = Field(0.0, ge=0, le=1, description=(
+        "Film grain, sized for a 35 mm frame. 1 = as strong as grain_film really is in a "
+        "lab scan"))
+    grain_film: str = Field("gold-400", description=(
+        "Whose grain: each film has its own, see list_film_grains"))
     halation: float = Field(0.0, ge=0, le=1)
+    softness: float = Field(0.0, ge=0, le=1, description=(
+        "Takes the hard digital edge off, like film and its scanner do. 1 = a 35 mm lab scan. "
+        "Use it together with grain: sharp digital edges under grain look pasted on"))
     lut: str | None = Field(None, description="Path to a .cube or Hald CLUT .png")
     lut_strength: float = Field(1.0, ge=0, le=1)
 

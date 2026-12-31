@@ -62,6 +62,7 @@ SESSION_VERSION = "lumora.session/3"
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
+EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
 NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync"]
@@ -485,6 +486,9 @@ class EditSession:
             self._report_ai_heals_left_undone(node)
         if node.params.retouch.skin_rebuild:
             self._report_rebuild_off_skin(node)
+        if node.params.retouch.skin_rebuild or any(
+                hs.by == "ai" and hs.type == "spot" for hs in node.params.heal):
+            self._report_edge_prints(node)
         if node.params.deblur.amount > 0:
             self._resolve_deblur(node)
         g = node.params.ground
@@ -792,6 +796,75 @@ class EditSession:
                              + " left undone: they lie by an edge of light or of hair, and "
                              "a heal would move it (a dark patch, hair pulled in)"]
 
+    def _report_edge_prints(self, node: Node) -> None:
+        """Name the AI heals and skin_rebuild areas that lie on an edge of light, largest
+        first: there a heal or a rebuild can leave a round print (9390 nose bridge, 9369
+        cheek, e0e73 temple) that no measure tells from a good one, so the AI is to look at
+        exactly these, enlarged with raised contrast."""
+        from lumora.single.heal import ai_heal_by_an_edge
+        from lumora.single.skin_rebuild import rebuild_by_an_edge
+
+        img = self.frame().data
+        h, w = img.shape[:2]
+        heals = []  # (number in the heals view, x px, y px, radius px)
+        for i, hs in enumerate(node.params.heal):
+            r = ai_heal_by_an_edge(img, hs)
+            if r is not None:
+                heals.append((i + 1, hs.points[0][0] * w, hs.points[0][1] * h, float(r)))
+        areas = node.params.retouch.skin_rebuild
+        on_edge = rebuild_by_an_edge(img, areas)
+        # one place to look at per area or cluster (9369: 24 on the edge, 16 listed hid
+        # three inside the first rebuild area): heals inside a rebuild area go with it,
+        # heals that overlap go together
+        # heals where areas overlap go with the nearest one only (9369: heal 22 was listed
+        # under two areas)
+        near = {}
+        for t in heals:
+            d = [np.hypot(t[1] - a.x * w, t[2] - a.y * h) / (a.radius * w) for a in areas]
+            if d and min(d) <= 1:
+                near[t[0]] = int(np.argmin(d))
+        places = []  # [x, y, radius, label, heal indices]
+        for k, (a, on) in enumerate(zip(areas, on_edge, strict=True)):
+            ax, ay, ar = a.x * w, a.y * h, a.radius * w
+            inside = [t for t in heals if near.get(t[0]) == k]
+            if on or inside:
+                places.append([ax, ay, ar, f"skin_rebuild ({a.x:.4f}, {a.y:.4f})",
+                               [t[0] for t in inside]])
+        folded = {i for p in places for i in p[4]}
+        groups: list[list[tuple[int, float, float, float]]] = []
+        for t in heals:
+            if t[0] in folded:
+                continue
+            near = [g for g in groups if any(np.hypot(t[1] - u[1], t[2] - u[2])
+                                             <= t[3] + u[3] for u in g)]
+            for g in near:
+                groups.remove(g)
+            groups.append([t] + [u for g in near for u in g])
+        for g in groups:
+            g.sort(key=lambda t: t[0])
+            x, y = g[0][1], g[0][2]
+            reach = max(np.hypot(u[1] - x, u[2] - y) + u[3] for u in g)
+            places.append([x, y, reach, f"heal ({x / w:.4f}, {y / h:.4f})",
+                           [u[0] for u in g]])
+        if not places:
+            return
+        places.sort(key=lambda p: -p[2])
+
+        def name(p: list) -> str:
+            ids = ", ".join(str(i) for i in p[4])
+            if p[3].startswith("skin_rebuild"):
+                return p[3] + (f" with heals {ids}" if ids else "")
+            return p[3] + (f" (heals {ids})" if len(p[4]) > 1 else f" (heal {ids})")
+
+        names = [name(p) for p in places[:EDGE_LOOK_MAX]]
+        more = len(places) - len(names)
+        node.warnings = [*node.warnings, "look closely: " + ", ".join(names)
+                         + (f" and {more} more" if more else "")
+                         + " lie on an edge of light, where a heal or rebuild can leave a "
+                         "round print (a disc evened out, or with its own rim): view each "
+                         "enlarged with raised contrast and move, shrink or drop it if it "
+                         "shows"]
+
     def _report_rebuild_off_skin(self, node: Node) -> None:
         """Name the skin_rebuild areas that lie mostly off the skin mask: the rebuild
         leaves them nearly as they are (e0e73: the fitted brow band ran across the
@@ -934,17 +1007,20 @@ class EditSession:
             "heal": [], "local": local, "geometry": GeometryParams(),
             "effects": EffectsParams(), "lens": without_optics(lens),
             "deblur": type(params.deblur)(), "ground": type(params.ground)(),
-            "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": []})})
+            "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": [],
+                                                        "keep_marks": []})})
 
     def _cut_masks(self, params: EditParams, masks: dict[str, np.ndarray]
                    ) -> dict[str, np.ndarray]:
         """`masks` as the retouch of `params` uses them, in the photo's own frame."""
-        if not masks or not params.retouch.not_face:
+        if not masks:
             return masks
-        from lumora.masks.portrait import without_not_face
+        from lumora.masks.portrait import without_marks, without_not_face
 
-        return without_not_face(np.asarray(self.frame().data, np.float32), masks,
-                                params.retouch.not_face)
+        if params.retouch.not_face:
+            masks = without_not_face(np.asarray(self.frame().data, np.float32), masks,
+                                     params.retouch.not_face)
+        return without_marks(masks, params.retouch.keep_marks)
 
     def preview_crop(self, node_id: str | None, crop: tuple[float, float, float, float],
                      max_side: int = PREVIEW_SIDE) -> Path:

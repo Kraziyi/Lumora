@@ -31,8 +31,8 @@ The person always says what they want ("portrait close-up, natural skin", "流�
 
 1. `guide {}`: one line per fragment (`astro/meteor-shower: Meteor shower composite / 流星雨合成`), ~350 tokens.
 2. `guide {query: "<the person's words>"}`: ranked fragment ids from English and Chinese
-   aliases, plus a suggested selection (the best match and matched fragments it composes
-   with). Optional; the AI may pick ids itself.
+   aliases, plus a suggested selection (the best match and matched fragments that go
+   with it, e.g. `look/film` with `landscape/snow`). Optional; the AI may pick ids itself.
 3. `guide {ids: [...]}`: the fragments and everything they include (`base/every-photo`,
    `base/night`, …) merged into one ordered step list (`must` / `should` / `optional`, the
    tools of each step), grading hints, pitfalls; steps whose tools do not exist yet are only
@@ -164,6 +164,7 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | meta | `list_ai_tasks` | decisions that can be handed to an AI | — |
 | meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (read once per conversation, refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the original full schema, as does `lumora ai prepare --full`. Request folders retain both compact `schema.json` and `schema.full.json` | — |
 | meta | `list_film_stocks` | film simulations: id → what it looks like (`rvp`, `rdp` slide film, negatives, black and white) | — |
+| meta | `list_film_grains` | films whose grain can be added (`film.grain_film`), each measured on a real scan or estimated, with the source | — |
 | meta | `ai_config` | built-in model chain in order, whether previews may leave the machine, which config files apply; calls no model | — |
 | cull | `cull_scan` | group a folder (burst, near duplicate, bracket, focus stack, panorama, astro stack, timelapse, single) from time, exposure, how the view moves and whether focus travels; measure every photo (sharpness where it matters, motion blur, exposure, eyes open and smile per face, stars and clouds at night). Incremental; `use_ratings` takes existing XMP ratings as the person's locked choices | what an unsure group is / `grouping_review`, fallback: the rule's own guess |
 | cull | `prepare_grouping_review`, `review_grouping` | one small sheet per unsure group (or the `groups` you name); the answer sets each group's kind and survives a rescan | same |
@@ -461,6 +462,20 @@ most 0.06 of the width, optional `strength`).
   whiteness and grain (e0e73: rebuilt everywhere, it left a flat grey disc).
 - The area fades out over its outer third. It runs with the heals, on the whole frame.
 - Mark only the field. Never cover an eye, a brow, the lips or the hairline.
+- The session names, largest first (at most 16), the AI heals and the rebuild areas that lie on
+  an edge of light ("look closely: ..."). There a heal or a rebuild can leave a round print: a
+  disc evened out or with its own rim. No measure tells those from good ones (190 real heals
+  measured), so look at exactly these enlarged with raised contrast, and move, shrink or drop
+  any that shows.
+
+## Light hair over the forehead
+
+A fringe the colour of the lit skin (a blond fringe in warm light) was taken for skin, and the
+skin steps blurred it. Hair over the forehead is found by its texture: many straight strands
+running down the face, of the skin's colour, in a band at least 0.6 of the eye distance wide,
+above the eyes, and everything above them to the hairline. It leaves the skin, face and
+forehead masks and joins the hair mask. Dark hair is no skin already; lines across a bare
+forehead and short hair at the temple are not a fringe.
 
 ## Pores and skin grain
 
@@ -481,6 +496,15 @@ pores' dark holes and bright glints, and the speckle of oily glare.
 `retouch.skin_grain` (0..1) lays a fine, even luminance grain on the face's skin only. It gives a
 smoothed or rebuilt patch back a clear texture. The grain is drawn from whole-image
 coordinates, so tiles agree.
+
+## Kept moles
+
+Heals leave a kept mole alone (`keep_moles`), but the skin steps (skin_refine, pore_refine,
+micro dodge and burn, colour evening, skin_rebuild) still fade it: on 9476 a mole the
+photographer wanted kept went from 44 to 37 levels. `retouch.keep_marks` (up to 32
+`[x, y, radius]`, 0..1 of the width, radius at most 0.02) cuts a soft hole at each mark in the
+face, skin and face-part masks, so those steps leave it as it is. Use detect_blemishes'
+`kept_moles` for the points.
 
 ## A hand on the face
 

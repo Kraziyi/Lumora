@@ -44,6 +44,12 @@ def _pieces(pts: list[tuple[int, int]], step: float) -> list[list[tuple[int, int
     return [dense[i:i + 2] for i in range(len(dense) - 1)]
 
 
+SOURCE_SPOT = 0.15  # log: a spot this deep in a source patch would be pasted with it
+SOURCE_SPOT_CALM = 4.0  # ... or this many times what the skin round the hole holds
+SOURCE_SPOTTY = 1.5  # a best source deeper than this times the ring's deepest grain is swapped
+SOURCE_TIE = 1.5  # ... for the best-matching calm source within this of its match
+
+
 def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, int],
                  r: int, avoid: np.ndarray) -> tuple[int, int]:
     """Offset whose surroundings best match the hole's surroundings."""
@@ -55,7 +61,23 @@ def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, in
     # a smooth membrane, so the source must match the hole's low frequencies
     low = cv2.GaussianBlur(img, (0, 0), max(1.0, r / 2))
     tgt = low[y0:y1, x0:x1]
-    best, best_cost = (0, 0), np.inf
+    # a spot inside a source is not seen by the ring it is matched on (DSC00117, IMG_6115:
+    # a user heal pasted its source's own dark dot): what a closing or an opening a little
+    # under the hole's size takes away, over the area every source lies in
+    reach = int(5 * r) + 1
+    ay0, ay1 = max(0, y0 - reach), min(h, y1 + reach)
+    ax0, ax1 = max(0, x0 - reach), min(w, x1 + reach)
+    ly = cv2.GaussianBlur(np.log(np.maximum(luminance(img[ay0:ay1, ax0:ax1]), 1e-6))
+                          .astype(np.float32), (0, 0), 1.0)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * max(2, int(0.8 * r)) + 1,) * 2)
+    spots = np.maximum(cv2.morphologyEx(ly, cv2.MORPH_CLOSE, k) - ly,
+                       ly - cv2.morphologyEx(ly, cv2.MORPH_OPEN, k))
+    rs = spots[y0 - ay0:y1 - ay0, x0 - ax0:x1 - ax0][ring]
+    calm = float(np.median(rs))
+    ring_top = float(np.percentile(rs, 95))  # the deepest grain the skin round it holds
+    limit = max(SOURCE_SPOT, SOURCE_SPOT_CALM * calm)
+    inner = hole[y0:y1, x0:x1] > 0
+    tried = []  # (cost, spot depth, offset)
     for dist in (2.5 * r, 3.5 * r, 5 * r):
         for k in range(16):
             a = 2 * np.pi * k / 16
@@ -66,9 +88,21 @@ def _best_offset(img: np.ndarray, hole: np.ndarray, box: tuple[int, int, int, in
                 continue
             src = low[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
             cost = float(((src[ring] - tgt[ring]) ** 2).mean()) * (1 + 0.02 * dist / r)
-            if cost < best_cost:
-                best, best_cost = (dx, dy), cost
-    return best
+            sp = spots[y0 + dy - ay0:y1 + dy - ay0, x0 + dx - ax0:x1 + dx - ax0][inner]
+            tried.append((cost, float(sp.max()) if sp.size else 0.0, (dx, dy)))
+    if not tried:
+        return 0, 0
+    # a best match holding a spot deeper than the skin round the hole does gives way to
+    # the best calm source that matches about as well: a faint dot (DSC00117 0.06,
+    # IMG_6115 0.08 log) is no deeper than some clean skin's grain, so no one limit
+    # tells it, but beside the ring's own deepest grain (0.04 there) it stands out
+    clean = [t for t in tried if t[1] <= limit] or tried
+    best = min(clean, key=lambda t: t[0])
+    if best[1] <= SOURCE_SPOTTY * ring_top:
+        return best[2]
+    near = [t for t in clean if t[0] <= SOURCE_TIE * best[0] + 1e-12
+            and t[1] <= SOURCE_SPOTTY * ring_top]
+    return min(near, key=lambda t: t[0])[2] if near else best[2]
 
 
 def heal(img: np.ndarray, spots: Sequence[HealSpot]) -> np.ndarray:
@@ -340,6 +374,22 @@ def ai_heal_refused(img: np.ndarray, s: HealSpot) -> bool:
     grown = _mark_reach(img, s, r)
     return _by_an_edge(img, s, grown) and (_rim_darkening(img, s, grown) > AI_RIM_DARKEN_MAX
                                            or _on_a_crease(img, s, grown))
+
+
+def ai_heal_by_an_edge(img: np.ndarray, s: HealSpot) -> int | None:
+    """The radius (px) `heal` heals AI spot `s` with when it lies by an edge of light and
+    is healed (not refused), else None. Such a heal can leave a round print, a disc
+    evened out or with its own rim (9390 #0, 9369 #18, #19); no measure tells those from
+    the good ones (the Mac's 190 heals), so they are named for a closer look."""
+    if s.by != "ai" or s.type != "spot" or len(s.points) != 1:
+        return None
+    w = img.shape[1]
+    r = max(2, int(round(s.radius * w * 1.2)))
+    grown = _mark_reach(img, s, r)
+    if not _by_an_edge(img, s, grown) or ai_heal_refused(img, s):
+        return None
+    dot = _small_dark_dot(img, s, r)
+    return min(grown, dot) if dot is not None else grown
 
 
 def _by_an_edge(out: np.ndarray, s: HealSpot, r: int) -> bool:

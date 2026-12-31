@@ -56,6 +56,14 @@ def list_film_stocks(inp: NoInput) -> dict[str, str]:
     return {k: v["about"] for k, v in sorted(STOCKS.items())}
 
 
+@tool("list_film_grains", "Film grains: FilmParams.grain_film id -> what the grain looks like and "
+      "whether the numbers were measured on a scan or estimated.", NoInput, category="meta")
+def list_film_grains(inp: NoInput) -> dict[str, dict[str, str]]:
+    from lumora.single.film import GRAINS
+
+    return {k: {n: v[n] for n in ("about", "basis", "source")} for k, v in sorted(GRAINS.items())}
+
+
 class DustInput(BaseModel):
     input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")

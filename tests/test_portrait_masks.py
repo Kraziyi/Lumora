@@ -270,3 +270,55 @@ def test_brow_tail_does_not_run_up_the_temple(shift):
     assert m is not None and m[brow].mean() > 0.9
     assert m[streak & (ax > 0.85)].mean() < 0.2
     assert (cx - xx)[m > 0.5].max() / iod < 1.0
+
+
+def _fringe_scene(fringe=True, wrinkles=False):
+    """A fringe of hair the skin's own colour over the forehead (IMG_9476, a blond fringe
+    lit warm): strands running down the face, from the hairline to just above the
+    brows; or (`wrinkles`) a bare forehead with lines running across it."""
+    import cv2
+
+    img, truth = portrait_scene(512, 512)
+    lm = truth["landmarks"]
+    (lx_, ly_), (rx_, ry_) = (np.array(lm[k]) * 512 for k in ("eye_left", "eye_right"))
+    iod, cx, cy = rx_ - lx_, (lx_ + rx_) / 2, (ly_ + ry_) / 2
+    yy, xx = np.mgrid[0:512, 0:512].astype(np.float32)
+    lx, ly = (xx - cx) / iod, (yy - cy) / iod
+    rng = np.random.default_rng(1)
+    if fringe:
+        phase = cv2.resize(rng.uniform(0, 6.3, (1, 64)).astype(np.float32), (512, 512),
+                           interpolation=cv2.INTER_NEAREST)
+        strands = 1 + 0.3 * np.sin(2 * np.pi * xx / 4.0 + phase + 0.3 * np.sin(yy / 23))
+        # over the forehead and the crown above it, the colour of the lit skin
+        band = (ly < -0.42) & (ly > -1.4) & (np.abs(lx) < 0.95)
+        tone = np.median(img[truth["skin"] & (ly > -0.4) & (ly < -0.2)], axis=0)
+        img = np.where(band[..., None], tone, img).astype(np.float32)
+        band_skin = band & truth["skin"]
+    else:
+        strands = 1 + 0.15 * np.sin(2 * np.pi * yy / 7.0)  # lines across the forehead
+        band = band_skin = (ly < -0.5) & (ly > -0.9) & (np.abs(lx) < 0.6) & truth["skin"]
+    if fringe or wrinkles:
+        img = np.where(band[..., None], img * strands[..., None], img).astype(np.float32)
+    return img, truth, band_skin, ly
+
+
+def test_a_fringe_the_skin_colour_is_hair_not_skin():
+    """IMG_9476 (Mac, 2026-12-29): the blond fringe was 0.9 skin and 0.05 hair, and the
+    skin steps blurred it with no warning. Strands running down the face over the
+    forehead are hair: out of skin and face, into hair; the skin below stays."""
+    img, truth, band, ly = _fringe_scene()
+    m = portrait_masks(img, [_face(truth)])
+    assert m["skin"][band].mean() < 0.4  # (its lower edge, by the brows, stays soft)
+    assert m["face"][band].mean() < 0.45
+    assert m["hair"][band].mean() > 0.5
+    cheeks = truth["skin"] & (ly > 0.3) & (ly < 0.9) & (truth["eyes"] == 0)
+    plain = portrait_masks(portrait_scene(512, 512)[0], [_face(truth)])
+    assert m["skin"][cheeks].mean() > plain["skin"][cheeks].mean() - 0.02
+
+
+def test_a_lined_forehead_stays_skin():
+    """Lines across a bare forehead are skin, not a fringe."""
+    img, truth, band, _ = _fringe_scene(fringe=False, wrinkles=True)
+    plain = portrait_masks(portrait_scene(512, 512)[0], [_face(truth)])
+    m = portrait_masks(img, [_face(truth)])
+    assert m["skin"][band].mean() > plain["skin"][band].mean() - 0.05
