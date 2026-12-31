@@ -47,11 +47,11 @@ def test_unknown_exposures_continue_with_a_warning(bracket_files, tmp_path,  # n
     res = run_tool("merge_hdr", args)
     assert res["decided_by"] == "rule" and res["confidence"] < 0.6
     assert (tmp_path / "b.tif").is_file()  # nothing blocks
-    assert any("hdr_merge" in w and "low confidence" in w for w in res["warnings"])
+    assert any("hdr" in w and "low confidence" in w for w in res["warnings"])
     assert "review" not in res
     monkeypatch.setenv("LUMORA_AI_MODE", "review")
     rev = run_tool("merge_hdr", args)
-    assert rev["review"]["tool"] == "prepare_hdr" and rev["review"]["task"] == "hdr_merge"
+    assert rev["review"]["tool"] == "prepare_hdr" and rev["review"]["task"] == "hdr"
 
 
 def test_a_given_plan_has_no_rule_confidence(bracket_files, tmp_path):  # noqa: F811

@@ -51,7 +51,7 @@ def test_an_unknown_state_lists_the_states_and_the_tool(photo):
     assert "no state 'zz'" in msg and "n1" in msg and "edit_log" in msg
 
 
-@pytest.mark.parametrize("wrong,right", [("edit_undo", "undo_edit"), ("cull", "cull_"),
+@pytest.mark.parametrize("wrong,right", [("redo_edit", "edit_redo"), ("cull", "cull_"),
                                          ("detect_meteor", "detect_meteors")])
 def test_an_unknown_tool_names_the_closest(wrong, right):
     msg = reason(wrong, {})

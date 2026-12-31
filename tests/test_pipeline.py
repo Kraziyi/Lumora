@@ -60,7 +60,7 @@ def test_unsure_step_warns_and_goes_on_or_pauses_in_review(bracket_files, tmp_pa
     paused = run_tool("run_pipeline", args)
     assert paused["status"] == "paused" and paused["step"] == "merge_hdr"
     assert len(requests(tmp_path)) == 1
-    assert paused["request"]["task"] == "hdr_merge"
+    assert paused["request"]["task"] == "hdr"
     done = run_tool("run_pipeline", {**args, "plans": {"merge_hdr": {
         "reference": 1, "mode": "fusion"}}})
     assert done["status"] == "done" and done["steps"][0]["decided_by"] == "external-agent"

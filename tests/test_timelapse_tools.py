@@ -1,5 +1,5 @@
 """Timelapse tool layer: exposure smoothing (deflicker + holy grail), stabilisation, the
-timelapse_plan AI decision, keyframe grading hand-off and rendering."""
+timelapse AI decision, keyframe grading hand-off and rendering."""
 
 import json
 
@@ -130,7 +130,7 @@ def test_prepare_plan_grade_and_render(seq_files, tmp_path):
 
     files, ev = seq_files
     info = run_tool("prepare_timelapse", {"files": files, "exposures_ev": ev})
-    assert info["task"] == "timelapse_plan" and len(info["images"]) == 2
+    assert info["task"] == "timelapse" and len(info["images"]) == 2
     planned = run_tool("plan_timelapse", {"request": info["request"], "plan": {
         "keyframes": [0, 11], "keep_brightness_change": 0.0, "stabilise": False,
         "segments": [{"start": 11, "end": 11, "prompt": "brighter"}]}})

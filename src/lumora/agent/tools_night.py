@@ -15,6 +15,7 @@ from lumora.agent.tools_common import (
     _sky_mask_arg,
     _with_preview,
 )
+from lumora.core.names import Renamed
 
 # ---- Milky Way ---------------------------------------------------------------------------
 
@@ -32,7 +33,7 @@ class PrepareMilkyWayInput(BaseModel):
       "would subtract. Decide, then call process_milky_way with the request and plan.",
       PrepareMilkyWayInput, category="astro",
       decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
-                        "horizon and the prompt for the grading step.", "milky_way_plan",
+                        "horizon and the prompt for the grading step.", "milky_way",
                         "remove gradient above 10 %; remove 70 % of a dome above 25 %; "
                         "reduce stars 0.3 when dense; nothing without a sky"))
 def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
@@ -77,7 +78,7 @@ class ProcessMilkyWayInput(BaseModel):
       "<out>_stars and <out>_mask.png.",
       ProcessMilkyWayInput, category="astro",
       decision=Decision("Dome and gradient removal (degree, strength), star reduction, "
-                        "horizon and the prompt for the grading step.", "milky_way_plan",
+                        "horizon and the prompt for the grading step.", "milky_way",
                         "rule plan"))
 def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
     from lumora.ai.frames import load_frames
@@ -185,7 +186,7 @@ class PrepareBackgroundInput(BaseModel):
       PrepareBackgroundInput, category="astro",
       decision=Decision("Whether and how strongly to remove the background, vignetting to "
                         "divide out, areas never sampled (Milky Way core), smoothness, "
-                        "horizon.", "background_plan",
+                        "horizon.", "background",
                         "remove above 10 % residual; no vignetting division; nothing "
                         "without a sky"))
 def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
@@ -228,7 +229,7 @@ class RemoveBackgroundInput(BaseModel):
       RemoveBackgroundInput, category="astro",
       decision=Decision("Whether and how strongly to remove the background, vignetting to "
                         "divide out, areas never sampled, smoothness, horizon.",
-                        "background_plan", "rule plan"))
+                        "background", "rule plan"))
 def remove_background_tool(inp: RemoveBackgroundInput) -> dict[str, Any]:
     from lumora.ai.background import BACKGROUND_TASK, build_background_request, execute_background
     from lumora.ai.frames import load_frames
@@ -272,17 +273,19 @@ def remove_background_tool(inp: RemoveBackgroundInput) -> dict[str, Any]:
 
 # ---- emission nebulae (H-alpha) ------------------------------------------------------------
 
-class EmissionGuide(BaseModel):
-    guide: Literal["none", "file", "survey"] = Field(
+class EmissionGuide(Renamed):
+    OLD_NAMES = {"guide": "guide_source"}
+
+    guide_source: Literal["none", "file", "survey"] = Field(
         "none", description="Where H-alpha may be boosted: none (the whole sky), file (a "
         "0..1 weight image aligned with the photo) or survey (a HEALPix NESTED Galactic "
         "H-alpha map reprojected with a plate solution; only its shape is used)")
-    guide_path: str | None = Field(None, description="guide=file: weight image (PNG/TIFF)")
+    guide_path: str | None = Field(None, description="guide_source=file: weight image (PNG/TIFF)")
     survey_path: str | None = Field(
-        None, description="guide=survey: .npy or .fits HEALPix map, e.g. NASA LAMBDA "
+        None, description="guide_source=survey: .npy or .fits HEALPix map, e.g. NASA LAMBDA "
         "lambda_halpha_fwhm06_0512.fits (Finkbeiner 2003); downloaded by the user")
     plate: dict[str, float] | None = Field(
-        None, description="guide=survey: ra_deg, dec_deg, deg_per_px, rotation_deg, cx, cy, "
+        None, description="guide_source=survey: ra_deg, dec_deg, deg_per_px, rotation_deg, cx, cy, "
         "optional k1, norm_px, parity")
     horizon: list[list[float]] | None = Field(
         None, description="Horizon polyline [[x, y], ...] in 0..1; nothing below changes")
@@ -303,13 +306,13 @@ def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
     from lumora.ai.frames import read_mask
 
     guide = None
-    if g.guide == "file":
+    if g.guide_source == "file":
         if not g.guide_path:
-            raise ValueError("guide=file needs guide_path")
+            raise ValueError("guide_source=file needs guide_path")
         guide = read_mask(Path(g.guide_path), shape)
-    elif g.guide == "survey":
+    elif g.guide_source == "survey":
         if not (g.survey_path and g.plate):
-            raise ValueError("guide=survey needs survey_path and plate")
+            raise ValueError("guide_source=survey needs survey_path and plate")
         from lumora.single.emission import load_survey, survey_guide
 
         guide = survey_guide(load_survey(g.survey_path), g.plate, shape)
@@ -321,7 +324,7 @@ def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
 
         h, w = shape
         sky = horizon_to_mask(g.horizon, h, w, feather_px=max(1.0, max(h, w) / 400))
-    return guide, g.guide, sky
+    return guide, g.guide_source, sky
 
 
 @tool("prepare_emission_nebulae", "Start an AI decision on whether and how strongly to bring "

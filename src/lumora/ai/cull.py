@@ -578,7 +578,8 @@ Answer with one JSON object only:
 
 
 class ShortlistTask(AITask[ShortlistRequest, Shortlist]):
-    name = "cull_shortlist"
+    name = "cull_picks"
+    old_names = ("cull_shortlist",)
     output = Shortlist
 
     def system(self) -> str:

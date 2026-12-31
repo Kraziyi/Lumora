@@ -232,7 +232,7 @@ def test_external_answer_is_checked_recorded_and_undone(shoot):
 
 def test_the_persons_choice_is_locked(shoot):
     run_tool("cull_scan", {"folder": str(shoot)})
-    run_tool("cull_set", {"folder": str(shoot), "photos": ["b2.jpg"], "rating": 5,
+    run_tool("cull_set", {"folder": str(shoot), "files": ["b2.jpg"], "rating": 5,
                           "reason": "the expression"})
     run_tool("cull_group", {"folder": str(shoot)})
     cat = Catalog(shoot)
@@ -244,7 +244,7 @@ def test_the_persons_choice_is_locked(shoot):
         {"id": f"f{i}", "keep": i == 2, "rating": 4 if i == 2 else 1} for i in range(1, 5)]}]}
     res = run_tool("cull_group", {"request": req["request"], "plan": plan})
     assert res["rejected"] and "f3" in res["reason"]
-    run_tool("cull_set", {"folder": str(shoot), "photos": ["b2.jpg"], "unlock": True})
+    run_tool("cull_set", {"folder": str(shoot), "files": ["b2.jpg"], "unlock": True})
     run_tool("cull_group", {"folder": str(shoot), "groups": ["g1"]})
     assert "b1.jpg" in Catalog(shoot).kept()
 

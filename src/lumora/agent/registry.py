@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from lumora.core.names import closest_name, unknown
+from lumora.core.names import closest_name, current_name, unknown
 
 CATEGORIES = {
     "meta": "Discover tools and AI tasks",
@@ -44,6 +44,7 @@ class Tool:
     category: str = "single"
     decision: Decision | None = None
     destructive: bool = False  # requires confirmation in UI / agent
+    old_names: tuple[str, ...] = ()  # former names, still accepted
 
     def schema(self) -> dict[str, Any]:
         return {"name": self.name, "description": self.description,
@@ -62,12 +63,26 @@ class Tool:
         _RULE_DECISION.set(None)  # a rule decision belongs to the call that made it
         return self.fn(self.validate(raw))
 
-REGISTRY: dict[str, Tool] = {}
+
+class Registry(dict[str, Tool]):
+    """Tools by name. A former name finds its tool too, but is never listed."""
+
+    def __missing__(self, name: str) -> Tool:
+        for t in self.values():
+            if name in t.old_names:
+                return t
+        raise KeyError(name)
+
+    def __contains__(self, name: object) -> bool:
+        return super().__contains__(name) or any(name in t.old_names for t in self.values())
+
+
+REGISTRY = Registry()
 
 
 def tool(name: str, description: str, input_model: type[BaseModel], *,
          category: str = "single", decision: Decision | None = None,
-         destructive: bool = False):
+         destructive: bool = False, old_names: tuple[str, ...] = ()):
     if category not in CATEGORIES:
         raise ValueError(f"unknown tool category {category!r}")
 
@@ -77,7 +92,7 @@ def tool(name: str, description: str, input_model: type[BaseModel], *,
 
     def deco(fn):
         REGISTRY[name] = Tool(name, description, input_model, fn, category, decision,
-                              destructive)
+                              destructive, old_names)
         return fn
 
     return deco
@@ -111,7 +126,8 @@ def unknown_fields(model: type[BaseModel], raw: Any, prefix: str = "") -> list[s
     fields = model.model_fields
     names = set(fields) | {f.alias for f in fields.values() if f.alias}
     out = []
-    for key, value in raw.items():
+    for given, value in raw.items():
+        key = current_name(model, given, raw)
         path = f"{prefix}{key}"
         if key not in names:
             near = closest_name(key, sorted(names))

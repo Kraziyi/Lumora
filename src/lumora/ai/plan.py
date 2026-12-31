@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from lumora.ai.task import TaskError, extract_json
 from lumora.core.image import srgb_to_linear
 from lumora.core.mix import mix_sections
-from lumora.core.names import did_you_mean
+from lumora.core.names import current_name, did_you_mean
 from lumora.core.params import BlendMode, EditParams, LocalAdjustment
 from lumora.masks.render import named_in, smoothstep
 from lumora.masks.spec import LinearGradientMask, LuminanceRangeMask, MaskComponent, MaskSpec
@@ -217,7 +217,8 @@ def sanitize(model: type[BaseModel], data: Any, path: str, warnings: list[str],
         warnings.append(f"{path}: expected an object, got {type(data).__name__}; ignored")
         return {}
     out: dict[str, Any] = {}
-    for key, value in data.items():
+    for given, value in data.items():
+        key = current_name(model, given, data)
         where = f"{path}.{key}" if path else key
         field = model.model_fields.get(key)
         if field is None or (allowed is not None and key not in allowed):

@@ -144,7 +144,7 @@ def test_agent_tools_cover_the_external_flow(photo):
     assert ok["step"] == 1
     assert REGISTRY["edit_history"]({"input_path": str(photo)})[0]["decided_by"] == \
         "external-agent"
-    assert np.isclose(REGISTRY["undo_edit"]({"input_path": str(photo)})["params"]["color"][
+    assert np.isclose(REGISTRY["edit_undo"]({"input_path": str(photo)})["params"]["color"][
         "temperature_shift"], 0)
 
 

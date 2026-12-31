@@ -230,14 +230,14 @@ def _cull_shortlist():
 
 EXAMPLES = {
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
-    "meteor_composite_plan": _meteor_composite, "hdr_merge": _hdr, "frame_blend": _frame_blend,
-    "focus_stack": _focus, "sky_join": _sky_join,
+    "meteor_composite": _meteor_composite, "hdr": _hdr, "frame_blend": _frame_blend,
+    "focus": _focus, "sky_join": _sky_join,
     "night_sets": _night_sets,
-    "astro_stack": _astro, "milky_way_plan": _milky_way, "background_plan": _background,
-    "emission_nebulae": _emission, "star_trails_plan": _star_trails,
-    "panorama_plan": _panorama, "timelapse_plan": _timelapse, "framing": _framing,
-    "defringe": _defringe, "caption": _caption, "qa_review": _review,
-    "grouping_review": _grouping, "cull_group": _cull_group, "cull_shortlist": _cull_shortlist,
+    "astro_stack": _astro, "milky_way": _milky_way, "background": _background,
+    "emission_nebulae": _emission, "star_trails": _star_trails,
+    "panorama": _panorama, "timelapse": _timelapse, "framing": _framing,
+    "defringe": _defringe, "caption": _caption, "review": _review,
+    "grouping_review": _grouping, "cull_group": _cull_group, "cull_picks": _cull_shortlist,
 }
 
 

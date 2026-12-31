@@ -78,7 +78,8 @@ Answer with one JSON object only:
 
 
 class PanoramaTask(AITask[PanoramaRequest, PanoramaPlan]):
-    name = "panorama_plan"
+    name = "panorama"
+    old_names = ("panorama_plan",)
     output = PanoramaPlan
 
     def system(self) -> str:
