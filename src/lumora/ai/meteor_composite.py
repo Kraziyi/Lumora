@@ -103,7 +103,8 @@ Answer with one JSON object only:
 
 
 class MeteorCompositeTask(AITask[CompositeRequest, CompositePlan]):
-    name = "meteor_composite_plan"
+    name = "meteor_composite"
+    old_names = ("meteor_composite_plan",)
     output = CompositePlan
 
     def system(self) -> str:

@@ -122,7 +122,8 @@ def _misaligned(f: FocusFrame) -> bool:
 
 
 class FocusStackTask(AITask[FocusRequest, FocusPlan]):
-    name = "focus_stack"
+    name = "focus"
+    old_names = ("focus_stack",)
     output = FocusPlan
 
     def system(self) -> str:

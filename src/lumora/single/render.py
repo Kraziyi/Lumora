@@ -200,7 +200,7 @@ def repair_source(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] |
         if m is None:
             warnings.warn(f"deblur skipped: no mask {d.mask!r}", stacklevel=3)
         else:
-            img = deblur(img, m, d.length * max(img.shape[:2]), d.deg, d.amount)
+            img = deblur(img, m, d.length * max(img.shape[:2]), d.angle_deg, d.amount)
     return img
 
 

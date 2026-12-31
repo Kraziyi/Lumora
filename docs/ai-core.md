@@ -29,14 +29,14 @@ implement `propose()` for the tasks they support.
 | --- | --- | --- |
 | `grading`, `edit` | scene, issues, global + local adjustments, prompt-driven style; staged plans, 2–4 variants or one clarifying question | `auto_tone` + light colour correction, locked fields removed |
 | `framing` | straighten angle, crop box and aspect | straighten when the measurement is confident and within 10°, no crop |
-| `hdr_merge`, `focus_stack`, `panorama_plan` | merge mode, reference, deghosting, frames to drop, projection, crop | EXIF-based defaults |
-| `film_areas` | which areas of a film scan are smooth enough to measure grain | slow variation fits grain |
-| `astro_stack`, `star_trails_plan` | frames to reject (with reasons), reference, sky/ground split, horizon, gap filling | star-quality and exposure thresholds |
-| `milky_way_plan`, `background_plan`, `emission_nebulae` | sky-only gradient and dome removal, star reduction, H-alpha strength, next grading prompt | thresholds on measured gradient, dome and SNR |
-| `meteor_review`, `meteor_composite_plan` | meteor vs plane / satellite / noise, shower membership, which meteors to composite | frame count, blinking, taper, radiant angle |
-| `timelapse_plan` | keyframes, per-segment prompts, day-to-night ramp, deflicker, passing lights, reference area, limits, white balance, stabilisation | 3–9 even keyframes |
-| `grouping_review`, `cull_group`, `cull_shortlist` | what an unsure group is; keep / rating / reason per frame; the best N of a shoot | time, exposure and overlap; technical scores |
-| planned | `qa_review` (#32) | metrics and checks |
+| `hdr`, `focus`, `panorama` | merge mode, reference, deghosting, frames to drop, projection, crop | EXIF-based defaults |
+| `film_grain` | which areas of a film scan are smooth enough to measure grain | slow variation fits grain |
+| `astro_stack`, `star_trails` | frames to reject (with reasons), reference, sky/ground split, horizon, gap filling | star-quality and exposure thresholds |
+| `milky_way`, `background`, `emission_nebulae` | sky-only gradient and dome removal, star reduction, H-alpha strength, next grading prompt | thresholds on measured gradient, dome and SNR |
+| `meteor_review`, `meteor_composite` | meteor vs plane / satellite / noise, shower membership, which meteors to composite | frame count, blinking, taper, radiant angle |
+| `timelapse` | keyframes, per-segment prompts, day-to-night ramp, deflicker, passing lights, reference area, limits, white balance, stabilisation | 3–9 even keyframes |
+| `grouping_review`, `cull_group`, `cull_picks` | what an unsure group is; keep / rating / reason per frame; the best N of a shoot | time, exposure and overlap; technical scores |
+| `review` | whether the result beats the camera's picture, what is wrong with it, the corrections | metrics and checks |
 
 `tests/test_task_conformance.py` requires an example request for every task and checks
 any-VLM answering with repair, the external round trip, a valid fallback and that only
@@ -183,7 +183,7 @@ The AI loop is designed to read little:
 - `prepare_*` returns a `spec_id`; instructions and schema are fetched once per
   conversation with `get_task_spec` (#71).
 - MCP `images: auto` inlines each image once per server process and none on navigation
-  (`edit_checkout`, `edit_select`, `undo_edit`); skipped images are listed in
+  (`edit_checkout`, `edit_select`, `edit_undo`); skipped images are listed in
   `unchanged_images` (#72).
 - Executing tools return `metrics` and `checks` (#73); numbers do not replace
   looking: after every turn the AI reviews before/after close-ups and repairs what it finds,

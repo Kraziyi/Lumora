@@ -159,9 +159,9 @@ def test_batch_and_timelapse_files(tmp_path, monkeypatch):
     for d in ["cpu", DEVICE]:
         dest = tmp_path / d
         created.clear()
-        res = run_tool("edit_export_many", {"images": [files[0], files[-1]],
+        res = run_tool("edit_export_many", {"files": [files[0], files[-1]],
                                             "device": d, "format": "png",
-                                            "out_dir": str(dest)})
+                                            "output_dir": str(dest)})
         assert not res["failed"] and len(res["exported"]) == 2
         assert created == [d]
         created.clear()

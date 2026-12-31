@@ -12,7 +12,7 @@ Two steps, so the AI can look and decide in between:
    quantises the image data; only the measurements run on 8-bit copies.
 
 `largest_valid_rect` measures the biggest axis-aligned crop without empty corners. The
-decisions (projection, frames to drop, blend, crop) belong to the `panorama_plan` task.
+decisions (projection, frames to drop, blend, crop) belong to the `panorama` task.
 Hugin through lumora.engines remains the route for hard cases (multi-row, parallax).
 """
 

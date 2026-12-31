@@ -35,7 +35,7 @@ class PrepareHDRInput(BaseModel):
       "per frame plus a motion map). Decide, then call merge_hdr with the request and plan.",
       PrepareHDRInput, category="multi",
       decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
-                        "hdr_merge", "radiance if EXIF exposures, middle exposure as "
+                        "hdr", "radiance if EXIF exposures, middle exposure as "
                                      "reference, deghost when motion is found"))
 def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
     from lumora.ai import external
@@ -74,7 +74,7 @@ class MergeHDRInput(BaseModel):
       "Writes a linear float TIFF (.tif, keeps highlight headroom for grading; "
       "linear=false: 16-bit sRGB) or a .jpg preview.", MergeHDRInput, category="multi",
       decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
-                        "hdr_merge", "rule plan"))
+                        "hdr", "rule plan"))
 def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
     from lumora.ai.frames import exif_exposures, load_frames
     from lumora.ai.hdr import HDR_TASK, build_hdr_request, execute_hdr
@@ -150,7 +150,7 @@ class PrepareFocusInput(PrepareFramesInput):
       "alignment, and thumbnails (frames plus a focus map). Decide, then "
       "call stack_focus with the request and plan (it keeps the areas given here).",
       PrepareFocusInput, category="multi",
-      decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
+      decision=Decision("Reference frame, frames to exclude, whether to align.", "focus",
                         "drop frames soft everywhere or misaligned; most magnified frame "
                         "as reference"))
 def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
@@ -196,7 +196,7 @@ class StackFocusInput(BaseModel):
       "subject differ, e.g. at night: align on the ground only, match exposure, take a person "
       "or the sky whole from one frame. A poor fit on the align area is rejected.",
       StackFocusInput, category="multi",
-      decision=Decision("Reference frame, frames to exclude, whether to align.", "focus_stack",
+      decision=Decision("Reference frame, frames to exclude, whether to align.", "focus",
                         "rule plan"))
 def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
     from lumora.ai.focus import (
@@ -261,7 +261,7 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
       "with the automatic crop outlined. Decide, then call stitch_panorama with the request "
       "and plan.", PrepareFramesInput, category="multi",
       decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
-                        "compensation and crop.", "panorama_plan",
+                        "compensation and crop.", "panorama",
                         "plane up to 75 degrees, cylindrical for a wide row, else "
                         "spherical; automatic crop"))
 def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
@@ -299,7 +299,7 @@ class StitchPanoramaInput(BaseModel):
       "built-in provider, or the rule fallback. scale < 1 renders smaller; save_mask also "
       "writes <out>_mask.png (coverage).", StitchPanoramaInput, category="multi",
       decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
-                        "compensation and crop.", "panorama_plan", "rule plan"))
+                        "compensation and crop.", "panorama", "rule plan"))
 def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
     from lumora.ai.frames import load_frames, save_mask
     from lumora.ai.panorama import PANORAMA_TASK, build_panorama_request, execute_panorama

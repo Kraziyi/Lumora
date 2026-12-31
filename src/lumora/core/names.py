@@ -6,6 +6,9 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Iterable
+from typing import Any, ClassVar
+
+from pydantic import BaseModel, model_validator
 
 
 class UnknownName(KeyError):
@@ -63,3 +66,23 @@ def leaf_paths(data: object, prefix: str = "") -> list[str]:
     if not isinstance(data, dict) or not data:
         return [prefix[:-1]] if prefix else []
     return [p for k, v in data.items() for p in leaf_paths(v, f"{prefix}{k}.")]
+
+
+class Renamed(BaseModel):
+    """A model some of whose fields had another name. OLD_NAMES maps the former name to
+    today's; saved edits, plans and calls that use it keep working."""
+
+    OLD_NAMES: ClassVar[dict[str, str]] = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _former_names(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or not any(k in data for k in cls.OLD_NAMES):
+            return data
+        return {current_name(cls, k, data): v for k, v in data.items()}
+
+
+def current_name(model: type[BaseModel], key: str, given: Iterable[str] = ()) -> str:
+    """Today's name of `key` in `model`; unchanged when `given` has that name too."""
+    new = getattr(model, "OLD_NAMES", {}).get(key, key)
+    return key if new in given else new

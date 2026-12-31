@@ -18,7 +18,7 @@ through robust samples, so it can follow a dome that rises steeply into one corn
    subtracted. A Milky Way band left in the samples can fake it: exclude the band first.
 
 Everything is sky-only, like process_milky_way (#77): outside the sky mask pixels come
-back bit-exact. What to remove and how strongly is decided by the `background_plan` task.
+back bit-exact. What to remove and how strongly is decided by the `background` task.
 """
 
 from __future__ import annotations

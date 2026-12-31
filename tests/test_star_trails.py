@@ -1,5 +1,5 @@
 """Star trails: sky motion between frames, gap filling, levelling, fade, ground source, the
-star_trails_plan decision and the tools."""
+star_trails decision and the tools."""
 
 import json
 
@@ -195,7 +195,7 @@ def test_prepare_then_stack_star_trails_with_an_ai_plan(seq_files, tmp_path):
     from lumora.agent.tools import run_tool
 
     info = run_tool("prepare_star_trails", {"files": seq_files})
-    assert info["task"] == "star_trails_plan" and len(info["images"]) == 2
+    assert info["task"] == "star_trails" and len(info["images"]) == 2
     bad = run_tool("stack_star_trails", {"request": info["request"], "plan": {"ground": 99},
                                          "output_path": str(tmp_path / "x.tif")})
     assert bad["rejected"]

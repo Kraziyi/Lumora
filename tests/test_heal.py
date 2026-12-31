@@ -90,7 +90,7 @@ def test_detect_sensor_dust_tool(tmp_path):
         p = tmp_path / f"f{i}.tif"
         write_tiff16(_dust(gradient_sky_scene(H, W, seed=i), [(0.5, 0.2)], R * W, 0.2), p)
         paths.append(str(p))
-    res = run_tool("detect_sensor_dust", {"input_paths": paths})
+    res = run_tool("detect_sensor_dust", {"files": paths})
     assert len(res["heal"]) == 1 and res["heal"][0]["by"] == "detect"
     EditParams(heal=res["heal"])  # ready to apply
 

@@ -135,7 +135,7 @@ def test_hdr_task_round_trips_through_a_request_folder(tmp_path):
 
     d = external.prepare(HDR_TASK, _req(), tmp_path)
     info = external.describe(d)
-    assert info["task"] == "hdr_merge" and len(info["images"]) == 4
+    assert info["task"] == "hdr" and len(info["images"]) == 4
     _, _, out, _ = external.submit(d, {"mode": "fusion", "reference": 0, "deghost": True})
     assert out.mode == "fusion" and out.reference == 0
 
@@ -165,7 +165,7 @@ def test_prepare_then_merge_hdr_with_an_ai_plan(bracket_files, tmp_path):
     from lumora.agent.tools import run_tool
 
     info = run_tool("prepare_hdr", {"files": bracket_files, "exposures": T})
-    assert info["task"] == "hdr_merge" and len(info["images"]) == 4
+    assert info["task"] == "hdr" and len(info["images"]) == 4
     bad = run_tool("merge_hdr", {"request": info["request"], "plan": {"reference": 9},
                                  "output_path": str(tmp_path / "x.tif")})
     assert bad["rejected"] and "reference" in bad["reason"]

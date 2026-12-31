@@ -59,7 +59,8 @@ CONFIDENCE_THRESHOLD = 0.6
 
 
 class AITask(ABC, Generic[R, Out]):
-    name: str = "task"
+    name: str = "task"  # the word of its tool: prepare_<name>
+    old_names: tuple[str, ...] = ()  # still understood in saved requests and config files
     output: type[Out]
 
     @abstractmethod
@@ -114,9 +115,16 @@ def register_task(task: AITask) -> AITask:
 
 def get_task(name: str) -> AITask:
     _load_builtin()
+    for t in _TASKS.values():
+        if name in t.old_names:
+            return t
     if name not in _TASKS:
         raise unknown("AI task", name, _TASKS, "list_ai_tasks lists them")
     return _TASKS[name]
+
+
+def old_task_names(name: str) -> tuple[str, ...]:
+    return get_task(name).old_names
 
 
 def list_tasks() -> list[str]:

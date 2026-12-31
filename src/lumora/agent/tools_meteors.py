@@ -277,7 +277,7 @@ class PrepareCompositeInput(BaseModel):
       category="astro",
       decision=Decision("Which meteors to composite, blend mode, brightness and sky "
                         "registration.",
-                        "meteor_composite_plan", "all meteors reviewed with confidence >= "
+                        "meteor_composite", "all meteors reviewed with confidence >= "
                                                  "0.5, lighten, brightness 1; wide-angle "
                                                  "registration when the rigid one misses "
                                                  "the corners by 1 px"))
@@ -347,7 +347,7 @@ class CompositeMeteorsInput(BaseModel):
       "when the plan registers through the lens (wide).",
       CompositeMeteorsInput, category="astro",
       decision=Decision("Which meteors to composite, blend mode, brightness and sky "
-                        "registration.", "meteor_composite_plan", "rule plan"))
+                        "registration.", "meteor_composite", "rule plan"))
 def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request, select_meteors

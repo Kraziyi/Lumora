@@ -79,21 +79,20 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | --- | --- | --- |
 | `grading` | scene, issues, global + local adjustments, prompt-driven style | done |
 | `meteor_review` | meteor vs plane vs satellite vs noise, shower membership (radiant offset measured from an optional plate solve with ASTAP or astrometry.net, or from where the streak lines meet) | done |
-| `hdr_merge`, `focus_stack` | merge mode, reference, deghosting, frames to drop, alignment | done |
+| `hdr`, `focus` | merge mode, reference, deghosting, frames to drop, alignment | done |
 | `sky_join` | where a stacked sky sits behind a foreground shot on its own, how bright it is, skyline, crop | done |
 | `night_sets` | what every file of an evening is for: sky, land by focus position, darks, flats | done |
-| `astro_stack`, `star_trails_plan`, `meteor_composite_plan` | frames to reject, sky/ground split and horizon, rigid or wide-angle sky registration, gap filling and fade, which meteors to composite | done |
+| `astro_stack`, `star_trails`, `meteor_composite` | frames to reject, sky/ground split and horizon, rigid or wide-angle sky registration, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals), perspective and crop box and aspect; fields you set by hand stay locked | done |
-| `film_areas` | which areas of a film scan are smooth enough to measure its grain | done |
-| `qa_review` | final check before export: is the result better than the camera's picture, rims, bands, grain, grey or dull colour, and the corrections that repair it | done |
+| `film_grain` | which areas of a film scan are smooth enough to measure its grain | done |
+| `review` | final check before export: is the result better than the camera's picture, rims, bands, grain, grey or dull colour, and the corrections that repair it | done |
 | `caption` | title, caption and keywords, written into exports only after you agree | done |
 | `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
-| `milky_way_plan` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction (all stars, or only the faint ones), prompt for the grading step | done |
-| `background_plan` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
-| `timelapse_plan` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
-| `panorama_plan` | projection, frames to drop, wave correction, blend, exposure compensation, crop | done |
-| `grouping_review`, `cull_group`, `cull_shortlist` | what an ambiguous group is, which frames of a burst to keep and why, the best N of a shoot; your own choices stay locked | done |
-| `qa_review` | final quality check | planned (#32) |
+| `milky_way` | sky-only light-pollution removal (horizon dome and gradient; the foreground is never touched), star reduction (all stars, or only the faint ones), prompt for the grading step | done |
+| `background` | background removal on stacks, panoramas and composites: a smooth surface that follows a dome into a corner, vignetting divided out, the Milky Way core kept out of the samples; sky only | done |
+| `timelapse` | keyframes and per-segment intent, day-to-night ramp, deflicker, stabilisation | done |
+| `panorama` | projection, frames to drop, wave correction, blend, exposure compensation, crop | done |
+| `grouping_review`, `cull_group`, `cull_picks` | what an ambiguous group is, which frames of a burst to keep and why, the best N of a shoot; your own choices stay locked | done |
 
 ## Modules
 

@@ -11,7 +11,7 @@ The foreground is not blended with lighten (car lights, torches) but taken from 
 of a few frames, the lighten blend, or one chosen frame (light painting).
 
 Every choice (frames to drop, gap steps, fade, foreground source, horizon) is decided by
-the `star_trails_plan` AI task (lumora.ai.star_trails) with a rule fallback.
+the `star_trails` AI task (lumora.ai.star_trails) with a rule fallback.
 """
 
 from __future__ import annotations

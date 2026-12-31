@@ -18,7 +18,7 @@ from typing import Any
 # The editing loop plus discovery: enough to grade and export a photo without a lookup.
 CORE = frozenset({
     "guide", "list_tools",
-    "prepare_edit", "submit_edit", "edit_log", "edit_checkout", "edit_tweak", "undo_edit",
+    "prepare_edit", "submit_edit", "edit_log", "edit_checkout", "edit_tweak", "edit_undo",
     "edit_render",
 })
 

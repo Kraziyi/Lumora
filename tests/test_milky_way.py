@@ -1,4 +1,4 @@
-"""Milky Way processing: robust sky gradient removal, star reduction, the milky_way_plan
+"""Milky Way processing: robust sky gradient removal, star reduction, the milky_way
 decision and the tools."""
 
 import json
@@ -113,7 +113,7 @@ def test_prepare_then_process_milky_way_with_an_ai_plan(mw_file, tmp_path):
     from lumora.agent.tools import run_tool
 
     info = run_tool("prepare_milky_way", {"input_path": mw_file})
-    assert info["task"] == "milky_way_plan" and len(info["images"]) == 2
+    assert info["task"] == "milky_way" and len(info["images"]) == 2
     res = run_tool("process_milky_way", {
         "request": info["request"], "decided_by": "claude",
         "plan": {"remove_gradient": True, "gradient_degree": 1, "star_reduction": 0.0,

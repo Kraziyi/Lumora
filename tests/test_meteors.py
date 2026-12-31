@@ -172,7 +172,7 @@ def test_meteor_tools_end_to_end_with_ai_answers(night, tmp_path):
     prep = run_tool("prepare_meteor_composite", {"review_request": det["request"],
                                                  "review": {"verdicts": verdicts},
                                                  "base_path": base})
-    assert prep["task"] == "meteor_composite_plan"
+    assert prep["task"] == "meteor_composite"
     bad = run_tool("composite_meteors", {"request": prep["request"],
                                          "plan": {"include": ["zzz"]},
                                          "output_path": str(tmp_path / "x.tif")})

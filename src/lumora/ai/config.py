@@ -127,6 +127,11 @@ class AIConfig(BaseModel):
         """The chain for an AI task: its own chain if it has one, else the main chain,
         with the task's model put into every spec."""
         tc = self.tasks.get(task) if task else None
+        if tc is None and self.tasks and task:  # the file may use a task's former name
+            from lumora.ai.task import list_tasks, old_task_names
+
+            former = old_task_names(task) if task in list_tasks() else ()
+            tc = next((self.tasks[n] for n in former if n in self.tasks), None)
         if tc is None:
             return list(self.chain)
         chain = list(tc.chain if tc.chain is not None else self.chain)
