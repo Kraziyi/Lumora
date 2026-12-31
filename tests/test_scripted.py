@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from lumora.agent.tools import run_tool
+from lumora.agent.tools import REGISTRY, run_tool
 from lumora.ai.plan import apply_plan
 from lumora.ai.session import EditSession
 from lumora.core.params import EditParams, HealSpot, ScriptedStep
@@ -297,4 +297,5 @@ def test_the_picture_stays_here(photo):
     """Only a small preview is an image for the model; the picture is a path."""
     r = run_tool("prepare_script", {"input_path": str(photo)})
     assert r["picture"] not in r["images"]
+    assert "get_task_spec" not in REGISTRY["prepare_script"].description
     assert max(cv2.imread(r["images"][0]).shape) <= 1024

@@ -9,8 +9,9 @@ from tests.test_ai_external import photo  # noqa: F401
 
 
 def test_all_prepare_tools_opt_in():
+    """Every one with an AI task; prepare_script has none, so it has no instructions to send."""
     for name, tool in REGISTRY.items():
-        if name.startswith("prepare_"):
+        if name.startswith("prepare_") and name != "prepare_script":
             assert tool.input_model.model_fields["include_spec"].default is False, name
 
 
