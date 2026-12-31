@@ -3,7 +3,8 @@
 This is the only place tonal/colour parameters touch pixels. Pipeline order (scene-referred
 linear light until the display-space steps):
 
-  0. repairs                   healing, taking motion blur out of the subject
+  0. repairs                   healing, ground, motion blur of the subject, the results of
+                              an AI's own scripts
   1. lens corrections          distortion, lateral CA, lens vignetting
   2. white balance             absolute temperature/tint relative to as-shot
   3. exposure, base look       base look = camera-profile-like curve for RAW files
@@ -173,7 +174,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
 def repair_source(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None
                   ) -> np.ndarray:
     """What is done to the source frame as a whole, before any correction: healing, cleaning
-    the ground, then taking the movement out of the subject."""
+    the ground, taking the movement out of the subject, then what a script outside made."""
     if p.heal:
         from lumora.single.heal import heal
 
@@ -201,6 +202,10 @@ def repair_source(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] |
             warnings.warn(f"deblur skipped: no mask {d.mask!r}", stacklevel=3)
         else:
             img = deblur(img, m, d.length * max(img.shape[:2]), d.angle_deg, d.amount)
+    if p.scripted:
+        from lumora.single.scripted import apply_scripted
+
+        img = apply_scripted(img, p.scripted, masks)
     return img
 
 
@@ -600,7 +605,8 @@ def render(img: np.ndarray, params: EditParams,
     if shift is not None:
         from lumora.timelapse.stabilise import shift_cpu
 
-        if (backend and not p.heal and not p.retouch.skin_rebuild and not p.deblur.amount
+        if (backend and not p.heal and not p.scripted
+                and not p.retouch.skin_rebuild and not p.deblur.amount
                 and not p.ground.clean and not p.ground.debris and not _needs_analysis(p)
                 and p.lens == type(p.lens)() and (not ctx.auto or p.tone.exposure_ev)):
             import torch

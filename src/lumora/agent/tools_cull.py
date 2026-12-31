@@ -289,7 +289,7 @@ class CullSetInput(Renamed):
     unlock: bool = Field(False, description="Give the photos back to the AI instead")
 
 
-@tool("cull_set", "The person's own culling choice for some photos (keep, rating, label). It is "
+@tool("cull_set", "The person's own culling choice: keep, rating, label for some photos. It is "
       "locked: neither the AI nor the rules change it until unlocked.", CullSetInput,
       category="cull")
 def cull_set(inp: CullSetInput) -> dict[str, Any]:

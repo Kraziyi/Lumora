@@ -35,6 +35,7 @@ from lumora.agent import (  # noqa: F401 - importing a module registers its tool
     tools_portrait,
     tools_render,
     tools_review,
+    tools_scripted,
     tools_sky_join,
     tools_timelapse,
 )

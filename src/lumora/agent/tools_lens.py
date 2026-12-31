@@ -17,8 +17,8 @@ class LensProfileInput(BaseModel):
     remove: bool = Field(False, description="Take the profile off again")
 
 
-@tool("lens_profile", "Correct distortion, corner darkening and lateral colour with the lens's "
-      "measured profile, found by camera, lens, focal length and aperture. RAW files get it "
+@tool("lens_profile", "Correct a lens by its measured profile: distortion, corner darkening and "
+      "lateral colour; found by camera, lens, focal length and aperture. RAW files get it "
       "when their edit starts; call this for other files, to name a lens, or to remove it. "
       "Cameras already correct most JPEGs: check that straight lines are bent before adding a "
       "profile to one.", LensProfileInput, category="single")
