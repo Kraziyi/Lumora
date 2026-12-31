@@ -573,7 +573,7 @@ class FilmParams(BaseModel):
         "Film grain, sized for a 35 mm frame. 1 = as strong as grain_film really is in a "
         "lab scan"))
     grain_film: str = Field("gold-400", description=(
-        "Whose grain: each film has its own, see list_film_grains"))
+        "Whose grain: a film or a version (film/version) from list_film_grains"))
     halation: float = Field(0.0, ge=0, le=1, description="Red glow round bright lights")
     softness: float = Field(0.0, ge=0, le=1, description=(
         "Takes the hard digital edge off, like film and its scanner do. 1 = a 35 mm lab scan. "

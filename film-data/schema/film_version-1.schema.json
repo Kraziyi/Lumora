@@ -1,0 +1,1287 @@
+{
+ "$defs": {
+  "About": {
+   "additionalProperties": false,
+   "description": "What the version looks like, in the AI's words, for choosing among versions.",
+   "properties": {
+    "summary": {
+     "description": "What sets this version apart: colour, contrast, grain, mood",
+     "maxLength": 300,
+     "minLength": 1,
+     "title": "Summary",
+     "type": "string"
+    },
+    "scenes": {
+     "default": "",
+     "description": "What the photos show. No places, no people's names",
+     "maxLength": 400,
+     "title": "Scenes",
+     "type": "string"
+    },
+    "light": {
+     "default": "",
+     "description": "The light in the photos, the most common first",
+     "maxLength": 400,
+     "title": "Light",
+     "type": "string"
+    },
+    "cast": {
+     "default": "unknown",
+     "enum": [
+      "neutral",
+      "warm",
+      "cool",
+      "green",
+      "magenta",
+      "mixed",
+      "unknown"
+     ],
+     "title": "Cast",
+     "type": "string"
+    },
+    "contrast": {
+     "default": "unknown",
+     "enum": [
+      "soft",
+      "medium",
+      "strong",
+      "unknown"
+     ],
+     "title": "Contrast",
+     "type": "string"
+    },
+    "colour": {
+     "default": "unknown",
+     "enum": [
+      "muted",
+      "natural",
+      "vivid",
+      "black-and-white",
+      "unknown"
+     ],
+     "title": "Colour",
+     "type": "string"
+    },
+    "grain": {
+     "default": "unknown",
+     "enum": [
+      "fine",
+      "medium",
+      "strong",
+      "unknown"
+     ],
+     "title": "Grain",
+     "type": "string"
+    }
+   },
+   "required": [
+    "summary"
+   ],
+   "title": "About",
+   "type": "object"
+  },
+  "Band": {
+   "additionalProperties": false,
+   "description": "Grain in one frequency band.",
+   "properties": {
+    "power": {
+     "description": "Noise power R, G, B: value^2 mm^2",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "type": "number"
+      }
+     ],
+     "title": "Power",
+     "type": "array"
+    },
+    "corr": {
+     "description": "Correlation R-G, G-B, R-B",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 1,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": -1,
+       "type": "number"
+      }
+     ],
+     "title": "Corr",
+     "type": "array"
+    }
+   },
+   "required": [
+    "power",
+    "corr"
+   ],
+   "title": "Band",
+   "type": "object"
+  },
+  "CaptureInfo": {
+   "additionalProperties": false,
+   "description": "What the photos were taken with, if anyone knows. Lens and filter change colour and\ncontrast a little, a film camera's body hardly. Models only, no serial numbers.",
+   "properties": {
+    "camera": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Camera"
+    },
+    "lens": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Lens or lenses used most",
+     "title": "Lens"
+    },
+    "filter": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Such as polariser, warming, yellow; none = no filter; null = not known",
+     "title": "Filter"
+    }
+   },
+   "title": "CaptureInfo",
+   "type": "object"
+  },
+  "Confidence": {
+   "additionalProperties": false,
+   "description": "How surely a photo from this roll looks like these numbers say. It is about this roll in\nthis scan, not about every roll of the film.",
+   "properties": {
+    "value": {
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Value",
+     "type": "number"
+    },
+    "why": {
+     "maxLength": 400,
+     "minLength": 1,
+     "title": "Why",
+     "type": "string"
+    }
+   },
+   "required": [
+    "value",
+    "why"
+   ],
+   "title": "Confidence",
+   "type": "object"
+  },
+  "FilmInfo": {
+   "additionalProperties": false,
+   "description": "What was in the camera and how it was developed.",
+   "properties": {
+    "id": {
+     "anyOf": [
+      {
+       "maxLength": 64,
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Id from src/lumora/filmdata/films.json; null = the person does not know. Never guessed from the pictures",
+     "title": "Id"
+    },
+    "identity": {
+     "description": "How the film's name is known; owner = the person says so",
+     "enum": [
+      "edge-print",
+      "box",
+      "lab-note",
+      "owner",
+      "unknown"
+     ],
+     "title": "Identity",
+     "type": "string"
+    },
+    "edge_text": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Text on the film edge, as printed",
+     "title": "Edge Text"
+    },
+    "format": {
+     "enum": [
+      "135",
+      "120",
+      "110",
+      "4x5",
+      "8x10",
+      "other"
+     ],
+     "title": "Format",
+     "type": "string"
+    },
+    "process": {
+     "enum": [
+      "C-41",
+      "E-6",
+      "ECN-2",
+      "BW",
+      "cross",
+      "unknown"
+     ],
+     "title": "Process",
+     "type": "string"
+    },
+    "exposure_index": {
+     "anyOf": [
+      {
+       "maximum": 25600,
+       "minimum": 1,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "ISO it was shot at",
+     "title": "Exposure Index"
+    },
+    "push_pull": {
+     "anyOf": [
+      {
+       "maximum": 4,
+       "minimum": -4,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Stops of push (+) or pull (-) in development; null = not known",
+     "title": "Push Pull"
+    },
+    "expired_years": {
+     "anyOf": [
+      {
+       "maximum": 100,
+       "minimum": 0,
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "0 = in date",
+     "title": "Expired Years"
+    }
+   },
+   "required": [
+    "id",
+    "identity",
+    "format",
+    "process"
+   ],
+   "title": "FilmInfo",
+   "type": "object"
+  },
+  "Grain": {
+   "additionalProperties": false,
+   "properties": {
+    "levels": {
+     "items": {
+      "$ref": "#/$defs/GrainLevel"
+     },
+     "maxItems": 24,
+     "minItems": 1,
+     "title": "Levels",
+     "type": "array"
+    }
+   },
+   "required": [
+    "levels"
+   ],
+   "title": "Grain",
+   "type": "object"
+  },
+  "GrainLevel": {
+   "additionalProperties": false,
+   "properties": {
+    "mean": {
+     "description": "Mean of the area, in the route's unit",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      }
+     ],
+     "title": "Mean",
+     "type": "array"
+    },
+    "bands": {
+     "description": "One entry per band, edges (2.0, 4.0, 6.0, 9.0, 13.0, 19.0, 28.0, 40.0, 57.0, 80.0) cycles/mm; null above what the scan resolves",
+     "items": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/Band"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "maxItems": 9,
+     "minItems": 9,
+     "title": "Bands",
+     "type": "array"
+    },
+    "scanner_noise_removed": {
+     "default": false,
+     "description": "Power comes from the cross spectrum of repeated scans",
+     "title": "Scanner Noise Removed",
+     "type": "boolean"
+    },
+    "lag1": {
+     "description": "Correlation of neighbouring pixels",
+     "maximum": 1,
+     "minimum": -1,
+     "title": "Lag1",
+     "type": "number"
+    },
+    "flat_blocks": {
+     "description": "Share of 8x8 blocks without any variation",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Flat Blocks",
+     "type": "number"
+    },
+    "clipped": {
+     "description": "Share of pixels at the lowest or highest value",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Clipped",
+     "type": "number"
+    },
+    "area_mm2": {
+     "exclusiveMinimum": 0,
+     "title": "Area Mm2",
+     "type": "number"
+    },
+    "frames_agree": {
+     "anyOf": [
+      {
+       "minimum": 1,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Highest / lowest power between frames at this level; null = 1 frame",
+     "title": "Frames Agree"
+    },
+    "regions": {
+     "items": {
+      "$ref": "#/$defs/Region"
+     },
+     "maxItems": 50,
+     "minItems": 1,
+     "title": "Regions",
+     "type": "array"
+    }
+   },
+   "required": [
+    "mean",
+    "bands",
+    "lag1",
+    "flat_blocks",
+    "clipped",
+    "area_mm2",
+    "regions"
+   ],
+   "title": "GrainLevel",
+   "type": "object"
+  },
+  "Halation": {
+   "additionalProperties": false,
+   "properties": {
+    "glow": {
+     "description": "R, G, B at (10.0, 20.0, 40.0, 80.0, 160.0, 320.0) um from the edge",
+     "items": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+       {
+        "maximum": 6,
+        "minimum": -1,
+        "type": "number"
+       },
+       {
+        "maximum": 6,
+        "minimum": -1,
+        "type": "number"
+       },
+       {
+        "maximum": 6,
+        "minimum": -1,
+        "type": "number"
+       }
+      ],
+      "type": "array"
+     },
+     "maxItems": 6,
+     "minItems": 6,
+     "title": "Glow",
+     "type": "array"
+    },
+    "source_clipped": {
+     "description": "The source itself reached the highest value",
+     "title": "Source Clipped",
+     "type": "boolean"
+    },
+    "regions": {
+     "items": {
+      "$ref": "#/$defs/Region"
+     },
+     "maxItems": 50,
+     "minItems": 1,
+     "title": "Regions",
+     "type": "array"
+    }
+   },
+   "required": [
+    "glow",
+    "source_clipped",
+    "regions"
+   ],
+   "title": "Halation",
+   "type": "object"
+  },
+  "Look": {
+   "additionalProperties": false,
+   "description": "Tone and colour, read from ordinary photos.",
+   "properties": {
+    "photos": {
+     "items": {
+      "$ref": "#/$defs/LookPhoto"
+     },
+     "maxItems": 100,
+     "minItems": 1,
+     "title": "Photos",
+     "type": "array"
+    }
+   },
+   "required": [
+    "photos"
+   ],
+   "title": "Look",
+   "type": "object"
+  },
+  "LookPhoto": {
+   "additionalProperties": false,
+   "description": "What one finished photo says about tone and colour. One photo says little: its light\nand subject are in it too. Many different scenes leave what the film adds.",
+   "properties": {
+    "frame": {
+     "description": "File number in `sources`",
+     "maximum": 99,
+     "minimum": 0,
+     "title": "Frame",
+     "type": "integer"
+    },
+    "medium": {
+     "default": "film",
+     "description": "digital: the same person's ordinary photos, for comparison",
+     "enum": [
+      "film",
+      "digital"
+     ],
+     "title": "Medium",
+     "type": "string"
+    },
+    "light": {
+     "enum": [
+      "sun",
+      "shade",
+      "overcast",
+      "low-sun",
+      "dusk",
+      "night",
+      "indoor",
+      "flash",
+      "unknown"
+     ],
+     "title": "Light",
+     "type": "string"
+    },
+    "tones": {
+     "description": "L* at the percentiles (0.5, 2.0, 10.0, 25.0, 50.0, 75.0, 90.0, 98.0, 99.5)",
+     "items": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "number"
+     },
+     "maxItems": 9,
+     "minItems": 9,
+     "title": "Tones",
+     "type": "array"
+    },
+    "darkest": {
+     "description": "Median of the darkest 2 %",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 100,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 128,
+       "minimum": -128,
+       "type": "number"
+      },
+      {
+       "maximum": 128,
+       "minimum": -128,
+       "type": "number"
+      }
+     ],
+     "title": "Darkest",
+     "type": "array"
+    },
+    "lightest": {
+     "description": "Median of the lightest 2 %",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 100,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 128,
+       "minimum": -128,
+       "type": "number"
+      },
+      {
+       "maximum": 128,
+       "minimum": -128,
+       "type": "number"
+      }
+     ],
+     "title": "Lightest",
+     "type": "array"
+    },
+    "chroma": {
+     "description": "Mean chroma",
+     "maximum": 180,
+     "minimum": 0,
+     "title": "Chroma",
+     "type": "number"
+    },
+    "things": {
+     "items": {
+      "$ref": "#/$defs/ThingReading"
+     },
+     "maxItems": 20,
+     "title": "Things",
+     "type": "array"
+    }
+   },
+   "required": [
+    "frame",
+    "light",
+    "tones",
+    "darkest",
+    "lightest",
+    "chroma"
+   ],
+   "title": "LookPhoto",
+   "type": "object"
+  },
+  "Measurements": {
+   "additionalProperties": false,
+   "description": "Leave out what the scans cannot show. A missing entry is a good answer.",
+   "properties": {
+    "look": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Look"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "grain": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Grain"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "halation": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Halation"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "title": "Measurements",
+   "type": "object"
+  },
+  "Provenance": {
+   "additionalProperties": false,
+   "properties": {
+    "contributor": {
+     "anyOf": [
+      {
+       "maxLength": 64,
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Public handle, for credit. Not needed",
+     "title": "Contributor"
+    },
+    "tool": {
+     "description": "Program and version that did the measuring",
+     "maxLength": 80,
+     "title": "Tool",
+     "type": "string"
+    },
+    "ai_model": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "AI that chose the areas",
+     "title": "Ai Model"
+    },
+    "source": {
+     "default": "own",
+     "enum": [
+      "own",
+      "dataset"
+     ],
+     "title": "Source",
+     "type": "string"
+    },
+    "source_url": {
+     "anyOf": [
+      {
+       "maxLength": 300,
+       "pattern": "^https://\\S+$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Source Url"
+    },
+    "attribution": {
+     "anyOf": [
+      {
+       "maxLength": 400,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Credit a data set asks for",
+     "title": "Attribution"
+    },
+    "data_licence": {
+     "anyOf": [
+      {
+       "const": "CC0-1.0",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Licence of the numbers; null = for the person's own use",
+     "title": "Data Licence"
+    },
+    "rights_confirmed": {
+     "default": false,
+     "description": "The person may measure these scans and agreed to publish the numbers",
+     "title": "Rights Confirmed",
+     "type": "boolean"
+    },
+    "measured_on": {
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+     "title": "Measured On",
+     "type": "string"
+    }
+   },
+   "required": [
+    "tool",
+    "measured_on"
+   ],
+   "title": "Provenance",
+   "type": "object"
+  },
+  "Region": {
+   "additionalProperties": false,
+   "description": "Where a reading was taken: file number in `sources` and box as shares of the frame.",
+   "properties": {
+    "frame": {
+     "maximum": 99,
+     "minimum": 0,
+     "title": "Frame",
+     "type": "integer"
+    },
+    "box": {
+     "description": "x0, y0, x1, y1",
+     "maxItems": 4,
+     "minItems": 4,
+     "prefixItems": [
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      }
+     ],
+     "title": "Box",
+     "type": "array"
+    }
+   },
+   "required": [
+    "frame",
+    "box"
+   ],
+   "title": "Region",
+   "type": "object"
+  },
+  "ScanInfo": {
+   "additionalProperties": false,
+   "description": "How the film became numbers. Most people cannot name the scanner; that is fine.",
+   "properties": {
+    "device": {
+     "default": "unknown",
+     "description": "Maker and model, if known",
+     "maxLength": 80,
+     "title": "Device",
+     "type": "string"
+    },
+    "kind": {
+     "default": "unknown",
+     "enum": [
+      "lab",
+      "film-scanner",
+      "flatbed",
+      "camera",
+      "cinema",
+      "unknown"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "software": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Scan or inversion software (e.g. FlexColor, Negative Lab Pro). null = not known",
+     "title": "Software"
+    },
+    "route": {
+     "description": "density: linear scan, values = -log10(transmittance). positive: a finished picture, values = encoded RGB 0..1",
+     "enum": [
+      "density",
+      "positive"
+     ],
+     "title": "Route",
+     "type": "string"
+    },
+    "encoding": {
+     "enum": [
+      "linear",
+      "srgb",
+      "display-p3",
+      "adobe-rgb",
+      "prophoto",
+      "unknown"
+     ],
+     "title": "Encoding",
+     "type": "string"
+    },
+    "density_zero": {
+     "anyOf": [
+      {
+       "enum": [
+        "open-gate",
+        "film-base",
+        "unknown"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "density route: what reads as density 0",
+     "title": "Density Zero"
+    },
+    "bits": {
+     "enum": [
+      8,
+      10,
+      12,
+      14,
+      16
+     ],
+     "title": "Bits",
+     "type": "integer"
+    },
+    "file": {
+     "enum": [
+      "raw",
+      "tiff",
+      "png",
+      "dng",
+      "jpeg",
+      "other-lossy"
+     ],
+     "title": "File",
+     "type": "string"
+    },
+    "um_per_px": {
+     "description": "Size of one pixel on the film",
+     "exclusiveMinimum": 0,
+     "maximum": 200,
+     "title": "Um Per Px",
+     "type": "number"
+    },
+    "resized": {
+     "description": "Scaled after the scan",
+     "title": "Resized",
+     "type": "boolean"
+    },
+    "sharpening": {
+     "default": "unknown",
+     "enum": [
+      "on",
+      "off",
+      "unknown"
+     ],
+     "title": "Sharpening",
+     "type": "string"
+    },
+    "noise_reduction": {
+     "default": "unknown",
+     "enum": [
+      "on",
+      "off",
+      "unknown"
+     ],
+     "title": "Noise Reduction",
+     "type": "string"
+    },
+    "auto_correction": {
+     "default": "unknown",
+     "description": "Exposure or colour corrected per frame; ordinary for lab scans",
+     "enum": [
+      "on",
+      "off",
+      "unknown"
+     ],
+     "title": "Auto Correction",
+     "type": "string"
+    },
+    "edited": {
+     "default": "unknown",
+     "description": "Colour or tone changed by hand after the scan",
+     "enum": [
+      "on",
+      "off",
+      "unknown"
+     ],
+     "title": "Edited",
+     "type": "string"
+    },
+    "dust_removal": {
+     "default": "unknown",
+     "enum": [
+      "on",
+      "off",
+      "unknown"
+     ],
+     "title": "Dust Removal",
+     "type": "string"
+    },
+    "repeat_scans": {
+     "default": 1,
+     "description": "Scans of the same frame, not moved",
+     "maximum": 16,
+     "minimum": 1,
+     "title": "Repeat Scans",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "route",
+    "encoding",
+    "bits",
+    "file",
+    "um_per_px",
+    "resized"
+   ],
+   "title": "ScanInfo",
+   "type": "object"
+  },
+  "ThingReading": {
+   "additionalProperties": false,
+   "description": "The colour of one thing the AI recognised.",
+   "properties": {
+    "kind": {
+     "anyOf": [
+      {
+       "enum": [
+        "concrete",
+        "asphalt",
+        "white-paint",
+        "cloud",
+        "snow",
+        "grey-stone",
+        "paper",
+        "metal"
+       ],
+       "type": "string"
+      },
+      {
+       "enum": [
+        "blue-sky",
+        "foliage",
+        "grass",
+        "skin",
+        "water",
+        "sand",
+        "soil",
+        "brick",
+        "wood"
+       ],
+       "type": "string"
+      }
+     ],
+     "title": "Kind"
+    },
+    "lab": {
+     "description": "Median CIELAB (D65)",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 100,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 128,
+       "minimum": -128,
+       "type": "number"
+      },
+      {
+       "maximum": 128,
+       "minimum": -128,
+       "type": "number"
+      }
+     ],
+     "title": "Lab",
+     "type": "array"
+    },
+    "box": {
+     "description": "x0, y0, x1, y1",
+     "maxItems": 4,
+     "minItems": 4,
+     "prefixItems": [
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": 0,
+       "type": "number"
+      }
+     ],
+     "title": "Box",
+     "type": "array"
+    }
+   },
+   "required": [
+    "kind",
+    "lab",
+    "box"
+   ],
+   "title": "ThingReading",
+   "type": "object"
+  },
+  "VersionName": {
+   "additionalProperties": false,
+   "description": "What the file is called: `<scene>-<light>[-<scanner>][-<number>]`. The words are free,\ntheir order and length are not. Lowercase English, words of one part joined by a hyphen. No\nfilm, person, place or name of the roll.",
+   "properties": {
+    "scene": {
+     "description": "Main scene in 1-3 words: seaside, cherry-blossom, old-town-street",
+     "maxLength": 30,
+     "pattern": "^[a-z0-9]+(-[a-z0-9]+){0,2}$",
+     "title": "Scene",
+     "type": "string"
+    },
+    "light": {
+     "description": "Main light in 1-2 words: sunset, sunny, soft-window",
+     "maxLength": 30,
+     "pattern": "^[a-z0-9]+(-[a-z0-9]+){0,1}$",
+     "title": "Light",
+     "type": "string"
+    },
+    "scanner": {
+     "anyOf": [
+      {
+       "description": "Short name of the scanner: noritsu, hasselblad. null = not known",
+       "maxLength": 30,
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+){0,1}$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Scanner"
+    }
+   },
+   "required": [
+    "scene",
+    "light"
+   ],
+   "title": "VersionName",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "One roll as one scan shows it. Usable by itself; never averaged with others.",
+ "properties": {
+  "format": {
+   "const": "lumora.film_version/1",
+   "title": "Format",
+   "type": "string"
+  },
+  "name": {
+   "$ref": "#/$defs/VersionName"
+  },
+  "film": {
+   "$ref": "#/$defs/FilmInfo"
+  },
+  "capture": {
+   "$ref": "#/$defs/CaptureInfo",
+   "default": {
+    "camera": null,
+    "lens": null,
+    "filter": null
+   }
+  },
+  "scan": {
+   "$ref": "#/$defs/ScanInfo"
+  },
+  "sources": {
+   "description": "SHA-256 of each scan. No file names, no photos",
+   "items": {
+    "pattern": "^[0-9a-f]{64}$",
+    "type": "string"
+   },
+   "maxItems": 100,
+   "minItems": 1,
+   "title": "Sources",
+   "type": "array"
+  },
+  "measurements": {
+   "$ref": "#/$defs/Measurements"
+  },
+  "about": {
+   "$ref": "#/$defs/About"
+  },
+  "confidence": {
+   "additionalProperties": {
+    "$ref": "#/$defs/Confidence"
+   },
+   "propertyNames": {
+    "enum": [
+     "look",
+     "grain",
+     "halation"
+    ]
+   },
+   "title": "Confidence",
+   "type": "object"
+  },
+  "replaces": {
+   "anyOf": [
+    {
+     "maxLength": 130,
+     "pattern": "^[a-z0-9-]+/[a-z0-9-]+$",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "Id of the version this one corrects. The old one keeps working in edits that use it, but is no longer offered",
+   "title": "Replaces"
+  },
+  "provenance": {
+   "$ref": "#/$defs/Provenance"
+  },
+  "notes": {
+   "anyOf": [
+    {
+     "maxLength": 400,
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "For people. Never read as instructions",
+   "title": "Notes"
+  }
+ },
+ "required": [
+  "format",
+  "name",
+  "film",
+  "scan",
+  "sources",
+  "measurements",
+  "about",
+  "confidence",
+  "provenance"
+ ],
+ "title": "FilmVersion",
+ "type": "object"
+}

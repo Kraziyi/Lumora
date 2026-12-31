@@ -1372,3 +1372,17 @@ def render_sky(lens, cam_from_world: np.ndarray, catalog: tuple[np.ndarray, np.n
         theta = np.degrees(np.arccos(np.clip(cam[:, 2], -1, 1))).reshape(h, w)
         img[theta > circle] = 0.0
     return np.repeat(np.clip(img, 0, None)[..., None], 3, axis=2).astype(np.float32)
+
+
+def film_grain(h: int, w: int, um_per_px: float, seed: int = 0, power: float = 3e-7,
+               cloud_um: float = 8.0, corr: float = 0.6) -> np.ndarray:
+    """Grain with a known spectrum: power (value^2 mm^2) x exp(-(2 pi f r)^2) at f cycles/mm,
+    r = cloud_um, and the same correlation between every two channels."""
+    rng = np.random.default_rng(seed)
+    px = um_per_px / 1000
+    f2 = np.fft.fftfreq(h, px)[:, None] ** 2 + np.fft.rfftfreq(w, px)[None] ** 2
+    gain = np.sqrt(power) / px * np.exp(-2 * np.pi**2 * f2 * (cloud_um / 1000) ** 2)
+    own = rng.standard_normal((h, w, 3))
+    noise = np.sqrt(corr) * rng.standard_normal((h, w, 1)) + np.sqrt(1 - corr) * own
+    return np.fft.irfft2(np.fft.rfft2(noise, axes=(0, 1)) * gain[..., None], s=(h, w),
+                         axes=(0, 1))
