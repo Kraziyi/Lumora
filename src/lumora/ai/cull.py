@@ -37,7 +37,7 @@ PICK_ONE = ("burst", "near_duplicate")
 def sheet(tiles: list[np.ndarray | None], labels: list[str], side: int = SHEET_SIDE,
           max_tile: int = 480) -> bytes:
     """Numbered tiles (uint8 RGB, any shape, letterboxed) on one JPEG of at most `side` px."""
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import encode_jpeg
 
     n = max(1, len(tiles))
     cols = int(np.ceil(np.sqrt(n)))

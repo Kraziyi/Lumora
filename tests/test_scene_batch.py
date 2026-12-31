@@ -6,9 +6,10 @@ import numpy as np
 
 from lumora.agent.tools import REGISTRY
 from lumora.ai import external
-from lumora.ai.meteor import METEOR_REVIEW, MeteorCandidate, MeteorReviewRequest
-from lumora.ai.request import encode_jpeg
+from lumora.ai.meteor import METEOR_REVIEW, MeteorReviewRequest
+from lumora.core.frames import encode_jpeg
 from lumora.core.io import write_linear_tiff
+from lumora.multi.meteor_filters import MeteorCandidate
 from tests.e2e.conftest import plan_answer
 from tests.synthetic import detail_scene
 

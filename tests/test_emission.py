@@ -202,7 +202,7 @@ def test_plan_is_bounded():
 
 @pytest.fixture
 def neb_files(tmp_path):
-    from lumora.ai.frames import save_mask
+    from lumora.core.frames import save_mask
     from lumora.core.io import write_linear_tiff
 
     img, parts = emission_scene()

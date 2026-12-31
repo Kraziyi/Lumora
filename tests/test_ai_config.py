@@ -9,10 +9,11 @@ import pytest
 from typer.testing import CliRunner
 
 from lumora.ai import external
-from lumora.ai.config import ConfigError, load_config, user_config_path
+from lumora.ai.config import load_config
 from lumora.ai.providers import ProviderError, build_chain, describe_chain, register_provider
 from lumora.ai.providers.base import ModelProvider
 from lumora.ai.session import EditSession, read_taste, record_tool_result
+from lumora.core.config import ConfigError, user_config_path
 from lumora.core.io import write_preview
 from tests.synthetic import gradient_sky_scene
 

@@ -49,8 +49,9 @@ from lumora.ai.plan import (
     is_locked,
     lock_violations,
 )
-from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
+from lumora.ai.request import Turn, build_request
 from lumora.ai.task import TaskError, run_task
+from lumora.core.frames import downscale, encode_jpeg
 from lumora.core.names import UnknownName, leaf_paths, unknown
 from lumora.core.params import (
     EditParams,
@@ -671,7 +672,7 @@ class EditSession:
 
         import cv2
 
-        from lumora.ai.frames import thumbnail_jpeg
+        from lumora.core.frames import thumbnail_jpeg
         from lumora.masks import segment
         from lumora.single.lens import source_points
 

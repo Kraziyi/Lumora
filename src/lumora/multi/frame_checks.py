@@ -127,7 +127,7 @@ def frame_mask_array(spec: FrameMask, shape: tuple[int, int]) -> np.ndarray:
         cv2.fillPoly(m, [np.round(pts).astype(np.int32)], 1)
     hidden = m > 0
     if spec.mask_path:
-        from lumora.ai.frames import read_mask
+        from lumora.core.frames import read_mask
 
         hidden |= read_mask(Path(spec.mask_path), (h, w)) > 0.5
     return hidden

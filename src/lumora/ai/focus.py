@@ -50,7 +50,7 @@ def load_areas(spec: dict[str, Any], shape: tuple[int, int], n: int) -> FocusAre
 def _read_area(m: dict[str, Any], shape: tuple[int, int]) -> np.ndarray:
     import cv2
 
-    from lumora.ai.frames import read_mask
+    from lumora.core.frames import read_mask
     from lumora.multi.focus import FocusAreaError
 
     name = Path(m["path"]).name
@@ -191,8 +191,7 @@ FOCUS_TASK = register_task(FocusStackTask())
 def focus_map_jpeg(idx: np.ndarray, n: int) -> bytes:
     import cv2
 
-    from lumora.ai.frames import THUMB_MAX_SIDE, downscale
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import THUMB_MAX_SIDE, downscale, encode_jpeg
 
     u8 = (idx.astype(np.float32) * (255.0 / max(n - 1, 1))).astype(np.uint8)
     rgb = cv2.cvtColor(cv2.applyColorMap(u8, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB)
@@ -203,7 +202,7 @@ def focus_map_jpeg(idx: np.ndarray, n: int) -> bytes:
 def build_focus_request(frames: Sequence[np.ndarray], prompt: str | None = None,
                         max_side: int = 1024, areas: FocusAreas | None = None) -> FocusRequest:
     """Align and measure downscaled copies of a focus bracket and package it for a model."""
-    from lumora.ai.frames import downscale, thumbnail_jpeg
+    from lumora.core.frames import downscale, thumbnail_jpeg
     from lumora.multi.align import align_affine
     from lumora.multi.focus import focus_energy
 
@@ -232,7 +231,7 @@ def _measure(energy: np.ndarray, idx: np.ndarray, info: list[dict]) -> list[Focu
 
 def _build_with_areas(frames: Sequence[np.ndarray], small: list[np.ndarray], prompt: str | None,
                       areas: FocusAreas, max_side: int) -> FocusRequest:
-    from lumora.ai.frames import downscale, thumbnail_jpeg
+    from lumora.core.frames import downscale, thumbnail_jpeg
     from lumora.multi.focus import FocusAreas, area_energy, prepare_areas
 
     def fit(m: np.ndarray | None) -> np.ndarray | None:

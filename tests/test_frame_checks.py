@@ -116,7 +116,7 @@ def test_mask_on_the_reference_is_refused():
 
 
 def test_frame_mask_spec_from_polygons_and_file(tmp_path):
-    from lumora.ai.frames import save_mask
+    from lumora.core.frames import save_mask
     from lumora.multi.frame_checks import FrameMask, frame_masks
 
     m = np.zeros((40, 80), np.float32)

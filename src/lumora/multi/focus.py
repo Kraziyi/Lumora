@@ -94,7 +94,7 @@ def stack_pyramid(frames: list[np.ndarray], align: bool = True, ref_index: int =
     if align:
         frames, _ = align_affine(frames, ref_index, device=device)
     idx = focus_map(frames, sigma)
-    from lumora.ai.checks import observe_stack
+    from lumora.multi.observe import observe_stack
 
     observe_stack(frames, ref_index)
     weights = np.stack([(idx == i).astype(np.float32) for i in range(len(frames))])
@@ -278,7 +278,7 @@ def stack_areas(frames: list[np.ndarray], areas: FocusAreas, align: bool = True,
             raise FocusAreaError(f"frame {rec['frame']} does not align on the given area: "
                                  f"{rec['reason']}. Use a better align area, exclude the frame, "
                                  "or turn alignment off")
-    from lumora.ai.checks import observe_stack
+    from lumora.multi.observe import observe_stack
 
     observe_stack(p.frames, ref_index)
     return _blend_owned(p), {"frames": p.info, "warnings": p.warnings}

@@ -68,7 +68,7 @@ lands in the same session tree and records who made it.
 
 - `Frame.data`: linear float32 RGB in the working space (Rec.2020 primaries, D65),
   `H x W x 3`, HDR values > 1 allowed. Long stacking sequences are held as float16
-  (`lumora.ai.frames.load_compact`) and converted strip by strip.
+  (`lumora.core.frames.load_compact`) and converted strip by strip.
 - `EditParams` (`core/params.py`): the only output of grading. Every default is an
   identity; models and rules only change field values. Interpolable with `lerp`.
 - `EditPlan` (`ai/plan.py`, `lumora.edit_plan/1`) and the answer envelope

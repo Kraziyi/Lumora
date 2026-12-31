@@ -108,7 +108,7 @@ FRINGING_TASK = register_task(FringingTask())
 def _close_look(img: np.ndarray, centre: tuple[float, float]) -> bytes:
     import cv2
 
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import encode_jpeg
     from lumora.core.io import to_display
 
     h, w = img.shape[:2]
@@ -124,7 +124,7 @@ def build_fringing_request(img: np.ndarray, params: EditParams | None = None,
                            locked: list[str] | None = None, masks: list[str] | None = None,
                            prompt: str | None = None) -> FringingRequest:
     """img: the photo after lens correction, at the best resolution at hand."""
-    from lumora.ai.frames import thumbnail_jpeg
+    from lumora.core.frames import thumbnail_jpeg
     from lumora.single.defringe import measure_fringing
 
     lens = (params or EditParams()).lens

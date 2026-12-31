@@ -1,6 +1,6 @@
-"""Shared helpers for AI tasks that look at a set of frames (HDR brackets, focus stacks,
-astro sub-exposures, timelapse sequences): small thumbnails, per-frame measurements and
-where request folders live. Only downscaled, metadata-free JPEGs leave the machine."""
+"""Small pictures and measurements of a photo or a set of frames (HDR brackets, focus stacks,
+astro sub-exposures, timelapse sequences), and loading long sequences. What a model is shown
+is made here: only downscaled, metadata-free JPEGs leave the machine."""
 
 from __future__ import annotations
 
@@ -28,9 +28,18 @@ def downscale(img: np.ndarray, max_side: int) -> np.ndarray:
                       interpolation=cv2.INTER_AREA)
 
 
+def encode_jpeg(display: np.ndarray, quality: int = 85) -> bytes:
+    """sRGB-encoded float [0, 1] RGB -> JPEG bytes (no metadata)."""
+    u8 = (np.clip(display, 0, 1) * 255.0 + 0.5).astype(np.uint8)
+    ok, enc = cv2.imencode(".jpg", cv2.cvtColor(u8, cv2.COLOR_RGB2BGR),
+                           [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise ValueError("JPEG encoding failed")
+    return enc.tobytes()
+
+
 def thumbnail_jpeg(img: np.ndarray, max_side: int = THUMB_MAX_SIDE) -> bytes:
     """Linear working-space image -> small sRGB JPEG (no metadata)."""
-    from lumora.ai.request import encode_jpeg
     from lumora.core.io import to_display
 
     return encode_jpeg(to_display(downscale(img, max_side)))
@@ -39,7 +48,6 @@ def thumbnail_jpeg(img: np.ndarray, max_side: int = THUMB_MAX_SIDE) -> bytes:
 def overlay_jpeg(img: np.ndarray, mask: np.ndarray, color=(1.0, 0.1, 0.1),
                  max_side: int = THUMB_MAX_SIDE) -> bytes:
     """Thumbnail of `img` with `mask` (H x W, 0..1) tinted, e.g. detected motion."""
-    from lumora.ai.request import encode_jpeg
     from lumora.core.io import to_display
 
     disp = to_display(downscale(img, max_side))
@@ -105,13 +113,6 @@ def exif_exposures(frames: Sequence[Frame]) -> list[float] | None:
     return out
 
 
-def requests_root(files: Sequence[str | Path]) -> Path:
-    """Request folders for a set of files live in the first file's state dir."""
-    from lumora.core.state import state_dir_for
-
-    return state_dir_for(files[0]) / "requests"
-
-
 def stretch(img: np.ndarray, target_median: float = 0.04) -> np.ndarray:
     """Auto-stretch a dark linear (night) image for viewing only: black point at the 0.5th
     percentile, white at the 99.9th, then a midtone transfer putting the median at
@@ -132,7 +133,6 @@ def contact_sheet(images: Sequence[np.ndarray], labels: Sequence[str] | None = N
                   tile: int = 192, max_tiles: int = 30) -> tuple[bytes, list[int]]:
     """Grid of labelled thumbnails as one JPEG. Returns (jpeg, indices shown); with more
     images than `max_tiles`, an even sample is shown."""
-    from lumora.ai.request import encode_jpeg
     from lumora.core.io import to_display
 
     n = len(images)

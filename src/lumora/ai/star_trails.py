@@ -184,7 +184,7 @@ def build_star_trails_request(frames: Sequence[np.ndarray], prompt: str | None =
                               ) -> StarTrailsRequest:
     """Measure (downscaled) frames and package them for a model. full_size: (h, w) of the
     originals when `frames` are already downscaled. exif: per frame, for the turned angle."""
-    from lumora.ai.frames import contact_sheet, downscale, overlay_jpeg, stretch
+    from lumora.core.frames import contact_sheet, downscale, overlay_jpeg, stretch
     from lumora.multi.astro_stack import sky_mask_from_motion, star_quality
     from lumora.multi.meteors import detect_streaks
     from lumora.multi.sky_openings import sky_mask_from_stars

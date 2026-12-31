@@ -133,7 +133,7 @@ HDR_TASK = register_task(HDRMergeTask())
 def build_hdr_request(frames: Sequence[np.ndarray], exposure_s: Sequence[float] | None,
                       prompt: str | None = None, max_side: int = 1024) -> HDRRequest:
     """Measure a bracket on downscaled copies and package it for a model."""
-    from lumora.ai.frames import downscale, exposure_measures, overlay_jpeg, thumbnail_jpeg
+    from lumora.core.frames import downscale, exposure_measures, overlay_jpeg, thumbnail_jpeg
     from lumora.multi.hdr import default_reference, estimate_exposures, ghost_masks
 
     if not 2 <= len(frames) <= MAX_FRAMES:

@@ -190,7 +190,7 @@ def build_frame_blend_request(frames: Sequence[np.ndarray], prompt: str | None =
     """Measure the frames on small copies and package them for a model."""
     import cv2
 
-    from lumora.ai.frames import contact_sheet, downscale, exposure_measures, thumbnail_jpeg
+    from lumora.core.frames import contact_sheet, downscale, exposure_measures, thumbnail_jpeg
     from lumora.core.io import to_display
     from lumora.masks.semantic import compute_masks
 
@@ -229,7 +229,7 @@ def execute_frame_blend(frames: Sequence[np.ndarray], plan: FrameBlendPlan,
     masks: named areas of the base frame; computed when missing."""
     import cv2
 
-    from lumora.ai.frames import downscale
+    from lumora.core.frames import downscale
     from lumora.multi.borrow_detail import borrow_detail
     from lumora.multi.frame_blend import align_to, combine, paste_area
 

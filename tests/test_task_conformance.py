@@ -167,7 +167,7 @@ def _defringe():
 
 def _caption():
     from lumora.ai.caption import CaptionRequest
-    from lumora.ai.frames import thumbnail_jpeg
+    from lumora.core.frames import thumbnail_jpeg
     from tests.synthetic import landscape_scene
 
     return CaptionRequest(captured="2026-05-01 06:10", prompt="heron at the lake",

@@ -440,8 +440,9 @@ def ai_config(
     Nothing is sent to any model. Configure with the user file (see --init), a photo
     folder's .lumora/config.toml, or $LUMORA_GRADER.
     """
-    from lumora.ai.config import TEMPLATE, ConfigError, user_config_path
+    from lumora.ai.config import TEMPLATE
     from lumora.ai.providers import describe_chain
+    from lumora.core.config import ConfigError, user_config_path
 
     if init:
         p = user_config_path()

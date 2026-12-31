@@ -20,8 +20,8 @@ from typing import Any
 
 import numpy as np
 
-from lumora.ai.request import downscale
 from lumora.ai.session import EditSession, Node, _side_by_side
+from lumora.core.frames import downscale
 from lumora.core.params import EditParams, ScriptedStep
 from lumora.core.raw import load
 from lumora.masks.render import rasterize

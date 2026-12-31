@@ -110,8 +110,8 @@ class SoftProofInput(BaseModel):
 def soft_proof_tool(inp: SoftProofInput) -> dict[str, Any]:
     from pathlib import Path
 
-    from lumora.ai.request import encode_jpeg
     from lumora.ai.session import EditSession
+    from lumora.core.frames import encode_jpeg
     from lumora.core.io import to_display
     from lumora.single.proof import out_of_gamut, proof_view
 

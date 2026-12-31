@@ -228,8 +228,7 @@ def _straightened(current: GeometryParams, plan: FramingPlan) -> GeometryParams:
 def _lines_jpeg(img: np.ndarray, max_side: int = 1024) -> bytes:
     import cv2
 
-    from lumora.ai.frames import downscale
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import downscale, encode_jpeg
     from lumora.core.io import to_display
     from lumora.single.level import MAX_TILT, _segments
 
@@ -250,8 +249,7 @@ def _lines_jpeg(img: np.ndarray, max_side: int = 1024) -> bytes:
 def _levelled_jpeg(img: np.ndarray, geometry: GeometryParams, max_side: int = 1024) -> bytes:
     import cv2
 
-    from lumora.ai.frames import downscale
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import downscale, encode_jpeg
     from lumora.core.io import to_display
     from lumora.single.lens import apply_geometry
 

@@ -12,7 +12,6 @@ import pytest
 
 from lumora.ai.checks import (
     THRESHOLDS,
-    alignment_residual,
     geometry_metrics,
     mask_metrics,
     measure,
@@ -22,6 +21,7 @@ from lumora.ai.checks import (
     tone_metrics,
 )
 from lumora.core.io import to_display
+from lumora.multi.observe import alignment_residual
 from tests.synthetic import gradient_sky_scene, star_field
 from tests.test_level import seascape, tilt
 
