@@ -80,7 +80,7 @@ class Fragment:
 
 
 def _user_dir() -> Path:
-    from lumora.ai.config import user_config_path
+    from lumora.core.config import user_config_path
 
     return user_config_path().parent / "playbooks"
 

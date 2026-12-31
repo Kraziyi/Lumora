@@ -535,8 +535,7 @@ def meteor_light(residual: np.ndarray, smask: np.ndarray) -> np.ndarray:
 def crop_jpeg(frame: np.ndarray, s: Streak, margin: int = 16,
               max_side: int = 256) -> bytes:
     """Stretched, metadata-free crop around a streak for review."""
-    from lumora.ai.frames import downscale, stretch
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import downscale, encode_jpeg, stretch
     from lumora.core.io import to_display
 
     h, w = frame.shape[:2]
@@ -549,8 +548,8 @@ def crop_jpeg(frame: np.ndarray, s: Streak, margin: int = 16,
 
 def to_candidates(streaks: Sequence[Streak], frames: Sequence[np.ndarray]):
     """Streaks -> MeteorCandidate objects (with crops) for the meteor_review task."""
-    from lumora.ai.meteor import MeteorCandidate
     from lumora.core.image import linear_to_srgb
+    from lumora.multi.meteor_filters import MeteorCandidate
 
     crops: dict[str, bytes] = {}
     for i in sorted({s.frame for s in streaks}):  # each frame loaded once
@@ -748,7 +747,7 @@ def detect_in_files(files: Sequence, max_side: int | None = None, sensitivity: f
     `device`: see `detect_streaks`."""
     from pathlib import Path
 
-    from lumora.ai.frames import StreamFrames, downscale
+    from lumora.core.frames import StreamFrames, downscale
     from lumora.core.raw import load
     from lumora.multi.astro_stack import sky_mask_from_motion
 

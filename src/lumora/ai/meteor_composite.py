@@ -150,8 +150,7 @@ def overview_jpeg(base: np.ndarray, streaks: Sequence, labels: dict[str, str],
                   max_side: int = 1024) -> bytes:
     import cv2
 
-    from lumora.ai.frames import downscale, stretch
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import downscale, encode_jpeg, stretch
     from lumora.core.io import to_display
 
     h, w = base.shape[:2]

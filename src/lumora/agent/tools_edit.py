@@ -334,8 +334,8 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
       "previews may leave this machine, and which config files set that. Calls no model.",
       FolderInput, category="meta")
 def ai_config_tool(inp: FolderInput) -> dict[str, Any]:
-    from lumora.ai.config import ConfigError
     from lumora.ai.providers import describe_chain
+    from lumora.core.config import ConfigError
 
     try:
         return describe_chain(inp.folder)

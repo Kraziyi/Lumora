@@ -44,7 +44,7 @@ def _read(sky_path: str, ground_path: str):
       PrepareSkyJoinInput, category="astro", decision=Decision(*_DECISION, _RULE))
 def prepare_sky_join_tool(inp: PrepareSkyJoinInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.ai.sky_join import SKY_JOIN_TASK, build_sky_join_request
 
     sky, ground = _read(inp.sky_path, inp.ground_path)
@@ -80,9 +80,9 @@ class JoinSkyInput(BaseModel):
       "prepare_sky_join, given directly, from a built-in provider, or the rule.",
       JoinSkyInput, category="astro", decision=Decision(*_DECISION, _RULE))
 def join_sky_tool(inp: JoinSkyInput) -> dict[str, Any]:
-    from lumora.ai.frames import save_mask
     from lumora.ai.sky_join import SKY_JOIN_TASK, build_sky_join_request, execute_sky_join
     from lumora.ai.task import TaskError
+    from lumora.core.frames import save_mask
     from lumora.core.io import write_output
 
     out = Path(inp.output_path)

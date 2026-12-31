@@ -41,7 +41,7 @@ class PrivacyError(TaskError):
 
 def face_policy() -> Faces:
     """The setting in force: $LUMORA_FACES, then the user's config file, then "send"."""
-    from lumora.ai.config import ConfigError, user_config_path
+    from lumora.core.config import ConfigError, user_config_path
 
     value = os.environ.get(FACES_ENV, "").strip().lower()
     path = user_config_path()

@@ -33,7 +33,7 @@ def _preview(img, out: Path, opts: PreviewOpts | None, stretch_default: bool = F
     """Write `<out stem>_preview.jpg` (sRGB, metadata-free) for viewing only."""
     if opts is None:
         return None
-    from lumora.ai.frames import stretch, thumbnail_jpeg
+    from lumora.core.frames import stretch, thumbnail_jpeg
 
     view = stretch(img) if (stretch_default if opts.stretch is None else opts.stretch) else img
     p = out.with_name(f"{out.stem}_preview.jpg")
@@ -230,7 +230,7 @@ LENS_FIELD = "The frames' lens, for wide-angle sky registration (default: from E
 def _sky_mask_arg(path: str | None, shape: tuple[int, int]):
     if path is None:
         return None
-    from lumora.ai.frames import read_mask
+    from lumora.core.frames import read_mask
 
     return read_mask(Path(path), shape)
 
@@ -244,7 +244,7 @@ def _sequence_ev(frames, given: list[float] | None) -> list[float] | None:
 
 def _small_sequence(files: list[str], max_side: int = 512):
     """Downscaled frames plus metadata-only Frame objects (pixels dropped) for EXIF."""
-    from lumora.ai.frames import downscale
+    from lumora.core.frames import downscale
     from lumora.core.image import Frame
     from lumora.core.raw import load
 

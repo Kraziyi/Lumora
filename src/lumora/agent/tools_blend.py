@@ -48,7 +48,7 @@ def _load(files: list[str], half_size: bool = False):
 def prepare_frame_blend_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.frame_blend import FRAME_BLEND_TASK, build_frame_blend_request
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
 
     try:
         frames, seconds, exposures = _load(inp.files, half_size=True)

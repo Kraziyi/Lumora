@@ -148,7 +148,7 @@ def difference(before: np.ndarray, after: np.ndarray, valid: np.ndarray | None =
 
 
 def _fit(d: np.ndarray, side: int = SIDE) -> np.ndarray:
-    from lumora.ai.request import downscale
+    from lumora.core.frames import downscale
 
     return np.clip(downscale(np.asarray(d, np.float32), side), 0, 1)
 
@@ -224,7 +224,7 @@ def camera_picture(path: Path) -> np.ndarray | None:
 
 
 def _fit_linear(data: np.ndarray) -> np.ndarray:
-    from lumora.ai.request import downscale
+    from lumora.core.frames import downscale
 
     return downscale(np.asarray(data, np.float32), 2 * SIDE)
 
@@ -254,7 +254,7 @@ def _pairs(originals: Path, finished: Path) -> tuple[list[tuple[Path, Path]], li
 # ---- the profile ---------------------------------------------------------------------------
 
 def profile_path() -> Path:
-    from lumora.ai.config import user_config_path
+    from lumora.core.config import user_config_path
 
     return user_config_path().with_name(FILE)
 

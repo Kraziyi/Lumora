@@ -64,7 +64,8 @@ def test_user_filter_values_are_locked():
 
 
 def test_rule_review_labels_a_uniform_multi_frame_line_a_satellite():
-    from lumora.ai.meteor import MeteorCandidate, _rule_verdict
+    from lumora.ai.meteor import _rule_verdict
+    from lumora.multi.meteor_filters import MeteorCandidate
 
     flat = MeteorCandidate(id="s", length_px=120, frames_present=3,
                            brightness_profile=[1.0] * 20, taper=0.02)

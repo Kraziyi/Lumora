@@ -41,3 +41,27 @@ def effective_filters(plan: CompositeFilters | None,
     locked = sorted(k for k, v in (user.model_dump() if user else {}).items()
                     if v is not None)
     return out, locked
+
+
+class MeteorCandidate(BaseModel):
+    id: str
+    crop_jpeg: bytes = Field(b"", exclude=True, repr=False,
+                             description="sRGB JPEG crop around the streak")
+    length_px: float = Field(..., ge=0)
+    frames_present: int = Field(1, ge=1, description="Consecutive frames showing the streak")
+    straightness: float = Field(1.0, ge=0, le=1, description="1 = perfectly straight")
+    width_px: float = Field(2.0, ge=0)
+    peak_brightness: float = Field(0.5, ge=0, description="Peak display value, 0..1+")
+    brightness_profile: list[float] = Field(
+        [], description="Brightness sampled along the streak; flares suggest meteors, "
+                        "periodic blinks suggest aircraft strobes")
+    snr: float = Field(0.0, ge=0, description="Peak over the frame's noise (faint below ~5)")
+    taper: float = Field(0.0, ge=0, le=1, description="Ends fainter than the middle: ~0 for "
+                         "a uniform line (satellite), 0.3+ for a meteor")
+    radiant_offset_deg: float | None = Field(
+        None, ge=0, le=180, description="Angle between the streak and the direction away "
+                                        "from the shower radiant; small = shower member")
+    direction_ok: bool | None = Field(
+        None, description="The streak lies beyond its start as seen from the radiant (a "
+                          "shower meteor never crosses its radiant); null = unknown")
+    color_note: str = ""

@@ -481,7 +481,7 @@ def stack_sky_and_ground(frames: list[np.ndarray], sky_mask: np.ndarray | None,
 
     Registration is measured on whole frames, but each frame is warped strip by strip while
     stacking, so no registered copy of the sequence is ever held in memory. Frames may be
-    float16 (`lumora.ai.frames.load_compact`): each strip reads only the source rows its
+    float16 (`lumora.core.frames.load_compact`): each strip reads only the source rows its
     warp needs and converts them to float32.
 
     With a GPU `device` the downscale for registration, the warp and the stack all run on

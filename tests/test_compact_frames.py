@@ -1,7 +1,7 @@
 """Night sequences held as float16 in memory (owner decision 2026-12-15).
 
 Contract:
-- `lumora.ai.frames.load_compact(files)` decodes one file at a time and keeps each frame as
+- `lumora.core.frames.load_compact(files)` decodes one file at a time and keeps each frame as
   an H x W x 3 float16 array, so a sequence takes half the memory of float32 Frames; it
   returns the arrays and the source paths and refuses frames of different sizes.
 - Stacking (`combine`, `sky_mask_from_motion`, `stack_sky_and_ground`, `execute_astro`)
@@ -22,7 +22,7 @@ def _f16(frames):
 
 
 def test_load_compact_returns_float16_arrays_and_paths(tmp_path):
-    from lumora.ai.frames import load_compact, load_frames
+    from lumora.core.frames import load_compact, load_frames
     from lumora.core.io import write_linear_tiff
 
     frames, _ = night_sequence(n=3)
@@ -36,7 +36,7 @@ def test_load_compact_returns_float16_arrays_and_paths(tmp_path):
 
 
 def test_load_compact_refuses_mixed_sizes(tmp_path):
-    from lumora.ai.frames import load_compact
+    from lumora.core.frames import load_compact
     from lumora.core.io import write_linear_tiff
 
     a = write_linear_tiff(np.full((20, 30, 3), 0.1, np.float32), tmp_path / "a.tif")
@@ -78,7 +78,7 @@ def test_float16_sequence_halves_resident_memory():
 
 
 def test_stack_astro_tool_loads_compact_frames(tmp_path, monkeypatch):
-    import lumora.ai.frames as fr
+    import lumora.core.frames as fr
     from lumora.agent.tools import run_tool
     from lumora.core.io import write_linear_tiff
 

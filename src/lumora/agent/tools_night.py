@@ -38,8 +38,9 @@ class PrepareMilkyWayInput(BaseModel):
                         "reduce stars 0.3 when dense; nothing without a sky"))
 def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import load_frames, requests_root
     from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request
+    from lumora.ai.request import requests_root
+    from lumora.core.frames import load_frames
 
     img = load_frames([inp.input_path], half_size=True)[0].data
     req = build_milky_way_request(img, inp.prompt,
@@ -81,9 +82,9 @@ class ProcessMilkyWayInput(BaseModel):
                         "horizon and the prompt for the grading step.", "milky_way",
                         "rule plan"))
 def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
-    from lumora.ai.frames import load_frames
     from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request, execute_milky_way
     from lumora.ai.task import TaskError
+    from lumora.core.frames import load_frames
     from lumora.core.io import write_output
 
     mask_path = inp.mask_path
@@ -109,7 +110,7 @@ def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
         "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),
         "decided_by": by, "plan": plan.model_dump(), **layers["report"]}
     if inp.save_layers:
-        from lumora.ai.frames import save_mask
+        from lumora.core.frames import save_mask
 
         result["mask_path"] = str(save_mask(layers["mask"], out.with_name(
             f"{out.stem}_mask.png")))
@@ -151,7 +152,7 @@ class SeparateStarsInput(BaseModel):
       "stars their own brightness, saturation and reduction. Returns both paths and the "
       "share of the light in the star layer.", SeparateStarsInput, category="astro")
 def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
-    from lumora.ai.frames import load_frames
+    from lumora.core.frames import load_frames
     from lumora.core.io import write_output
     from lumora.single.stars import separate_stars
 
@@ -192,7 +193,8 @@ class PrepareBackgroundInput(BaseModel):
 def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.background import BACKGROUND_TASK, build_background_request
-    from lumora.ai.frames import load_frames, requests_root
+    from lumora.ai.request import requests_root
+    from lumora.core.frames import load_frames
 
     img = load_frames([inp.input_path], half_size=True)[0].data
     req = build_background_request(img, inp.prompt,
@@ -232,8 +234,8 @@ class RemoveBackgroundInput(BaseModel):
                         "background", "rule plan"))
 def remove_background_tool(inp: RemoveBackgroundInput) -> dict[str, Any]:
     from lumora.ai.background import BACKGROUND_TASK, build_background_request, execute_background
-    from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
+    from lumora.core.frames import load_frames
     from lumora.core.io import write_output
 
     mask_path = inp.mask_path
@@ -259,7 +261,7 @@ def remove_background_tool(inp: RemoveBackgroundInput) -> dict[str, Any]:
         "output_path": str(write_output(layers["result"], out, linear=inp.linear, source=src)),
         "decided_by": by, "plan": plan.model_dump(), **layers["report"]}
     if inp.save_layers:
-        from lumora.ai.frames import save_mask
+        from lumora.core.frames import save_mask
 
         result["mask_path"] = str(save_mask(layers["mask"], out.with_name(
             f"{out.stem}_mask.png")))
@@ -303,7 +305,7 @@ class PrepareEmissionInput(EmissionGuide):
 
 def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
     """(guide weight | None, guide source, sky mask | None) for an image of `shape`."""
-    from lumora.ai.frames import read_mask
+    from lumora.core.frames import read_mask
 
     guide = None
     if g.guide_source == "file":
@@ -337,7 +339,8 @@ def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
 def prepare_emission_tool(inp: PrepareEmissionInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.emission import EMISSION_TASK, build_emission_request
-    from lumora.ai.frames import load_frames, requests_root
+    from lumora.ai.request import requests_root
+    from lumora.core.frames import load_frames
 
     img = load_frames([inp.input_path], half_size=True)[0].data
     guide, source, sky = _emission_inputs(inp, img.shape[:2])
@@ -378,8 +381,8 @@ class EnhanceEmissionInput(EmissionGuide):
                         "off without a guide or below SNR 3, else 4"))
 def enhance_emission_tool(inp: EnhanceEmissionInput) -> dict[str, Any]:
     from lumora.ai.emission import EMISSION_TASK, EmissionPlan, build_emission_request
-    from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
+    from lumora.core.frames import load_frames
     from lumora.core.io import write_output
     from lumora.single.emission import enhance_emission
 

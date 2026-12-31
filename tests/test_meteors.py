@@ -197,7 +197,8 @@ def test_composite_meteors_rule_path(night, tmp_path):
 def test_a_wavering_meteor_does_not_blink():
     """Found on a real Perseid: three even ripples in one continuous line passed for strobes,
     and the hint kept its picture from the AI."""
-    from lumora.ai.meteor import METEOR_REVIEW, MeteorCandidate, MeteorReviewRequest, _blinks
+    from lumora.ai.meteor import METEOR_REVIEW, MeteorReviewRequest, _blinks
+    from lumora.multi.meteor_filters import MeteorCandidate
 
     prof = [0.1] * 8 + [0.5, 0.8, 0.6, 0.5, 0.8, 0.6, 0.5, 0.8, 0.5] + [0.1] * 8
     strobes = [0.1, 0.1, 0.1, 0.9] * 5
@@ -246,7 +247,7 @@ FAINT = [((800.0, 100.0), (818.0, 108.0)), ((3000.0, 300.0), (3016.0, 288.0)),
 
 
 def test_faint_short_streaks_found_at_full_resolution_and_lost_downscaled():
-    from lumora.ai.frames import downscale
+    from lumora.core.frames import downscale
 
     frames, mask = _wide_sequence()
     for p0, p1 in FAINT:  # SNR ~6 per pixel against the sensor noise

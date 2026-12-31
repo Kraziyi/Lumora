@@ -71,7 +71,7 @@ def prepare_film_grain(inp: PrepareFilmGrainInput) -> dict[str, Any]:
 
     from lumora.ai import external
     from lumora.ai.film_areas import FILM_AREAS_TASK, Sheets, build_film_areas_request
-    from lumora.ai.frames import requests_root
+    from lumora.ai.request import requests_root
     from lumora.filmdata import grain
     from lumora.filmdata.check import CLIPPED, FLAT
     from lumora.filmdata.library import names_in_use

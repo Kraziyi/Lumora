@@ -333,7 +333,7 @@ def _close_look(before: np.ndarray, after: np.ndarray, at: tuple[float, float]) 
     """The same place of both pictures side by side, enlarged."""
     import cv2
 
-    from lumora.ai.request import encode_jpeg
+    from lumora.core.frames import encode_jpeg
 
     h, w = after.shape[:2]
     side = min(round(CLOSE_PX * max(h, w) / SIDE), h, w)
@@ -351,10 +351,9 @@ def _close_look(before: np.ndarray, after: np.ndarray, at: tuple[float, float]) 
 
 def build_review_request(session, node_id: str | None = None, prompt: str | None = None
                          ) -> ReviewRequest:
-    from lumora.ai.frames import downscale
     from lumora.ai.plan import flatten
-    from lumora.ai.request import encode_jpeg
     from lumora.ai.session import _side_by_side
+    from lumora.core.frames import downscale, encode_jpeg
 
     n = session.node(node_id)
     after = session.display(n.params, SIDE)

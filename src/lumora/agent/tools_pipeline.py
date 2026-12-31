@@ -24,8 +24,8 @@ class PrepareNightSetsInput(BaseModel):
                         "by settings, brightness, detail, stars and whether the focus moved"))
 def prepare_night_sets_tool(inp: PrepareNightSetsInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import requests_root
     from lumora.ai.night_sets import NIGHT_SETS_TASK, build_night_sets_request, find_files
+    from lumora.ai.request import requests_root
 
     try:
         req, files = build_night_sets_request(find_files(inp.files), inp.prompt)

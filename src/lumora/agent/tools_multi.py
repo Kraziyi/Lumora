@@ -39,9 +39,10 @@ class PrepareHDRInput(BaseModel):
                                      "reference, deghost when motion is found"))
 def prepare_hdr_tool(inp: PrepareHDRInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import exif_exposures, load_frames, requests_root
     from lumora.ai.hdr import HDR_TASK, build_hdr_request
+    from lumora.ai.request import requests_root
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import exif_exposures, load_frames
 
     try:
         frames = load_frames(inp.files, half_size=True, calibration=_calibration(inp.calibration))
@@ -76,10 +77,10 @@ class MergeHDRInput(BaseModel):
       decision=Decision("Merge mode, reference frame, deghosting and frames to exclude.",
                         "hdr", "rule plan"))
 def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
-    from lumora.ai.frames import exif_exposures, load_frames
     from lumora.ai.hdr import HDR_TASK, build_hdr_request, execute_hdr
     from lumora.ai.task import TaskError
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import exif_exposures, load_frames
     from lumora.core.io import write_output
 
     try:
@@ -100,7 +101,7 @@ def merge_hdr_tool(inp: MergeHDRInput) -> dict[str, Any]:
             plan, by = _decide(HDR_TASK, req, inp.plan, inp.provider, inp.decided_by)
     except (TaskError, CalibrationError) as e:
         return {"rejected": True, "reason": str(e)}
-    from lumora.ai.checks import capture_merge
+    from lumora.multi.observe import capture_merge
 
     with capture_merge() as quality:
         out = execute_hdr([f.data for f in frames], exposures, plan, align=inp.align)
@@ -156,8 +157,9 @@ class PrepareFocusInput(PrepareFramesInput):
 def prepare_focus_tool(inp: PrepareFocusInput) -> dict[str, Any]:
     from lumora.ai import external
     from lumora.ai.focus import FOCUS_TASK, build_focus_request, load_areas
-    from lumora.ai.frames import load_frames, requests_root
+    from lumora.ai.request import requests_root
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import load_frames
     from lumora.multi.focus import FocusAreaError
 
     context: dict[str, Any] = {"files": [str(Path(f).resolve()) for f in inp.files],
@@ -206,9 +208,9 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
         execute_focus_areas,
         load_areas,
     )
-    from lumora.ai.frames import load_frames
     from lumora.ai.task import TaskError
     from lumora.core.calibrate import CalibrationError
+    from lumora.core.frames import load_frames
     from lumora.core.io import write_output
     from lumora.multi.focus import FocusAreaError
 
@@ -230,7 +232,7 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
             areas = load_areas(spec, frames[0].shape, len(frames)) if spec else None
             req = build_focus_request([f.data for f in frames], areas=areas)
             plan, by = _decide(FOCUS_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        from lumora.ai.checks import capture_merge
+        from lumora.multi.observe import capture_merge
 
         with capture_merge() as quality:
             data = [f.data for f in frames]
@@ -266,8 +268,9 @@ def stack_focus_tool(inp: StackFocusInput) -> dict[str, Any]:
                         "spherical; automatic crop"))
 def prepare_panorama_tool(inp: PrepareFramesInput) -> dict[str, Any]:
     from lumora.ai import external
-    from lumora.ai.frames import downscale, load_frames, requests_root
     from lumora.ai.panorama import PANORAMA_TASK, build_panorama_request
+    from lumora.ai.request import requests_root
+    from lumora.core.frames import downscale, load_frames
 
     frames = [downscale(f.data, 1600) for f in load_frames(inp.files, half_size=True)]
     try:
@@ -301,9 +304,9 @@ class StitchPanoramaInput(BaseModel):
       decision=Decision("Projection, frames to drop, wave correction, blend, exposure "
                         "compensation and crop.", "panorama", "rule plan"))
 def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
-    from lumora.ai.frames import load_frames, save_mask
     from lumora.ai.panorama import PANORAMA_TASK, build_panorama_request, execute_panorama
     from lumora.ai.task import TaskError
+    from lumora.core.frames import load_frames, save_mask
     from lumora.core.io import write_output
     from lumora.multi.panorama import PanoModel
 
@@ -325,7 +328,7 @@ def stitch_panorama_tool(inp: StitchPanoramaInput) -> dict[str, Any]:
             frames = [f.data for f in load_frames(files)]
             req, model = build_panorama_request(frames)
             plan, by = _decide(PANORAMA_TASK, req, inp.plan, inp.provider, inp.decided_by)
-        from lumora.ai.checks import capture_merge
+        from lumora.multi.observe import capture_merge
 
         with capture_merge() as quality:
             res = execute_panorama(frames, plan, model, scale=inp.scale)

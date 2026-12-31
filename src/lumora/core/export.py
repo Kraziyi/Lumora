@@ -90,7 +90,12 @@ BUILTIN = {
 
 def load_export_config(folder: Path | str | None = None) -> ExportConfig:
     """`[export]` of the user's config file with that of the photo folder on top."""
-    from lumora.ai.config import ConfigError, _merge, project_config_path, user_config_path
+    from lumora.core.config import (
+        ConfigError,
+        merge,
+        project_config_path,
+        user_config_path,
+    )
 
     data: dict[str, Any] = {"recipes": {k: r.model_dump() for k, r in BUILTIN.items()}}
     paths = [user_config_path()] + ([project_config_path(folder)] if folder is not None else [])
@@ -100,7 +105,7 @@ def load_export_config(folder: Path | str | None = None) -> ExportConfig:
                 found = tomllib.loads(path.read_text(encoding="utf-8")).get("export", {})
             except tomllib.TOMLDecodeError as e:
                 raise ConfigError(f"{path}: {e}") from e
-            data = _merge(data, found)
+            data = merge(data, found)
     try:
         return ExportConfig.model_validate(data)
     except ValidationError as e:
