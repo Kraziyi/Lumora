@@ -84,6 +84,7 @@ conversation (`get_task_spec`) and each image once (`images: auto`); see
 | `night_sets` | what every file of an evening is for: sky, land by focus position, darks, flats | done |
 | `astro_stack`, `star_trails`, `meteor_composite` | frames to reject, sky/ground split and horizon, rigid or wide-angle sky registration, gap filling and fade, which meteors to composite | done |
 | `framing` | straighten angle (from the measured horizon / verticals), perspective and crop box and aspect; fields you set by hand stay locked | done |
+| `film_grain` | which areas of a film scan are smooth enough to measure its grain | done |
 | `review` | final check before export: is the result better than the camera's picture, rims, bands, grain, grey or dull colour, and the corrections that repair it | done |
 | `caption` | title, caption and keywords, written into exports only after you agree | done |
 | `emission_nebulae` | optional H-alpha nebula strength (0 = off); boosts only the photo's own red signal, a survey only says where | done |
@@ -196,11 +197,13 @@ src/lumora/
   ai/         AI tasks, prepare/submit for external AIs, edit plans, edit sessions, checks, optional providers
   single/     renderer, rule-based auto grade, gradient removal, denoise, film
   masks/      mask interfaces and models
+  filmdata/   film library: versions of films, checks, choosing
   timelapse/  deflicker, holy grail, keyframes, ffmpeg export
   agent/      tool registry, MCP server
   engines/    external CLI wrappers
   accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
 docs/         architecture, AI core, tool reference, licence inventory
+film-data/    how to measure your film and add it to the library (CC0)
 tests/        synthetic inputs, property tests, golden-image regression (tests/golden)
 benchmarks/   speed, real-RAW quality and meteor detection benchmarks (photos stay local)
 ```
