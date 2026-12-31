@@ -64,7 +64,8 @@ def speckle_metrics(img: np.ndarray, params: EditParams,
     few = np.ascontiguousarray(img[::n, ::n], np.float32)
     params = params.model_copy(update={
         "geometry": GeometryParams(),
-        "effects": params.effects.model_copy(update={"grain": 0.0})})
+        "effects": params.effects.model_copy(update={"grain": 0.0}),
+        "film": params.film.model_copy(update={"grain": 0.0})})
 
     def show(p: EditParams) -> np.ndarray:
         return to_display(render(few, p, masks=masks, meta=meta)).astype(np.float32)

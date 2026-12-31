@@ -56,10 +56,18 @@ def parameter_guide() -> str:
     for section, allowed in ALLOWED_GLOBAL.items():
         ann = EditParams.model_fields[section].annotation
         lines += _guide(ann, section, allowed)
-    from lumora.single.film import STOCKS
+    from lumora.single.film import GRAINS, STOCKS
 
     lines.append("hsl bands: " + ", ".join(HSL_BANDS))
-    lines.append("film.stock ids: " + ", ".join(sorted(STOCKS)))
+    lines.append("film.stock ids: " + "; ".join(f"{k} = {v['about']}"
+                                                for k, v in sorted(STOCKS.items())))
+    lines.append("film.grain_film ids: " + "; ".join(
+        f"{k} = {v['about']} ({v['basis']})" for k, v in sorted(GRAINS.items())))
+    lines.append("film.grain and film.halation look the same in the preview as in the export "
+                 "seen at that size: grain hardly shows in a small preview, so judge it in an "
+                 "enlarged look (1 = the real strength of film.grain_film). "
+                 "For a real film look add film.softness 0.6-1 and keep detail.sharpen_amount "
+                 "low: crisp digital edges give the grain away as added.")
     lines.append("curve points are [input, output] pairs in display (sRGB-encoded) space, "
                  "0..1, monotone; [] means identity.")
     lines.append("Layer controls of a local edit: blend luminosity = change lightness only "

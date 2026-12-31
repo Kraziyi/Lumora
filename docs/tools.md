@@ -163,7 +163,8 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | meta | `guide` | how to process a kind of shot: fragment index, `query` (the person's words) → suggested ids, `ids` → ordered steps with tools, grading hints, pitfalls (see below) | — |
 | meta | `list_ai_tasks` | decisions that can be handed to an AI | — |
 | meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (read once per conversation, refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the original full schema, as does `lumora ai prepare --full`. Request folders retain both compact `schema.json` and `schema.full.json` | — |
-| meta | `list_film_stocks` | film simulation ids | — |
+| meta | `list_film_stocks` | film simulations: id → what it looks like (negatives, slide film, black and white) | — |
+| meta | `list_film_grains` | films whose grain can be added (`film.grain_film`), each measured on a real scan or estimated, with the source | — |
 | meta | `ai_config` | built-in model chain in order, whether previews may leave the machine, which config files apply; calls no model | — |
 | cull | `cull_scan` | group a folder (burst, near duplicate, bracket, focus stack, panorama, astro stack, timelapse, single) from time, exposure, how the view moves and whether focus travels; measure every photo (sharpness where it matters, motion blur, exposure, eyes open and smile per face, stars and clouds at night). Incremental; `use_ratings` takes existing XMP ratings as the person's locked choices | what an unsure group is / `grouping_review`, fallback: the rule's own guess |
 | cull | `prepare_grouping_review`, `review_grouping` | one small sheet per unsure group (or the `groups` you name); the answer sets each group's kind and survives a rescan | same |

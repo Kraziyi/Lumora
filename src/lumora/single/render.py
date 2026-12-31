@@ -166,7 +166,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     if params.film.stock or params.film.lut:
         from lumora.single.film import apply_film
 
-        out = apply_film(out, params.film.model_copy(update={"grain": 0, "halation": 0}))
+        out = apply_film(out, params.film.model_copy(update={"halation": 0.0}))
     return np.maximum(out, 0).astype(np.float32, copy=False)
 
 
@@ -262,8 +262,14 @@ def _late_halo(p: EditParams, h: int, w: int,
                 around += 3 * sigma + 2 * (sigma // 4) + 2
         widest = max(widest, around)
     px += widest
+    if p.film.softness > 0:
+        from lumora.single.film import SOFT, photo_side
+
+        px += int(np.ceil(4 * p.film.softness * SOFT * photo_side(h, w))) + 1
     if p.film.stock and p.film.halation > 0:
-        px += 3 * 12 + 8
+        from lumora.single.film import halation_px
+
+        px += 4 * halation_px(h, w) + 8
     px += _sharpen_px(p.detail)
     if p.retouch.skin_color_evening > 0:
         px += even_halo(diag)
@@ -405,7 +411,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     if p.film.stock or p.film.lut:
         from lumora.single.film import apply_film
 
-        film = backend.film(out, p.film, seed) if backend else apply_film(out, p.film, seed=seed)
+        film = backend.film(out, p.film) if backend else apply_film(out, p.film)
         out = protect_skin(out, film, masks, p.protect.skin)
     if feathers:
         out = protect_feathers(own, out, masks, feathers, hue=not p.mono.enabled)
@@ -414,6 +420,14 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     elif p.detail.sharpen_amount:
         out = sharpen(out, p.detail.sharpen_amount, p.detail.sharpen_radius,
                       p.detail.sharpen_masking)
+    if p.film.softness > 0:
+        from lumora.single.film import soften
+
+        out = soften(out, p.film)
+    if p.film.grain > 0:  # last: neither sharpened nor kept off protected skin
+        from lumora.single.film import add_grain
+
+        out = add_grain(out, p.film, seed)
     return np.maximum(out, 0).astype(np.float32, copy=False)
 
 

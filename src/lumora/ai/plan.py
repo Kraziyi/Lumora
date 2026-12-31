@@ -50,7 +50,8 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "deblur": {"amount"},
     "ground": {"clean", "debris"},
     "effects": None,
-    "film": {"stock", "strength", "grain", "halation"},
+    "film": {"stock", "strength", "grain", "grain_film", "halation",
+             "softness"},
 }
 ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail", "selective_color")
 
