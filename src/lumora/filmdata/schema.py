@@ -1,4 +1,5 @@
-"""File formats of the film data: one measurement (sent in) and one profile (built from many).
+"""File formats of the film data: one measurement (sent in) and one profile (the template
+of a film, computed from what the AI judged usable).
 
 A measurement holds readings, never fitted parameters: the model that turns readings into a
 film look can then change without asking anyone to scan again. Sizes are on the film (um,
@@ -118,7 +119,7 @@ class ThingReading(Strict):
 
 class LookPhoto(Strict):
     """What one finished photo says about tone and colour. One photo says little: its light
-    and subject are in it too. Many photos by several people leave what the film adds."""
+    and subject are in it too. Many different scenes leave what the film adds."""
 
     frame: int = Field(ge=0, le=99, description="File number in `sources`")
     medium: Literal["film", "digital"] = Field(
@@ -257,20 +258,45 @@ class FilmMeasurement(Strict):
 
 
 Grade = Literal["reference", "usable", "hint", "unusable"]
-Status = Literal["supported", "provisional", "one-person", "estimated"]
 
 
-class Merged(Strict):
-    """How well one property of a profile is known."""
+class Evidence(Strict):
+    """One measurement file and what the AI made of it for one reading."""
 
-    status: Status
-    grade: Grade
+    measurement: Sha256 = Field(description="SHA-256 of the file in submissions/")
+    grade: Grade = Field(description="As the check derives it")
+    weight: Share = Field(description="0 = looked at and left out")
+    left_out: list[Annotated[int, Field(ge=0, le=99)]] = Field(
+        default_factory=list, max_length=100, description="Photos or areas not used, by frame")
+    reason: Annotated[str, Field(min_length=1, max_length=400)]
+
+
+class Judged(Strict):
+    """How well one property of a template is known: the AI's judgement and what it rests on."""
+
+    confidence: Share = Field(description="That a photo of this film, scanned this way, looks "
+                                          "like this. Never above what the basis allows")
+    why: list[Annotated[str, Field(min_length=1, max_length=400)]] = Field(
+        min_length=1, max_length=12, description="Reasons for the confidence, weak points first")
+    basis: Literal["scans", "data-sheet"]
     contributors: int = Field(ge=0)
     rolls: int = Field(ge=0)
-    spread: Num | None = Field(None, ge=0, description="Robust relative spread between rolls")
-    measurements: list[Sha256] = Field(description="SHA-256 of the measurement files used")
-    held_out: list[Sha256] = Field(default_factory=list,
-                                   description="Files that disagree and wait for a person")
+    scenes: int = Field(ge=0, description="Different places or lights, not photos")
+    evidence: list[Evidence] = Field(max_length=200)
+
+    @model_validator(mode="after")
+    def _based(self) -> Judged:
+        if len({e.measurement for e in self.evidence}) != len(self.evidence):
+            raise ValueError("a measurement is listed twice in evidence")
+        if any(e.weight and e.grade == "unusable" for e in self.evidence):
+            raise ValueError("an unusable reading cannot have weight")
+        used = sum(e.weight > 0 for e in self.evidence)
+        if self.basis == "scans" and not (used and self.contributors and self.rolls
+                                          and self.scenes):
+            raise ValueError("basis scans needs a used measurement, contributor, roll and scene")
+        if self.contributors > self.rolls or self.rolls > max(used, 0):
+            raise ValueError("more contributors than rolls, or more rolls than used files")
+        return self
 
 
 class Offset(Strict):
@@ -290,42 +316,61 @@ class LookData(Strict):
     baseline: Short = Field(description="Digital photos it was compared with")
 
 
-class LookMerged(Merged):
-    photos: int = Field(ge=0)
-    scanners: int = Field(ge=0, description="Kinds of scan behind it: lab machines, or "
-                                            "inversion software of home scans")
+class LookTemplate(Judged):
+    photos: int = Field(ge=0, description="Photos used")
     data: LookData
 
 
-class GrainMerged(Merged):
+class GrainTemplate(Judged):
     data: list[LevelReading]
 
 
-class HalationMerged(Merged):
+class HalationTemplate(Judged):
     data: HalationReading
 
 
 class Variant(Strict):
-    """One way this film can look. Values are only merged inside a variant."""
+    """One way this film can look. Readings are only combined inside one."""
 
     id: Slug = Field(description="E.g. density, positive-noritsu, positive-noritsu-push1")
     route: Literal["density", "positive"]
-    scanner: Slug | None = Field(None, description="positive: lab machine or, for home "
-                                "scans, inversion software; null = over several kinds")
+    scanner: Slug = Field(description="Kind of scan: lab machine or, for home scans, inversion "
+                                      "software; 'unknown' is a kind of its own")
     process: Literal["C-41", "E-6", "ECN-2", "BW", "cross"]
     push_pull: Num = 0
-    look: LookMerged | None = None
-    grain: GrainMerged | None = None
-    halation: HalationMerged | None = None
+    look: LookTemplate | None = None
+    grain: GrainTemplate | None = None
+    halation: HalationTemplate | None = None
+
+
+class Revision(Strict):
+    """One change of a template, usually one pull request."""
+
+    revision: int = Field(ge=1)
+    contributor: Slug
+    ai_model: Short | None = None
+    changed: list[Slug] = Field(min_length=1, max_length=50, description="Ids of variants")
+    reason: Annotated[str, Field(min_length=1, max_length=1000)] = Field(
+        description="What new evidence or mistake the change rests on")
 
 
 class FilmProfile(Strict):
-    """What the renderer reads for one film. Built by a program, never edited by hand."""
+    """The template of one film: what the renderer reads. The AI decides what counts and how
+    sure it is; a program works out the numbers from that. They are never typed in."""
 
     format: Literal["lumora.film_profile/1"]
     stock: Slug
     built_with: Short
-    variants: list[Variant] = Field(min_length=1)
+    variants: list[Variant] = Field(min_length=1, max_length=50)
+    history: list[Revision] = Field(min_length=1, description="Oldest first")
+
+    @model_validator(mode="after")
+    def _numbered(self) -> FilmProfile:
+        if [r.revision for r in self.history] != list(range(1, len(self.history) + 1)):
+            raise ValueError("revisions count 1, 2, 3 ... without a gap")
+        if len({v.id for v in self.variants}) != len(self.variants):
+            raise ValueError("two variants have the same id")
+        return self
 
 
 def stocks() -> dict[str, dict[str, Any]]:

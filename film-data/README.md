@@ -1,14 +1,15 @@
 # Measure your film for Lumora
 
 You have film scans and an AI. Give your AI this page. The result is one small JSON file of
-numbers per roll. **Your photos stay on your computer.**
+numbers per roll, and from it a template for that film. **Your photos stay on your computer.**
 
 Design and reasons: [docs/film-data.md](../docs/film-data.md). Films we know:
 [stocks.json](../src/lumora/filmdata/stocks.json).
 
 > **Status:** grain can be measured now (`prepare_film_grain`, `submit_film_grain`). The tool
 > for tone and colour is being built (#303). Until then do not send tone and colour numbers
-> from a script of your own, they cannot be compared with others'.
+> from a script of your own, they cannot be compared with others'. The tool that makes
+> templates follows (#306); send measurements alone until then.
 
 ## What you need
 
@@ -22,14 +23,14 @@ Film you have **already shot and had scanned**. No chart, no special roll, no ne
 | Screenshots, photos from a chat app, photos you graded yourself | nothing useful |
 
 You need to know which film it is: from the edge print, the box, the lab's note, or because
-you are sure. **Ten photos or more** of one film make your files count as one vote for its
-colour; several rolls are better. The whole roll is better than the best pictures. Three
-people with ten photos each give a first look for a film, five a solid one.
+you are sure. **You alone are enough** to start a film's template. Ten photos or more, from at
+least three different places or lights, make it much better; the whole roll is better than the
+best pictures.
 
 It helps, and is never required: the scanner's name (ask the lab), and for scans you made
 yourself also the software that turned the negative into a picture, because that decides much
-of the colour. If you do not know, write that. Also some of your ordinary
-digital photos from the same trips, not graded.
+of the colour. If you do not know, write that. Also some of your ordinary digital photos from
+the same trips, not graded: they show what is your light and taste, and what is the film.
 
 ## Instructions for the AI
 
@@ -62,7 +63,13 @@ digital photos from the same trips, not graded.
    `lumora tool run check_film_measurement '{"path": "measurement.json"}'`
    Tell the person each grade and its reasons. Fix wrong facts, never facts that are true but
    lower a grade.
-7. **Send** it (below).
+7. **Make or improve the template** (when #306 is in). Read `profiles/<film id>.json` first if
+   it exists. Decide for each file and photo whether it says something about the film or only
+   about the scene, with a reason. Give a confidence, weak points first; the check refuses more
+   than the basis allows. Never type in a value: change a decision, and let the tool compute.
+   Rules for changing somebody else's template:
+   [Changing a template](../docs/film-data.md#changing-a-template).
+8. **Send** it (below).
 
 Never put in the file: photos or crops, file names, folder paths, places, people, camera
 serial numbers, a real name the person did not choose to publish.
@@ -88,11 +95,13 @@ is two files with the same `roll`.
 
 Two examples, both invented: [lab-tiff.json](examples/lab-tiff.json) (tone, colour and grain),
 [small-jpeg.json](examples/small-jpeg.json) (small files: tone and colour only).
+A template looks like this: [template.json](examples/template.json).
 
 ## Send it
 
-**Pull request:** add `film-data/submissions/<film id>/<date>-<handle>-<roll>.json` and nothing
-else. For a film missing from `stocks.json`, add its line too. CI checks the file.
+**Pull request:** add `film-data/submissions/<film id>/<date>-<handle>-<roll>.json`, and once
+#306 is in the new revision of `film-data/profiles/<film id>.json`. For a film missing from
+`stocks.json`, add its line too. In the text, say what changed in the template and why.
 
 **No git?** Open an issue with the
 [film measurement form](https://github.com/Kraziyi/Lumora/issues/new?template=film-measurement.yml)
@@ -100,10 +109,9 @@ and paste the JSON.
 
 ## What happens next
 
-Files for the same film, development and scanner are merged: median per person, then over
-people. Tone and colour are `provisional` from three people and `supported` from five; grain
-is `supported` when two agree. Before that, your own files still give you *your* roll's look.
-Profiles in [profiles/](profiles) are built by a program; do not edit them.
+The template carries your confidence and what it rests on, and people can use it with that
+remark. If somebody else has the same film later, their AI recomputes it from your numbers and
+theirs. Your measurement file stays as you sent it.
 
 ## Licence
 

@@ -62,7 +62,7 @@ def test_a_home_scan_of_a_negative_names_its_inversion_software():
     assert grades(slide)["look"] == "reference"
 
 
-def test_a_few_photos_are_not_a_vote():
+def test_a_few_photos_are_said_to_be_few():
     got = check(SMALL)["grades"]["look"]
     assert got["photos"] == 4
     assert any("10 photos" in w for w in got["why"])
@@ -146,20 +146,55 @@ def test_every_submission_and_profile_in_the_repo_is_valid():
         assert got["stock"] == path.parent.name
         assert got["stock"] in stocks()
     for path in (DATA / "profiles").glob("*.json"):
-        profile = FilmProfile.model_validate_json(path.read_text(encoding="utf-8"))
-        assert profile.stock == path.stem
+        got = check_measurement(path.read_text(encoding="utf-8"))
+        assert got["ok"] and got["stock"] == path.stem, (path, got)
 
 
-def test_a_profile_holds_what_merging_gives():
-    known = {"status": "supported", "grade": "usable", "contributors": 3, "rolls": 4,
-             "measurements": ["0" * 64]}
-    levels = [{"mean": lv["mean"], "bands": lv["bands"]}
-              for lv in FULL["measurements"]["grain"]["levels"]]
-    look = {"tones": [1.5] * 9, "cast": [[30, -1.0, 2.0], [80, 0.0, 1.0]],
-            "things": {"foliage": {"dL": 2, "da": -3, "db": 4}}, "baseline": "test"}
-    FilmProfile.model_validate({
-        "format": "lumora.film_profile/1", "stock": "example-negative-400",
-        "built_with": "test", "variants": [{
-            "id": "positive-noritsu", "route": "positive", "scanner": "noritsu",
-            "process": "C-41", "look": known | {"photos": 48, "scanners": 1, "data": look},
-            "grain": known | {"data": levels}}]})
+TEMPLATE = json.loads((DATA / "examples" / "template.json").read_text(encoding="utf-8"))
+
+
+def test_one_person_is_enough_for_a_template():
+    got = check(TEMPLATE)
+    assert got["ok"] and got["revision"] == 1
+    look = got["confidence"]["positive-noritsu.look"]
+    assert look == {"confidence": 0.45, "at_most": 0.5, "because": "1 contributor(s)"}
+
+
+L = "variants.0.look."
+
+
+@pytest.mark.parametrize(("changes", "at_most"), [
+    ({}, 0.5),
+    ({"photos": 6}, 0.3),
+    ({"scenes": 1}, 0.3),
+    ({"evidence.0.grade": "hint"}, 0.3),
+    ({"basis": "data-sheet"}, 0.3),
+])
+def test_a_template_cannot_claim_more_than_its_basis_allows(changes, at_most):
+    doc = TEMPLATE
+    for path, value in changes.items():
+        doc = changed(doc, L + path, value)
+    assert check(changed(doc, L + "confidence", at_most))["ok"]
+    got = check(changed(doc, L + "confidence", at_most + 0.05))
+    assert not got["ok"] and "positive-noritsu.look" in got["errors"][0]
+
+
+def test_more_people_allow_more_confidence():
+    doc = copy.deepcopy(TEMPLATE)
+    look = doc["variants"][0]["look"]
+    look["evidence"].append(look["evidence"][0] | {"measurement": "1" * 64})
+    look |= {"contributors": 2, "rolls": 2, "confidence": 0.7}
+    assert check(doc)["ok"]
+
+
+@pytest.mark.parametrize(("path", "value"), [
+    (L + "why", []),
+    (L + "evidence.0.reason", ""),
+    (L + "evidence.0.weight", 0),  # nothing left to rest on
+    (L + "evidence.0.grade", "unusable"),
+    (L + "contributors", 3),  # more people than rolls
+    ("history.0.revision", 2),
+    ("history", []),
+])
+def test_a_template_without_its_reasons_is_refused(path, value):
+    assert not check(changed(TEMPLATE, path, value))["ok"]

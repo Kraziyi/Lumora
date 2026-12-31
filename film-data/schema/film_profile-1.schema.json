@@ -57,20 +57,18 @@
    "title": "Band",
    "type": "object"
   },
-  "GrainMerged": {
+  "Evidence": {
    "additionalProperties": false,
+   "description": "One measurement file and what the AI made of it for one reading.",
    "properties": {
-    "status": {
-     "enum": [
-      "supported",
-      "provisional",
-      "one-person",
-      "estimated"
-     ],
-     "title": "Status",
+    "measurement": {
+     "description": "SHA-256 of the file in submissions/",
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Measurement",
      "type": "string"
     },
     "grade": {
+     "description": "As the check derives it",
      "enum": [
       "reference",
       "usable",
@@ -78,6 +76,70 @@
       "unusable"
      ],
      "title": "Grade",
+     "type": "string"
+    },
+    "weight": {
+     "description": "0 = looked at and left out",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Weight",
+     "type": "number"
+    },
+    "left_out": {
+     "description": "Photos or areas not used, by frame",
+     "items": {
+      "maximum": 99,
+      "minimum": 0,
+      "type": "integer"
+     },
+     "maxItems": 100,
+     "title": "Left Out",
+     "type": "array"
+    },
+    "reason": {
+     "maxLength": 400,
+     "minLength": 1,
+     "title": "Reason",
+     "type": "string"
+    }
+   },
+   "required": [
+    "measurement",
+    "grade",
+    "weight",
+    "reason"
+   ],
+   "title": "Evidence",
+   "type": "object"
+  },
+  "GrainTemplate": {
+   "additionalProperties": false,
+   "properties": {
+    "confidence": {
+     "description": "That a photo of this film, scanned this way, looks like this. Never above what the basis allows",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Confidence",
+     "type": "number"
+    },
+    "why": {
+     "description": "Reasons for the confidence, weak points first",
+     "items": {
+      "maxLength": 400,
+      "minLength": 1,
+      "type": "string"
+     },
+     "maxItems": 12,
+     "minItems": 1,
+     "title": "Why",
+     "type": "array"
+    },
+    "basis": {
+     "enum": [
+      "scans",
+      "data-sheet"
+     ],
+     "title": "Basis",
      "type": "string"
     },
     "contributors": {
@@ -90,36 +152,18 @@
      "title": "Rolls",
      "type": "integer"
     },
-    "spread": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Robust relative spread between rolls",
-     "title": "Spread"
+    "scenes": {
+     "description": "Different places or lights, not photos",
+     "minimum": 0,
+     "title": "Scenes",
+     "type": "integer"
     },
-    "measurements": {
-     "description": "SHA-256 of the measurement files used",
+    "evidence": {
      "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
+      "$ref": "#/$defs/Evidence"
      },
-     "title": "Measurements",
-     "type": "array"
-    },
-    "held_out": {
-     "description": "Files that disagree and wait for a person",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Held Out",
+     "maxItems": 200,
+     "title": "Evidence",
      "type": "array"
     },
     "data": {
@@ -131,94 +175,16 @@
     }
    },
    "required": [
-    "status",
-    "grade",
+    "confidence",
+    "why",
+    "basis",
     "contributors",
     "rolls",
-    "measurements",
+    "scenes",
+    "evidence",
     "data"
    ],
-   "title": "GrainMerged",
-   "type": "object"
-  },
-  "HalationMerged": {
-   "additionalProperties": false,
-   "properties": {
-    "status": {
-     "enum": [
-      "supported",
-      "provisional",
-      "one-person",
-      "estimated"
-     ],
-     "title": "Status",
-     "type": "string"
-    },
-    "grade": {
-     "enum": [
-      "reference",
-      "usable",
-      "hint",
-      "unusable"
-     ],
-     "title": "Grade",
-     "type": "string"
-    },
-    "contributors": {
-     "minimum": 0,
-     "title": "Contributors",
-     "type": "integer"
-    },
-    "rolls": {
-     "minimum": 0,
-     "title": "Rolls",
-     "type": "integer"
-    },
-    "spread": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Robust relative spread between rolls",
-     "title": "Spread"
-    },
-    "measurements": {
-     "description": "SHA-256 of the measurement files used",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Measurements",
-     "type": "array"
-    },
-    "held_out": {
-     "description": "Files that disagree and wait for a person",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Held Out",
-     "type": "array"
-    },
-    "data": {
-     "$ref": "#/$defs/HalationReading"
-    }
-   },
-   "required": [
-    "status",
-    "grade",
-    "contributors",
-    "rolls",
-    "measurements",
-    "data"
-   ],
-   "title": "HalationMerged",
+   "title": "GrainTemplate",
    "type": "object"
   },
   "HalationReading": {
@@ -259,6 +225,77 @@
     "glow"
    ],
    "title": "HalationReading",
+   "type": "object"
+  },
+  "HalationTemplate": {
+   "additionalProperties": false,
+   "properties": {
+    "confidence": {
+     "description": "That a photo of this film, scanned this way, looks like this. Never above what the basis allows",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Confidence",
+     "type": "number"
+    },
+    "why": {
+     "description": "Reasons for the confidence, weak points first",
+     "items": {
+      "maxLength": 400,
+      "minLength": 1,
+      "type": "string"
+     },
+     "maxItems": 12,
+     "minItems": 1,
+     "title": "Why",
+     "type": "array"
+    },
+    "basis": {
+     "enum": [
+      "scans",
+      "data-sheet"
+     ],
+     "title": "Basis",
+     "type": "string"
+    },
+    "contributors": {
+     "minimum": 0,
+     "title": "Contributors",
+     "type": "integer"
+    },
+    "rolls": {
+     "minimum": 0,
+     "title": "Rolls",
+     "type": "integer"
+    },
+    "scenes": {
+     "description": "Different places or lights, not photos",
+     "minimum": 0,
+     "title": "Scenes",
+     "type": "integer"
+    },
+    "evidence": {
+     "items": {
+      "$ref": "#/$defs/Evidence"
+     },
+     "maxItems": 200,
+     "title": "Evidence",
+     "type": "array"
+    },
+    "data": {
+     "$ref": "#/$defs/HalationReading"
+    }
+   },
+   "required": [
+    "confidence",
+    "why",
+    "basis",
+    "contributors",
+    "rolls",
+    "scenes",
+    "evidence",
+    "data"
+   ],
+   "title": "HalationTemplate",
    "type": "object"
   },
   "LevelReading": {
@@ -380,27 +417,34 @@
    "title": "LookData",
    "type": "object"
   },
-  "LookMerged": {
+  "LookTemplate": {
    "additionalProperties": false,
    "properties": {
-    "status": {
-     "enum": [
-      "supported",
-      "provisional",
-      "one-person",
-      "estimated"
-     ],
-     "title": "Status",
-     "type": "string"
+    "confidence": {
+     "description": "That a photo of this film, scanned this way, looks like this. Never above what the basis allows",
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Confidence",
+     "type": "number"
     },
-    "grade": {
+    "why": {
+     "description": "Reasons for the confidence, weak points first",
+     "items": {
+      "maxLength": 400,
+      "minLength": 1,
+      "type": "string"
+     },
+     "maxItems": 12,
+     "minItems": 1,
+     "title": "Why",
+     "type": "array"
+    },
+    "basis": {
      "enum": [
-      "reference",
-      "usable",
-      "hint",
-      "unusable"
+      "scans",
+      "data-sheet"
      ],
-     "title": "Grade",
+     "title": "Basis",
      "type": "string"
     },
     "contributors": {
@@ -413,47 +457,24 @@
      "title": "Rolls",
      "type": "integer"
     },
-    "spread": {
-     "anyOf": [
-      {
-       "minimum": 0,
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "Robust relative spread between rolls",
-     "title": "Spread"
+    "scenes": {
+     "description": "Different places or lights, not photos",
+     "minimum": 0,
+     "title": "Scenes",
+     "type": "integer"
     },
-    "measurements": {
-     "description": "SHA-256 of the measurement files used",
+    "evidence": {
      "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
+      "$ref": "#/$defs/Evidence"
      },
-     "title": "Measurements",
-     "type": "array"
-    },
-    "held_out": {
-     "description": "Files that disagree and wait for a person",
-     "items": {
-      "pattern": "^[0-9a-f]{64}$",
-      "type": "string"
-     },
-     "title": "Held Out",
+     "maxItems": 200,
+     "title": "Evidence",
      "type": "array"
     },
     "photos": {
+     "description": "Photos used",
      "minimum": 0,
      "title": "Photos",
-     "type": "integer"
-    },
-    "scanners": {
-     "description": "Kinds of scan behind it: lab machines, or inversion software of home scans",
-     "minimum": 0,
-     "title": "Scanners",
      "type": "integer"
     },
     "data": {
@@ -461,16 +482,17 @@
     }
    },
    "required": [
-    "status",
-    "grade",
+    "confidence",
+    "why",
+    "basis",
     "contributors",
     "rolls",
-    "measurements",
+    "scenes",
+    "evidence",
     "photos",
-    "scanners",
     "data"
    ],
-   "title": "LookMerged",
+   "title": "LookTemplate",
    "type": "object"
   },
   "Offset": {
@@ -504,9 +526,66 @@
    "title": "Offset",
    "type": "object"
   },
+  "Revision": {
+   "additionalProperties": false,
+   "description": "One change of a template, usually one pull request.",
+   "properties": {
+    "revision": {
+     "minimum": 1,
+     "title": "Revision",
+     "type": "integer"
+    },
+    "contributor": {
+     "maxLength": 64,
+     "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+     "title": "Contributor",
+     "type": "string"
+    },
+    "ai_model": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Ai Model"
+    },
+    "changed": {
+     "description": "Ids of variants",
+     "items": {
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "type": "string"
+     },
+     "maxItems": 50,
+     "minItems": 1,
+     "title": "Changed",
+     "type": "array"
+    },
+    "reason": {
+     "description": "What new evidence or mistake the change rests on",
+     "maxLength": 1000,
+     "minLength": 1,
+     "title": "Reason",
+     "type": "string"
+    }
+   },
+   "required": [
+    "revision",
+    "contributor",
+    "changed",
+    "reason"
+   ],
+   "title": "Revision",
+   "type": "object"
+  },
   "Variant": {
    "additionalProperties": false,
-   "description": "One way this film can look. Values are only merged inside a variant.",
+   "description": "One way this film can look. Readings are only combined inside one.",
    "properties": {
     "id": {
      "description": "E.g. density, positive-noritsu, positive-noritsu-push1",
@@ -524,19 +603,11 @@
      "type": "string"
     },
     "scanner": {
-     "anyOf": [
-      {
-       "maxLength": 64,
-       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "description": "positive: lab machine or, for home scans, inversion software; null = over several kinds",
-     "title": "Scanner"
+     "description": "Kind of scan: lab machine or, for home scans, inversion software; 'unknown' is a kind of its own",
+     "maxLength": 64,
+     "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+     "title": "Scanner",
+     "type": "string"
     },
     "process": {
      "enum": [
@@ -557,7 +628,7 @@
     "look": {
      "anyOf": [
       {
-       "$ref": "#/$defs/LookMerged"
+       "$ref": "#/$defs/LookTemplate"
       },
       {
        "type": "null"
@@ -568,7 +639,7 @@
     "grain": {
      "anyOf": [
       {
-       "$ref": "#/$defs/GrainMerged"
+       "$ref": "#/$defs/GrainTemplate"
       },
       {
        "type": "null"
@@ -579,7 +650,7 @@
     "halation": {
      "anyOf": [
       {
-       "$ref": "#/$defs/HalationMerged"
+       "$ref": "#/$defs/HalationTemplate"
       },
       {
        "type": "null"
@@ -591,6 +662,7 @@
    "required": [
     "id",
     "route",
+    "scanner",
     "process"
    ],
    "title": "Variant",
@@ -598,7 +670,7 @@
   }
  },
  "additionalProperties": false,
- "description": "What the renderer reads for one film. Built by a program, never edited by hand.",
+ "description": "The template of one film: what the renderer reads. The AI decides what counts and how\nsure it is; a program works out the numbers from that. They are never typed in.",
  "properties": {
   "format": {
    "const": "lumora.film_profile/1",
@@ -620,8 +692,18 @@
    "items": {
     "$ref": "#/$defs/Variant"
    },
+   "maxItems": 50,
    "minItems": 1,
    "title": "Variants",
+   "type": "array"
+  },
+  "history": {
+   "description": "Oldest first",
+   "items": {
+    "$ref": "#/$defs/Revision"
+   },
+   "minItems": 1,
+   "title": "History",
    "type": "array"
   }
  },
@@ -629,7 +711,8 @@
   "format",
   "stock",
   "built_with",
-  "variants"
+  "variants",
+  "history"
  ],
  "title": "FilmProfile",
  "type": "object"

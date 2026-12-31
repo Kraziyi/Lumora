@@ -21,7 +21,8 @@ class FilmMeasurementInput(BaseModel):
 
 @tool("check_film_measurement", "Grade film data. Checks a measurement before it is "
       "sent in (film-data/README.md): is it valid, and how far can each number be trusted, "
-      "with the reasons.", FilmMeasurementInput, category="meta")
+      "with the reasons. Also checks a film template (film-data/profiles).",
+      FilmMeasurementInput, category="meta")
 def check_film_measurement(inp: FilmMeasurementInput) -> dict[str, Any]:
     from lumora.filmdata import check_measurement
 

@@ -381,7 +381,7 @@
   },
   "LookPhoto": {
    "additionalProperties": false,
-   "description": "What one finished photo says about tone and colour. One photo says little: its light\nand subject are in it too. Many photos by several people leave what the film adds.",
+   "description": "What one finished photo says about tone and colour. One photo says little: its light\nand subject are in it too. Many different scenes leave what the film adds.",
    "properties": {
     "frame": {
      "description": "File number in `sources`",
