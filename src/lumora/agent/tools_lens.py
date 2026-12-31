@@ -23,6 +23,9 @@ class LensProfileInput(BaseModel):
       "Cameras already correct most JPEGs: check that straight lines are bent before adding a "
       "profile to one.", LensProfileInput, category="single")
 def lens_profile_tool(inp: LensProfileInput) -> dict[str, Any]:
+    """Correct distortion, corner darkening and lateral colour with the lens's measured profile
+    (lensfun, `lens` extra), found by camera, lens, focal length and aperture; `lens` names it
+    when EXIF does not, `remove` takes it off; `note` says what was done or why nothing was."""
     from lumora.ai.session import EditSession
     from lumora.single import lens_profile
 
@@ -48,6 +51,8 @@ def lens_profile_tool(inp: LensProfileInput) -> dict[str, Any]:
 @tool("measure_fringing", "Measure purple/green fringes along high-contrast edges: share of "
       "edges, strength and the worst places. Measurement only.", ImageInput, category="single")
 def measure_fringing_tool(inp: ImageInput) -> dict[str, Any]:
+    """Purple and green fringes along high-contrast edges: share of edges, chroma, worst
+    places; measures only."""
     from lumora.ai.session import EditSession
     from lumora.single.defringe import measure_fringing
 
@@ -69,6 +74,8 @@ class PrepareDefringeInput(BaseModel):
       "enlarged looks at the worst edges. Decide, then call submit_defringe.",
       PrepareDefringeInput, category="ai", decision=_DECISION)
 def prepare_defringe_tool(inp: PrepareDefringeInput) -> dict[str, Any]:
+    """Prepare a decision on colour fringes: the measurement and enlarged looks at the worst
+    edges."""
     from lumora.ai import external
     from lumora.ai.fringing import prepare_defringe
 
@@ -85,6 +92,7 @@ class SubmitDefringeInput(BaseModel):
 @tool("submit_defringe", "Submit the plan for a prepare_defringe request; recorded in the edit "
       "history.", SubmitDefringeInput, category="ai")
 def submit_defringe_tool(inp: SubmitDefringeInput) -> dict[str, Any]:
+    """Submit a defringe plan; recorded as a state."""
     from lumora.ai.fringing import submit_defringe
     from lumora.ai.task import TaskError
 
@@ -108,6 +116,7 @@ class AutoDefringeInput(BaseModel):
       "built-in provider chain, or the rule.", AutoDefringeInput, category="ai",
       decision=_DECISION)
 def auto_defringe_tool(inp: AutoDefringeInput) -> dict[str, Any]:
+    """Defringe in one step from a given plan, a built-in provider or the rule."""
     from lumora.ai.fringing import auto_defringe
     from lumora.ai.task import TaskError
 

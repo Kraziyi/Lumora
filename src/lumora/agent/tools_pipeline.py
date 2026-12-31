@@ -23,6 +23,8 @@ class PrepareNightSetsInput(BaseModel):
                         "and flats, and which are left out.", "night_sets",
                         "by settings, brightness, detail, stars and whether the focus moved"))
 def prepare_night_sets_tool(inp: PrepareNightSetsInput) -> dict[str, Any]:
+    """Prepare sorting an evening's files for `run_pipeline` `night_landscape`: contact sheet
+    and per frame time, settings, brightness, detail, stars, whether the focus moved."""
     from lumora.ai import external
     from lumora.ai.night_sets import NIGHT_SETS_TASK, build_night_sets_request, find_files
     from lumora.ai.request import requests_root
@@ -38,7 +40,8 @@ def prepare_night_sets_tool(inp: PrepareNightSetsInput) -> dict[str, Any]:
 
 class RunPipelineInput(BaseModel):
     recipe: Literal["hdr", "focus", "panorama", "milky_way", "night_panorama", "star_trails",
-                    "night_landscape"]
+                    "night_landscape"] = Field(description=(
+        "Which chain of steps"))
     files: list[str] = Field(..., description="night_landscape also takes folders")
     output_path: str = Field(..., description="Linear .tif, ready for prepare_edit")
     plans: dict[str, dict[str, Any]] | None = Field(
@@ -57,6 +60,11 @@ class RunPipelineInput(BaseModel):
       "look at the picture only when `warnings` is not empty. In review mode an unsure step "
       "returns status paused with a request for that step.", RunPipelineInput, category="multi")
 def run_pipeline_tool(inp: RunPipelineInput) -> dict[str, Any]:
+    """The technical steps of a multi-image job in one call: `hdr`, `focus`, `panorama`,
+    `milky_way` (stack, light pollution, sky clean-up), `night_panorama`, `star_trails`,
+    `night_landscape` (all files of an evening, see below); writes a linear TIFF ready for
+    `prepare_edit`. Reports per step who decided, confidence and checks; an image only when
+    something fired. `plans` gives your plan for single steps."""
     from lumora.ai.pipeline import run_pipeline
     from lumora.ai.task import TaskError
 

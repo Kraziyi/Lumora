@@ -37,6 +37,9 @@ class PrepareMilkyWayInput(BaseModel):
                         "remove gradient above 10 %; remove 70 % of a dome above 25 %; "
                         "reduce stars 0.3 when dense; nothing without a sky"))
 def prepare_milky_way_tool(inp: PrepareMilkyWayInput) -> dict[str, Any]:
+    """Prepare a Milky Way decision: stretched photo with detected sky in red + the background
+    to be subtracted, gradient strength (% of sky brightness), horizon dome strength
+    `glow_pct`, `sky_source` (auto / all_sky / none), star count / density / FWHM."""
     from lumora.ai import external
     from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request
     from lumora.ai.request import requests_root
@@ -82,6 +85,20 @@ class ProcessMilkyWayInput(BaseModel):
                         "horizon and the prompt for the grading step.", "milky_way",
                         "rule plan"))
 def process_milky_way_tool(inp: ProcessMilkyWayInput) -> dict[str, Any]:
+    """Sky only (#77): sky from the plan's horizon or detected (stars + brightness, per
+    column); removes the local dome first (anisotropic model, smoothed treeline, cubic
+    natural-sky fit by height, subtracted in the dome's own colour), then the overall gradient
+    (robust polynomial), optional star reduction: all stars equally, or with
+    `keep_bright_stars` > 0 (0..0.2 of detected stars, typically 0.01) the brightest stay as
+    they are with a smooth falloff and the rest dim by `star_reduction`, only within each
+    star's footprint (scaled by brightness and measured FWHM); sky between stars is
+    bit-identical (part of #95). Optional `soft_star_glow` diffuses compact stars ranked by
+    flux. Set `glow_strength`, `small_star_fade`, `bright_fraction`, `taper` and
+    `flux_preserving` in the plan. Default off. The feather goes only into the ground, scaled
+    by sky fraction; ground beyond it is bit-identical; with no sky found nothing changes and
+    `warnings` says so. Returns `sky`, `foreground` (mean change %, chroma shift),
+    `star_reduction`, `warnings`, optional background/star/mask layers, and `next`:
+    `prepare_edit` with the plan's prompt."""
     from lumora.ai.milky_way import MILKY_WAY_TASK, build_milky_way_request, execute_milky_way
     from lumora.ai.task import TaskError
     from lumora.core.frames import load_frames
@@ -152,6 +169,12 @@ class SeparateStarsInput(BaseModel):
       "stars their own brightness, saturation and reduction. Returns both paths and the "
       "share of the light in the star layer.", SeparateStarsInput, category="astro")
 def separate_stars_tool(inp: SeparateStarsInput) -> dict[str, Any]:
+    """Star separation (#65): classic white top-hat (no model) splits a night image into
+    starless + stars, starless + stars == input; for viewing or exporting layers. To grade
+    nebulae without touching stars, set `stars.separate` in the edit (`prepare_edit` /
+    `submit_edit`): colour, HSL, grading and local adjustments then act on the starless layer,
+    stars follow global tone and curve with their own `brightness`, `saturation`, `reduction`,
+    and are added back. Returns both layer paths and the stars' share of light."""
     from lumora.core.frames import load_frames
     from lumora.core.io import write_output
     from lumora.single.stars import separate_stars
@@ -191,6 +214,10 @@ class PrepareBackgroundInput(BaseModel):
                         "remove above 10 % residual; no vignetting division; nothing "
                         "without a sky"))
 def prepare_background_tool(inp: PrepareBackgroundInput) -> dict[str, Any]:
+    """Prepare a background extraction decision (#64) for any linear night image
+    (`stack_astro`, `stitch_panorama`, `composite_meteors` outputs): stretched image with
+    sampled sky in red + the surface to subtract, `residual_pct`, `vignette_estimate_pct`, sky
+    fraction, empty-border fraction (panoramas); optional sky `mask_path`."""
     from lumora.ai import external
     from lumora.ai.background import BACKGROUND_TASK, build_background_request
     from lumora.ai.request import requests_root
@@ -233,6 +260,15 @@ class RemoveBackgroundInput(BaseModel):
                         "divide out, areas never sampled, smoothness, horizon.",
                         "background", "rule plan"))
 def remove_background_tool(inp: RemoveBackgroundInput) -> dict[str, Any]:
+    """Sky only: the sky is cut into a grid; each cell takes a star-rejected median (empty
+    borders, ground and excluded polygons are not sampled); cells clearly above their
+    neighbours (small nebulae, bright clouds) are replaced from neighbours; lightly smoothed,
+    linearly extrapolated to the corners and bicubically upscaled, so it follows a dome into a
+    corner. Vignetting is a separate multiplicative term (cos⁴ radial, robust lower-envelope
+    fit per radius; corner domes are not vignetting), divided before subtracting. Ground beyond
+    the feather and empty borders are bit-identical. Returns `residual_gradient_pct`
+    before/after, `vignette_pct` removed, `warnings`; `save_layers` writes `<out>_background`
+    and `<out>_mask.png`."""
     from lumora.ai.background import BACKGROUND_TASK, build_background_request, execute_background
     from lumora.ai.task import TaskError
     from lumora.core.frames import load_frames
@@ -337,6 +373,9 @@ def _emission_inputs(g: EmissionGuide, shape: tuple[int, int]):
       decision=Decision("H-alpha strength (0 = off .. 8).", "emission_nebulae",
                         "off without a guide or below SNR 3, else 4"))
 def prepare_emission_tool(inp: PrepareEmissionInput) -> dict[str, Any]:
+    """Prepare an H-alpha decision (optional, off by default): stretched photo + denoised
+    red-excess map (inside the guide only), its `snr`, guide source (none / file / survey),
+    continuum fit R = aG + bB + c."""
     from lumora.ai import external
     from lumora.ai.emission import EMISSION_TASK, build_emission_request
     from lumora.ai.request import requests_root
@@ -380,6 +419,16 @@ class EnhanceEmissionInput(EmissionGuide):
       decision=Decision("H-alpha strength (0 = off .. 8).", "emission_nebulae",
                         "off without a guide or below SNR 3, else 4"))
 def enhance_emission_tool(inp: EnhanceEmissionInput) -> dict[str, Any]:
+    """Boost only the photo's own red excess (#84): continuum fitted on a ~1/4-size starless
+    proxy by noise-whitened total least squares (warm nebulae, light pollution and residual
+    domes go to 0), denoise radius grows with strength, weighted by the guide, sky mask
+    (`mask_path` or `horizon`) and a height gate (`exclude_low`); added to R with a little G/B
+    (deep red, not magenta/orange). The guide only says where: survey data (e.g. Finkbeiner
+    2003, user-downloaded, HEALPix NESTED galactic, `.npy` or `.fits`) is reprojected with a
+    plate solution (`plate`) into a 0..1 weight and never written into pixels. Use after
+    `process_milky_way`, before grading and meteor compositing. Returns strength, `snr`,
+    `clip_pct` per channel, hue of the boost, `warnings` (strength > 6.5 or beyond the SNR
+    looks painted); optional added layer."""
     from lumora.ai.emission import EMISSION_TASK, EmissionPlan, build_emission_request
     from lumora.ai.task import TaskError
     from lumora.core.frames import load_frames

@@ -35,6 +35,42 @@ class Decision:
     fallback: str = ""  # deterministic default when nobody decides
 
 
+# Arguments that mean the same in every tool that has them. A tool's own description of one
+# wins. They are part of what list_tools returns, not of what an MCP client reads at the start.
+COMMON_ARGUMENTS = {
+    "input_path": "The photo",
+    "files": "The photos, in shooting order where that matters",
+    "folder": "The folder of photos",
+    "output_path": "The file to write; its ending chooses the format",
+    "output_dir": "The folder to write into",
+    "request": "The request folder that the prepare_ tool returned",
+    "plan": "The answer to the request, in the form of its answer schema; null = the rules "
+            "decide",
+    "decided_by": "Who answered, e.g. the model's name; kept in the history",
+    "provider": "Let this built-in model decide instead, see ai_config",
+    "prompt": "The person's wish in their own words",
+    "node": "A state of the edit, e.g. n3 (edit_log lists them)",
+    "note": "A remark kept with the state",
+    "strength": "0..1: how much of the plan is applied",
+    "max_side": "Longest side of the picture in px",
+    "linear": "Write linear light for further steps; false = a finished-looking picture",
+    "preview": "Also write a small JPEG to look at",
+    "save_layers": "Also write the parts as files of their own",
+    "device": "cpu, cuda or mps; null = the GPU when there is one",
+    "unlock": "Release these fields instead",
+    "locked": "Fields that must stay as they are",
+    "review_request": "The request folder of the review step",
+    "sharpen_amount": "Strength of the output sharpening",
+    "names": "Tools to describe in full",
+    "category": "All tools of a category in full, e.g. astro",
+    "ids": "Guide fragments to read, from the index or a query",
+    "query": "The person's words; finds guide fragments and jobs",
+    "genre_hint": "What kind of photo it is, when the person said so, e.g. landscape",
+    "n_variants": "How many looks, for kind variants",
+    "lock": "Keep the AI from changing these fields later",
+}
+
+
 @dataclass
 class Tool:
     name: str
@@ -48,7 +84,15 @@ class Tool:
 
     def schema(self) -> dict[str, Any]:
         return {"name": self.name, "description": self.description,
-                "input_schema": self.input_model.model_json_schema()}
+                "input_schema": self.input_schema()}
+
+    def input_schema(self) -> dict[str, Any]:
+        """The arguments as a JSON schema, each with a description."""
+        schema = self.input_model.model_json_schema()
+        for name, prop in schema.get("properties", {}).items():
+            if name in COMMON_ARGUMENTS:
+                prop.setdefault("description", COMMON_ARGUMENTS[name])
+        return schema
 
     def info(self) -> dict[str, Any]:
         return {**self.schema(), "category": self.category, "destructive": self.destructive,

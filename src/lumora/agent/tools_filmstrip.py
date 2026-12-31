@@ -20,18 +20,20 @@ class FilmStripInput(BaseModel):
     rows: int = Field(2, ge=1, le=12, description="Number of strips; photos are shared evenly")
     strength: float = Field(1.0, ge=0, le=1, description=(
         "Of the film look; 0 keeps the photos as they are and only prints the edge"))
-    grain: float = Field(0.0, ge=0, le=1)
-    halation: float = Field(0.0, ge=0, le=1)
+    grain: float = Field(0.0, ge=0, le=1, description="Film grain, 1 = as in a lab scan")
+    halation: float = Field(0.0, ge=0, le=1, description="Red glow round bright lights")
     fit: Literal["whole", "crop"] = Field("whole", description=(
         "whole: every photo keeps its shape. crop: the middle, in 3:2 like a real frame"))
     edge_text: str | None = Field(None, max_length=24, pattern=r"^[ -~]*$", description=(
         "Print this (ASCII) instead of the film's name"))
-    first_number: int = Field(1, ge=0, le=99)
-    background: Literal["light", "white", "dark"] = "light"
+    first_number: int = Field(1, ge=0, le=99, description="Frame number of the first photo")
+    background: Literal["light", "white", "dark"] = Field("light", description=(
+        "What the strips lie on"))
     signature_path: str | None = Field(None, description=(
         "The person's logo as a PNG with transparency, set in the margin (a dark one on a "
         "light background)"))
-    signature_at: Literal["right", "center"] = "right"
+    signature_at: Literal["right", "center"] = Field("right", description=(
+        "Where in the margin the logo goes"))
     long_side: int = Field(6000, ge=600, le=20000, description="Pixels")
     quality: int = Field(95, ge=1, le=100, description="JPEG quality")
 
@@ -42,6 +44,10 @@ class FilmStripInput(BaseModel):
       "contact-sheet look for sharing. Never changes the photos themselves; writes no EXIF or "
       "GPS.", FilmStripInput, category="export")
 def make_film_strips(inp: FilmStripInput) -> dict[str, Any]:
+    """Lay 1-72 finished photos out as strips of 35 mm film (`rows`, `fit` whole/crop,
+    `background`, `signature_path`), toned as the film whose name is printed on the edge
+    (`stocks`: one, or one per strip; `strength` 0 keeps the photos' own colour). The person
+    picks the film. CLI: `lumora filmstrip`"""
     import cv2
     import numpy as np
 

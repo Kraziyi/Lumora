@@ -25,6 +25,10 @@ class PrepareScriptInput(BaseModel):
       decision=Decision("whether this photo needs a script, and what the script does", None,
                         "none: without an AI there is no script"))
 def prepare_script_tool(inp: PrepareScriptInput) -> dict[str, Any]:
+    """Hand the photo out for a script the AI writes itself, when no tool does what this one
+    photo needs: a full-size 16-bit sRGB TIFF of the state after its repairs and before the
+    grade, written beside the edit (only the latest one is kept). `step` makes an adopted step
+    anew. Lumora never runs the script."""
     from lumora.ai.scripted import hand_out
 
     return hand_out(inp.input_path, inp.node, inp.step)
@@ -50,6 +54,14 @@ class SubmitScriptInput(BaseModel):
       "grade: checked, shown before and after, and it can be faded or undone.",
       SubmitScriptInput, category="ai")
 def submit_script_tool(inp: SubmitScriptInput) -> dict[str, Any]:
+    """Take in what the script changed (`result_path`: 16-bit TIFF or PNG, same size and
+    framing), inside `mask` or `mask_path`, as `EditParams.scripted` under the grade. Untouched
+    pixels keep every bit. Refused: another size, no change, JPEG, invalid numbers, repairs
+    that changed meanwhile. Warned about: changes outside the mask, more than 80 % of the
+    photo, 8 bits, new edges, fine detail that does not match the surroundings, new clipping.
+    Answers with the place before and after, enlarged. Without `result_path` it changes the
+    `strength` (0 = out) or the mask. PSD export gives each step its own layer; `edit_sync`
+    never copies it."""
     from lumora.ai.scripted import take_in
 
     script = None
