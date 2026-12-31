@@ -69,8 +69,7 @@ class MergeHDRInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("merge_hdr", "Inspect the image only for nonempty checks or final review. "
-      "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
+@tool("merge_hdr", "Merge a bracketed exposure set into one image. Plan from a prepare_hdr "
       "request, given directly, from a built-in provider, or the rule fallback when none. "
       "Writes a linear float TIFF (.tif, keeps highlight headroom for grading; "
       "linear=false: 16-bit sRGB) or a .jpg preview.", MergeHDRInput, category="multi",
@@ -190,8 +189,7 @@ class StackFocusInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("stack_focus", "Inspect the image only for nonempty checks or final review. "
-      "Focus-stack frames into one image sharp front to back (affine "
+@tool("stack_focus", "Focus-stack frames into one image sharp front to back (affine "
       "alignment for focus breathing, pyramid blending). Plan from a prepare_focus request, "
       "given directly, from a built-in provider, or the rule fallback. align=false skips "
       "alignment regardless of the plan. areas (masks) is for frames whose sky, light or "
@@ -294,8 +292,7 @@ class StitchPanoramaInput(BaseModel):
     preview: PreviewOpts | None = PreviewOpts()
 
 
-@tool("stitch_panorama", "Inspect the image only for nonempty checks or final review. "
-      "Stitch a panorama in linear float: rotation-only camera model "
+@tool("stitch_panorama", "Stitch a panorama in linear float: rotation-only camera model "
       "(SIFT, bundle adjustment, wave correction), chosen projection, linear gain "
       "compensation, graph-cut seams, multi-band or feather blend, crop. Plan from a "
       "prepare_panorama request (its camera estimate is reused), given directly, a "

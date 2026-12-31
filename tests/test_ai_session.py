@@ -394,3 +394,33 @@ def test_a_new_merge_starts_a_new_tree(photo):
     m = s.add_node("merge", by="merge_hdr", extra={"tool": "merge_hdr"})
     assert m.parent is None and m.params == EditParams() and s.root.id == m.id
     assert len(s.roots()) == 2 and s.tree_text().count("\n") == 2
+
+
+def test_a_tweak_that_cannot_render_leaves_the_session_as_it_was(photo, tmp_path):
+    """A film.lut that is not there used to be kept as HEAD, and every later change failed."""
+    from lumora.agent.tools import run_tool
+
+    s = EditSession.open(photo)
+    head = s.tweak({"tone.contrast": 0.1}).id
+    bad = tmp_path / "bad.cube"
+    bad.write_text("not a lut", encoding="utf-8")
+    for lut in (tmp_path / "missing.cube", bad):
+        r = run_tool("edit_tweak", {"input_path": str(photo), "changes": {"film.lut": str(lut)}})
+        assert r["rejected"] and lut.name in r["reason"]
+        s = EditSession.open(photo)
+        assert s.state.head == head and "film.lut" not in s.state.locks
+    assert "rejected" not in run_tool(
+        "edit_tweak", {"input_path": str(photo), "changes": {"tone.contrast": 0.2}})
+
+
+def test_a_spec_is_found_by_its_spec_id_too():
+    from lumora.agent.tools import run_tool
+
+    spec = run_tool("get_task_spec", {"task": "edit"})
+    assert run_tool("get_task_spec", {"task": spec["spec_id"]}) == spec
+
+
+def test_no_tool_tells_the_ai_to_skip_looking_at_its_result():
+    from lumora.agent.tools import REGISTRY
+
+    assert not [n for n, t in REGISTRY.items() if "only for nonempty checks" in t.description]

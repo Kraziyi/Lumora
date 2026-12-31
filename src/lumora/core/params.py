@@ -481,7 +481,10 @@ class GroundParams(BaseModel):
     debris: float = Field(0.0, ge=0, le=1, description=(
         "Also take small dark bits off it; removes small plants too"))
     mask: str | MaskSpec = Field("foreground", description=(
-        "The bare ground; leave plants and buildings out"))
+        "The bare ground. Thin or small things on it (a board, a pole, branches) go with the "
+        "stains: cut them out with segment_object and subtract them, {components: [{shape: "
+        "{type: named, name: foreground}}, {op: subtract, shape: {type: named, name: "
+        "board}}]}"))
 
 
 class BackdropParams(BaseModel):
@@ -489,8 +492,11 @@ class BackdropParams(BaseModel):
     than `detail_radius` (wrinkles, scuffs, uneven light) is replaced by a smooth quadratic
     fit of the backdrop; finer grain stays."""
 
-    mask: str | MaskSpec | None = None
-    amount: float = Field(0.0, ge=0, le=1)
+    mask: str | MaskSpec | None = Field(None, description=(
+        "The plain area to even out: a studio backdrop, or fog and clear sky with stains of "
+        "colour. Leave people and things out, an edge taken in gets a hard rim"))
+    amount: float = Field(0.0, ge=0, le=1, description=(
+        "How far wrinkles, stains and uneven light in it give way to a smooth gradient"))
     detail_radius: float = Field(0.004, gt=0, le=0.02, description="Fraction of the diagonal")
 
     @model_validator(mode="after")
