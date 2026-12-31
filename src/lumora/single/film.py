@@ -56,7 +56,8 @@ GRAINS: dict[str, dict] = {
                  "basis": "measured", "source": "one scan of a 1996 negative",
                  "power": (0.072, 0.032, 0.013), "cloud": (5.0, 5.2, 7.6),
                  "layers": (0.45, 0.52, 0.04)},
-    "nph-400": {"about": "Fujicolor NPH 400 (later Pro 400H): fast portrait negative",
+    "nph-400": {"about": "Fujicolor NPH 400 of the 1990s, forerunner of Pro 400H: "
+                         "portrait negative, green layer strongest",
                 "basis": "measured", "source": "one scan of a 1996 negative",
                 "power": (0.072, 0.108, 0.051), "cloud": (5.5, 5.1, 5.9),
                 "layers": (0.52, 0.70, 0.73)},

@@ -31,8 +31,8 @@ The person always says what they want ("portrait close-up, natural skin", "流�
 
 1. `guide {}`: one line per fragment (`astro/meteor-shower: Meteor shower composite / 流星雨合成`), ~350 tokens.
 2. `guide {query: "<the person's words>"}`: ranked fragment ids from English and Chinese
-   aliases, plus a suggested selection (the best match and matched fragments it composes
-   with). Optional; the AI may pick ids itself.
+   aliases, plus a suggested selection (the best match and matched fragments that go
+   with it, e.g. `look/film` with `landscape/snow`). Optional; the AI may pick ids itself.
 3. `guide {ids: [...]}`: the fragments and everything they include (`base/every-photo`,
    `base/night`, …) merged into one ordered step list (`must` / `should` / `optional`, the
    tools of each step), grading hints, pitfalls; steps whose tools do not exist yet are only

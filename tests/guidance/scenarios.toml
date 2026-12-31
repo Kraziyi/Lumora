@@ -154,3 +154,13 @@ must = ["cull_scan", "prepare_edit", "submit_edit"]
 should = ["detect_objects", "prepare_framing"]
 order = [["cull_scan", "prepare_edit"]]
 forbidden = ["stack_astro", "merge_hdr", "stack_focus", "stitch_panorama"]
+
+[[scenario]]
+id = "film-look"
+guide = "look/film"
+intent = ["make this photo look like real film, with film grain", "做出真实的胶片感，加胶片颗粒"]
+inputs = "single"
+must = ["prepare_edit", "submit_edit", "prepare_review"]
+should = ["list_film_grains", "list_film_stocks"]
+order = [["list_film_grains", "prepare_edit"], ["submit_edit", "prepare_review"]]
+forbidden = ["stack_astro", "stitch_panorama", "merge_hdr"]

@@ -167,3 +167,36 @@ def test_wanted_grain_is_not_reported_as_damage(tmp_path):
 
     clean = gain({"stock": "cool-slide"})
     assert gain({"stock": "cool-slide", "grain": 1.0}) == pytest.approx(clean, abs=0.01)
+
+
+def _guide(query):
+    from lumora.playbooks import compose, grading_hints, load, lookup
+
+    frags, _ = load()
+    ids = lookup(frags, query)["ids"]
+    return ids, "\n".join(grading_hints(compose(frags, ids)))
+
+
+@pytest.mark.parametrize("query", [
+    "snow scene as film", "雪地做成胶片感", "雾景 胶片颗粒", "人像 胶片感", "portrait, film look",
+    "日落 胶片风格"])
+def test_the_film_guide_joins_the_guide_of_the_scene(query):
+    # whichever of the two matches better, the grading request gets both
+    ids, hints = _guide(query)
+    assert "look/film" in ids and len(ids) > 1, ids
+    assert "own colours" in hints and "grain 0.7-0.8" in hints, hints
+
+
+def test_the_film_guide_names_only_films_that_exist():
+    import re
+
+    from lumora.playbooks import load
+
+    f = load()[0]["look/film"]
+    text = " ".join([f.grading, f.notes, *f.pitfalls, *(s["why"] for s in f.steps)])
+    named = set(re.findall(r"\b[a-z]+-(?:\d+|slide|negative|matte|classic|blue)\b", text))
+    assert set(GRAINS) <= named <= set(GRAINS) | set(STOCKS), named
+
+
+def test_snow_in_flat_light_may_keep_the_colour_of_the_sky():
+    assert "flat light" in _guide("雪地")[1]
