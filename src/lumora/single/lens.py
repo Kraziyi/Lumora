@@ -231,6 +231,22 @@ def source_points(pts: np.ndarray, p: GeometryParams | None, w: int, h: int) -> 
     return pts
 
 
+def shown_points(pts: np.ndarray, p: GeometryParams | None, w: int, h: int) -> np.ndarray:
+    """Where points (N x 2, 0..1) of the w x h source lie in the picture after
+    `apply_geometry`; outside 0..1 when it cuts them off. The inverse of `source_points`."""
+    pts = np.asarray(pts, np.float64).copy()
+    if p is None or not len(pts):
+        return pts
+    if p.rotate_deg or p.perspective_v or p.perspective_h:
+        pts = map_points(geometry_matrix(p, w, h), pts * (w, h)) / (w, h)
+    if p.crop is not None:
+        x, y, cw, ch = p.crop
+        pts = (pts - (x, y)) / (cw, ch)
+    if p.flip_h:
+        pts[:, 0] = 1 - pts[:, 0]
+    return pts
+
+
 def apply_geometry(img: np.ndarray, p: GeometryParams) -> np.ndarray:
     out = img
     if p.perspective_v or p.perspective_h:

@@ -37,6 +37,7 @@ COLOUR_MOVED = 5.0  # CIELAB a, b away from what a plain change of brightness gi
 SHADE_TINT = 0.25  # colour (CIELAB chroma) for its lightness in the darkest parts
 FACE_SIDE = 640
 MAX_FACES = 2
+GONE_LOOKS = 3  # places where ground cleaning took something away
 
 
 class ReviewRequest(BaseModel):
@@ -75,7 +76,8 @@ Image 0: left the photo as the camera rendered it, right the edited result. Imag
 result alone. Images 2 and up, if any: enlarged pairs, left the start, right the result, dark
 places brightened alike in both; close_why says why each was picked (light: the light source;
 rim: brightest rims; noise: grainier or blotchier than the start; colour: colour moved
-most; shade: the most coloured deep shade).
+most; shade: the most coloured deep shade; removed: ground cleaning took something away here:
+a stain may go, a thing such as a board, a pole or a branch must come back).
 Go through every pair before the verdict and name each fault the right half has and the left
 has not: mask edges, ridge lines, borders of beams, blotches, smeared texture, shade that
 turned grey, green, purple or muddy, lost detail in the dark. The last face_looks images are
@@ -359,7 +361,9 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
     cam = session.camera_view(PAIR)
     left = cam if cam is not None else downscale(start, PAIR)
     got = session.measure(n.id)
-    places = _places(start, after)
+    # first what is gone for good: no number of the edit shows it
+    places = [(at, "removed") for at in session.ground_removed(n.params)[:GONE_LOOKS]]
+    places += _places(start, after)
     big = [session.start_view(n.params, CLOSE_FROM), session.display(n.params, CLOSE_FROM)
            ] if places else []
     faces = [p.read_bytes() for p in

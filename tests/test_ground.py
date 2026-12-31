@@ -157,3 +157,67 @@ def test_golden():
 
     img, area, _ = dune()
     assert_golden("ground_clean", clean_ground(img, area, 1.0, debris=1.0)[280:, 200:760])
+
+
+def scene_with_a_board():
+    """Pale snow with a thin dark board lying on it: too thin to count as a thing."""
+    img, area, _ = dune(track=False)
+    img = img.copy()
+    img[500:506, 200:290] *= 0.3
+    return img, area
+
+
+def test_what_cleaning_takes_away_is_listed():
+    """A snowboard went with the stains of a real photo and no check said so."""
+    img, area = scene_with_a_board()
+    assert low(clean_ground(img, area, 1.0))[503, 245] > low(img)[503, 245] + 0.5  # it goes
+    (x, y, w, h), = ground.removed(img, area, 1.0)
+    assert x <= 0.24 < 0.27 < x + w and y <= 503 / H <= y + h
+    assert w < 0.15 and h < 0.05
+    dirty, area, _ = dune()
+    assert ground.removed(dirty, area, 1.0) == []  # tracks are what it is for
+    keep = area.copy()
+    keep[490:516, 190:300] = 0
+    assert ground.removed(img, keep, 1.0) == []
+
+
+def test_the_session_names_what_went_and_the_review_enlarges_it(tmp_path):
+    from lumora.ai.plan import EditPlan, apply_plan
+    from lumora.ai.review import build_review_request
+    from lumora.ai.session import EditSession
+    from lumora.core.io import to_display
+    from lumora.core.params import GeometryParams
+
+    img, _ = scene_with_a_board()
+    path = tmp_path / "board.png"
+    d = (np.clip(to_display(img), 0, 1) * 255).round().astype(np.uint8)
+    cv2.imwrite(str(path), d[..., ::-1])
+    s = EditSession.open(path)
+    root = s._ensure_root()
+    below = {"components": [{"shape": {"type": "linear", "x0": 0.5, "y0": 0.47, "x1": 0.5,
+                                       "y1": 0.46}}]}
+    crop = GeometryParams(crop=(0.1, 0.4, 0.5, 0.6))
+
+    def clean(mask):
+        plan = EditPlan.model_validate({"adjustments": {"ground": {"clean": 1.0, "mask": mask}}})
+        params, warnings = apply_plan(EditParams(), plan)[:2]
+        assert not warnings
+        return s.add_node("user", params=root.params.model_copy(
+            update={"ground": params.ground, "geometry": crop}), by="user", label="x",
+            parent=root.id)
+
+    n = clean(below)
+    said = [w for w in n.warnings if "took away" in w]
+    assert len(said) == 1 and "ground.mask" in said[0]
+    # where it lies in the picture as cropped: (245 / 960 - .1) / .5, (503 / 640 - .4) / .6
+    assert "(0.31, 0.64)" in said[0]
+    req = build_review_request(s, n.id)
+    i = req.close_why.index("removed")
+    assert np.allclose(req.close_looks[i], (0.31, 0.64), atol=0.02)
+
+    # the AI cuts the board out of the ground
+    spared = {"components": [*below["components"], {"op": "subtract", "shape": {
+        "type": "radial", "cx": 0.255, "cy": 0.786, "rx": 0.08, "ry": 0.05, "feather": 0.2}}]}
+    n = clean(spared)
+    assert not any("took away" in w for w in n.warnings)
+    assert "removed" not in build_review_request(s, n.id).close_why

@@ -481,7 +481,10 @@ class GroundParams(BaseModel):
     debris: float = Field(0.0, ge=0, le=1, description=(
         "Also take small dark bits off it; removes small plants too"))
     mask: str | MaskSpec = Field("foreground", description=(
-        "The bare ground; leave plants and buildings out"))
+        "The bare ground. Thin or small things on it (a board, a pole, branches) go with the "
+        "stains: cut them out with segment_object and subtract them, {components: [{shape: "
+        "{type: named, name: foreground}}, {op: subtract, shape: {type: named, name: "
+        "board}}]}"))
 
 
 class BackdropParams(BaseModel):

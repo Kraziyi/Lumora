@@ -1,0 +1,184 @@
+# What a person asks for by the job ("去痘", "black and white"), not by the kind of shot.
+# `guide {query}` returns the matching entries as `tasks`. Keys: id, title, zh, aliases (terms
+# found in the person's words), tools (to call), fields (of an edit plan), how. An entry
+# without tools and fields says that Lumora cannot do it yet. No numbers tuned on one photo.
+
+[[tasks]]
+id = "skin"
+title = "Finer skin, pores"
+zh = "皮肤、毛孔、磨皮"
+aliases = ["skin", "pore", "pores", "retouch", "beauty retouch", "skin smoothing", "皮肤", "毛孔", "磨皮", "肤质", "嫩肤", "肤色"]
+tools = ["compute_masks", "edit_face_closeups", "portrait_looks"]
+fields = ["retouch.skin_refine", "retouch.pore_refine", "retouch.skin_grain", "retouch.skin_color_evening", "retouch.micro_dodge_burn"]
+how = "Masks first (models: true), check them with edit_face_closeups view 'masks', heal marks before smoothing, lighter on the nose and the lower lids (skin_refine_regions, pore_refine_regions). No face found: cut out skin and face with segment_object under those names."
+
+[[tasks]]
+id = "blemishes"
+title = "Blemishes, acne, moles"
+zh = "去痘、痘印、痣"
+aliases = ["blemish", "blemishes", "acne", "pimple", "pimples", "mole", "moles", "freckle", "freckles", "痘", "痘印", "痣", "斑点", "雀斑", "瑕疵"]
+tools = ["detect_blemishes", "edit_face_closeups"]
+fields = ["retouch.blemish_removal", "retouch.keep_moles", "retouch.mole_heal", "retouch.keep_marks", "retouch.freckles", "retouch.heal_skip", "heal"]
+how = "Look at the list of detect_blemishes before anything is healed; ask before a defining mole goes. After it, look at every heal with edit_face_closeups view 'heals'."
+
+[[tasks]]
+id = "eyes_teeth"
+title = "Eyes, teeth, dark circles, folds"
+zh = "眼睛、牙齿、黑眼圈、法令纹"
+aliases = ["eyes", "teeth", "dark circles", "eye bags", "wrinkles", "smile lines", "眼睛", "牙齿", "黑眼圈", "眼袋", "皱纹", "法令纹"]
+tools = ["edit_face_closeups"]
+fields = ["retouch.under_eye", "retouch.eye_brighten", "retouch.sclera_whitening", "retouch.teeth_whitening", "retouch.smile_lines"]
+how = "Soften, never erase; judge on the close-up and on the whole face."
+
+[[tasks]]
+id = "stray_hair"
+title = "Stray hairs"
+zh = "碎发、飞发"
+aliases = ["stray hair", "stray hairs", "flyaway", "flyaways", "碎发", "飞发", "杂发"]
+tools = ["detect_stray_hairs", "edit_face_closeups"]
+fields = ["retouch.stray_hair_removal", "heal"]
+how = "Works over a plain backdrop and on skin; a strand it misses can be healed as a stroke of points."
+
+[[tasks]]
+id = "remove_things"
+title = "Remove people or objects"
+zh = "去路人、去杂物"
+aliases = ["remove people", "remove person", "remove tourists", "tourists", "passers-by", "remove object", "remove objects", "clutter", "power lines", "trash", "路人", "游客", "杂物", "电线", "垃圾", "去水印", "消除"]
+tools = ["blend_frames"]
+fields = ["heal"]
+how = "Small things on plain surroundings: heal spots or strokes. Several frames of one view: blend_frames with median takes out people who moved. Lumora does not invent what a large object hid: crop, darken it, or say so. Tell the photographer that something was removed."
+
+[[tasks]]
+id = "clean_ground"
+title = "Clean sand or snow"
+zh = "清理雪地、沙地的脚印和污渍"
+aliases = ["footprint", "footprints", "tracks", "dirty snow", "clean snow", "clean sand", "脚印", "车辙", "污渍", "清理雪", "清理沙", "清理地面"]
+tools = ["segment_object", "prepare_review"]
+fields = ["ground.clean", "ground.debris", "ground.mask", "heal"]
+how = "Cut out what stands or lies on the ground first (boards, poles, branches) and subtract it in ground.mask. The answer names what stood out and went: look at each place. Single stains: heal."
+
+[[tasks]]
+id = "dust"
+title = "Sensor dust"
+zh = "传感器灰尘、污点"
+aliases = ["sensor dust", "dust spot", "dust spots", "灰尘", "脏点", "污点"]
+tools = ["detect_sensor_dust"]
+fields = ["heal"]
+how = "Give several frames of the same camera when there are some; put the spots found into the plan's heal."
+
+[[tasks]]
+id = "even_backdrop"
+title = "Even out fog, a plain sky or a backdrop"
+zh = "抹匀雾、天空色斑、背景布"
+aliases = ["blotch", "blotches", "blotchy", "uneven background", "backdrop", "wrinkled backdrop", "color blotches", "colour blotches", "色斑", "色块", "背景布", "背景不匀", "抹匀"]
+tools = ["segment_object", "compute_masks", "prepare_review"]
+fields = ["backdrop.mask", "backdrop.amount", "backdrop.detail_radius"]
+how = "The mask must leave out people and things with a little room round them, or a hard rim shows at their edge."
+
+[[tasks]]
+id = "black_white"
+title = "Black and white"
+zh = "黑白"
+aliases = ["black and white", "black & white", "b&w", "bw", "monochrome", "mono", "黑白", "单色"]
+tools = []
+fields = ["mono.enabled", "mono.red", "mono.orange", "mono.yellow", "mono.green", "mono.aqua", "mono.blue", "tone.contrast", "curve", "grading"]
+how = "The mono weights decide how light each colour's grey gets (blue down for a dark sky, orange up for skin); then contrast by curve and local light. grading after it tones the picture."
+
+[[tasks]]
+id = "colour_look"
+title = "Colour look, cinematic, two colours"
+zh = "电影感、青橙、整体色调"
+aliases = ["cinematic", "teal and orange", "teal orange", "color look", "colour look", "color grading", "colour grading", "color tone", "split toning", "电影感", "青橙", "色调", "调色", "冷暖", "紫金", "小清新", "莫兰迪"]
+tools = ["edit_looks", "edit_compare"]
+fields = ["palette", "grading.shadows", "grading.highlights", "hsl", "gradient_map", "selective_color"]
+how = "edit_looks shows several looks on this photo side by side. palette draws the light together into two colours; keep skin out of it with protect.skin."
+
+[[tasks]]
+id = "light"
+title = "Shape the light"
+zh = "光影、光晕、丁达尔"
+aliases = ["dodge and burn", "light rays", "god rays", "sun rays", "glow", "dreamy", "relight", "光影", "光线", "光晕", "丁达尔", "耶稣光", "梦幻", "柔光"]
+tools = ["segment_object", "compute_masks"]
+fields = ["local", "light.glow", "light.rays", "light.sculpt", "light.haze", "presence.dehaze"]
+how = "Local edits with soft masks do most of it. In a plan, light.* takes effect only with finish 'crafted' in prepare_edit; that finish advises holding the frame down first, which a bright dreamy picture does not need."
+
+[[tasks]]
+id = "crop_level"
+title = "Crop, straighten, perspective"
+zh = "裁剪、拉直、透视"
+aliases = ["crop", "straighten", "horizon", "level", "tilt", "tilted", "perspective", "keystone", "裁剪", "裁切", "二次构图", "拉直", "水平", "歪", "透视", "横构图", "竖构图"]
+tools = ["prepare_framing", "submit_framing", "auto_framing", "set_geometry", "measure_level"]
+fields = []
+how = "An edit plan cannot crop. prepare_framing proposes, set_geometry sets the person's own numbers and locks them. Crop before placing masks and local edits."
+
+[[tasks]]
+id = "fringing"
+title = "Purple or green fringes, lens faults"
+zh = "去紫边、镜头校正"
+aliases = ["purple fringing", "fringe", "fringing", "chromatic aberration", "lens correction", "distortion", "紫边", "绿边", "色差", "镜头校正", "畸变"]
+tools = ["measure_fringing", "auto_defringe", "prepare_defringe", "lens_profile"]
+fields = []
+how = "RAW files get their lens profile by themselves; name the lens when it is missing."
+
+[[tasks]]
+id = "noise"
+title = "Noise"
+zh = "降噪、噪点"
+aliases = ["noise", "noisy", "denoise", "high iso", "降噪", "噪点", "噪声", "高感光", "高感"]
+tools = ["prepare_astro_stack", "prepare_review"]
+fields = ["detail.noise_luminance", "detail.noise_color", "local"]
+how = "Colour noise first; luminance noise stronger in the sky or backdrop (local) than on the subject. Several frames of a night sky: stacking beats denoising."
+
+[[tasks]]
+id = "sharpen"
+title = "Sharpness, texture, blur"
+zh = "锐化、清晰度、模糊"
+aliases = ["sharpen", "sharper", "sharpness", "blurry", "motion blur", "clarity", "texture", "锐化", "清晰", "清晰度", "模糊", "拖影", "质感"]
+tools = ["prepare_review"]
+fields = ["detail.sharpen_amount", "detail.sharpen_radius", "detail.sharpen_masking", "presence.texture", "presence.clarity", "deblur.amount"]
+how = "deblur takes out a slight movement of the subject, not missed focus. Look for bright rims afterwards."
+
+[[tasks]]
+id = "masks"
+title = "Change only one part of the picture"
+zh = "局部调整、蒙版、抠图"
+aliases = ["mask", "masks", "selection", "cut out", "local adjustment", "only the sky", "only the subject", "蒙版", "抠图", "局部", "选区"]
+tools = ["compute_masks", "segment_object", "detect_objects"]
+fields = ["local"]
+how = "compute_masks finds sky, land, water, people and faces; segment_object cuts out what you point at. One point on each thing often works better than several: look at the returned picture."
+
+[[tasks]]
+id = "focus_stack"
+title = "Focus stacking"
+zh = "焦点堆栈、景深合成"
+aliases = ["focus stack", "focus stacking", "depth of field", "焦点堆栈", "景深合成", "景深"]
+tools = ["prepare_focus", "stack_focus"]
+fields = []
+how = "Merge first, grade the merged file."
+
+[[tasks]]
+id = "logo"
+title = "Logo, signature, watermark"
+zh = "加 logo、签名、水印"
+aliases = ["logo", "watermark", "signature", "签名", "水印"]
+tools = ["edit_render"]
+fields = []
+how = "Lumora has no tool that places a logo yet. Export with edit_render and add it to the exported copy last; the edit itself stays without it."
+
+[[tasks]]
+id = "export"
+title = "Export, print, Photoshop layers, LUT"
+zh = "导出、打印、分层文件、LUT"
+aliases = ["export", "print", "photoshop", "psd", "lut", "soft proof", "导出", "打印", "冲印", "分层"]
+tools = ["edit_render", "edit_export_many", "edit_export_layers", "export_look_lut", "soft_proof", "set_caption"]
+fields = []
+how = "color_space, sharpen and hdr of edit_render fit the file to where it will be seen."
+
+[[tasks]]
+id = "many_photos"
+title = "One look for many photos"
+zh = "批量、整组统一"
+aliases = ["batch", "whole set", "same look", "consistent", "sync", "批量", "整组", "统一风格", "同步"]
+tools = ["edit_batch", "edit_sync", "edit_export_many"]
+fields = []
+how = "edit_batch takes one plan per scene; edit_sync copies chosen settings of a finished photo to others."

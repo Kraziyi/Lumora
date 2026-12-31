@@ -57,7 +57,8 @@ class GuideInput(BaseModel):
 
 @tool("guide", "How to process a kind of shot with Lumora, from the person's stated intent. "
       "No arguments: index of guide fragments (id, title). `query` (the person's words, any "
-      "language): suggested fragment ids. `ids`: the merged steps in order (which tools, must "
+      "language): suggested fragment ids, `tasks` for jobs (acne, crop). "
+      "`ids`: the merged steps in order (which tools, must "
       "/ should / optional), grading hints and pitfalls. Advice only: you decide.",
       GuideInput, category="meta")
 def guide_tool(inp: GuideInput) -> dict[str, Any]:
