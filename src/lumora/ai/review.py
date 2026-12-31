@@ -7,8 +7,8 @@ verdict, a list of issues and, when something needs fixing, an edit plan. The pl
 new state through the same guards and locks as any other plan.
 
 Rule fallback: every check that fires is an issue. Only damage is repaired by rule (rims,
-grain, banding, clipping); "flatter or greyer than the camera" may be the look that was
-asked for, so the rule reports it and leaves it.
+grain, banding, clipping, a face smoothed too far); "flatter or greyer than the camera" may be
+the look that was asked for, so the rule reports it and leaves it.
 """
 
 from __future__ import annotations
@@ -121,7 +121,11 @@ _KIND = {"halo": "halo", "banding_pct": "banding", "noise_gain": "noise",
          "colour_push_pct": "over_processed", "white_cast": "over_processed",
          "white_scene_cast": "over_processed",
          "went_black_pct": "dark",
-         "tilt_deg": "tilt", "frame_lost_pct": "composition"}
+         "tilt_deg": "tilt", "frame_lost_pct": "composition",
+         "detail_lost_pct": "skin", "edges_lost_pct": "skin", "modelling_lost_pct": "skin",
+         "added_marks": "skin"}
+# damage to a face, never a matter of taste: not "good" even when the rule has no repair
+_FACE_DAMAGE = {"detail_lost_pct", "edges_lost_pct", "modelling_lost_pct", "added_marks"}
 
 
 class ReviewTask(AITask[ReviewRequest, ReviewResult]):
@@ -138,7 +142,8 @@ class ReviewTask(AITask[ReviewRequest, ReviewResult]):
         return "\n".join(lines), list(req.thumbnails)
 
     def check(self, req: ReviewRequest, out: ReviewResult) -> None:
-        if out.verdict != "good" and out.plan is None:
+        # only the rule may find damage without repairing it (a face it cannot mend)
+        if out.verdict != "good" and out.plan is None and out != self.fallback(req):
             raise TaskError(f'verdict "{out.verdict}" needs a `plan` that repairs the edit')
         if out.verdict != "good" and not out.issues:
             raise TaskError("name what is wrong in `issues`")
@@ -153,17 +158,18 @@ class ReviewTask(AITask[ReviewRequest, ReviewResult]):
         found = {k: v for k, v in _numbers(req.measured).items() if k in _KIND}
         if "added_clipped_pct" in found:  # clipping the camera had is the photo's own
             found.pop("highlights_clipped_pct", None)
-        issues, deltas = [], {}
+        issues, deltas, look = [], {}, False
         for name, value in found.items():
             if req.finish == "crafted" and name in LOOK_CHECKS:
                 continue
             text = run_check(name, value)
             if text is None:
                 continue
+            repair = {path: change for path, change in _repair(name, req.presence).items()
+                      if not is_locked(path, req.locked)}
+            deltas.update(repair)
+            look |= name in _FACE_DAMAGE and not repair
             issues.append(Issue(kind=_KIND[name], detail=text))
-            for path, change in _repair(name, req.presence).items():
-                if not is_locked(path, req.locked):
-                    deltas[path] = change
         plan = None
         if deltas:
             nested: dict[str, Any] = {}
@@ -172,10 +178,12 @@ class ReviewTask(AITask[ReviewRequest, ReviewResult]):
                 nested.setdefault(group, {})[field] = change
             plan = EditPlan(intent="repair damage the edit did", deltas=nested,
                             rationale="rule: " + "; ".join(i.detail for i in issues))
-        # without a repair the rule has nothing to do: what is left is a matter of taste
-        return ReviewResult(verdict="fix" if plan else "good", issues=issues, plan=plan,
-                            message="rule: " + (f"{len(issues)} checks fired" if issues
-                                                else "no damage measured"))
+        # without a repair what is left is a matter of taste, unless a face is damaged
+        said = f"{len(issues)} checks fired" if issues else "no damage measured"
+        if look:
+            said += "; the face is damaged in a way the rules cannot repair: look at it"
+        return ReviewResult(verdict="fix" if plan or look else "good", issues=issues, plan=plan,
+                            message="rule: " + said)
 
     def dump(self, req: ReviewRequest) -> tuple[dict[str, Any], list[bytes]]:
         return req.model_dump(mode="json"), list(req.thumbnails)
@@ -205,6 +213,8 @@ def _repair(metric: str, now: dict[str, float]) -> dict[str, float]:
     if metric == "halo":
         return lower("presence.clarity", "presence.dehaze", "presence.texture",
                      "detail.sharpen_amount")
+    if metric in ("detail_lost_pct", "edges_lost_pct", "modelling_lost_pct"):
+        return lower("retouch.skin_refine", "retouch.pore_refine", "retouch.micro_dodge_burn")
     if metric == "noise_gain":
         return {**lower("detail.sharpen_amount", "presence.clarity", "presence.dehaze"),
                 "detail.noise_luminance": 0.15}
@@ -220,7 +230,8 @@ def _repair(metric: str, now: dict[str, float]) -> dict[str, float]:
 
 
 _RULE_FIELDS = ("presence.clarity", "presence.dehaze", "presence.texture",
-                "detail.sharpen_amount")
+                "detail.sharpen_amount", "retouch.skin_refine", "retouch.pore_refine",
+                "retouch.micro_dodge_burn")
 
 
 # ---- edit session ---------------------------------------------------------------------------

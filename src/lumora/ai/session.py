@@ -50,7 +50,13 @@ from lumora.ai.plan import (
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
-from lumora.core.params import EditParams, GeometryParams, RetouchParams, ToneParams
+from lumora.core.params import (
+    EditParams,
+    EffectsParams,
+    GeometryParams,
+    RetouchParams,
+    ToneParams,
+)
 
 SESSION_VERSION = "lumora.session/3"
 PREVIEW_SIDE = 1024
@@ -157,6 +163,25 @@ def _check_view(disp: np.ndarray, view: str, face_px: float,
 
         light = 0.5 + 4 * on * (blur(max(0.8, face_px / 100)) - blur(max(4.0, face_px / 8)))
     return np.repeat(np.clip(light, 0, 1)[..., None], 3, axis=2).astype(np.float32)
+
+
+def _seen_masks(masks: dict[str, np.ndarray], g) -> dict[str, np.ndarray]:
+    """`masks` of the photo's own frame without what the framing `g` leaves out."""
+    import cv2
+
+    from lumora.single.lens import source_points
+
+    seen: dict[tuple[int, int], np.ndarray] = {}
+    out = {}
+    for name, m in masks.items():
+        h, w = m.shape[:2]
+        if (h, w) not in seen:
+            corners = source_points([(0, 0), (1, 0), (1, 1), (0, 1)], g, w, h) * (w, h)
+            area = np.zeros((h, w), np.float32)
+            cv2.fillConvexPoly(area, np.round(corners).astype(np.int32), 1.0)
+            seen[h, w] = area
+        out[name] = np.asarray(m, np.float32) * seen[h, w]
+    return out
 
 
 def _side_by_side(images: list[np.ndarray], gap: int = 8) -> np.ndarray:
@@ -1483,14 +1508,20 @@ class EditSession:
             colour = self._colour(n.params, disp, start)
         portrait: dict[str, Any] = {}
         masks = self.masks()
-        if (n.parent is not None and masks and "face" in masks
-                and n.params.geometry == GeometryParams()):  # masks are in the photo's frame
+        if n.parent is not None and masks and "face" in masks:
             from lumora.single.portrait_tone import portrait_kept
 
             # what the edit keeps of the features and the face's modelling against the
             # photo (yi 2026-12-28): the pair of every "smoother" number
-            portrait = portrait_kept(self.start_view(n.params, SIDE),
-                                     self._display(n.params, SIDE), masks)
+            # masks and places are in the photo's own frame, so a cropped or turned state
+            # is measured there too, on the part of the face its frame shows
+            own = n.params
+            if g != GeometryParams():
+                masks = _seen_masks(masks, g)
+                own = own.model_copy(update={"geometry": GeometryParams(),
+                                             "effects": EffectsParams()})
+            portrait = portrait_kept(self.start_view(own, SIDE),
+                                     self._display(own, SIDE), masks)
         if n.params.local:
             damage = {**damage, **speckle_metrics(fr, n.params, self._masks_for(n.params),
                                                   self.frame().exif)}
