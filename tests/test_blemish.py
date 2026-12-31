@@ -66,6 +66,21 @@ def test_moles_are_kept_unless_asked():
     assert any(np.hypot(b.x - mx, b.y - my) * SIDE < 6 for b in res.found)
 
 
+
+def test_moles_are_chosen_one_by_one():
+    """2026 set: keep_moles was all or nothing, and three "moles" were clipped sideburn
+    hair. A list of points heals the moles they lie on and keeps the rest."""
+    img, truth, faces, masks = _scene(mole=True)
+    mx, my = truth["mole"]
+
+    def healed(res):
+        return any(np.hypot(p[0] - mx, p[1] - my) * SIDE < 6
+                   for hs in res.spots for p in hs.points)
+    assert healed(detect_blemishes(img, masks, faces, 0.5, include_moles=[(mx, my)]))
+    elsewhere = detect_blemishes(img, masks, faces, 0.5, include_moles=[(mx + 0.2, my)])
+    assert not healed(elsewhere)
+    assert any(b.kind == "mole" for b in elsewhere.kept)
+
 def test_sensitivity_is_monotone():
     img, _truth, faces, masks = _scene(blemishes=12, pores=0.04)
     counts = [len(detect_blemishes(img, masks, faces, s).found) for s in (0.0, 0.5, 1.0)]
@@ -195,6 +210,19 @@ def test_session_turns_blemish_removal_into_heal_spots(portrait_session, monkeyp
     n4 = s.tweak({"retouch.blemish_removal": 0})
     assert not [h for h in n4.params.heal if h.by == "blemish"]
 
+
+def test_session_heals_the_moles_a_plan_points_at(portrait_session, monkeypatch):
+    from lumora.single import blemish
+
+    s, _ = portrait_session
+    seen = []
+    real = blemish.detect_blemishes
+    monkeypatch.setattr(blemish, "detect_blemishes",
+                        lambda *a, **k: seen.append(k["include_moles"]) or real(*a, **k))
+    s.tweak({"retouch.blemish_removal": 0.5})
+    s.tweak({"retouch.mole_heal": [[0.4, 0.5]]})  # detected again, with that mole
+    s.tweak({"retouch.keep_moles": False})
+    assert seen == [[], [(0.4, 0.5)], True]
 
 def test_submitted_plan_removes_blemishes_and_closeups_show_them(portrait_session, tmp_path):
     from lumora.ai.edit import prepare_edit, submit_edit

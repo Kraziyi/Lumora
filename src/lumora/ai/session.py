@@ -26,7 +26,7 @@ import functools
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
@@ -50,7 +50,13 @@ from lumora.ai.plan import (
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
-from lumora.core.params import EditParams, GeometryParams, RetouchParams, ToneParams
+from lumora.core.params import (
+    EditParams,
+    EffectsParams,
+    GeometryParams,
+    RetouchParams,
+    ToneParams,
+)
 
 SESSION_VERSION = "lumora.session/3"
 PREVIEW_SIDE = 1024
@@ -158,6 +164,41 @@ def _check_view(disp: np.ndarray, view: str, face_px: float,
 
         light = 0.5 + 4 * on * (blur(max(0.8, face_px / 100)) - blur(max(4.0, face_px / 8)))
     return np.repeat(np.clip(light, 0, 1)[..., None], 3, axis=2).astype(np.float32)
+
+
+KEPT_MASKS = ("eyes", "brows", "lips", "teeth", "hair")  # what the skin steps must not touch
+
+
+def _mask_view(disp: np.ndarray, skin: np.ndarray | None,
+               kept: list[np.ndarray | None]) -> np.ndarray:
+    """The picture in grey with the skin mask in red, and in blue the features and hair
+    outside it. Hair the skin mask takes in stays red: the skin steps would blur it."""
+    grey = np.repeat(disp.mean(axis=2, keepdims=True), 3, axis=2)
+    none = np.zeros(disp.shape[:2], np.float32)
+    red = none if skin is None else np.clip(skin, 0, 1)
+    blue = np.clip(np.max([none, *(m for m in kept if m is not None)], axis=0), 0, 1) * (1 - red)
+    for m, colour in ((red, (1.0, 0.15, 0.1)), (blue, (0.1, 0.35, 1.0))):
+        grey = grey + (0.4 * m)[..., None] * (np.array(colour, np.float32) - grey)
+    return grey.astype(np.float32)
+
+
+def _seen_masks(masks: dict[str, np.ndarray], g) -> dict[str, np.ndarray]:
+    """`masks` of the photo's own frame without what the framing `g` leaves out."""
+    import cv2
+
+    from lumora.single.lens import source_points
+
+    seen: dict[tuple[int, int], np.ndarray] = {}
+    out = {}
+    for name, m in masks.items():
+        h, w = m.shape[:2]
+        if (h, w) not in seen:
+            corners = source_points([(0, 0), (1, 0), (1, 1), (0, 1)], g, w, h) * (w, h)
+            area = np.zeros((h, w), np.float32)
+            cv2.fillConvexPoly(area, np.round(corners).astype(np.int32), 1.0)
+            seen[h, w] = area
+        out[name] = np.asarray(m, np.float32) * seen[h, w]
+    return out
 
 
 def _side_by_side(images: list[np.ndarray], gap: int = 8) -> np.ndarray:
@@ -628,17 +669,20 @@ class EditSession:
         return list(self._faces)
 
     def blemishes(self, sensitivity: float, keep_moles: bool = True, body: bool = False,
-                  freckles: float = 1.0):
+                  freckles: float = 1.0, mole_heal: Sequence[tuple[float, float]] = ()):
         """Blemishes on the faces (and, with body, the other skin) of the source frame
-        (lumora.single.blemish), cached."""
+        (lumora.single.blemish), cached. With keep_moles, the moles at `mole_heal` points
+        are healed anyway."""
         from lumora.single import blemish
 
+        heal_moles = tuple((round(float(x), 5), round(float(y), 5)) for x, y in mole_heal)
         key = (round(float(sensitivity), 4), bool(keep_moles), bool(body),
-               round(float(freckles), 4))
+               round(float(freckles), 4), heal_moles if keep_moles else ())
         if key not in self._blemish_cache:
             self._blemish_cache[key] = blemish.detect_blemishes(
                 self.frame().data, self.masks(), self.faces(), sensitivity,
-                include_moles=not keep_moles, include_body=bool(body),
+                include_moles=list(heal_moles) if keep_moles else True,
+                include_body=bool(body),
                 freckles=float(freckles))
         return self._blemish_cache[key]
 
@@ -674,13 +718,15 @@ class EditSession:
                 pr, cr = parent.params.retouch, p.retouch
                 same = (getattr(pr, field) == want and pr.heal_skip == cr.heal_skip
                         and (by != "blemish"
-                             or (pr.keep_moles, pr.blemish_body, pr.freckles)
-                             == (cr.keep_moles, cr.blemish_body, cr.freckles)))
+                             or (pr.keep_moles, pr.blemish_body, pr.freckles, pr.mole_heal)
+                             == (cr.keep_moles, cr.blemish_body, cr.freckles,
+                                 cr.mole_heal)))
                 if same and have == [hs for hs in parent.params.heal if hs.by == by]:
                     continue
             if by == "blemish":
                 found = self.blemishes(want, p.retouch.keep_moles,
-                                       p.retouch.blemish_body, p.retouch.freckles).spots
+                                       p.retouch.blemish_body, p.retouch.freckles,
+                                       p.retouch.mole_heal).spots
             else:
                 found = self.stray_hairs(want).strokes
             found = _skip_spots(found, p.retouch.heal_skip, self.frame().data.shape)
@@ -909,6 +955,64 @@ class EditSession:
             self._write(self._display(n.params, max_side), p)
         return p
 
+    def _for_crops(self, params: EditParams) -> tuple[np.ndarray, dict[str, np.ndarray],
+                                                      EditParams]:
+        """(photo, masks, params) to cut enlarged looks from and render each by itself.
+
+        What `params` place by the photo's own coordinates (heals, rebuilt skin, the outline
+        of a hand, gradients and brushes of local edits) is applied or drawn here, on the
+        whole photo; read against a crop it would land somewhere else. The photo is at full
+        size with the lens applied, the masks have its size, framing and vignette are left
+        out."""
+        import cv2
+
+        from lumora.masks.render import rasterize_shape
+        from lumora.masks.spec import (
+            BrushMask,
+            LinearGradientMask,
+            MaskSpec,
+            NamedMask,
+            RadialGradientMask,
+        )
+        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
+        from lumora.single.render import repair_source
+
+        lens = params.lens
+        masks = self._cut_masks(params, self._masks_for(params) or {})
+        data = apply_lens(repair_source(np.asarray(self.frame().data, np.float32), params,
+                                        masks), lens)
+        h, w = data.shape[:2]
+        masks = {k: m if m.shape[:2] == (h, w) else cv2.resize(m, (w, h)) for k, m in (
+            (k, warp_mask_for_lens(np.asarray(m, np.float32), lens)) for k, m in masks.items())}
+        local = []
+        for la in params.local:
+            if isinstance(la.mask, MaskSpec):
+                parts = []
+                for c in la.mask.components:
+                    if isinstance(c.shape, LinearGradientMask | RadialGradientMask | BrushMask):
+                        name = f"_drawn_{len(masks)}"
+                        masks[name] = rasterize_shape(c.shape, data)
+                        c = c.model_copy(update={"shape": NamedMask(name=name)})
+                    parts.append(c)
+                la = la.model_copy(update={"mask": la.mask.model_copy(
+                    update={"components": parts})})
+            local.append(la)
+        return data, masks, params.model_copy(update={
+            "heal": [], "local": local, "geometry": GeometryParams(),
+            "effects": EffectsParams(), "lens": without_optics(lens),
+            "deblur": type(params.deblur)(), "ground": type(params.ground)(),
+            "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": []})})
+
+    def _cut_masks(self, params: EditParams, masks: dict[str, np.ndarray]
+                   ) -> dict[str, np.ndarray]:
+        """`masks` as the retouch of `params` uses them, in the photo's own frame."""
+        if not masks or not params.retouch.not_face:
+            return masks
+        from lumora.masks.portrait import without_not_face
+
+        return without_not_face(np.asarray(self.frame().data, np.float32), masks,
+                                params.retouch.not_face)
+
     def preview_crop(self, node_id: str | None, crop: tuple[float, float, float, float],
                      max_side: int = PREVIEW_SIDE) -> Path:
         """sRGB JPEG of one region of a state, (x, y, w, h) in 0..1 of the source frame,
@@ -918,31 +1022,24 @@ class EditSession:
                 and x + w <= 1 + 1e-9 and y + h <= 1 + 1e-9):
             raise ValueError(f"crop {list(crop)} must lie within 0..1 (x, y, w, h)")
         from lumora.core.io import to_display
-        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
-        from lumora.single.render import render, repair_source
+        from lumora.single.render import render
 
         self._ensure_root()
         n = self.node(node_id)
         key = "_".join(f"{v:.4f}" for v in (x, y, w, h))
-        p = self.dir_for(self.image) / "nodes" / n.id / f"crop_{key}_{max_side}.jpg"
+        p = self.dir_for(self.image) / "nodes" / n.id / f"crop2_{key}_{max_side}.jpg"
         if not p.exists():
             fr = self.frame()
-            masks = self._masks_for(n.params) or {}
-            data = apply_lens(repair_source(np.asarray(fr.data, np.float32), n.params, masks),
-                              n.params.lens)
+            data, masks, params = self._for_crops(n.params)
             hh, ww = data.shape[:2]
             y0, x0 = int(round(y * hh)), int(round(x * ww))
             y1 = max(y0 + 1, int(round((y + h) * hh)))
             x1 = max(x0 + 1, int(round((x + w) * ww)))
             part = downscale(np.ascontiguousarray(data[y0:y1, x0:x1]), max_side)
-            masks = {k: np.ascontiguousarray(warp_mask_for_lens(v, n.params.lens)[y0:y1, x0:x1])
-                     for k, v in masks.items() if v.shape == (hh, ww)}
-            params = n.params.model_copy(update={
-                "heal": [], "deblur": type(n.params.deblur)(),
-                "ground": type(n.params.ground)(),
-                "geometry": type(n.params.geometry)(),
-                "lens": without_optics(n.params.lens).model_copy(update={
-                    "defringe_mask": None})})
+            masks = {k: np.ascontiguousarray(v[y0:y1, x0:x1]) for k, v in masks.items()}
+            params = params.model_copy(update={
+                "lens": params.lens.model_copy(update={"defringe_mask": None}),
+                "effects": n.params.effects.model_copy(update={"vignette": 0.0})})
             shown = to_display(render(part, params, masks=masks, meta=fr.exif))
             self._write(shown.astype(np.float32), p)
         return p
@@ -966,13 +1063,14 @@ class EditSession:
         not have. The state is rendered on the face's region of the source (geometry and
         vignette left out); `mark` circles every heal spot (blemishes found, the AI's and
         the photographer's) so they can be checked. `view` "light" shows lightness only
-        and "uneven" exaggerates patches and shadows in it (`_check_view`).
+        and "uneven" exaggerates patches and shadows in it (`_check_view`); "masks" shows
+        what the skin steps would touch and what they leave (`_mask_view`), on the state
+        without its retouching.
         """
         import cv2
 
-        from lumora.core.params import EffectsParams, GeometryParams
-        from lumora.single.heal import heal
-        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
+        from lumora.core.io import to_display
+        from lumora.single.lens import warp_mask_for_lens
         from lumora.single.render import render
 
         self._ensure_root()
@@ -980,17 +1078,16 @@ class EditSession:
         faces = self.faces()
         if not faces:
             return []
-        fr = self.frame()
-        src = np.asarray(fr.data, np.float32)
-        h, w = src.shape[:2]
-        lens = n.params.lens
-        healed = apply_lens(heal(src, n.params.heal), lens)
-        params = n.params.model_copy(update={"geometry": GeometryParams(),
-                                             "lens": without_optics(lens),
-                                             "effects": EffectsParams(), "heal": []})
-        masks = self._masks_for(params)
-        if masks is not None:
-            masks = {k: warp_mask_for_lens(m, lens) for k, m in masks.items()}
+        h, w = self.frame().data.shape[:2]
+        used = self._cut_masks(n.params, self.masks()) if view != "color" else {}
+
+        def region(name: str, box: tuple[slice, slice], size) -> np.ndarray | None:
+            if name not in used:
+                return None
+            m = warp_mask_for_lens(np.asarray(used[name], np.float32), n.params.lens)
+            return cv2.resize(cv2.resize(m, (w, h))[box], size, interpolation=cv2.INTER_AREA)
+
+        ready = None  # the whole photo, prepared once and only when a look is missing
         out = []
         for i, f in enumerate(faces):
             bx, by, bw, bh = f.box
@@ -1001,31 +1098,31 @@ class EditSession:
             if x1 - x0 < 8 or y1 - y0 < 8:
                 continue
             p = self.dir_for(self.image) / "nodes" / n.id / (
-                f"face{i}_{max_side}"
+                f"face{i}_v2_{max_side}"
                 f"{'' if view == 'color' else '_' + view}{'_marked' if mark else ''}.jpg")
-            if not p.exists():
-                crop = healed[y0:y1, x0:x1]
-                sub = None if masks is None else {
-                    k: cv2.resize(np.asarray(v, np.float32), (w, h))[y0:y1, x0:x1]
-                    if v.shape[:2] != (h, w) else v[y0:y1, x0:x1] for k, v in masks.items()}
+            # masks can change under a state (segment_object), so that view is never reused
+            if view == "masks" or not p.exists():
+                if ready is None:
+                    shown = n.params if view != "masks" else n.params.model_copy(update={
+                        "heal": [], "retouch": RetouchParams()})
+                    ready = self._for_crops(shown)
+                healed, masks, params = ready
+                box = np.s_[y0:y1, x0:x1]
+                crop, sub = healed[box], {k: v[box] for k, v in masks.items()}
                 s = min(1.0, max_side / max(x1 - x0, y1 - y0))
                 if s < 1:
                     size = (max(1, round((x1 - x0) * s)), max(1, round((y1 - y0) * s)))
                     crop = cv2.resize(crop, size, interpolation=cv2.INTER_AREA)
-                    sub = None if sub is None else {
-                        k: cv2.resize(v, size, interpolation=cv2.INTER_AREA)
-                        for k, v in sub.items()}
-                from lumora.core.io import to_display
-
-                disp = to_display(render(crop, params, masks=sub, meta=fr.exif)).astype(
-                    np.float32)
-                if view != "color":
-                    skin = self.masks().get("skin")
-                    if skin is not None:
-                        skin = cv2.resize(cv2.resize(
-                            warp_mask_for_lens(np.asarray(skin, np.float32), lens), (w, h)
-                        )[y0:y1, x0:x1], disp.shape[1::-1], interpolation=cv2.INTER_AREA)
-                    disp = _check_view(disp, view, bw * w * s, skin)
+                    sub = {k: cv2.resize(v, size, interpolation=cv2.INTER_AREA)
+                           for k, v in sub.items()}
+                disp = to_display(render(crop, params, masks=sub, meta=self.frame().exif)
+                                  ).astype(np.float32)
+                size = disp.shape[1::-1]
+                if view == "masks":
+                    disp = _mask_view(disp, region("skin", box, size),
+                                      [region(k, box, size) for k in KEPT_MASKS])
+                elif view != "color":
+                    disp = _check_view(disp, view, bw * w * s, region("skin", box, size))
                 if mark:
                     disp = np.ascontiguousarray(disp)
                     colours = {"blemish": (1.0, 0.85, 0.0), "ai": (0.0, 0.9, 1.0)}
@@ -1054,9 +1151,6 @@ class EditSession:
         import cv2
 
         from lumora.core.io import to_display
-        from lumora.core.params import EffectsParams, GeometryParams
-        from lumora.single.heal import heal
-        from lumora.single.lens import apply_lens, warp_mask_for_lens, without_optics
         from lumora.single.render import render
 
         self._ensure_root()
@@ -1064,25 +1158,16 @@ class EditSession:
         spots = list(n.params.heal)
         if not spots:
             return [], []
-        pages = [self.dir_for(self.image) / "nodes" / n.id / f"heals_{tile}_{k + 1}.jpg"
+        pages = [self.dir_for(self.image) / "nodes" / n.id / f"heals_v2_{tile}_{k + 1}.jpg"
                  for k in range(-(-len(spots) // per_sheet))]
         listed = [{"n": i + 1, "x": round(hs.points[0][0], 4), "y": round(hs.points[0][1], 4),
                    "by": hs.by} for i, hs in enumerate(spots)]
         if all(p.exists() for p in pages):
             return pages, listed
         fr = self.frame()
-        src = np.asarray(fr.data, np.float32)
-        h, w = src.shape[:2]
-        lens = n.params.lens
-        healed = apply_lens(heal(src, n.params.heal), lens)
-        plain = apply_lens(src, lens)
-        params = n.params.model_copy(update={"geometry": GeometryParams(),
-                                             "lens": without_optics(lens),
-                                             "effects": EffectsParams(), "heal": []})
-        masks = self._masks_for(params)
-        if masks is not None:
-            masks = {k: cv2.resize(warp_mask_for_lens(np.asarray(m, np.float32), lens),
-                                   (w, h)) for k, m in masks.items()}
+        healed, masks, params = self._for_crops(n.params)
+        plain = self._for_crops(n.params.model_copy(update={"heal": []}))[0]
+        h, w = plain.shape[:2]
         tiles = []
         for i, hs in enumerate(spots):
             xs = [x * w for x, _ in hs.points]
@@ -1095,8 +1180,7 @@ class EditSession:
             y0, y1 = int(max(0, cy - half)), int(min(h, cy + half))
             pair = []
             for img in (plain, healed):
-                sub = None if masks is None else {k: v[y0:y1, x0:x1] for k, v in
-                                                  masks.items()}
+                sub = {k: v[y0:y1, x0:x1] for k, v in masks.items()}
                 d = to_display(render(img[y0:y1, x0:x1], params, masks=sub,
                                       meta=fr.exif)).astype(np.float32)
                 pair.append(cv2.resize(d, (tile, tile), interpolation=cv2.INTER_CUBIC))
@@ -1556,14 +1640,22 @@ class EditSession:
             colour = self._colour(n.params, disp, start)
         portrait: dict[str, Any] = {}
         masks = self.masks()
-        if (n.parent is not None and masks and "face" in masks
-                and n.params.geometry == GeometryParams()):  # masks are in the photo's frame
+        if n.parent is not None and masks and "face" in masks:
             from lumora.single.portrait_tone import portrait_kept
 
             # what the edit keeps of the features and the face's modelling against the
             # photo (yi 2026-12-28): the pair of every "smoother" number
-            portrait = portrait_kept(self.start_view(n.params, SIDE),
-                                     self._display(n.params, SIDE), masks)
+            # masks and places are in the photo's own frame, so a cropped or turned state
+            # is measured there too, on the part of the face its frame shows
+            own = n.params
+            if g != GeometryParams():
+                masks = _seen_masks(masks, g)
+                own = own.model_copy(update={"geometry": GeometryParams(),
+                                             "effects": EffectsParams()})
+            portrait = portrait_kept(self.start_view(own, SIDE),
+                                     self._display(own, SIDE), masks,
+                                     [(a.x, a.y, a.radius)
+                                      for a in n.params.retouch.skin_rebuild])
         if n.params.local:
             damage = {**damage, **speckle_metrics(fr, n.params, self._masks_for(n.params),
                                                   self.frame().exif)}
