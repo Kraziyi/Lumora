@@ -21,12 +21,12 @@ class MasksInput(BaseModel):
                                             "default rules or already-downloaded models")
 
 
-@tool("compute_masks", "Inspect the image only for nonempty checks or final review. "
-      "Semantic masks of a photo (sky, water, vegetation, mountain, "
+@tool("compute_masks", "Semantic masks of a photo (sky, water, vegetation, mountain, "
       "foreground, subject), depth (0 near, 1 far) and, when it has faces, portrait masks "
       "(face, skin, eyes, brows, under_eyes, nose, lips, teeth, cheekbones, jaw, forehead), "
       "as PNGs, with what decided each and the faces found. Plans use them as local targets "
-      "or {type: named|depth}.",
+      "or {type: named|depth}. Look at a mask before an edit depends on it; for a face, "
+      "edit_face_closeups {view: 'masks'}.",
       MasksInput, category="single")
 def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
     import cv2

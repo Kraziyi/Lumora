@@ -27,6 +27,7 @@ shaping it, as numbers for the AI and the rule checks. Measures only.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import cv2
@@ -302,13 +303,14 @@ def _skin_edges(y: np.ndarray, face: np.ndarray, fs: float, get, masks
     return (sel, sig) if sel.sum() >= 20 else None
 
 
-def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.ndarray]
-                  ) -> dict[str, Any]:
+def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.ndarray],
+                  rebuilt: Sequence[tuple[float, float, float]] = ()) -> dict[str, Any]:
     """How much of the features' definition and of the face's modelling `after` keeps
     against `before` (yi 2026-12-28: refined skin ran the features together; roughness
     alone rewards over-smoothing). Per region: the light's contrast in DETAIL_BAND round
     the eyes, brows, nose and lips, and in MODELLING_BAND over the face, after / before;
-    the worst loss in percent. {} without a face."""
+    the worst loss in percent. {} without a face. `rebuilt` (x, y, radius as a fraction of
+    the width) are skin_rebuild areas: made again on purpose, so no added marks there."""
     if not masks or "face" not in masks:
         return {}
     b = np.asarray(before, np.float32)
@@ -372,6 +374,11 @@ def portrait_kept(before: np.ndarray, after: np.ndarray, masks: dict[str, np.nda
         if name in masks:
             feat |= (get(name) > 0.3).astype(np.uint8)
     skin &= cv2.dilate(feat, kern) == 0
+    # a rebuilt cluster differs from the photo bump by bump: that is the edit (9369, the
+    # claw rebuild flagged as a mark on the Mac)
+    for x, y, r in rebuilt:
+        cv2.circle(skin.view(np.uint8), (round(x * w), round(y * h)),
+                   max(1, round(r * w)), 0, -1)
     made = (np.abs(s1 - s0) > MARK_STEP) & (np.abs(s1) > MARK_OVER * np.abs(s0)) & skin
     n, lab, st, cen = cv2.connectedComponentsWithStats(made.astype(np.uint8), 8)
     at = []
