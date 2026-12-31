@@ -1,0 +1,13 @@
+id = "warm-negative"
+about = "warm colour negative: gentle contrast, lifted blacks, creamy highlights; people, everyday light"
+zh = "暖调负片"
+source = "a simple look made for Lumora, not measured on a film"
+
+# linear RGB; grey stays grey when every row has the same sum
+matrix = [
+  [1.06, -0.03, -0.03],
+  [-0.02, 1.02, 0.0],
+  [-0.02, -0.06, 1.08],
+]
+toe = 0.03
+shoulder = 0.85

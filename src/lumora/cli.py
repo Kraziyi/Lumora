@@ -72,16 +72,22 @@ def doctor() -> None:
 
     from lumora.accel.device import describe
     from lumora.accel.onnx import available_providers
+    from lumora.ai.looks import LOOKS
+    from lumora.ai.portrait_looks import RECIPES
     from lumora.engines.base import status
     from lumora.engines.platesolve import SOLVERS
     from lumora.masks import objects, portrait, segment
     from lumora.masks.models import DepthAnythingV2Small
+    from lumora.single.film import STOCKS
 
+    libraries = {x.kind: {"entries": len(x), "own_folder": str(x.user_dir()),
+                          "problems": x.problems} for x in (STOCKS, LOOKS, RECIPES)}
     models = {"faces": portrait.yunet_path().exists(), "objects": objects.model_path().exists(),
               "cut-out": segment.ready(), "depth": DepthAnythingV2Small().ready()}
     lens_db = importlib.util.find_spec("lensfunpy") is not None
     typer.echo(json.dumps({"device": describe(), "onnx_providers": available_providers(),
                            "mask_models_downloaded": models, "lens_database": lens_db,
+                           "libraries": libraries,
                            "tools": status(), "plate_solvers": {
         k: s.available() for k, s in SOLVERS.items()}}, indent=2))
 

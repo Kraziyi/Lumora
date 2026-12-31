@@ -1,0 +1,13 @@
+id = "cool-slide"
+about = "clean and slightly cool, a little more colour, black stays black"
+zh = "冷调反转片"
+source = "a simple look made for Lumora, not measured on a film"
+
+# linear RGB; grey stays grey when every row has the same sum
+matrix = [
+  [1.1, -0.08, -0.02],
+  [-0.04, 1.08, -0.04],
+  [0.0, -0.04, 1.04],
+]
+toe = 0.0
+shoulder = 0.95

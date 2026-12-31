@@ -1,0 +1,8 @@
+id = "gold_teal"
+about = "golden light, teal shade"
+zh = "金青"
+
+[palette]
+warm_hue_deg = 28
+cool_hue_deg = 192
+shade = 0.5

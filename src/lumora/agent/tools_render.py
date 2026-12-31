@@ -54,7 +54,7 @@ def export_look_lut(inp: BakeLutInput) -> dict[str, Any]:
 def list_film_stocks(inp: NoInput) -> dict[str, str]:
     from lumora.single.film import STOCKS
 
-    return {k: v["about"] for k, v in sorted(STOCKS.items())}
+    return {k: v.about for k, v in STOCKS.items()}
 
 
 class ListFilmGrainsInput(BaseModel):

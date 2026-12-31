@@ -15,27 +15,21 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 import numpy as np
+from pydantic import Field
 
+from lumora.core.library import Entry, Library
 from lumora.core.params import FilmParams
 
-# about, matrix (3x3, linear RGB, rows sum to 1 for neutral greys), toe + shoulder (curve)
-STOCKS: dict[str, dict] = {
-    "warm-negative": {"about": "warm colour negative: gentle contrast, lifted blacks, creamy "
-                               "highlights; people, everyday light",
-                      "matrix": [[1.06, -0.03, -0.03], [-0.02, 1.02, 0.0], [-0.02, -0.06, 1.08]],
-                      "toe": 0.03, "shoulder": 0.85},
-    "cool-slide": {"about": "clean and slightly cool, a little more colour, black stays black",
-                   "matrix": [[1.10, -0.08, -0.02], [-0.04, 1.08, -0.04], [0.0, -0.04, 1.04]],
-                   "toe": 0.0, "shoulder": 0.95},
-    "mono-classic": {"about": "classic black and white",
-                     "matrix": [[0.30, 0.59, 0.11]] * 3, "toe": 0.02, "shoulder": 0.9},
-    "faded-matte": {"about": "faded print: matte grey blacks, muted colour",
-                    "matrix": [[0.96, 0.03, 0.01], [0.02, 0.96, 0.02], [0.03, 0.05, 0.92]],
-                    "toe": 0.07, "shoulder": 0.8},
-    "night-blue": {"about": "cool blue shadows for night and blue hour",
-                   "matrix": [[0.92, 0.04, 0.04], [0.0, 1.0, 0.0], [-0.02, 0.0, 1.12]],
-                   "toe": 0.01, "shoulder": 0.92},
-}
+
+class Stock(Entry):
+    """A film look: colour matrix on linear RGB, then a curve."""
+
+    matrix: list[tuple[float, float, float]] = Field(min_length=3, max_length=3)
+    toe: float = Field(0.0, ge=0, le=0.5)
+    shoulder: float = Field(1.0, ge=0.1, le=1)
+
+
+STOCKS = Library("film_stock", Stock, "film stock")
 
 HALATION = 0.0025  # radius of the glow, share of the long side (12 px of 4800)
 SOFT = 0.00036  # blur of film and scanner at softness 1, share of the long side (13 um)
@@ -105,12 +99,6 @@ def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
     return np.clip(y + toe * (1 - y), 0, None)
 
 
-def stock_params(name: str) -> dict:
-    if name not in STOCKS:
-        raise ValueError(f"unknown film stock {name!r}; available: {sorted(STOCKS)}")
-    return STOCKS[name]
-
-
 def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
     """Apply an optional external LUT, then an optional built-in stock with its halation.
     Grain is a step of its own (`add_grain`): it goes on after sharpening."""
@@ -120,11 +108,11 @@ def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
         img = apply_lut(img, load_lut(p.lut), p.lut_strength)
     if not p.stock:
         return img
-    s = stock_params(p.stock)
+    s = STOCKS.find(p.stock)
     from lumora.core.color import apply_matrix
 
-    look = apply_matrix(img, np.asarray(s["matrix"], dtype=np.float32))
-    look = _curve(look, s["toe"], s["shoulder"])
+    look = apply_matrix(img, np.asarray(s.matrix, dtype=np.float32))
+    look = _curve(look, s.toe, s.shoulder)
     if p.halation > 0:
         from lumora.single.filters import gaussian
 
@@ -214,7 +202,7 @@ def add_grain(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     from lumora.core.color import SRGB_TO_WORK, apply_matrix, luminance, work_to_srgb
     from lumora.core.image import linear_to_srgb, srgb_to_linear
 
-    mono = bool(p.stock) and np.ptp(np.asarray(stock_params(p.stock)["matrix"]), axis=0).max() == 0
+    mono = bool(p.stock) and np.ptp(np.asarray(STOCKS.find(p.stock).matrix), axis=0).max() == 0
     noise = np.float32(p.grain) * grain_density(*img.shape[:2], seed, p.grain_film, mono)
     tone = grain_params(p.grain_film).get("tone")
     if tone:  # a library version: as strong in the display values as its own scans show it
