@@ -218,14 +218,19 @@ Nobody has the same scene in digital, so the film photos are compared with what 
 | things grey in life, darkest parts | the cast, by lightness | a grey the AI is sure of |
 | darkest and lightest of all photos | how black and how white it gets | - |
 | blue sky, foliage against ordinary digital photos | how strong the colour is, where the hue leans | the thing in the photos |
-| lightness spread against ordinary digital photos | contrast in between | 10 photos in 2 kinds of light |
+| the maker's published curve (`filmdata/curves.json`) | contrast: how fast shadows fall and lights run out | a curve for this film; Provia 100F so far, which also stands for RDP of unknown generation |
+| lightness of the blue sky | how the curve is exposed | the thing in the photos |
+| lightness spread against ordinary digital photos | a correction of the contrast, or all of it without a curve | more photos count more; with a curve, two kinds of light |
 
 One 3D table in CIELAB comes out of it (`filmdata/colour.py`). Fewer readings move a colour
-less. Every shift has a limit, a grey ramp stays smooth, and hues nobody saw take on the cast
-only. `film.look_cast` sets how much of the cast greys take on: it is the film, the scan and the
+less; nothing waits for a number of photos, the confidence says how thin the basis is. An
+ordinary photo has contrast of its own, taken as a gamma of 1.2 (a judgement). Half of the curve
+works on each colour apart, as in film, half on lightness, which keeps skin from turning red.
+Every shift has a limit, a grey ramp stays smooth, and hues nobody saw take on the
+curve and half of the cast. `film.look_cast` sets how much of the cast greys take on: it is the film, the scan and the
 light of that day together, and on snow or mist it looks fake.
 
-What it can not say: whether a cast is the film's or the scanner's; contrast from a few photos;
+What it can not say: whether a cast is the film's or the scanner's; how much of the contrast is the roll's own and not the maker's curve;
 colours that were not in the photos (skin, red, yellow have no comparison yet, #312).
 
 The four grains built into `single/film.py` (`GRAINS`) came before the library and stay as they

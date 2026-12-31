@@ -397,12 +397,12 @@ def submit_film_look(inp: SubmitVersionInput) -> dict[str, Any]:
     got = _store(inp, plan, by, "look", {"photos": photos}, scan_facts, ctx["files"], about,
                  target, warnings)
     if "id" in got:
-        n = look_numbers(Look.model_validate({"photos": photos}))
+        n = look_numbers(Look.model_validate({"photos": photos}), got["id"].split("/")[0])
         got["reads"] = {"greys": n["greys"], "colours": [t["kind"] for t in n["things"]],
-                        "contrast": n["contrast"]}
+                        "contrast_from": n["curve"]}
         if not n["greys"]:
             warnings.append("no grey thing was read, so the cast rests on the darkest parts")
-        if not n["contrast"]:
-            warnings.append("contrast is not used: it takes 10 photos in two kinds of light to "
-                            "tell the film's from the scenes'")
+        if not n["curve"]:
+            warnings.append("there is no maker's curve for this film, so contrast rests on these "
+                            "photos and their scenes alone")
     return got

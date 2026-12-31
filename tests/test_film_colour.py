@@ -10,7 +10,7 @@ from lumora.agent.tools import run_tool
 from lumora.core.color import lab_to_rgb, rgb_to_lab, work_to_srgb
 from lumora.core.image import linear_to_srgb
 from lumora.filmdata import library
-from lumora.filmdata.colour import BASELINE, look_numbers, transfer
+from lumora.filmdata.colour import AXIS, BASELINE, look_numbers, look_table, transfer
 from lumora.filmdata.look import photo_reading, read_photo, thing_reading
 from lumora.filmdata.schema import Look
 
@@ -70,8 +70,11 @@ def look(n=4, things=None, lights=("sun",), tones=None, darkest=(5, 3, 0)):
         for i in range(n)]})
 
 
-def draw(lab, readings, cast=1.0):
-    return transfer(np.array(lab, np.float64), look_numbers(readings), cast)
+SLIDE = "fujifilm-provia-100f"
+
+
+def draw(lab, readings, cast=1.0, film=None):
+    return transfer(np.array(lab, np.float64), look_numbers(readings, film), cast)
 
 
 def test_ordinary_things_take_on_the_films_colour():
@@ -99,27 +102,80 @@ def test_few_photos_move_colour_less_than_many():
     assert moved(1) < moved(4) < moved(30)
 
 
-def test_contrast_is_the_films_only_with_many_photos_in_different_light():
+def test_a_slide_has_the_makers_contrast_even_from_four_photos():
+    """Provia data sheet: three stops under middle grey is nearly black."""
+    four = look(darkest=(1.8, 2, 0))
+    deep, dark, mid, light = (draw((v, 0, 0), four, film=SLIDE)[0] for v in (10, 25, 50, 85))
+    assert 1 < deep < 5 and dark < 17 and light > 78
+    assert (light - dark) / (85 - 25) > 1.08 and 35 < mid < 50
+    assert look_numbers(four, SLIDE)["curve"] == look_numbers(four, "fujifilm-rdp")["curve"]
+    assert look_numbers(four, "kodak-gold-200")["curve"] is None
+    assert draw((25, 0, 0), four)[0] == pytest.approx(25, abs=2.5)
+
+
+def test_the_roll_sets_how_light_its_sky_is_and_different_blues_come_together():
+    for want in (52, 58, 64):
+        four = look(things={"blue-sky": (want, 7, -46)})
+        assert draw(BASELINE["blue-sky"], four, film=SLIDE)[0] == pytest.approx(want, abs=1.5)
+    skies = np.array([(60, 14, -38), (60, -3, -38), (45, 8, -52)], np.float64)
+    out = draw(skies, look(), film=SLIDE)
+
+    def hue(x):
+        return np.degrees(np.arctan2(x[:, 2], x[:, 1]))
+    assert np.ptp(hue(out)[:2]) < 0.75 * np.ptp(hue(skies)[:2])
+    assert hue(out)[0] > hue(out)[1]  # in the same order
+    assert np.hypot(*out[2, 1:]) < 56
+
+
+def test_skin_keeps_its_hue_on_a_slide_with_pink_greys():
+    for skin in ((70, 14, 20), (55, 22, 28), (40, 20, 22)):
+        out = draw(skin, look(), film=SLIDE)
+        turn = np.degrees(np.arctan2(skin[2], skin[1]) - np.arctan2(out[2], out[1]))
+        assert abs(turn) < 11 and np.hypot(*out[1:]) < 1.25 * np.hypot(*skin[1:])
+
+
+def test_a_dark_thing_with_a_colour_is_no_black():
+    pink = look(things={}, darkest=(19, 11, 1))
+    assert np.abs(draw((10, 0, 0), pink)[1:]).max() < 0.01
+
+
+def test_the_spread_of_the_photos_counts_more_with_more_photos_and_light():
     hard = [1, 2, 5, 15, 45, 75, 90, 95, 97]
-    assert not look_numbers(look(n=30, tones=hard))["contrast"]  # all in the same light
-    assert not look_numbers(look(n=4, tones=hard, lights=("sun", "shade")))["contrast"]
-    n = look_numbers(look(n=30, tones=hard, lights=("sun", "shade")))
-    assert n["contrast"]
-    dark, light = (transfer(np.array([v, 0, 0.0]), n)[0] for v in (20, 75))
-    assert light - dark > 58
+
+    def spread(film=None, **kw):
+        dark, light = (draw((v, 0, 0), look(tones=hard, things={}, **kw), film=film)[0]
+                       for v in (20, 75))
+        return light - dark
+    both = ("sun", "shade")
+    assert spread(n=4) < spread(n=4, lights=both) < spread(n=30, lights=both)
+    assert spread(n=30, lights=both) > 58
+    # one kind of light says too little about the film to change the maker's curve
+    assert spread(SLIDE, n=30) == pytest.approx(spread(SLIDE, n=4), abs=0.01)
 
 
+@pytest.mark.parametrize("film", [None, SLIDE])
 @pytest.mark.parametrize("readings", [
     look(), look(n=30, tones=[0, 0, 0, 0, 5, 99, 100, 100, 100], lights=("sun", "shade")),
     look(things={"concrete": (60, 90, -90), "blue-sky": (50, 60, -100)}, darkest=(24, 40, 0))])
-def test_a_grey_ramp_stays_smooth_and_rising_whatever_was_read(readings):
+def test_a_grey_ramp_stays_smooth_and_rising_whatever_was_read(readings, film):
     ramp = np.zeros((201, 3))
     ramp[:, 0] = np.linspace(0, 100, 201)
-    out = draw(ramp, readings)
+    out = draw(ramp, readings, film=film)
     steps = np.diff(out, axis=0)
     assert steps[:, 0].min() >= 0 and np.abs(steps[:, 1:]).max() < 1.5
     assert np.hypot(*out[:, 1:].T).max() < 16
     assert np.hypot(*out[-1, 1:]) < 4  # paper white stays nearly white
+
+
+def test_the_table_draws_what_the_numbers_say():
+    from lumora.single.lut import apply_lut
+
+    n = look_numbers(look(darkest=(1.8, 2, 0)), SLIDE)
+    grey = np.zeros((1, 101, 3), np.float32)
+    grey[0, :, 0] = np.linspace(0, 100, 101)
+    lab = rgb_to_lab(apply_lut(lab_to_rgb(grey), look_table(n), 1.0))[0]
+    assert np.diff(lab[:, 0]).min() > -0.05
+    assert np.abs(lab[:, 0] - np.interp(grey[0, :, 0], AXIS, n["tone"])).max() < 1.5
 
 
 @pytest.fixture
@@ -154,8 +210,8 @@ def test_from_photos_to_a_version_to_another_photo(tmp_path, films):
     got = run_tool("submit_film_look", {"request": prep["request"], "plan": plan(2),
                                         "film": FILM})
     assert got["id"] == "fujifilm-provia-100f/street-sunny" and got["ok"]
-    assert got["reads"] == {"greys": 2, "colours": ["blue-sky", "foliage"], "contrast": False}
-    assert any("contrast is not used" in w for w in got["warnings"])
+    assert got["reads"] == {"greys": 2, "colours": ["blue-sky", "foliage"], "contrast_from": SLIDE}
+    assert not any("contrast" in w for w in got["warnings"])
     text = (films / f"{got['id']}.json").read_text(encoding="utf-8")
     assert "secret" not in text and str(tmp_path) not in text
 

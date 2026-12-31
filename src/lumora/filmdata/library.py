@@ -204,7 +204,7 @@ def _look(path: str, stamp: int, cast: float) -> Any:
     if v.measurements.look is None:
         raise ValueError("this film version has no tone and colour; take them from another "
                          "version")
-    return look_table(look_numbers(v.measurements.look), cast)
+    return look_table(look_numbers(v.measurements.look, v.film.id), cast)
 
 
 def grain(name: str) -> dict[str, Any]:
