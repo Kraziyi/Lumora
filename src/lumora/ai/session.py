@@ -26,7 +26,7 @@ import functools
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
@@ -624,17 +624,20 @@ class EditSession:
         return list(self._faces)
 
     def blemishes(self, sensitivity: float, keep_moles: bool = True, body: bool = False,
-                  freckles: float = 1.0):
+                  freckles: float = 1.0, mole_heal: Sequence[tuple[float, float]] = ()):
         """Blemishes on the faces (and, with body, the other skin) of the source frame
-        (lumora.single.blemish), cached."""
+        (lumora.single.blemish), cached. With keep_moles, the moles at `mole_heal` points
+        are healed anyway."""
         from lumora.single import blemish
 
+        heal_moles = tuple((round(float(x), 5), round(float(y), 5)) for x, y in mole_heal)
         key = (round(float(sensitivity), 4), bool(keep_moles), bool(body),
-               round(float(freckles), 4))
+               round(float(freckles), 4), heal_moles if keep_moles else ())
         if key not in self._blemish_cache:
             self._blemish_cache[key] = blemish.detect_blemishes(
                 self.frame().data, self.masks(), self.faces(), sensitivity,
-                include_moles=not keep_moles, include_body=bool(body),
+                include_moles=list(heal_moles) if keep_moles else True,
+                include_body=bool(body),
                 freckles=float(freckles))
         return self._blemish_cache[key]
 
@@ -670,13 +673,15 @@ class EditSession:
                 pr, cr = parent.params.retouch, p.retouch
                 same = (getattr(pr, field) == want and pr.heal_skip == cr.heal_skip
                         and (by != "blemish"
-                             or (pr.keep_moles, pr.blemish_body, pr.freckles)
-                             == (cr.keep_moles, cr.blemish_body, cr.freckles)))
+                             or (pr.keep_moles, pr.blemish_body, pr.freckles, pr.mole_heal)
+                             == (cr.keep_moles, cr.blemish_body, cr.freckles,
+                                 cr.mole_heal)))
                 if same and have == [hs for hs in parent.params.heal if hs.by == by]:
                     continue
             if by == "blemish":
                 found = self.blemishes(want, p.retouch.keep_moles,
-                                       p.retouch.blemish_body, p.retouch.freckles).spots
+                                       p.retouch.blemish_body, p.retouch.freckles,
+                                       p.retouch.mole_heal).spots
             else:
                 found = self.stray_hairs(want).strokes
             found = _skip_spots(found, p.retouch.heal_skip, self.frame().data.shape)
