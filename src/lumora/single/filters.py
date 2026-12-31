@@ -79,11 +79,13 @@ def sample_resized(small: np.ndarray, h: int, w: int) -> np.ndarray:
                           borderMode=cv2.BORDER_REPLICATE)
 
 
-def coord_noise(h: int, w: int, seed: int, salt: int = 0) -> np.ndarray:
+def coord_noise(h: int, w: int, seed: int, salt: int = 0, pad: int = 0) -> np.ndarray:
     """Standard normal noise that is a function of whole-image pixel coordinates and SEED,
-    so every tile draws the same grain for the same pixel."""
+    so every tile draws the same grain for the same pixel. PAD: that many more pixels on
+    each side, also beyond the image."""
     r = current_region(h, w)
-    yy, xx = np.mgrid[r.y0:r.y0 + h, r.x0:r.x0 + w].astype(np.uint32, copy=False)
+    yy, xx = np.mgrid[r.y0 - pad:r.y0 + h + pad, r.x0 - pad:r.x0 + w + pad].astype(
+        np.uint32, copy=False)
 
     def mix(v: np.ndarray) -> np.ndarray:  # murmur3 finaliser
         v ^= v >> np.uint32(16)

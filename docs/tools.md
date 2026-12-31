@@ -31,8 +31,8 @@ The person always says what they want ("portrait close-up, natural skin", "流�
 
 1. `guide {}`: one line per fragment (`astro/meteor-shower: Meteor shower composite / 流星雨合成`), ~350 tokens.
 2. `guide {query: "<the person's words>"}`: ranked fragment ids from English and Chinese
-   aliases, plus a suggested selection (the best match and matched fragments it composes
-   with). Optional; the AI may pick ids itself.
+   aliases, plus a suggested selection (the best match and matched fragments that go
+   with it, e.g. `look/film` with `landscape/snow`). Optional; the AI may pick ids itself.
 3. `guide {ids: [...]}`: the fragments and everything they include (`base/every-photo`,
    `base/night`, …) merged into one ordered step list (`must` / `should` / `optional`, the
    tools of each step), grading hints, pitfalls; steps whose tools do not exist yet are only
@@ -163,7 +163,8 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | meta | `guide` | how to process a kind of shot: fragment index, `query` (the person's words) → suggested ids, `ids` → ordered steps with tools, grading hints, pitfalls (see below) | — |
 | meta | `list_ai_tasks` | decisions that can be handed to an AI | — |
 | meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (read once per conversation, refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the original full schema, as does `lumora ai prepare --full`. Request folders retain both compact `schema.json` and `schema.full.json` | — |
-| meta | `list_film_stocks` | film simulation ids | — |
+| meta | `list_film_stocks` | film simulations: id → what it looks like (negatives, slide film, black and white) | — |
+| meta | `list_film_grains` | films whose grain can be added (`film.grain_film`), each measured on a real scan or estimated, with the source | — |
 | meta | `check_film_measurement` | check a film measurement file ([film-data](../film-data/README.md)): valid or not, and a grade with reasons for each number | — |
 | meta | `prepare_film_grain` | start measuring film grain: the smoothest areas in the scans of one roll, numbered, with their contrast raised; `usable: false` when compression, clipping or scene detail leaves no grain | which areas are really smooth / `film_areas`, fallback: slow variation fits grain |
 | meta | `submit_film_grain` | measure grain in the chosen areas (power in 9 bands of cycles/mm, correlation of the colours, by density) and write a film measurement file with its grades; needs the person's consent to publish the numbers | same |

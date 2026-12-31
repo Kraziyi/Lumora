@@ -213,3 +213,11 @@ def test_hue_boundaries_match_reference():
     img = np.random.default_rng(382).random((223, 373, 3), dtype=np.float32)
     actual = context(DEVICE).backend.hsl(img, p)
     np.testing.assert_allclose(actual, apply_hsl(img, p), atol=1e-4, rtol=0)
+
+
+def test_film_with_grain_and_softness():
+    img = synthetic_frame(192, 128)
+    p = EditParams.model_validate({"film": {"stock": "warm-negative", "grain": 0.8,
+                                            "softness": 1.0, "halation": 0.5}})
+    np.testing.assert_allclose(render(img, p, device=DEVICE), render(img, p, device="cpu"),
+                               atol=1e-4, rtol=0)

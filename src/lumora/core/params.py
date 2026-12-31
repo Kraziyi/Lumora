@@ -194,7 +194,9 @@ class EffectsParams(BaseModel):
     vignette_midpoint: float = Field(0.5, ge=0, le=1)
     vignette_roundness: float = Field(0.0, ge=-1, le=1)
     vignette_feather: float = Field(0.5, ge=0, le=1)
-    grain: float = Field(0.0, ge=0, le=1)
+    grain: float = Field(0.0, ge=0, le=1, description=(
+        "Plain even noise, e.g. against banding. For a film look use film.grain instead, "
+        "not both"))
     grain_size: float = Field(1.0, ge=0.5, le=4)
 
 
@@ -547,10 +549,18 @@ class LocalAdjustment(BaseModel):
 
 
 class FilmParams(BaseModel):
-    stock: str | None = Field(None, description="Film look id, see lumora.single.film")
-    strength: float = Field(1.0, ge=0, le=1)
-    grain: float = Field(0.0, ge=0, le=1)
+    stock: str | None = Field(None, description="Film look id, see list_film_stocks")
+    strength: float = Field(1.0, ge=0, le=1, description=(
+        "Of the stock's colour, curve and halation; not the grain or softness"))
+    grain: float = Field(0.0, ge=0, le=1, description=(
+        "Film grain, sized for a 35 mm frame. 1 = as strong as grain_film really is in a "
+        "lab scan"))
+    grain_film: str = Field("gold-400", description=(
+        "Whose grain: each film has its own, see list_film_grains"))
     halation: float = Field(0.0, ge=0, le=1)
+    softness: float = Field(0.0, ge=0, le=1, description=(
+        "Takes the hard digital edge off, like film and its scanner do. 1 = a 35 mm lab scan. "
+        "Use it together with grain: sharp digital edges under grain look pasted on"))
     lut: str | None = Field(None, description="Path to a .cube or Hald CLUT .png")
     lut_strength: float = Field(1.0, ge=0, le=1)
 

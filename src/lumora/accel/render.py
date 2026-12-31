@@ -385,9 +385,8 @@ class TorchRender:
         ny = self.transfer(yd + d.sharpen_amount * detail, False)
         return (x * torch.where(y < 1, ny / y, 1.0)[..., None]).cpu().numpy()
 
-    def film(self, img, p, seed):
-        from lumora.single.film import STOCKS
-        from lumora.single.filters import coord_noise
+    def film(self, img, p):
+        from lumora.single.film import halation_px, stock_params
 
         x = self.upload(img)
         if p.lut:
@@ -397,19 +396,14 @@ class TorchRender:
             x = self.lut(x, lut, p.lut_strength)
         if not p.stock:
             return x.cpu().numpy()
-        if p.stock not in STOCKS:
-            raise ValueError(f"unknown film stock {p.stock!r}; available: {sorted(STOCKS)}")
-        s = STOCKS[p.stock]
+        s = stock_params(p.stock)
         look = (x @ self.tensor(s["matrix"]).T).clamp_min(0)
         if s["shoulder"] < 1:
             look = look / (look + s["shoulder"] * (1 - look).clamp_min(0) + 1e-6)
         look = look + s["toe"] * (1 - look)
         if p.halation:
-            glow = _gaussian((look - 0.8).clamp_min(0), 12)
+            glow = _gaussian((look - 0.8).clamp_min(0), halation_px(*x.shape[:2]))
             look += p.halation * (glow * self.tensor([1, 0.35, 0.15]))
-        if p.grain:
-            noise = self.upload(coord_noise(*x.shape[:2], seed, salt=2))
-            look += p.grain * 0.04 * noise[..., None] * look.mean(-1, keepdim=True).sqrt()
         return (x + (look - x) * p.strength).cpu().numpy()
 
     def lut(self, x, lut, strength):

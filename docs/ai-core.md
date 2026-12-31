@@ -82,7 +82,7 @@ The model writes only the fields it changes; everything else keeps its current v
 ```
 
 - Writable groups: `white_balance`, `tone`, `curve`, `presence`, `color`, `hsl`, `grading`,
-  `detail`, `effects`, `stars`, `film` (stock/strength/grain/halation only). Lens, geometry
+  `detail`, `effects`, `stars`, `film` (stock/strength/grain/grain_film/halation/softness only). Lens, geometry
   (except through `framing`) and LUT file paths are never model-controlled.
 - `local[]` uses either a semantic `target` (sky, foreground, water, vegetation, subject, …,
   resolved from `compute_masks`; without a model the sky/ground split is a gradient at

@@ -19,6 +19,7 @@ processes.
 | ASTAP (optional, external program) | plate solving (`detect_meteors` `plate_solve`) | MPL-2.0 | yes; separate process, installed by the user (needs a star database) |
 | astrometry.net `solve-field` (optional, external program) | plate solving | BSD-3-Clause (a few files GPL-2+/GPL-3+) | yes; separate process, installed by the user (needs index files) |
 | IMO meteor shower calendar (2023 working list) | shower maxima, activity, radiants and drift (`lumora.multi.radiant`, numbers only) | factual data, cite the source | yes |
+| BlueNeg data set (Tien-Tsin Wong, huggingface.co/datasets/ttgroup/blueneg-release) | film grain of Kodak Gold 400, Gold 100 and Fujicolor NPH 400: nine numbers per film measured from its scans (`lumora.single.film.GRAINS`: strength, cloud size and relation of the layers) | own licence: academic and commercial use allowed with the credit "Copyrighted by Tien-Tsin Wong" | yes, with that credit; no image or crop is copied into this repo |
 | lensfun library through lensfunpy (optional `lens`) | lens profiles by EXIF | lensfun LGPL-3, lensfunpy MIT | yes (dynamic linking) |
 | lensfun lens database (inside lensfunpy) | distortion, lateral colour, vignetting measurements | CC-BY-SA-3.0 | yes: credit the lensfun project; not copied into this repo, an edit stores only the few numbers of the lens used |
 | sep | source extraction | LGPL-3 + BSD | yes (dynamic linking) |
