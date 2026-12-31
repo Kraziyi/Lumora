@@ -15,6 +15,11 @@
   "push_pull": 0,
   "expired_years": 0
  },
+ "capture": {
+  "camera": null,
+  "lens": "50 mm f/1.8",
+  "filter": null
+ },
  "scan": {
   "device": "Noritsu HS-1800",
   "kind": "lab",

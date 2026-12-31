@@ -258,6 +258,22 @@ def test_a_film_is_found_by_the_names_people_use(own):
     assert [v["id"] for v in library.versions("柯达金200")] == ["kodak-gold-200/other"]
 
 
+def test_the_catalogue_is_short_and_a_file_can_be_opened(own):
+    key = own("roll")
+    row = library.versions("negative")[0]
+    assert row["confidence"] == {k: c["value"] for k, c in FULL["confidence"].items()}
+    assert len(json.dumps(row)) < 700
+    got = library.details(key)
+    assert got["capture"]["lens"] == FULL["capture"]["lens"]
+    assert got["confidence"]["grain"]["why"] and "measurements" not in got
+
+
+def test_lens_and_filter_need_not_be_known():
+    doc = copy.deepcopy(FULL)
+    del doc["capture"]
+    assert check(doc)["ok"]
+
+
 def test_a_taken_name_gets_a_number(own):
     base = check(FULL)["place"].removesuffix(".json").split("/")[1]
     v = FilmVersion.model_validate(FULL)

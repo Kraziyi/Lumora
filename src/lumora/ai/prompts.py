@@ -68,11 +68,11 @@ def parameter_guide() -> str:
         f"{k} = {v['about']} ({v['basis']})" for k, v in sorted(GRAINS.items())))
     from lumora.filmdata.library import versions
 
-    if own := [v for v in versions() if "grain" in v["has"]][:LIBRARY_SHOWN]:
+    if own := [v for v in versions() if "grain" in v["confidence"]][:LIBRARY_SHOWN]:
         lines.append("film.grain_film also takes versions of the film library, each one roll: "
                      + "; ".join(f"{v['id']} = {v['summary']} "
                                  f"(light: {v['light'] or 'not described'}; "
-                                 f"confidence {v['confidence']['grain']['value']:g})"
+                                 f"confidence {v['confidence']['grain']:g})"
                                  for v in own))
     lines.append("film.grain and film.halation look the same in the preview as in the export "
                  "seen at that size: grain hardly shows in a small preview, so judge it in an "

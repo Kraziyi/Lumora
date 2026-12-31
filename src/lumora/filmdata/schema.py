@@ -57,6 +57,16 @@ class FilmInfo(Strict):
     expired_years: int | None = Field(None, ge=0, le=100, description="0 = in date")
 
 
+class CaptureInfo(Strict):
+    """What the photos were taken with, if anyone knows. Lens and filter change colour and
+    contrast a little, a film camera's body hardly. Models only, no serial numbers."""
+
+    camera: Short | None = None
+    lens: Short | None = Field(None, description="Lens or lenses used most")
+    filter: Short | None = Field(None, description="Such as polariser, warming, yellow; none = "
+                                 "no filter; null = not known")
+
+
 class ScanInfo(Strict):
     """How the film became numbers. Most people cannot name the scanner; that is fine."""
 
@@ -272,6 +282,7 @@ class FilmVersion(Strict):
     format: Literal["lumora.film_version/1"]
     name: VersionName
     film: FilmInfo
+    capture: CaptureInfo = CaptureInfo()
     scan: ScanInfo
     sources: list[Sha256] = Field(
         min_length=1, max_length=100,

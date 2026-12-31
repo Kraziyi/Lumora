@@ -155,11 +155,27 @@ several films ("Velvia") is asked back; a near miss is never taken, because RVP 
 RVP 100. The check answers with the `place` a file belongs, and refuses a second id for a film
 that is in the list.
 
+### Name, catalogue, file
+
+| | Holds | Read |
+| --- | --- | --- |
+| Name | scene, light, scanner if known | when looking through a folder |
+| Catalogue (`list_film_grains {film}`) | one entry per version: look, light, cast, contrast, grain, which readings, confidence | to narrow down to two or three |
+| File (`list_film_grains {film: "<id>"}`) | everything | for those two or three |
+
+The file is the only source. The name is a label made from it, and the catalogue is made from
+the files each time it is asked for, so neither can say something else.
+
+Lens, filter and camera are optional facts (`capture`): a lens or a filter shifts colour and
+contrast a little, a film camera's body hardly. They are already in the readings, so they
+explain a version but are not needed to use it. Exposure and development are in `film`
+(`exposure_index`, `push_pull`, `process`); they matter more.
+
 ## Choosing and using a version
 
 1. The person names a film or a feeling. A name narrows to that film (`list_film_grains
    {film}`); a feeling is compared with the descriptions of all of them.
-2. The AI compares the versions: light like the photo's, look that fits the wish, confidence.
+2. The AI compares the versions in the catalogue and opens the best few: light like the photo's, look that fits the wish, confidence.
 3. It tries two or three on the photo, looks at them whole and enlarged, and keeps the best.
 4. The edit stores the full id (`film.grain_film: "fujifilm-rdp/<version>"`), so it stays the
    same when the library grows. Grain and colour are chosen apart: colour of one version and

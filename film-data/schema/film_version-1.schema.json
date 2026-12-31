@@ -137,6 +137,55 @@
    "title": "Band",
    "type": "object"
   },
+  "CaptureInfo": {
+   "additionalProperties": false,
+   "description": "What the photos were taken with, if anyone knows. Lens and filter change colour and\ncontrast a little, a film camera's body hardly. Models only, no serial numbers.",
+   "properties": {
+    "camera": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Camera"
+    },
+    "lens": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Lens or lenses used most",
+     "title": "Lens"
+    },
+    "filter": {
+     "anyOf": [
+      {
+       "maxLength": 80,
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Such as polariser, warming, yellow; none = no filter; null = not known",
+     "title": "Filter"
+    }
+   },
+   "title": "CaptureInfo",
+   "type": "object"
+  },
   "Confidence": {
    "additionalProperties": false,
    "description": "How surely a photo from this roll looks like these numbers say. It is about this roll in\nthis scan, not about every roll of the film.",
@@ -1146,6 +1195,14 @@
   },
   "film": {
    "$ref": "#/$defs/FilmInfo"
+  },
+  "capture": {
+   "$ref": "#/$defs/CaptureInfo",
+   "default": {
+    "camera": null,
+    "lens": null,
+    "filter": null
+   }
   },
   "scan": {
    "$ref": "#/$defs/ScanInfo"

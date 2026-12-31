@@ -174,6 +174,8 @@ def test_without_consent_it_stays_in_the_persons_own_library(tmp_path, monkeypat
     assert got["id"] == "kodak-gold-200/undescribed-unknown-light"
     listed = run_tool("list_film_grains", {"film": "gold 200"})["library"]
     assert [(v["id"], v["own"], v["default"]) for v in listed] == [(got["id"], True, True)]
+    opened = run_tool("list_film_grains", {"film": got["id"]})["version"]
+    assert opened["id"] == got["id"] and opened["confidence"]["grain"]["why"]
     more = args(prep, tmp_path, output_path=None)
     again = run_tool("submit_film_grain", more)
     assert again["rejected"] and got["id"] in again["reason"]  # the same scans

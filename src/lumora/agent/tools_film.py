@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from lumora.agent.registry import Decision, tool
 from lumora.agent.tools_common import _from_request
-from lumora.filmdata.schema import About, FilmInfo, OnOff, Slug, VersionName
+from lumora.filmdata.schema import About, CaptureInfo, FilmInfo, OnOff, Slug, VersionName
 
 _FRAME_MM = {"135": 36.0}
 
@@ -167,6 +167,7 @@ class SubmitFilmGrainInput(BaseModel):
                                         "reason, about, name, confidence}; left out: the rule "
                                         "decides")
     film: NamedFilm
+    capture: CaptureInfo = CaptureInfo()
     scan: ScanFacts = ScanFacts()
     contributor: Slug | None = Field(None, description="Public handle, only if the person wants "
                                      "credit in the file")
@@ -243,6 +244,7 @@ def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     doc = {
         "format": VERSION, "name": _name(plan.name, inp.scan),
         "film": inp.film.model_dump() | {"stock": stock},
+        "capture": inp.capture.model_dump(),
         "scan": {**facts, "route": route, "bits": min(bits), "um_per_px": um,
                  "encoding": "linear" if route == "density" else facts["encoding"],
                  "density_zero": (facts["density_zero"] or "unknown")

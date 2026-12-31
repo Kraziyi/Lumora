@@ -15,6 +15,11 @@
   "push_pull": null,
   "expired_years": null
  },
+ "capture": {
+  "camera": null,
+  "lens": null,
+  "filter": null
+ },
  "scan": {
   "device": "unknown",
   "kind": "lab",

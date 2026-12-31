@@ -32,7 +32,7 @@ negative into a picture, say so.
 ## Instructions for the AI
 
 1. **Establish the facts, ask the person what you cannot see.** Film name and how it is known,
-   development, age, whether anyone changed the colours afterwards; scanner if known. Leave out
+   development, age, whether anyone changed the colours afterwards; scanner, lens and filter if known. Leave out
    or write `unknown` when nobody knows. Give the film's name as the person says it; the tool
    finds the id, and asks when the name fits several films. **Never guess the film from its
    look**: then `stock` is `null` and `identity` is `unknown`.
@@ -80,6 +80,7 @@ two versions.
 | --- | --- |
 | `name` | scene, light, scanner if known: what the file is called |
 | `film` | id, how the name is known, format, development, age |
+| `capture` | lens, filter, camera, if known; no serial numbers |
 | `scan` | route, bit depth, um per pixel; scanner and settings if known |
 | `sources` | SHA-256 of each scan, to notice duplicates |
 | `measurements` | any of `look`, `grain`, `halation` |

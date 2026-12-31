@@ -107,7 +107,8 @@ def _best(v: FilmVersion) -> float:
 
 
 def versions(film: str | None = None) -> list[dict[str, Any]]:
-    """What there is to choose from, each film's default first. `film`: an id, a name
+    """The catalogue: one short entry per version, made from the files, never kept beside them.
+    `details` opens one. Each film's default comes first. `film`: an id, a name
     in use or part of one; replaced versions are left out."""
     have = _readable()
     replaced = {v.replaces for _, v in have.values() if v.replaces}
@@ -130,9 +131,15 @@ def versions(film: str | None = None) -> list[dict[str, Any]]:
                 "id": key, "default": i == 0 and folder != UNNAMED,
                 "film": known.get(v.film.stock or "", {}).get("name") or v.film.stock,
                 "own": SHIPPED not in path.parents, **v.about.model_dump(),
-                "has": sorted(v.confidence),
-                "confidence": {k: c.model_dump() for k, c in v.confidence.items()}})
+                "confidence": {k: c.value for k, c in v.confidence.items()}})
     return out
+
+
+def details(name: str) -> dict[str, Any]:
+    """All a file says except the readings themselves and the sums of the scans."""
+    v = read(_paths()[resolve(name)])
+    return {"id": resolve(name), **v.model_dump(exclude={"measurements", "sources"}),
+            "scans": len(v.sources)}
 
 
 def resolve(name: str) -> str:
