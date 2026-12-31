@@ -19,8 +19,8 @@ pitfalls = [
 id = "masks"
 need = "should"
 stage = 60
-tools = ["compute_masks"]
-why = "face, skin and feature masks (needs the face detector); subject versus background"
+tools = ["compute_masks", "edit_face_closeups"]
+why = "face, skin and feature masks (needs the face detector); subject versus background; look at them (view 'masks') before any skin step: hair or a hand in red would be smoothed"
 
 [[steps]]
 id = "measure"

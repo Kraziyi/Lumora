@@ -122,6 +122,15 @@ class BlemishResult:
                 "notes": self.notes}
 
 
+def _mole_wanted(include: bool | Sequence[tuple[float, float]], x: float, y: float,
+                 diam_px: float, w: int, h: int) -> bool:
+    """Whether a mole at (x, y) is healed: all, none, or those a point lies on."""
+    if isinstance(include, bool):
+        return include
+    reach = max(0.01 * w, diam_px)
+    return any(np.hypot((px - x) * w, (py - y) * h) <= reach for px, py in include)
+
+
 def threshold_for(sensitivity: float) -> float:
     """Detection threshold (robust standard deviations) for a 0..1 sensitivity."""
     s = float(np.clip(sensitivity, 0.0, 1.0))
@@ -273,7 +282,8 @@ def _at_peak(b: Blemish, lab: np.ndarray, i: int, z: np.ndarray, x0: int, y0: in
 
 
 def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Sequence,
-                     sensitivity: float = 0.5, include_moles: bool = False,
+                     sensitivity: float = 0.5,
+                     include_moles: bool | Sequence[tuple[float, float]] = False,
                      include_body: bool = False, freckles: float = 1.0) -> BlemishResult:
     """Blemishes on the skin of each face in linear working-space `img`.
 
@@ -285,6 +295,10 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
            fabric and hair pass for skin too easily (real-photo round 3).
     freckles: how far freckles fade (HealSpot.strength); 0 leaves them out of the spots
            (they stay in `found`).
+    include_moles: True heals moles too; a list of (x, y) heals only the moles a point
+           lies on (within 1 % of the width or the mole's size), and keeps the rest: the
+           photographer's or the model's choice mole by mole (2026 set: three "moles"
+           were clipped sideburn hair).
     """
     h_full, w_full = img.shape[:2]
     img = np.asarray(img, np.float32)
@@ -572,7 +586,8 @@ def detect_blemishes(img: np.ndarray, masks: Mapping[str, np.ndarray], faces: Se
             if not piece and n_sure >= MAX_SPOTS_SURE:
                 over += 1
                 continue
-            if kind == "mole" and not include_moles:
+            if kind == "mole" and not _mole_wanted(include_moles, fx, fy, d_iod * iod_px,
+                                                    w, h):
                 res.kept.append(b)
                 continue
             r_w = 0.75 * diam + 1.0  # a margin round the visible edge (work px)

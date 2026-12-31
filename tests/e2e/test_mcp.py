@@ -93,6 +93,9 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         assert hs["faces"] == 0 and hs["heal"] == [] and hs["notes"]
         cu = _text(await s.call_tool("edit_face_closeups", {"input_path": str(photo)}))
         assert cu["images"] == [] and cu["notes"]
+        cu = _text(await s.call_tool("edit_face_closeups", {"input_path": str(photo),
+                                                            "view": "masks"}))
+        assert cu["images"] == [] and cu["notes"] and "legend" not in cu
         print("J2: portrait tools")
         scan = _text(await s.call_tool("cull_scan", {"folder": str(photo.parent)}))
         assert scan["photos"] >= 1

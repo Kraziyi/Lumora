@@ -59,6 +59,14 @@ def test_healing_a_spot_and_even_changes_add_none():
     assert not run_checks({"portrait": portrait_kept(img, img, masks)})
 
 
+def test_a_rebuilt_area_is_the_edit_not_an_added_mark():
+    img, truth, masks = _scene()
+    x, y, iod = _cheek(truth)
+    after = _spot(img, x, y, 0.04 * iod, -0.35)
+    assert portrait_kept(img, after, masks, [(x / N, y / N, 0.3 * iod / N)])[
+        "added_marks"] == 0
+
+
 def test_a_smoothed_nose_edge_is_lost_detail_without_feature_masks():
     """yi 2026-12-29 (9477, no face found, masks drawn by hand): smoothing took the
     nose's light, shade and edges, and no check said so: the nose's detail needs a
