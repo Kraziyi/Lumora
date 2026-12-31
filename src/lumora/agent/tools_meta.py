@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lumora.agent.registry import REGISTRY, tool
 from lumora.agent.tools_common import NoInput
 
 
 class TaskSpecInput(BaseModel):
-    task: str
+    task: str = Field(description="The `task` of a prepare_* result; its spec_id works too")
 
 
 @tool("get_task_spec", "Instructions and answer schema of an AI task, with their spec_id. "
@@ -20,7 +20,7 @@ class TaskSpecInput(BaseModel):
 def get_task_spec(inp: TaskSpecInput) -> dict[str, Any]:
     from lumora.ai import external
 
-    return external.task_spec(inp.task)
+    return external.task_spec(inp.task.partition("@")[0])
 
 
 @tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput,

@@ -254,6 +254,22 @@ def test_a_cut_out_mask_becomes_a_local_target(flood, tmp_path):
         assert run_tool("segment_object", {"input_path": str(path), **bad})["rejected"]
 
 
+def test_a_mask_of_nearly_the_whole_photo_is_questioned(monkeypatch, tmp_path):
+    """Points on two people came back as all the fog around them, and nothing said so."""
+    from lumora.core.io import write_tiff16
+
+    img, t = discs()
+    path = tmp_path / "p.tif"
+    write_tiff16(img, path)
+    monkeypatch.setattr(segment, "ready", lambda: True)
+    args = {"input_path": str(path), "name": "people", "points": [[0.3, 0.5], [0.6, 0.5]]}
+    around = 1 - t[0].astype(np.float32)
+    around[: around.shape[0] // 2] = 1
+    for m, doubt in ((around, True), (t[0].astype(np.float32), False)):
+        monkeypatch.setattr(segment, "segment", lambda *a, m=m, **k: m)
+        assert ("warnings" in run_tool("segment_object", args)) == doubt
+
+
 def test_missing_weights_say_how_to_get_them(tmp_path, monkeypatch):
     from lumora.core.io import write_tiff16
 
