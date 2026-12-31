@@ -26,7 +26,7 @@ import functools
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
@@ -179,6 +179,25 @@ def _mask_view(disp: np.ndarray, skin: np.ndarray | None,
     for m, colour in ((red, (1.0, 0.15, 0.1)), (blue, (0.1, 0.35, 1.0))):
         grey = grey + (0.4 * m)[..., None] * (np.array(colour, np.float32) - grey)
     return grey.astype(np.float32)
+
+
+def _seen_masks(masks: dict[str, np.ndarray], g) -> dict[str, np.ndarray]:
+    """`masks` of the photo's own frame without what the framing `g` leaves out."""
+    import cv2
+
+    from lumora.single.lens import source_points
+
+    seen: dict[tuple[int, int], np.ndarray] = {}
+    out = {}
+    for name, m in masks.items():
+        h, w = m.shape[:2]
+        if (h, w) not in seen:
+            corners = source_points([(0, 0), (1, 0), (1, 1), (0, 1)], g, w, h) * (w, h)
+            area = np.zeros((h, w), np.float32)
+            cv2.fillConvexPoly(area, np.round(corners).astype(np.int32), 1.0)
+            seen[h, w] = area
+        out[name] = np.asarray(m, np.float32) * seen[h, w]
+    return out
 
 
 def _side_by_side(images: list[np.ndarray], gap: int = 8) -> np.ndarray:
@@ -646,17 +665,20 @@ class EditSession:
         return list(self._faces)
 
     def blemishes(self, sensitivity: float, keep_moles: bool = True, body: bool = False,
-                  freckles: float = 1.0):
+                  freckles: float = 1.0, mole_heal: Sequence[tuple[float, float]] = ()):
         """Blemishes on the faces (and, with body, the other skin) of the source frame
-        (lumora.single.blemish), cached."""
+        (lumora.single.blemish), cached. With keep_moles, the moles at `mole_heal` points
+        are healed anyway."""
         from lumora.single import blemish
 
+        heal_moles = tuple((round(float(x), 5), round(float(y), 5)) for x, y in mole_heal)
         key = (round(float(sensitivity), 4), bool(keep_moles), bool(body),
-               round(float(freckles), 4))
+               round(float(freckles), 4), heal_moles if keep_moles else ())
         if key not in self._blemish_cache:
             self._blemish_cache[key] = blemish.detect_blemishes(
                 self.frame().data, self.masks(), self.faces(), sensitivity,
-                include_moles=not keep_moles, include_body=bool(body),
+                include_moles=list(heal_moles) if keep_moles else True,
+                include_body=bool(body),
                 freckles=float(freckles))
         return self._blemish_cache[key]
 
@@ -692,13 +714,15 @@ class EditSession:
                 pr, cr = parent.params.retouch, p.retouch
                 same = (getattr(pr, field) == want and pr.heal_skip == cr.heal_skip
                         and (by != "blemish"
-                             or (pr.keep_moles, pr.blemish_body, pr.freckles)
-                             == (cr.keep_moles, cr.blemish_body, cr.freckles)))
+                             or (pr.keep_moles, pr.blemish_body, pr.freckles, pr.mole_heal)
+                             == (cr.keep_moles, cr.blemish_body, cr.freckles,
+                                 cr.mole_heal)))
                 if same and have == [hs for hs in parent.params.heal if hs.by == by]:
                     continue
             if by == "blemish":
                 found = self.blemishes(want, p.retouch.keep_moles,
-                                       p.retouch.blemish_body, p.retouch.freckles).spots
+                                       p.retouch.blemish_body, p.retouch.freckles,
+                                       p.retouch.mole_heal).spots
             else:
                 found = self.stray_hairs(want).strokes
             found = _skip_spots(found, p.retouch.heal_skip, self.frame().data.shape)
@@ -1543,14 +1567,20 @@ class EditSession:
             colour = self._colour(n.params, disp, start)
         portrait: dict[str, Any] = {}
         masks = self.masks()
-        if (n.parent is not None and masks and "face" in masks
-                and n.params.geometry == GeometryParams()):  # masks are in the photo's frame
+        if n.parent is not None and masks and "face" in masks:
             from lumora.single.portrait_tone import portrait_kept
 
             # what the edit keeps of the features and the face's modelling against the
             # photo (yi 2026-12-28): the pair of every "smoother" number
-            portrait = portrait_kept(self.start_view(n.params, SIDE),
-                                     self._display(n.params, SIDE), masks)
+            # masks and places are in the photo's own frame, so a cropped or turned state
+            # is measured there too, on the part of the face its frame shows
+            own = n.params
+            if g != GeometryParams():
+                masks = _seen_masks(masks, g)
+                own = own.model_copy(update={"geometry": GeometryParams(),
+                                             "effects": EffectsParams()})
+            portrait = portrait_kept(self.start_view(own, SIDE),
+                                     self._display(own, SIDE), masks)
         if n.params.local:
             damage = {**damage, **speckle_metrics(fr, n.params, self._masks_for(n.params),
                                                   self.frame().exif)}
