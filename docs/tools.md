@@ -466,6 +466,15 @@ most 0.06 of the width, optional `strength`).
   measured), so look at exactly these enlarged with raised contrast, and move, shrink or drop
   any that shows.
 
+## Light hair over the forehead
+
+A fringe the colour of the lit skin (a blond fringe in warm light) was taken for skin, and the
+skin steps blurred it. Hair over the forehead is found by its texture: many straight strands
+running down the face, of the skin's colour, in a band at least 0.6 of the eye distance wide,
+above the eyes, and everything above them to the hairline. It leaves the skin, face and
+forehead masks and joins the hair mask. Dark hair is no skin already; lines across a bare
+forehead and short hair at the temple are not a fringe.
+
 ## Pores and skin grain
 
 `retouch.skin_refine` evens only skin rougher than the face's own, so a face that is coarse all
