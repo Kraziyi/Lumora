@@ -200,3 +200,17 @@ def test_the_film_guide_names_only_films_that_exist():
 
 def test_snow_in_flat_light_may_keep_the_colour_of_the_sky():
     assert "flat light" in _guide("雪地")[1]
+
+
+@pytest.mark.parametrize("query", ["Kodak Gold 400", "Pro 400H", "柯达 400", "富士 RDP", "胶片"])
+def test_naming_a_film_finds_the_film_guide(query):
+    assert _guide(query)[0] == ["look/film"]
+
+
+def test_the_two_grains_say_which_one_is_for_film():
+    from lumora.ai.prompts import parameter_guide
+
+    line = next(x for x in parameter_guide().splitlines()
+                if x.lstrip("- ").startswith("effects.grain:"))
+    assert "film.grain" in line
+    assert "lumora.single" not in parameter_guide()

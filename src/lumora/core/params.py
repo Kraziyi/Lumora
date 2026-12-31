@@ -194,7 +194,9 @@ class EffectsParams(BaseModel):
     vignette_midpoint: float = Field(0.5, ge=0, le=1)
     vignette_roundness: float = Field(0.0, ge=-1, le=1)
     vignette_feather: float = Field(0.5, ge=0, le=1)
-    grain: float = Field(0.0, ge=0, le=1)
+    grain: float = Field(0.0, ge=0, le=1, description=(
+        "Plain even noise, e.g. against banding. For a film look use film.grain instead, "
+        "not both"))
     grain_size: float = Field(1.0, ge=0.5, le=4)
 
 
@@ -547,7 +549,7 @@ class LocalAdjustment(BaseModel):
 
 
 class FilmParams(BaseModel):
-    stock: str | None = Field(None, description="Film look id, see lumora.single.film")
+    stock: str | None = Field(None, description="Film look id, see list_film_stocks")
     strength: float = Field(1.0, ge=0, le=1)
     grain: float = Field(0.0, ge=0, le=1, description=(
         "Film grain, sized for a 35 mm frame. 1 = as strong as grain_film really is in a "
