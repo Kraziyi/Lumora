@@ -214,3 +214,13 @@ def test_the_two_grains_say_which_one_is_for_film():
                 if x.lstrip("- ").startswith("effects.grain:"))
     assert "film.grain" in line
     assert "lumora.single" not in parameter_guide()
+
+
+def test_a_weaker_look_does_not_weaken_the_grain():
+    def grain(strength):
+        on, off = (render(_grey(400, 600), EditParams(film=FilmParams(
+            stock="cool-slide", strength=strength, grain=g))) for g in (1.0, 0.0))
+        return (on / off - 1).std()
+
+    assert grain(0.3) == pytest.approx(grain(1.0), rel=0.1)
+    assert "not the grain" in FilmParams.model_fields["strength"].description

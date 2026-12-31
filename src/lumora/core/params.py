@@ -550,7 +550,8 @@ class LocalAdjustment(BaseModel):
 
 class FilmParams(BaseModel):
     stock: str | None = Field(None, description="Film look id, see list_film_stocks")
-    strength: float = Field(1.0, ge=0, le=1)
+    strength: float = Field(1.0, ge=0, le=1, description=(
+        "Of the stock's colour, curve and halation; not the grain or softness"))
     grain: float = Field(0.0, ge=0, le=1, description=(
         "Film grain, sized for a 35 mm frame. 1 = as strong as grain_film really is in a "
         "lab scan"))

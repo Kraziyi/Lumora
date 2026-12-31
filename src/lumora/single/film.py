@@ -202,7 +202,7 @@ def add_grain(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     level = linear_to_srgb(np.clip(luminance(img), 0, 1))
     gain = np.interp(level, SCAN_LEVEL, SCAN_GAIN).astype(np.float32)
     noise = grain_density(*img.shape[:2], seed, p.grain_film, mono)
-    change = np.float32(np.log(10) * p.grain * p.strength) * gain[..., None] * noise
+    change = np.float32(np.log(10) * p.grain) * gain[..., None] * noise
     # the layers were measured in a scanner's colours: in the wide working space the same
     # noise would come out far too colourful
     scan = np.maximum(work_to_srgb(img), 0) * np.maximum(change, -1)
