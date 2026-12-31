@@ -58,6 +58,11 @@ class CullScanInput(BaseModel):
       decision=Decision("What an unsure group is (focus stack, panorama, burst, ...).",
                         "grouping_review", "time, exposure, overlap and moving focus"))
 def cull_scan(inp: CullScanInput) -> dict[str, Any]:
+    """Group a folder (burst, near duplicate, bracket, focus stack, panorama, astro stack,
+    timelapse, single) from time, exposure, how the view moves and whether focus travels;
+    measure every photo (sharpness where it matters, motion blur, exposure, eyes open and smile
+    per face, stars and clouds at night). Incremental; `use_ratings` takes existing XMP ratings
+    as the person's locked choices."""
     from lumora.cull.catalog import Catalog
     from lumora.cull.taste import import_ratings
 
@@ -107,6 +112,8 @@ class PrepareGroupingInput(BaseModel):
       decision=Decision("What an unsure group is.", "grouping_review",
                         "time, exposure, overlap and moving focus"))
 def prepare_grouping_review(inp: PrepareGroupingInput) -> dict[str, Any]:
+    """One small sheet per unsure group (or the `groups` you name); the answer sets each
+    group's kind and survives a rescan."""
     from lumora.ai.cull import GROUPING_TASK, build_grouping_request
 
     cat = _catalog(inp.folder)
@@ -149,6 +156,9 @@ class PrepareCullInput(BaseModel):
       "cull_group with the request and plan. Repeat until `remaining` is 0.", PrepareCullInput,
       category="cull", decision=_PICK)
 def prepare_cull_group(inp: PrepareCullInput) -> dict[str, Any]:
+    """Contact sheet of the next undecided groups (≤ 24 frames), faces close up on a second
+    sheet, measurements per frame, taste notes, the person's choices so far; file names are not
+    sent."""
     from lumora.ai.cull import CULL_TASK, build_group_request, next_groups
 
     cat = _catalog(inp.folder)
@@ -183,6 +193,9 @@ class CullGroupInput(BaseModel):
       "photos `people` lists the frames where everyone's eyes are open.", CullGroupInput,
       category="cull", decision=_PICK)
 def cull_group(inp: CullGroupInput) -> dict[str, Any]:
+    """Submit that answer, or decide every undecided group with a provider or the rules.
+    `people` reports for each group photo the frames where all eyes are open and each person's
+    best frame."""
     from lumora.ai.cull import CULL_TASK, apply_groups, build_group_request, next_groups
     from lumora.ai.task import TaskError
 
@@ -233,6 +246,7 @@ _TOP = Decision("Which kept photos deserve a careful edit.", "cull_picks",
       "photos that won their groups. Choose the best `target`, then call cull_picks.",
       PreparePicksInput, category="cull", decision=_TOP)
 def prepare_cull_picks(inp: PreparePicksInput) -> dict[str, Any]:
+    """Choose the best `target` photos among the kept ones (5 stars)"""
     from lumora.ai.cull import SHORTLIST_TASK, build_shortlist_request
 
     cat = _catalog(inp.folder)
@@ -247,7 +261,7 @@ class CullPicksInput(BaseModel):
     folder: str | None = None
     request: str | None = Field(None, description="Request folder from prepare_cull_picks")
     plan: dict[str, Any] | None = None
-    target: int = Field(10, ge=1, le=36)
+    target: int = Field(10, ge=1, le=36, description="How many photos get 5 stars at most")
     provider: str | None = None
     prompt: str | None = None
     decided_by: str = "external-agent"
@@ -282,10 +296,11 @@ class CullSetInput(Renamed):
 
     folder: str
     files: list[str] = Field(..., description="File names in the folder")
-    keep: bool | None = None
+    keep: bool | None = Field(None, description="true keeps, false rejects, null leaves it")
     rating: int | None = Field(None, ge=-1, le=5, description="-1 = reject")
-    label: Literal["red", "yellow", "green", "blue", "purple"] | None = None
-    reason: str = ""
+    label: Literal["red", "yellow", "green", "blue", "purple"] | None = Field(None, description=(
+        "Colour label"))
+    reason: str = Field("", description="In the person's words")
     unlock: bool = Field(False, description="Give the photos back to the AI instead")
 
 
@@ -293,6 +308,7 @@ class CullSetInput(Renamed):
       "locked: neither the AI nor the rules change it until unlocked.", CullSetInput,
       category="cull")
 def cull_set(inp: CullSetInput) -> dict[str, Any]:
+    """The person keeps, rates or labels photos by hand; locked until `unlock`."""
     cat = _catalog(inp.folder)
     unknown = [n for n in inp.files if n not in cat.photos]
     if unknown:
@@ -318,12 +334,14 @@ class CullFolderInput(BaseModel):
 @tool("cull_undo", "Take back the last culling change in a folder (AI, rules or person).",
       CullFolderInput, category="cull")
 def cull_undo(inp: CullFolderInput) -> dict[str, Any]:
+    """Take back the last culling change."""
     return {"undone": _catalog(inp.folder).undo()}
 
 
 @tool("cull_status", "Where the culling of a folder stands: groups, decisions with reasons, "
       "what is left.", CullFolderInput, category="cull")
 def cull_status(inp: CullFolderInput) -> dict[str, Any]:
+    """Groups, decisions with who and why, what is left."""
     cat = _catalog(inp.folder)
     d = {n: {k: v for k, v in x.items() if k in ("keep", "rating", "label", "reason", "by") and v
              not in (None, "")} for n, x in cat.decisions.items()}
@@ -342,6 +360,8 @@ class CullWriteInput(BaseModel):
       "sidecars; the photographer's own ratings stay unless overwrite.", CullWriteInput,
       category="cull")
 def cull_write(inp: CullWriteInput) -> dict[str, Any]:
+    """Write ratings, labels and group keywords to XMP sidecars; existing ratings stay unless
+    `overwrite_ratings`."""
     return _catalog(inp.folder).write_xmp(inp.overwrite)
 
 
@@ -349,6 +369,8 @@ def cull_write(inp: CullWriteInput) -> dict[str, Any]:
       "with which files (HDR, focus, panorama, astro, timelapse, single edits).",
       CullFolderInput, category="cull")
 def cull_plan(inp: CullFolderInput) -> dict[str, Any]:
+    """Ready-to-run jobs for the kept photos: `prepare_edit`, `prepare_hdr`, `prepare_focus`,
+    `prepare_panorama`, `prepare_astro_stack`, `prepare_timelapse` with their arguments."""
     cat = _catalog(inp.folder)
     jobs = cat.tasks()
     if not jobs:

@@ -26,6 +26,9 @@ class FilmVersionInput(BaseModel):
       "trusted, with the reasons, where does it belong (`place`), is the scan in the library.",
       FilmVersionInput, category="meta")
 def check_film_version(inp: FilmVersionInput) -> dict[str, Any]:
+    """Check a version of a film before it is sent in ([film-data](../film-data/README.md)):
+    valid, publishable, grade per reading with reasons, the most confidence it may claim, where
+    the file belongs, same scans already in the library."""
     from lumora.filmdata import check_version
     from lumora.filmdata.library import fits, free_place, read, same_scans
 
@@ -67,6 +70,9 @@ class PrepareFilmGrainInput(BaseModel):
                         "water, skin or cloth.", "film_grain",
                         "areas whose slow variation fits grain; low confidence"))
 def prepare_film_grain(inp: PrepareFilmGrainInput) -> dict[str, Any]:
+    """Start measuring film grain: the smoothest areas in the scans of one roll, numbered,
+    with their contrast raised; `usable: false` when compression, clipping or scene detail leaves
+    no grain."""
     from dataclasses import asdict
 
     from lumora.ai import external
@@ -166,18 +172,19 @@ class SubmitFilmGrainInput(BaseModel):
     plan: dict[str, Any] | None = Field(None, description="Answer to the film_grain task: {keep, "
                                         "reason, about, name, confidence}; left out: the rule "
                                         "decides")
-    film: NamedFilm
-    capture: CaptureInfo = CaptureInfo()
-    scan: ScanFacts = ScanFacts()
+    film: NamedFilm = Field(..., description="The film, as the person knows it")
+    capture: CaptureInfo = Field(CaptureInfo(), description="How the roll was shot, if known")
+    scan: ScanFacts = Field(ScanFacts(), description="How it was scanned, if known")
     contributor: Slug | None = Field(None, description="Public handle, only if the person wants "
                                      "credit in the file")
     rights_confirmed: bool = Field(False, description="The person said they may use these scans "
                                    "and agrees to publish the numbers under CC0-1.0. Ask, never "
                                    "assume. false: the version stays in their own library")
     replaces: str | None = Field(None, description="Id of the version this one corrects")
-    ai_model: str | None = Field(None, max_length=80)
+    ai_model: str | None = Field(None, max_length=80, description="The model that answered")
     source_url: str | None = Field(None, description="Only for a public data set")
-    attribution: str | None = Field(None, max_length=400)
+    attribution: str | None = Field(None, max_length=400,
+                                    description="The credit that data set asks for")
     output_path: str | None = Field(None, description="The .json file to write, not "
                                     "overwritten; default: the person's own library, "
                                     "named <scene>-<light>[-<scanner>]")
@@ -189,6 +196,10 @@ class SubmitFilmGrainInput(BaseModel):
       "or place.", SubmitFilmGrainInput, category="meta",
       decision=Decision("Which areas are really smooth.", "film_grain", "rule plan"))
 def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
+    """Measure grain in the chosen areas (power in 9 bands of cycles/mm, correlation of the
+    colours, by lightness) and write it with a description as a version into the person's own film
+    library, named scene-light-scanner, usable at once as `film.grain_film`; publishable only with
+    consent."""
     import hashlib
 
     import lumora

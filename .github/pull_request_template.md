@@ -12,4 +12,4 @@
 - [ ] Bug fixes start with a test that fails without the fix
 - [ ] CI green on macOS, Windows and Linux with no new skips
 - [ ] Dependency changes have an upper bound and an updated `uv.lock`
-- [ ] README (both languages) and `docs/tools.md` updated where needed
+- [ ] README (both languages) updated where needed, `python -m lumora.agent.tool_table` run

@@ -21,7 +21,8 @@ from lumora.agent.tools_common import (
 class PrepareTimelapseInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str]
-    exposures_ev: list[float] | None = None
+    exposures_ev: list[float] | None = Field(None, description=(
+        "Exposure per frame; null = from EXIF"))
     prompt: str | None = None
 
 
@@ -35,6 +36,9 @@ class PrepareTimelapseInput(BaseModel):
                         "even keyframes; keep half of a holy-grail ramp; stabilise on "
                         "jitter"))
 def prepare_timelapse_tool(inp: PrepareTimelapseInput) -> dict[str, Any]:
+    """Prepare a timelapse decision: sampled contact sheet + brightness/exposure curves,
+    exposure jumps (`rounded_exposure_steps`: noted in EXIF but not in the pixels), jumps of
+    the automatic white balance, EV range, camera shake."""
     from lumora.ai import external
     from lumora.ai.request import requests_root
     from lumora.ai.timelapse import TIMELAPSE_TASK, build_timelapse_request
@@ -59,6 +63,8 @@ class PlanTimelapseInput(BaseModel):
       "with prepare_edit/submit_edit (prompt null = base grade), then call render_timelapse "
       "with the same request.", PlanTimelapseInput, category="timelapse")
 def plan_timelapse_tool(inp: PlanTimelapseInput) -> dict[str, Any]:
+    """Validate and save the plan; return keyframe files and their grading prompts (grade them
+    with `prepare_edit` / `submit_edit`)"""
     from lumora.ai import external
     from lumora.ai.task import TaskError
     from lumora.ai.timelapse import keyframe_prompts
@@ -78,14 +84,15 @@ class RenderTimelapseInput(BaseModel):
     files: list[str] | None = None
     request: str | None = None
     plan: dict[str, Any] | None = None
-    exposures_ev: list[float] | None = None
+    exposures_ev: list[float] | None = Field(None, description=(
+        "Exposure per frame; null = from EXIF"))
     provider: str | None = None
     decided_by: str = "external-agent"
-    format: str = "tif"
+    format: str = Field("tif", description="Of the frames: tif (16-bit) or jpg")
     max_side: int | None = None
-    video_path: str | None = None
-    preset: str = "h265-4k"
-    fps: float = 25
+    video_path: str | None = Field(None, description="Also encode a video here (needs ffmpeg)")
+    preset: str = Field("h265-4k", description="Of the video")
+    fps: float = Field(25, description="Frames per second of the video")
     preview: PreviewOpts | None = PreviewOpts()
 
 
@@ -98,6 +105,14 @@ class RenderTimelapseInput(BaseModel):
       decision=Decision("Keyframes, brightness ramp, deflicker window, stabilisation.",
                         "timelapse", "rule plan"))
 def render_timelapse_tool(inp: RenderTimelapseInput) -> dict[str, Any]:
+    """Interpolate keyframe grades across frames + exposure smoothing (deflicker / holy grail)
+    + stabilisation; numbered frames, optional ffmpeg encode. Returns `exposure`: largest
+    brightness jump and flicker before/after, burnt-out share, `warnings` with frame numbers, a
+    chart and the curves (`exposure_check.jpg` / `.json` in the output folder); and `video`:
+    size, fps, length and codec read from the finished file. See [Even
+    light](#even-light-in-a-timelapse). `device` selects the shared render and brightness
+    backend. Auto uses OpenCV translations; an explicit GPU also moves stabilisation warps to
+    that device."""
     import json
 
     import numpy as np

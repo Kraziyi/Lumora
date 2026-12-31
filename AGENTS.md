@@ -47,7 +47,10 @@ language switch link at the top; keep both in sync whenever either changes.
   not for colour. No other position in the pipeline without a new owner decision.
 - New capabilities must be registered as tools in a `lumora/agent/tools_*.py` module so the agent and
   MCP clients can use them. Give each a `category` and, where it involves a judgement, a
-  `Decision` naming the AI task and its rule fallback; list it in `docs/tools.md`. Tools take
+  `Decision` naming the AI task and its rule fallback. Say each fact once, beside the code:
+  the description for the AI that calls it, the function's docstring for more, a description
+  for every argument; then `python -m lumora.agent.tool_table` rewrites the table in
+  `docs/tools.md`. Tools take
   and return JSON only; multi-image results are written with `lumora.core.io.write_output`.
 - Layers: `core`, `accel`, `masks`, `single`, `multi`, `timelapse`, `cull`, `engines` and
   `playbooks` measure and execute; they never import `lumora.ai`, `lumora.agent` or the CLI

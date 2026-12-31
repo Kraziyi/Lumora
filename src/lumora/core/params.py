@@ -53,10 +53,10 @@ class BaseParams(BaseModel):
 class ToneParams(BaseModel):
     exposure_ev: float = Field(0.0, ge=-5, le=5, description="Global exposure in stops")
     contrast: float = Field(0.0, ge=-1, le=1)
-    highlights: float = Field(0.0, ge=-1, le=1)
-    shadows: float = Field(0.0, ge=-1, le=1)
-    whites: float = Field(0.0, ge=-1, le=1)
-    blacks: float = Field(0.0, ge=-1, le=1)
+    highlights: float = Field(0.0, ge=-1, le=1, description="- brings bright areas down, + up")
+    shadows: float = Field(0.0, ge=-1, le=1, description="+ opens dark areas, - deepens them")
+    whites: float = Field(0.0, ge=-1, le=1, description="Where white begins: + brighter")
+    blacks: float = Field(0.0, ge=-1, le=1, description="Where black begins: + lifts it")
 
 
 class ToneCurve(BaseModel):
@@ -84,7 +84,8 @@ class WhiteBalanceParams(BaseModel):
     also work inside local adjustments.
     """
 
-    temperature_k: float | None = Field(None, ge=2000, le=25000)
+    temperature_k: float | None = Field(None, ge=2000, le=25000, description=(
+        "Kelvin of the light; higher = warmer picture. null = as shot"))
     tint: float = Field(0.0, ge=-150, le=150,
                         description="+ more magenta, - more green (LR-like units)")
 
@@ -189,14 +190,16 @@ class GeometryParams(BaseModel):
                                  "left side, - the right side")
     crop: tuple[float, float, float, float] | None = Field(
         None, description="(x, y, w, h) normalised, applied after rotation and perspective")
-    flip_h: bool = False
+    flip_h: bool = Field(False, description="Mirror left and right")
 
 
 class EffectsParams(BaseModel):
     vignette: float = Field(0.0, ge=-1, le=1, description="Post-crop vignette, - darkens")
-    vignette_midpoint: float = Field(0.5, ge=0, le=1)
-    vignette_roundness: float = Field(0.0, ge=-1, le=1)
-    vignette_feather: float = Field(0.5, ge=0, le=1)
+    vignette_midpoint: float = Field(0.5, ge=0, le=1, description=(
+        "How far it reaches in: lower = further"))
+    vignette_roundness: float = Field(0.0, ge=-1, le=1, description=(
+        "+ rounder, - follows the frame"))
+    vignette_feather: float = Field(0.5, ge=0, le=1, description="Softness of its edge")
     grain: float = Field(0.0, ge=0, le=1, description=(
         "Plain even noise, e.g. against banding. For a film look use film.grain instead, "
         "not both"))
@@ -213,7 +216,7 @@ class StarParams(BaseModel):
     the render as it was and ignores the other fields.
     """
 
-    separate: bool = False
+    separate: bool = Field(False, description="Grade the sky without its stars, then add them back")
     brightness: float = Field(0.0, ge=-2, le=2, description="Star layer exposure in stops")
     saturation: float = Field(0.0, ge=-1, le=1, description="Star colour, -1 = white stars")
     reduction: float = Field(0.0, ge=0, le=0.9, description="Share of the star layer removed")
@@ -254,7 +257,7 @@ class GradientMapParams(BaseModel):
     identity."""
 
     stops: list[tuple[float, tuple[float, float, float]]] = []
-    opacity: float = Field(1.0, ge=0, le=1)
+    opacity: float = Field(1.0, ge=0, le=1, description="0 = off")
     blend: BlendMode = "normal"
 
     def is_identity(self) -> bool:
@@ -326,7 +329,7 @@ class DodgeBurn(BaseModel):
     face's own axis); a dodge must be on the side the key light already comes from."""
 
     region: DodgeBurnRegion
-    ev: float = Field(..., ge=-0.5, le=0.5)
+    ev: float = Field(..., ge=-0.5, le=0.5, description="+ brighter, - darker")
     side: Literal["both", "left", "right"] = "both"
 
 
@@ -521,7 +524,8 @@ class MonoParams(BaseModel):
     the result."""
 
     enabled: bool = False
-    red: float = Field(0.0, ge=-1, le=1)
+    red: float = Field(0.0, ge=-1, le=1, description=(
+        "+ makes what was red brighter; the other colours alike"))
     orange: float = Field(0.0, ge=-1, le=1)
     yellow: float = Field(0.0, ge=-1, le=1)
     green: float = Field(0.0, ge=-1, le=1)
@@ -546,9 +550,9 @@ class LocalAdjustment(BaseModel):
     hsl: HSLParams = HSLParams()
     detail: DetailParams = DetailParams()
     selective_color: SelectiveColorParams = SelectiveColorParams()
-    feather_px: float = 0.0
-    invert: bool = False
-    amount: float = Field(1.0, ge=0, le=1)
+    feather_px: float = Field(0.0, description="Softens the edge of the mask")
+    invert: bool = Field(False, description="Everywhere but the mask")
+    amount: float = Field(1.0, ge=0, le=1, description="Strength of the whole adjustment")
     # Layer-style controls (issue #157)
     blend: BlendMode = Field("normal", description=(
         "How the adjusted layer combines with what is below: luminosity keeps colour "
@@ -570,7 +574,7 @@ class FilmParams(BaseModel):
         "lab scan"))
     grain_film: str = Field("gold-400", description=(
         "Whose grain: a film or a version (film/version) from list_film_grains"))
-    halation: float = Field(0.0, ge=0, le=1)
+    halation: float = Field(0.0, ge=0, le=1, description="Red glow round bright lights")
     softness: float = Field(0.0, ge=0, le=1, description=(
         "Takes the hard digital edge off, like film and its scanner do. 1 = a 35 mm lab scan. "
         "Use it together with grain: sharp digital edges under grain look pasted on"))
@@ -617,7 +621,7 @@ class LightParams(BaseModel):
     glow_radius: float = Field(0.025, ge=0.003, le=0.1, description="Fraction of the diagonal")
     glow_threshold: float = Field(0.6, ge=0, le=0.95, description=(
         "Display brightness from which light starts to bloom"))
-    glow_warmth: float = Field(0.0, ge=-1, le=1)
+    glow_warmth: float = Field(0.0, ge=-1, le=1, description="+ warmer glow, - cooler")
 
     def is_identity(self) -> bool:
         return not (self.sculpt or self.haze or self.glow or any(r.strength for r in self.rays))

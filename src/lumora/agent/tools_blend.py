@@ -46,6 +46,8 @@ def _load(files: list[str], half_size: bool = False):
       "the numbered frames and their brightness. Decide, then call blend_frames.",
       PrepareFramesInput, category="multi", decision=Decision(*_DECISION, _RULE))
 def prepare_frame_blend_tool(inp: PrepareFramesInput) -> dict[str, Any]:
+    """Prepare a blend of several frames of one tripod view (#129): the numbered frames,
+    capture times, brightness of sky and ground, areas that can be named."""
     from lumora.ai import external
     from lumora.ai.frame_blend import FRAME_BLEND_TASK, build_frame_blend_request
     from lumora.ai.request import requests_root
@@ -79,6 +81,12 @@ class BlendFramesInput(BaseModel):
       "prepare_frame_blend, given directly, from a built-in provider, or the rule.",
       BlendFramesInput, category="multi", decision=Decision(*_DECISION, _RULE))
 def blend_frames_tool(inp: BlendFramesInput) -> dict[str, Any]:
+    """Blend per plan: `mean` = one long exposure (water, clouds), `max` = trails, `median` =
+    moving people vanish, `{"light": [frames]}` = the light of these frames with the detail of
+    the whole burst (below), or an area (sky, foreground, water, subject, polygon, a mask cut
+    with `segment_object` on the base) from one frame. Frames are aligned to the base; a frame
+    of another view is refused, so no foreign skies. Edges mix over about 0.8 % of the long
+    side."""
     from lumora.ai.frame_blend import (
         FRAME_BLEND_TASK,
         build_frame_blend_request,
