@@ -1,5 +1,5 @@
 {
- "format": "lumora.film_measurement/1",
+ "format": "lumora.film_version/1",
  "film": {
   "stock": "example-negative-400",
   "identity": "owner",
@@ -124,6 +124,22 @@
    ]
   }
  },
+ "about": {
+  "summary": "Cooler and paler than most; grain not to be seen in files this small.",
+  "scenes": "A town in winter",
+  "lights": ["sun", "overcast", "shade", "indoor"],
+  "cast": "cool",
+  "contrast": "soft",
+  "colour": "muted",
+  "grain": "unknown"
+ },
+ "confidence": {
+  "look": {
+   "value": 0.4,
+   "why": "Only four photos."
+  }
+ },
+ "replaces": null,
  "provenance": {
   "contributor": "example-person",
   "roll": "example-roll-2",

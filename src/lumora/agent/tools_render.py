@@ -56,12 +56,23 @@ def list_film_stocks(inp: NoInput) -> dict[str, str]:
     return {k: v["about"] for k, v in sorted(STOCKS.items())}
 
 
+class ListFilmGrainsInput(BaseModel):
+    film: str | None = Field(None, description="Only versions of this film, e.g. 'provia'")
+
+
 @tool("list_film_grains", "Film grains: FilmParams.grain_film id -> what the grain looks like and "
-      "whether the numbers were measured on a scan or estimated.", NoInput, category="meta")
-def list_film_grains(inp: NoInput) -> dict[str, dict[str, str]]:
+      "where the numbers come from. `library`: versions of films, one per roll, with light, "
+      "look and confidence. Compare two or three of the named film on the photo, then pick.",
+      ListFilmGrainsInput, category="meta")
+def list_film_grains(inp: ListFilmGrainsInput) -> dict[str, Any]:
+    from lumora.filmdata.library import versions
     from lumora.single.film import GRAINS
 
-    return {k: {n: v[n] for n in ("about", "basis", "source")} for k, v in sorted(GRAINS.items())}
+    words = (inp.film or "").lower().split()
+    built_in = {k: {n: v[n] for n in ("about", "basis", "source")}
+                for k, v in sorted(GRAINS.items())
+                if all(w in f"{k} {v['about']}".lower() for w in words)}
+    return {**built_in, "library": [v for v in versions(inp.film) if "grain" in v["has"]]}
 
 
 class DustInput(BaseModel):

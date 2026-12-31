@@ -1,5 +1,5 @@
 {
- "format": "lumora.film_measurement/1",
+ "format": "lumora.film_version/1",
  "film": {
   "stock": "example-negative-400",
   "identity": "box",
@@ -482,6 +482,26 @@
    ]
   }
  },
+ "about": {
+  "summary": "Warm mid tones, slightly lifted blacks, soft greens; even, medium grain.",
+  "scenes": "Streets, trees and people in daylight, two rooms by lamp light",
+  "lights": ["sun", "shade", "overcast", "low-sun", "indoor"],
+  "cast": "warm",
+  "contrast": "medium",
+  "colour": "natural",
+  "grain": "medium"
+ },
+ "confidence": {
+  "look": {
+   "value": 0.8,
+   "why": "Twelve photos in five kinds of light agree on the greys; greens from one park only."
+  },
+  "grain": {
+   "value": 0.7,
+   "why": "Three lightnesses, two frames each; sharpening by the lab is not known."
+  }
+ },
+ "replaces": null,
  "provenance": {
   "contributor": "example-person",
   "roll": "example-roll-1",

@@ -544,6 +544,18 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
         if stock not in STOCKS:
             warnings.append(f"adjustments.film.stock: unknown film look '{stock}'; ignored")
             del patch["film"]["stock"]
+    grain_film = patch.get("film", {}).get("grain_film")
+    if grain_film is not None:
+        from lumora.filmdata import library
+        from lumora.single.film import GRAINS, grain_params
+
+        try:
+            if grain_film not in GRAINS:  # the edit names the version, not "the default"
+                grain_params(grain_film)
+                patch["film"]["grain_film"] = library.resolve(grain_film)
+        except ValueError as e:
+            warnings.append(f"adjustments.film.grain_film: {e}; ignored")
+            del patch["film"]["grain_film"]
 
     base = current.model_dump()
     merged = _deep_merge(base, patch)

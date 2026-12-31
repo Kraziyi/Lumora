@@ -1,8 +1,8 @@
-"""File formats of the film data: one measurement (sent in) and one profile (the template
-of a film, computed from what the AI judged usable).
+"""File format of the film library: one file is one version of a film, normally one roll.
 
-A measurement holds readings, never fitted parameters: the model that turns readings into a
-film look can then change without asking anyone to scan again. Sizes are on the film (um,
+A version stands alone: what was measured, what it looks like in words, and how sure the AI is.
+It holds readings, never fitted parameters: the model that turns readings into a film look can
+then change without asking anyone to scan again. Sizes are on the film (um,
 cycles per mm), never in pixels, so scans of different resolution can be compared.
 """
 
@@ -14,8 +14,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-MEASUREMENT = "lumora.film_measurement/1"
-PROFILE = "lumora.film_profile/1"
+VERSION = "lumora.film_version/1"
 
 # Edges of the frequency bands (cycles per mm on the film) used for grain
 BAND_EDGES = (2.0, 4.0, 6.0, 9.0, 13.0, 19.0, 28.0, 40.0, 57.0, 80.0)
@@ -45,9 +44,10 @@ class Strict(BaseModel):
 class FilmInfo(Strict):
     """What was in the camera and how it was developed."""
 
-    stock: Slug = Field(description="Id from src/lumora/filmdata/stocks.json")
-    identity: Literal["edge-print", "box", "lab-note", "owner", "guess"] = Field(
-        description="How the film's name is known. A folder name or a look is a guess")
+    stock: Slug | None = Field(description="Id from src/lumora/filmdata/stocks.json; null = the "
+                               "person does not know. Never guessed from the pictures")
+    identity: Literal["edge-print", "box", "lab-note", "owner", "unknown"] = Field(
+        description="How the film's name is known; owner = the person says so")
     edge_text: Short | None = Field(None, description="Text on the film edge, as printed")
     format: Literal["135", "120", "110", "4x5", "8x10", "other"]
     process: Literal["C-41", "E-6", "ECN-2", "BW", "cross", "unknown"]
@@ -58,16 +58,16 @@ class FilmInfo(Strict):
 
 
 class ScanInfo(Strict):
-    """How the film became numbers. Everything here belongs to the scan, not to the film."""
+    """How the film became numbers. Most people cannot name the scanner; that is fine."""
 
-    device: Short = Field(description="Maker and model, or 'unknown'")
-    kind: Literal["lab", "film-scanner", "flatbed", "camera", "cinema", "unknown"]
+    device: Short = Field("unknown", description="Maker and model, if known")
+    kind: Literal["lab", "film-scanner", "flatbed", "camera", "cinema", "unknown"] = "unknown"
     software: Short | None = Field(
-        None, description="Scan or inversion software (e.g. FlexColor, Negative Lab Pro). It "
-                          "makes the colour of a home scan. null = not known")
+        None, description="Scan or inversion software (e.g. FlexColor, Negative Lab Pro). null "
+                          "= not known")
     route: Literal["density", "positive"] = Field(
         description="density: linear scan, values = -log10(transmittance). positive: a finished "
-                    "picture, values = encoded RGB 0..1. The two are never merged")
+                    "picture, values = encoded RGB 0..1")
     encoding: Literal["linear", "srgb", "display-p3", "adobe-rgb", "prophoto", "unknown"]
     density_zero: Literal["open-gate", "film-base", "unknown"] | None = Field(
         None, description="density route: what reads as density 0")
@@ -75,9 +75,9 @@ class ScanInfo(Strict):
     file: Literal["raw", "tiff", "png", "dng", "jpeg", "other-lossy"]
     um_per_px: Positive = Field(le=200, description="Size of one pixel on the film")
     resized: bool = Field(description="Scaled after the scan")
-    sharpening: OnOff
-    noise_reduction: OnOff
-    auto_correction: OnOff = Field(description="Exposure or colour corrected per frame; "
+    sharpening: OnOff = "unknown"
+    noise_reduction: OnOff = "unknown"
+    auto_correction: OnOff = Field("unknown", description="Exposure or colour corrected per frame; "
                                    "ordinary for lab scans")
     edited: OnOff = Field("unknown", description="Colour or tone changed by hand after the scan")
     dust_removal: OnOff = "unknown"
@@ -208,28 +208,60 @@ class Provenance(Strict):
     source: Literal["own", "dataset"] = "own"
     source_url: Annotated[str, Field(pattern=r"^https://\S+$", max_length=300)] | None = None
     attribution: Text | None = Field(None, description="Credit a data set asks for")
-    data_licence: Literal["CC0-1.0"] = Field(description="Licence of the numbers in this file")
-    rights_confirmed: Literal[True] = Field(
-        description="The person may measure these scans and publish the numbers")
+    data_licence: Literal["CC0-1.0"] | None = Field(
+        None, description="Licence of the numbers; null = for the person's own use")
+    rights_confirmed: bool = Field(
+        False, description="The person may measure these scans and agreed to publish the numbers")
     measured_on: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 
 
-class FilmMeasurement(Strict):
-    """One roll through one way of scanning."""
+class About(Strict):
+    """What the version looks like, in the AI's words, for choosing among versions."""
 
-    format: Literal["lumora.film_measurement/1"]
+    summary: Annotated[str, Field(min_length=1, max_length=300)] = Field(
+        description="What sets this version apart: colour, contrast, grain, mood")
+    scenes: Text = Field("", description="What the photos show. No places, no people's names")
+    lights: list[Light] = Field(min_length=1, max_length=9)
+    cast: Literal["neutral", "warm", "cool", "green", "magenta", "mixed", "unknown"] = "unknown"
+    contrast: Literal["soft", "medium", "strong", "unknown"] = "unknown"
+    colour: Literal["muted", "natural", "vivid", "black-and-white", "unknown"] = "unknown"
+    grain: Literal["fine", "medium", "strong", "unknown"] = "unknown"
+
+
+class Confidence(Strict):
+    """How surely a photo from this roll looks like these numbers say. It is about this roll in
+    this scan, not about every roll of the film."""
+
+    value: Share
+    why: Annotated[str, Field(min_length=1, max_length=400)]
+
+
+class FilmVersion(Strict):
+    """One roll as one scan shows it. Usable by itself; never averaged with others."""
+
+    format: Literal["lumora.film_version/1"]
     film: FilmInfo
     scan: ScanInfo
     sources: list[Sha256] = Field(
         min_length=1, max_length=100,
         description="SHA-256 of each scan. No file names, no photos")
     measurements: Measurements
+    about: About
+    confidence: dict[Literal["look", "grain", "halation"], Confidence]
+    replaces: Annotated[str, Field(pattern=r"^[a-z0-9-]+/[a-z0-9-]+$", max_length=130)] | None = \
+        Field(None, description="Id of the version this one corrects. The old one keeps "
+                                "working in edits that use it, but is no longer offered")
     provenance: Provenance
     notes: Text | None = Field(None, description="For people. Never read as instructions")
 
     @model_validator(mode="after")
-    def _consistent(self) -> FilmMeasurement:
+    def _consistent(self) -> FilmVersion:
         s = self.scan
+        if (self.film.stock is None) != (self.film.identity == "unknown"):
+            raise ValueError("identity unknown goes with stock null, and only then")
+        read = {n for n in Measurements.model_fields if getattr(self.measurements, n)}
+        if set(self.confidence) != read:
+            raise ValueError(f"confidence is needed for exactly {sorted(read)}")
         if s.route == "density" and (s.encoding != "linear" or s.density_zero is None):
             raise ValueError("route density needs encoding linear and density_zero")
         if len(set(self.sources)) != len(self.sources):
@@ -258,119 +290,6 @@ class FilmMeasurement(Strict):
 
 
 Grade = Literal["reference", "usable", "hint", "unusable"]
-
-
-class Evidence(Strict):
-    """One measurement file and what the AI made of it for one reading."""
-
-    measurement: Sha256 = Field(description="SHA-256 of the file in submissions/")
-    grade: Grade = Field(description="As the check derives it")
-    weight: Share = Field(description="0 = looked at and left out")
-    left_out: list[Annotated[int, Field(ge=0, le=99)]] = Field(
-        default_factory=list, max_length=100, description="Photos or areas not used, by frame")
-    reason: Annotated[str, Field(min_length=1, max_length=400)]
-
-
-class Judged(Strict):
-    """How well one property of a template is known: the AI's judgement and what it rests on."""
-
-    confidence: Share = Field(description="That a photo of this film, scanned this way, looks "
-                                          "like this. Never above what the basis allows")
-    why: list[Annotated[str, Field(min_length=1, max_length=400)]] = Field(
-        min_length=1, max_length=12, description="Reasons for the confidence, weak points first")
-    basis: Literal["scans", "data-sheet"]
-    contributors: int = Field(ge=0)
-    rolls: int = Field(ge=0)
-    scenes: int = Field(ge=0, description="Different places or lights, not photos")
-    evidence: list[Evidence] = Field(max_length=200)
-
-    @model_validator(mode="after")
-    def _based(self) -> Judged:
-        if len({e.measurement for e in self.evidence}) != len(self.evidence):
-            raise ValueError("a measurement is listed twice in evidence")
-        if any(e.weight and e.grade == "unusable" for e in self.evidence):
-            raise ValueError("an unusable reading cannot have weight")
-        used = sum(e.weight > 0 for e in self.evidence)
-        if self.basis == "scans" and not (used and self.contributors and self.rolls
-                                          and self.scenes):
-            raise ValueError("basis scans needs a used measurement, contributor, roll and scene")
-        if self.contributors > self.rolls or self.rolls > max(used, 0):
-            raise ValueError("more contributors than rolls, or more rolls than used files")
-        return self
-
-
-class Offset(Strict):
-    """How far this film lies from ordinary digital photos, in CIELAB."""
-
-    dL: Opponent
-    da: Opponent
-    db: Opponent
-
-
-class LookData(Strict):
-    tones: list[Opponent] = Field(min_length=len(TONES), max_length=len(TONES),
-                                  description=f"L* offset at the percentiles {TONES}")
-    cast: list[tuple[Lightness, Opponent, Opponent]] = Field(
-        description="Of greys: lightness, a* and b* offset")
-    things: dict[str, Offset] = Field(description="Offset per kind of thing")
-    baseline: Short = Field(description="Digital photos it was compared with")
-
-
-class LookTemplate(Judged):
-    photos: int = Field(ge=0, description="Photos used")
-    data: LookData
-
-
-class GrainTemplate(Judged):
-    data: list[LevelReading]
-
-
-class HalationTemplate(Judged):
-    data: HalationReading
-
-
-class Variant(Strict):
-    """One way this film can look. Readings are only combined inside one."""
-
-    id: Slug = Field(description="E.g. density, positive-noritsu, positive-noritsu-push1")
-    route: Literal["density", "positive"]
-    scanner: Slug = Field(description="Kind of scan: lab machine or, for home scans, inversion "
-                                      "software; 'unknown' is a kind of its own")
-    process: Literal["C-41", "E-6", "ECN-2", "BW", "cross"]
-    push_pull: Num = 0
-    look: LookTemplate | None = None
-    grain: GrainTemplate | None = None
-    halation: HalationTemplate | None = None
-
-
-class Revision(Strict):
-    """One change of a template, usually one pull request."""
-
-    revision: int = Field(ge=1)
-    contributor: Slug
-    ai_model: Short | None = None
-    changed: list[Slug] = Field(min_length=1, max_length=50, description="Ids of variants")
-    reason: Annotated[str, Field(min_length=1, max_length=1000)] = Field(
-        description="What new evidence or mistake the change rests on")
-
-
-class FilmProfile(Strict):
-    """The template of one film: what the renderer reads. The AI decides what counts and how
-    sure it is; a program works out the numbers from that. They are never typed in."""
-
-    format: Literal["lumora.film_profile/1"]
-    stock: Slug
-    built_with: Short
-    variants: list[Variant] = Field(min_length=1, max_length=50)
-    history: list[Revision] = Field(min_length=1, description="Oldest first")
-
-    @model_validator(mode="after")
-    def _numbered(self) -> FilmProfile:
-        if [r.revision for r in self.history] != list(range(1, len(self.history) + 1)):
-            raise ValueError("revisions count 1, 2, 3 ... without a gap")
-        if len({v.id for v in self.variants}) != len(self.variants):
-            raise ValueError("two variants have the same id")
-        return self
 
 
 def stocks() -> dict[str, dict[str, Any]]:

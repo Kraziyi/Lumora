@@ -2,31 +2,43 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from pydantic import BaseModel, Field, ValidationError
 
 from lumora.agent.registry import Decision, tool
 from lumora.agent.tools_common import _from_request
-from lumora.filmdata.schema import FilmInfo, OnOff, Slug
+from lumora.filmdata.schema import About, FilmInfo, OnOff, Slug
 
 _FRAME_MM = {"135": 36.0}
 
 
-class FilmMeasurementInput(BaseModel):
-    path: str = Field(..., description="A lumora.film_measurement/1 JSON file")
+class FilmVersionInput(BaseModel):
+    path: str = Field(..., description="A lumora.film_version/1 JSON file")
 
 
-@tool("check_film_measurement", "Grade film data. Checks a measurement before it is "
-      "sent in (film-data/README.md): is it valid, and how far can each number be trusted, "
-      "with the reasons. Also checks a film template (film-data/profiles).",
-      FilmMeasurementInput, category="meta")
-def check_film_measurement(inp: FilmMeasurementInput) -> dict[str, Any]:
-    from lumora.filmdata import check_measurement
+@tool("check_film_version", "Grade film data. Checks a version of a film before it is sent in "
+      "(film-data/README.md): is it valid, may it be published, how far can each reading be "
+      "trusted, with the reasons, and is the same scan in the library already.",
+      FilmVersionInput, category="meta")
+def check_film_version(inp: FilmVersionInput) -> dict[str, Any]:
+    from lumora.filmdata import check_version
+    from lumora.filmdata.library import _readable
 
-    return check_measurement(Path(inp.path).read_text(encoding="utf-8"))
+    path = Path(inp.path)
+    got = check_version(path.read_text(encoding="utf-8"))
+    if got["ok"]:
+        mine = set(json.loads(path.read_text(encoding="utf-8"))["sources"])
+        same = [k for k, (p, v) in _readable().items()
+                if mine & set(v.sources) and p.resolve() != path.resolve()]
+        if same:
+            got["warnings"].append(f"the same scans are already in {', '.join(same)}: correct "
+                                   "that version with `replaces` instead of adding another")
+    return got
 
 
 class PrepareFilmGrainInput(BaseModel):
@@ -102,8 +114,8 @@ def prepare_film_grain(inp: PrepareFilmGrainInput) -> dict[str, Any]:
 class ScanFacts(BaseModel):
     """What the person knows about the scan; the tool reads the rest from the files."""
 
-    device: str = Field(max_length=80, description="Maker and model, or 'unknown'")
-    kind: Literal["lab", "film-scanner", "flatbed", "camera", "cinema", "unknown"]
+    device: str = Field("unknown", max_length=80, description="Maker and model, if known")
+    kind: Literal["lab", "film-scanner", "flatbed", "camera", "cinema", "unknown"] = "unknown"
     software: str | None = Field(None, max_length=80)
     encoding: Literal["linear", "srgb", "display-p3", "adobe-rgb", "prophoto", "unknown"] = \
         "unknown"
@@ -111,50 +123,65 @@ class ScanFacts(BaseModel):
         None, description="density route: what `zero` was read from")
     lossy_before: bool = Field(False, description="Was a JPEG or came through a chat app or "
                                "website before it became this file")
-    resized: bool
-    sharpening: OnOff
-    noise_reduction: OnOff
-    auto_correction: OnOff
+    resized: bool = Field(False, description="Scaled after the scan")
+    sharpening: OnOff = "unknown"
+    noise_reduction: OnOff = "unknown"
+    auto_correction: OnOff = "unknown"
     edited: OnOff = Field("unknown", description="Colour or tone changed by hand afterwards")
     dust_removal: OnOff = "unknown"
 
 
+def _about(levels: list[dict[str, Any]]) -> About:
+    """What the rule can say without seeing: how strong the grain is."""
+    from lumora.filmdata.fit import AREA
+
+    spread = [sum(a * np.mean(b["power"]) for a, b in zip(AREA, lv["bands"], strict=True) if b)
+              for lv in levels]
+    std = float(np.sqrt(np.pi * np.median(spread))) * 255  # display levels in a full-size scan
+    grain = "fine" if std < 2 else "medium" if std < 4 else "strong"
+    return About(summary=f"{grain} grain; described by a rule, nobody has looked at the photos",
+                 lights=["unknown"], grain=grain)
+
+
 class SubmitFilmGrainInput(BaseModel):
     request: str = Field(..., description="Request folder from prepare_film_grain")
-    plan: dict[str, Any] | None = Field(None, description="{keep: [area ids], reason}; left "
-                                        "out: the rule decides")
+    plan: dict[str, Any] | None = Field(None, description="Answer to the film_areas task: {keep, "
+                                        "reason, about, confidence}; left out: the rule decides")
     film: FilmInfo
-    scan: ScanFacts
+    scan: ScanFacts = ScanFacts()
     contributor: Slug = Field(description="Public handle the person chose")
     roll: Slug = Field(description="The person's own name for this roll")
-    rights_confirmed: bool = Field(description="The person said they may use these scans and "
-                                   "publish the numbers under CC0-1.0. Ask, never assume")
+    rights_confirmed: bool = Field(False, description="The person said they may use these scans "
+                                   "and agrees to publish the numbers under CC0-1.0. Ask, never "
+                                   "assume. false: the version stays in their own library")
+    replaces: str | None = Field(None, description="Id of the version this one corrects")
     ai_model: str | None = Field(None, max_length=80)
     source_url: str | None = Field(None, description="Only for a public data set")
     attribution: str | None = Field(None, max_length=400)
-    output_path: str = Field(..., description="The .json file to write; not overwritten")
+    output_path: str | None = Field(None, description="The .json file to write, not "
+                                    "overwritten; default: the person's own library")
 
 
 @tool("submit_film_grain", "Film grain. Measures a roll in the chosen areas and writes "
-      "the file to send in (lumora.film_measurement/1), with its check. Numbers only: no picture, "
-      "file name or place goes into it.", SubmitFilmGrainInput, category="meta",
+      "it as a version of its film (lumora.film_version/1) into the person's own library, where "
+      "film.grain_film can use it at once. Numbers and a description only: no picture, file name "
+      "or place.", SubmitFilmGrainInput, category="meta",
       decision=Decision("Which areas are really smooth.", "film_areas", "rule plan"))
 def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     import hashlib
 
     import lumora
     from lumora.ai.task import TaskError
-    from lumora.filmdata import check_measurement, grain
-    from lumora.filmdata.schema import MEASUREMENT, FilmMeasurement
+    from lumora.filmdata import check_version, grain
+    from lumora.filmdata.library import UNNAMED, own_folder
+    from lumora.filmdata.schema import VERSION, FilmVersion
 
-    out = Path(inp.output_path)
+    out = Path(inp.output_path) if inp.output_path else (
+        own_folder() / (inp.film.stock or UNNAMED) / f"{inp.contributor}-{inp.roll}.json")
     if out.suffix.lower() != ".json":
         raise ValueError("output_path must end in .json")
     if out.exists():
         raise ValueError(f"{out.name} exists; choose another name")
-    if not inp.rights_confirmed:
-        return {"rejected": True, "reason": "ask the person first: may these scans be measured "
-                                            "and the numbers published under CC0-1.0?"}
     try:
         plan, by, ctx = _from_request(inp.request, inp.plan)
     except TaskError as e:
@@ -193,7 +220,7 @@ def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     facts = inp.scan.model_dump(exclude={"lossy_before"})
     kind = "jpeg" if "jpeg" in kinds else kinds[0]
     doc = {
-        "format": MEASUREMENT, "film": inp.film.model_dump(),
+        "format": VERSION, "film": inp.film.model_dump(),
         "scan": {**facts, "route": route, "bits": min(bits), "um_per_px": um,
                  "encoding": "linear" if route == "density" else facts["encoding"],
                  "density_zero": (facts["density_zero"] or "unknown")
@@ -202,23 +229,34 @@ def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
                  "repeat_scans": 2 if ctx["repeats"] else 1},
         "sources": [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths],
         "measurements": {"grain": {"levels": levels}},
+        "about": None, "confidence": {"grain": {"value": 0, "why": "-"}},
+        "replaces": inp.replaces,
         "provenance": {
             "contributor": inp.contributor, "roll": inp.roll,
             "tool": f"lumora {lumora.__version__} submit_film_grain/1",
             "ai_model": inp.ai_model if inp.plan is not None else None,
             "source": "dataset" if inp.source_url else "own", "source_url": inp.source_url,
-            "attribution": inp.attribution, "data_licence": "CC0-1.0",
-            "rights_confirmed": True, "measured_on": date.today().isoformat()}}
+            "attribution": inp.attribution,
+            "data_licence": "CC0-1.0" if inp.rights_confirmed else None,
+            "rights_confirmed": inp.rights_confirmed, "measured_on": date.today().isoformat()}}
+    from lumora.filmdata.check import CEILING, derive_grades
+
     try:
-        text = FilmMeasurement.model_validate(doc).model_dump_json(indent=1) + "\n"
+        doc["about"] = (plan.about or _about(levels)).model_dump()
+        top = CEILING[derive_grades(FilmVersion.model_validate(doc))["grain"]["grade"]]
+        sure = top / 2 if plan.confidence is None else min(plan.confidence, top)
+        doc["confidence"]["grain"] = {"value": round(sure, 2),
+                                      "why": (plan.reason or "no reason given")[:400]}
+        text = FilmVersion.model_validate(doc).model_dump_json(indent=1) + "\n"
     except ValidationError as e:
         rows = e.errors(include_input=False, include_url=False)
         return {"rejected": True, "reason": "; ".join(
             f"{'.'.join(map(str, r['loc']))}: {r['msg']}" for r in rows[:5])}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
-    return {"output_path": str(out), "decided_by": by or inp.ai_model or "external-agent",
+    return {"output_path": str(out), "id": f"{out.parent.name}/{out.stem}",
+            "decided_by": by or inp.ai_model or "external-agent",
             "levels": [{"mean": lv["mean"], "frames": len({r["frame"] for r in lv["regions"]}),
                         "frames_agree": lv["frames_agree"]} for lv in levels],
-            "warnings": warnings, **{k: v for k, v in check_measurement(text).items()
-                                     if k in ("ok", "stock", "grades")}}
+            "warnings": warnings, **{k: v for k, v in check_version(text).items()
+                                     if k in ("ok", "stock", "grades", "publishable")}}

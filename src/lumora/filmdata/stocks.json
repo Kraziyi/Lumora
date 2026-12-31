@@ -11,6 +11,7 @@
   {"id": "kodak-vision3-500t", "maker": "Kodak", "name": "Vision3 500T", "kind": "colour-negative", "process": "ECN-2", "iso": 500},
   {"id": "kodak-tri-x-400", "maker": "Kodak", "name": "Tri-X 400", "kind": "bw-negative", "process": "BW", "iso": 400},
   {"id": "fujifilm-provia-100f", "maker": "Fujifilm", "name": "Fujichrome Provia 100F (RDP III)", "kind": "slide", "process": "E-6", "iso": 100},
+  {"id": "fujifilm-rdp", "maker": "Fujifilm", "name": "Fujichrome Provia, RDP of unknown generation", "kind": "slide", "process": "E-6", "iso": 100},
   {"id": "fujifilm-velvia-50", "maker": "Fujifilm", "name": "Fujichrome Velvia 50 (RVP 50)", "kind": "slide", "process": "E-6", "iso": 50},
   {"id": "fujifilm-velvia-100", "maker": "Fujifilm", "name": "Fujichrome Velvia 100 (RVP 100)", "kind": "slide", "process": "E-6", "iso": 100},
   {"id": "fujifilm-pro-400h", "maker": "Fujifilm", "name": "Fujicolor Pro 400H", "kind": "colour-negative", "process": "C-41", "iso": 400},

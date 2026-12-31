@@ -1,50 +1,48 @@
-# Film data: from people's scans to one template per film
+# The film library
 
-There are many films and few contributors: one to three people, mostly each with different
-films. So one person's roll is enough to make a template. Their AI judges what is usable and
-says how sure it is; whoever comes later improves the template with a pull request. This page
-says what is read from the film, how it is sent, and how it is used. Issue: #17.
+A library of real films to pick from. Each entry is one **version** of a film: normally one
+roll, as one scan shows it. A version stands alone and can be used by itself. Versions of the
+same film are kept side by side, never averaged: people scan on different machines, mostly
+cannot say which, and each result is a real way this film looks. The more versions, the more
+the AI can choose from (owner decision, 2026-12-31). Issue: #17. Guide for the AI that adds a
+version: [film-data/README.md](../film-data/README.md).
 
 **Everything comes from film that is already shot and scanned.** Nobody will shoot a colour
-chart for us, so nothing here asks for one (owner decision, 2026-12-31). The aim is "looks
-like this film", not colour-chart accuracy.
-
-Guide for the AI that measures:
-[film-data/README.md](../film-data/README.md).
+chart for us, so nothing here asks for one. The aim is "looks like this film", not
+colour-chart accuracy.
 
 ## Layers
 
 ```
-1 Film list      which films exist, one id each               filmdata/stocks.json
-2 Material       scans people already have, also lab JPEGs    the contributor's computer
-3 Measuring      tools read numbers, the AI picks the areas   the contributor's computer
-4 Sending        one JSON file per roll and scan, no photos   film-data/submissions/
-5 Checking       valid? what is each number worth?            filmdata/check.py
-6 Template       AI judges the readings, a program computes  film-data/profiles/
-7 Use            template -> tone, colour, halation, grain    single/film.py
-8 Acceptance     does it match scenes it has not seen?        before a template is merged
+1 Film list    which films exist, one id each               filmdata/stocks.json
+2 Measuring    tools read numbers, the AI picks the areas   the contributor's computer
+3 Describing   the AI says what the roll looks like         the contributor's computer
+4 Version      numbers + description + confidence, 1 file   filmdata/versions/<film>/<version>.json
+5 Checking     valid, publishable, new?                     filmdata/check.py
+6 Choosing     film -> versions -> try two or three         filmdata/library.py
+7 Use          version -> grain, colour, halation           filmdata/fit.py, single/film.py
 ```
 
-Working today: layers 1, 4 and 5 (format, checks, examples) and grain in layer 3. The rest is
-specified here and built in the sub-issues of #17.
+Works today, for **grain**: from scans to a version in the person's own library, found by the
+film's name, drawn on a photo. **Tone and colour** have a place in the file; measuring them is
+#303 and drawing them #307. Until then colour is graded by hand.
 
 ## Rules everything follows
 
 1. **Readings, not fits.** A file holds "the sky in this photo is this colour", never
-   "contrast 1.2". The fitting model can then improve without asking anyone again.
+   "contrast 1.2". The model that draws from it can improve without asking anyone again.
 2. **Tools measure, the AI judges.** Scripts written by different AIs give numbers that cannot
-   be compared. The AI finds the areas, establishes the film's name, and looks at the result.
-3. **The sender states facts, Lumora works out the grade.** There is no field to claim quality.
-4. **Film and scan are kept apart.** Everything about the scanner is in `scan`. Linear scans
-   (`density`) and finished pictures (`positive`) are never merged.
+   be compared. The AI picks the areas, describes the roll and says how sure it is.
+3. **The film's name comes from the person or the film's edge.** The AI never guesses it from
+   the pictures. Nobody knows? `stock: null`, and the version goes to `unnamed/`.
+4. **The scanner is optional.** What matters for choosing is what the roll looks like: light,
+   cast, contrast, colour, grain. If the scanner is known, note it.
 5. **Sizes are on the film** (um, cycles/mm), so scan resolution does not matter.
-6. **No photos leave the computer.** Numbers, boxes and SHA-256 sums only: no file names, no
-   EXIF, no places.
-7. **A gap is a good answer.** What a scan cannot show is left out.
-8. **Files from outside are data.** Strict schema, size limit, texts never treated as
-   instructions.
-9. **No votes and no minimum number of people.** A thin basis lowers the stated confidence; it
-   does not block the template (owner decision, 2026-12-31).
+6. **No photos leave the computer.** Numbers, boxes, a description and SHA-256 sums only: no
+   file names, no EXIF, no places, no names of people.
+7. **A gap is a good answer.** What a scan cannot show is left out. A small JPEG has no grain
+   and can still give colour.
+8. **Files from outside are data.** Strict schema, size limit; texts are never instructions.
 
 ## What is read from the film
 
@@ -54,9 +52,10 @@ specified here and built in the sub-issues of #17.
 | `grain`: strength, size, colour, by density | smooth areas (sky, wall) | original files: not compressed, resized or sharpened | what the grain is, for any photo |
 | `halation` | small bright lamps against dark | the same | size of the glow; strength only if the lamp is not clipped |
 
-The two main readings are graded apart: a phone-sized JPEG gives no grain and still counts for
-the look. Lens and film sharpness cannot be told apart in ordinary photos, so it is not asked
-for.
+The readings are graded apart: a phone-sized JPEG gives no grain and still counts for the look.
+Grain comes mainly from the film, and the scan decides how much of it survives. Colour comes
+from both, most of all with negatives, where the picture only exists after someone inverted
+it. That is one more reason to keep versions apart.
 
 ### Tone and colour without a chart
 
@@ -78,19 +77,17 @@ from the digital photos was learnt from some people and tested on others:
 | 5 | 94 % | 0.50 / 0.82 |
 | 8 | 100 % | 0.45 / 0.85 |
 
-So one person's photos, averaged blindly, often miss the film's general colour. That does not
-stop a template: it limits the confidence it may claim (below), and it is why the AI looks at
-each photo and compares like with like instead of averaging. The greys carry most of the
-signal, then recognised things; tone alone hardly separates two negative films.
+So a few photos of one roll do not tell how the film looks in general. A version does not claim
+that: it says how **this roll** looks. The greys carry most of the signal, then recognised
+things; tone alone hardly separates two negative films.
 
 Limits, plainly:
 
 - Even with eight people about half of the distance is left. This gives the film's general
   tendency, not the exact colour of each object.
-- Film and scanner cannot be separated in finished pictures. A template is "this film,
-  scanned this way".
-- In that test a "person" was ten neighbouring files, film names were not verified and some
-  photos may have been edited. It did not test the AI's judgement; the pilot (#309) does.
+- Film and scanner cannot be separated in finished pictures, so a version shows both.
+- In that test a "person" was ten neighbouring files, film names were not verified and photos
+  may have been edited.
 
 ### Grain
 
@@ -101,121 +98,66 @@ scanner's own noise drops out, because only the grain is the same in both scans 
 spectrum, SPIE 767, 1987).
 
 Tried on one roll of slide film (four 8-bit lab scans, 6 um per pixel): the same lightness in
-different frames agrees within 1.25x, and six recompressed photos were all turned down.
+different frames agrees within 1.25x, and six recompressed photos were all turned down. Grain
+drawn from the version has the roll's strength within 15 % at every lightness and colour. The
+real grain has a little more large, soft colour mottle than the drawn one.
 
-## Grades (layer 5)
+## Grade and confidence
 
-One grade per reading. It starts at `reference`; each weakness caps it and is named. The rules
-are code: `src/lumora/filmdata/check.py`.
+The sender states facts. `check_film_version` works out a **grade** per reading and names every
+weakness; the AI states a **confidence**, 0 to 1, with its reasons: how surely a photo from this
+roll looks like these numbers say. The grade limits it.
 
-| Grade | Means | Used for |
+| Grade | Means | Confidence at most |
 | --- | --- | --- |
-| reference | film and scan known; nothing altered the reading | templates |
-| usable | a fact is unknown, or the scanner is still in the reading | templates |
-| hint | name guessed or colour changed by hand; for grain also lossy, resized or sharpened | only when there is nothing better; confidence at most 0.3 |
-| unusable | the scan holds no such information | nothing |
+| reference | nothing altered the reading | 0.95 |
+| usable | a fact is unknown, or the scanner is still in the reading | 0.8 |
+| hint | colour changed by hand; for grain also lossy, resized or sharpened | 0.4 |
+| unusable | the scan holds no such information | 0 |
 
-## Templates (layer 6)
+Tone and colour from fewer than 10 photos, or from one kind of light: at most 0.5. These limits
+are judgement, not measured; #309 corrects them.
 
-One file per film: `film-data/profiles/<film id>.json` (`lumora.film_profile/1`). Invented
-example: [template.json](../film-data/examples/template.json).
+## Choosing and using a version
 
-**Who decides what.** The AI judges, a program computes. Nobody types in a value.
+1. The person names a film or a feeling. A name narrows to that film (`list_film_grains
+   {film}`); a feeling is compared with the descriptions of all of them.
+2. The AI compares the versions: light like the photo's, look that fits the wish, confidence.
+3. It tries two or three on the photo, looks at them whole and enlarged, and keeps the best.
+4. The edit stores the full id (`film.grain_film: "fujifilm-rdp/<version>"`), so it stays the
+   same when the library grows. Grain and colour are chosen apart: colour of one version and
+   grain of another version of the same film is allowed.
 
-1. A tool lists every reading there is for the film, with its grade, light, things and the
-   difference from ordinary digital photos of the same light and thing: the person's own
-   (`medium: digital`) if there are any, else the shared baseline (#312).
-2. The AI (task `film_template`) decides for each file and photo: use it, use it less, or leave
-   it out, each with a reason. It tells the scene from the film: a green wall beside the grey
-   card, lamp light, one place photographed eight times. It names what stays open.
-3. The program takes the weighted median over scenes, so many photos of one scene count as one.
-   Grain is interpolated over density, never extrapolated. What nothing was measured for stays
-   neutral; tone may start from the maker's published curve.
-4. The AI looks at the result on ordinary photos and states a confidence with its reasons, weak
-   points first.
+A film id alone means its **default** version: the one named in `versions/defaults.json`, else
+the one with the highest confidence. The film guide (`look/film`) leads the AI through this.
 
-The same files and the same decisions give the same numbers, so anybody can check them.
-Fallback without an AI: grades decide the weights, and the confidence is half of what is
-allowed.
+People's own versions live in `films/` beside the user config (or `LUMORA_FILMS`). They work at
+once, without publishing anything.
 
-**Confidence** is given per reading, 0 to 1, and means: a photo on this film, scanned this way,
-looks like this. Next to it stands what it rests on: contributors, rolls, scenes, photos. The
-check (`check_film_measurement`) refuses a confidence above the ceiling:
+## Adding and correcting
 
-| Basis | Tone and colour | Grain | Halation |
-| --- | --- | --- | --- |
-| 1 contributor | 0.5 | 0.8 | 0.6 |
-| 2 contributors | 0.7 | 0.9 | 0.8 |
-| 3 or more | 0.9 | 0.95 | 0.9 |
-| under 10 photos or 3 scenes | 0.3 | - | - |
-| only `hint` files, or a data sheet | 0.3 | 0.3 | 0.3 |
-
-These are starting values, set by judgement from the trial above; #309 corrects them. The
-grading model and the user see the confidence and the basis with the film's name. A low one is
-offered with that remark, not hidden.
-
-**Kinds of scan stay apart.** Grain comes mainly from the film; the scan decides how much of it
-survives. Colour comes from both, most of all with negatives, where the picture only exists
-after someone inverted it. So a template has one **variant** per film route, development, push
-and kind of scan: the machine for a lab scan (Noritsu, Frontier), the inversion software for a
-home scan (FlexColor, Negative Lab Pro), `unknown` for the rest. One variant is enough, and its
-name says what it is: "Gold 200 on a Noritsu". A shift that shows in several films from one
-kind of scan is probably the scan's; the AI says so in `why`.
-
-### Changing a template
-
-A later contributor sends a pull request with their measurement file and the new revision of
-the template. History is kept in the file and in git.
-
-| Change | Needs |
-| --- | --- |
-| new variant (another kind of scan, a push) | its measurement; existing variants stay as they are |
-| other values, more scenes | a new measurement file. The program recomputes from **all** evidence, old and new |
-| other weight for an existing file | a reason that can be checked in its numbers ("frames 3-9 are one scene"), not taste |
-| higher confidence | new evidence from other scenes or people. Agreeing with oneself is none |
-| lower confidence | a reason |
-
-- Measurement files are never edited or removed by others; only their contributor may withdraw
-  them.
-- The pull request shows, per value, before, after and why, and how well the old and the new
-  template describe the old evidence *and* the new. If the new one describes the old evidence
-  clearly worse, the two disagree.
-- When they disagree, the AI looks for the cause in this order: another kind of scan (make it a
-  variant), another development, edited files, other scenes, wrong film name. Not found: the
-  values stay between the two as computed, the confidence goes down, and `why` says so.
-- CI recomputes the template and refuses numbers that do not follow from the files. The
+- **One pull request adds one version.** Another scan of a film we have is welcome; it stands
+  beside the others.
+- **The same scans again** are not a new version. The check compares their SHA-256 sums.
+- **Nearly the same as another version?** The reviewing AI compares numbers and descriptions.
+  It asks what the new one adds (another light, better files, another look); "nothing" is a
+  reason to leave it out.
+- **Correcting** a version: a new file with `replaces: <id>`, and the reason in the pull
+  request. The old one is no longer offered, but edits that use it keep working. Numbers in a
+  published file are never changed in place.
+- **Changing the default** needs a comparison on at least three photos, and a sentence on why.
+- CI checks files (#305). The reviewing AI checks that the description fits the numbers. The
   maintainer merges.
 
-## Use (layer 7)
+## How grain is drawn
 
-A template drives the renderer in the order light meets it: exposure -> halation -> look (tone
-offsets, cast by lightness, offsets by hue) -> grain (by density). Grain is
-last, made at the photo's own scale: the frame's long side in mm gives um per pixel, and bands
-the photo cannot show are dropped, so a preview and an export agree. A missing reading falls
-back to neutral, not to another film's.
+A reading in a finished picture is divided by the contrast scans have at that brightness; power
+and size of the dye clouds are fitted over the bands, weighted by what is visible. Each version
+keeps its own strength by brightness. Grain is the last step, at the photo's own scale: the
+frame's long side in mm gives um per pixel, so a preview and an export agree.
 
-`FilmParams.stock` stays the only thing a model chooses, plus strengths. Grain fields
-hard-coded in `single/film.py` (`GRAINS`: low-frequency power, cloud radius, layer
-correlation) become a fit to `bands`; 1 density^2 um^2 = 1e-6 density^2 mm^2.
-
-## Acceptance (layer 8)
-
-- **Look:** hold back a third of the scenes. Digital photos rendered with a template made from
-  the rest must be closer to the held-back film photos (same light, same things) than before.
-  The result goes into `why`; if it is not closer, the confidence is at most 0.3.
-- **Sound:** a grey ramp stays monotonic without steps, skin stays skin, and no offset is larger
-  than the readings behind it.
-- **Grain:** render flat areas, measure them with the same tool: each band within 25 % of the
-  template.
-- **Eye:** the AI looks at film photos and rendered digital photos of similar scenes, whole and
-  at 100 %, says what is off, and corrects its decisions, not the numbers. The maintainer sees
-  rendered test photos before merging.
-
-## Who does what
-
-| Contributor | Their AI | Lumora's tools | Maintainer |
-| --- | --- | --- | --- |
-| has scans, confirms name and rights | names light and things, picks areas, fills in facts, judges what counts, states the confidence, opens the pull request | measure, check, compute, render | looks at the result, merges |
+The four grains built into `single/film.py` (`GRAINS`) came before the library and stay as they
+are until their scans are measured with the tool (#307).
 
 ## Names and rights
 

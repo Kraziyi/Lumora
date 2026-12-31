@@ -153,15 +153,66 @@ def args(prep, tmp_path, **more):
             **more}
 
 
-def test_consent_is_needed_and_nothing_is_overwritten(tmp_path):
+def test_nothing_is_overwritten(tmp_path):
     f = write(tmp_path / "a.png", scene())
     prep = run_tool("prepare_film_grain", {"files": [f], "um_per_px": 10.0})
-    got = run_tool("submit_film_grain", args(prep, tmp_path, rights_confirmed=False))
-    assert got["rejected"] and not (tmp_path / "out.json").exists()
     (tmp_path / "out.json").write_text("mine")
     with pytest.raises(ValueError, match="exists"):
         run_tool("submit_film_grain", args(prep, tmp_path))
     assert (tmp_path / "out.json").read_text() == "mine"
+
+
+def test_without_consent_it_stays_in_the_persons_own_library(tmp_path, monkeypatch):
+    monkeypatch.setenv("LUMORA_FILMS", str(tmp_path / "films"))
+    f = write(tmp_path / "a.png", scene())
+    prep = run_tool("prepare_film_grain", {"files": [f], "um_per_px": 10.0})
+    got = run_tool("submit_film_grain", args(prep, tmp_path, output_path=None,
+                                             rights_confirmed=False))
+    assert got["ok"] and not got["publishable"]
+    assert got["id"] == "kodak-gold-200/someone-roll-1"
+    listed = run_tool("list_film_grains", {"film": "gold 200"})["library"]
+    assert [(v["id"], v["own"], v["default"]) for v in listed] == [(got["id"], True, True)]
+
+
+def test_the_ai_describes_the_roll_and_may_not_claim_too_much(tmp_path):
+    from lumora.ai import external
+
+    files = [write(tmp_path / f"{i}.png", scene(i)) for i in range(2)]
+    prep = run_tool("prepare_film_grain", {"files": files, "um_per_px": 10.0})
+    task, req, _ = external.load(prep["request"])
+    plan = {"keep": task.fallback(req).keep, "reason": "Clear sky in both frames.",
+            "about": {"summary": "Cool, clean, fine grain.", "lights": ["sun"], "cast": "cool",
+                      "grain": "fine"}, "confidence": 1.0}
+    got = run_tool("submit_film_grain", args(prep, tmp_path, plan=plan))
+    doc = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert doc["about"]["summary"] == "Cool, clean, fine grain."
+    top = got["grades"]["grain"]["at_most"]
+    assert doc["confidence"]["grain"] == {"value": top, "why": "Clear sky in both frames."}
+
+
+@pytest.mark.parametrize("mean", [0.3, 0.5, 0.7])
+def test_grain_drawn_from_a_version_is_the_grain_that_was_measured(mean, tmp_path, monkeypatch):
+    """The whole way: scans -> version -> grain on a photo -> measured again."""
+    from lumora.core.color import SRGB_TO_WORK, apply_matrix, work_to_srgb
+    from lumora.core.image import linear_to_srgb, srgb_to_linear
+    from lumora.core.params import FilmParams
+    from lumora.single.film import add_grain, photo_scale
+
+    monkeypatch.setenv("LUMORA_FILMS", str(tmp_path / "films"))
+    um = 6.0
+    files = [write(tmp_path / f"{i}.tif", mean + film_grain(900, 900, um, i, cloud_um=5.0))
+             for i in range(2)]
+    prep = run_tool("prepare_film_grain", {"files": files, "um_per_px": um})
+    got = run_tool("submit_film_grain", args(prep, tmp_path, output_path=None))
+    side = 2 * grain.area_px(um)
+    grey = np.full((side, side, 3), float(srgb_to_linear(np.float32(mean))), np.float32)
+    with photo_scale(36000 / um):
+        out = add_grain(apply_matrix(grey, SRGB_TO_WORK),
+                        FilmParams(grain=1, grain_film=got["id"]))
+    seen = np.asarray(linear_to_srgb(np.clip(work_to_srgb(out), 0, 1)))
+    want = film_grain(900, 900, um, 7, cloud_um=5.0)
+    assert seen.std((0, 1)) == pytest.approx(want.std((0, 1)), rel=0.15)
+    assert np.corrcoef(seen.reshape(-1, 3).T)[0, 1] == pytest.approx(0.6, abs=0.1)
 
 
 def test_two_frames_that_disagree_are_named(tmp_path):

@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
 from lumora.filmdata.check import CLIPPED, FLAT
+from lumora.filmdata.schema import About
 
 TEXTURE_GRAIN = 2.0  # slow over middle variation; grain alone stays below
 SIDE = 1000
@@ -42,6 +43,9 @@ class FilmAreasRequest(BaseModel):
 class FilmAreasPlan(BaseModel):
     keep: list[int] = Field(description="Ids of areas that are smooth; may be empty")
     reason: str = ""
+    about: About | None = Field(None, description="What the roll looks like")
+    confidence: float | None = Field(None, ge=0, le=1, description="That the grain of these "
+                                     "areas is this roll's grain")
 
 
 SYSTEM = """You choose where film grain is measured. Only an area that was perfectly smooth
@@ -56,7 +60,16 @@ blocks or smears (compression or noise reduction).
 Best are two or more frames at each lightness, but never keep a doubtful area to get there.
 Numbers per area: texture (1-1.5 is typical of grain, above 2 is suspicious),
 flat_blocks_pct (compression), clipped_pct.
-Answer with one JSON object only: {"keep": [int, ...], "reason": str}"""
+Then describe the roll for people and AIs who choose among several rolls of the same film:
+- about.summary: what sets it apart (colour, contrast, how strong and how coarse the grain is).
+  about.scenes: what the photos show, without places or names. Lights, cast, contrast, colour
+  and grain from the lists in the schema; "unknown" where the pictures do not show it.
+- Never say which film it is: that comes from the person or the film's edge, not from a look.
+- confidence: 0-1 that this is the roll's own grain, with the weak points in `reason`. Few
+  areas, one lightness, signs of sharpening or smearing lower it.
+Answer with one JSON object only: {"keep": [int, ...], "reason": str, "about": {"summary": str,
+"scenes": str, "lights": [str], "cast": str, "contrast": str, "colour": str, "grain": str},
+"confidence": number}"""
 
 
 class FilmAreasTask(AITask[FilmAreasRequest, FilmAreasPlan]):

@@ -844,13 +844,15 @@ def test_j20_wide_angle_night(cli, tmp_path):
     assert read_image(out).data.shape == (480, 720, 3)
 
 
-def test_j22_film_scans_become_a_file_to_send(cli, tmp_path):
-    """Scans of a roll: areas are proposed, chosen, measured and written without a file name;
-    a file with a mistake gets reasons."""
+def test_j22_film_scans_become_a_version_that_photos_can_use(cli, tmp_path, monkeypatch):
+    """Scans of a roll: areas are proposed, chosen and measured into the person's own film
+    library, found there by the film's name, and its grain goes on a photo. A file with a
+    mistake gets reasons."""
     import cv2
 
     from tests.synthetic import film_grain
 
+    monkeypatch.setenv("LUMORA_FILMS", str(tmp_path / "films"))
     files = []
     for i in range(2):
         img = 0.55 + film_grain(700, 900, 10.0, seed=i)
@@ -860,22 +862,29 @@ def test_j22_film_scans_become_a_file_to_send(cli, tmp_path):
     prep = cli("tool", "run", "prepare_film_grain",
                json.dumps({"files": files, "um_per_px": 10.0})).json()
     assert prep["usable"] and len(prep["images"]) == 2
-    out = tmp_path / "roll.json"
-    args = {"request": prep["request"], "output_path": str(out), "contributor": "someone",
+    args = {"request": prep["request"], "contributor": "someone",
             "roll": "roll-1", "rights_confirmed": True,
             "film": {"stock": "kodak-gold-200", "identity": "box", "format": "135",
-                     "process": "C-41"},
-            "scan": {"device": "unknown", "kind": "lab", "resized": False,
-                     "sharpening": "unknown", "noise_reduction": "unknown",
-                     "auto_correction": "unknown"}}
+                     "process": "C-41"}}
     got = cli("tool", "run", "submit_film_grain", json.dumps(args)).json()
+    out = Path(got["output_path"])
     assert got["ok"] and got["grades"]["grain"]["grade"] == "usable"
     assert got["levels"][0]["frames"] == 2 and got["levels"][0]["frames_agree"] < 1.3
     assert "secret-name" not in out.read_text(encoding="utf-8")
 
+    found = cli("tool", "run", "list_film_grains", json.dumps({"film": "gold 200"})).json()
+    assert [v["id"] for v in found["library"]] == ["kodak-gold-200/someone-roll-1"]
+    plain, grainy = tmp_path / "plain.png", tmp_path / "grainy.png"
+    cv2.imwrite(str(tmp_path / "photo.png"), np.full((400, 600, 3), 128, np.uint8))
+    for path, amount in ((plain, 0), (grainy, 1)):
+        cli("tool", "run", "render_image", json.dumps({
+            "input_path": str(tmp_path / "photo.png"), "output_path": str(path),
+            "params": {"film": {"grain": amount, "grain_film": found["library"][0]["id"]}}}))
+    assert cv2.imread(str(grainy)).std() > cv2.imread(str(plain)).std() + 0.5
+
     doc = json.loads(out.read_text(encoding="utf-8"))
-    doc["provenance"]["rights_confirmed"] = False
+    doc["confidence"]["grain"]["value"] = 0.99
     wrong = tmp_path / "wrong.json"
     wrong.write_text(json.dumps(doc), encoding="utf-8")
-    got = cli("tool", "run", "check_film_measurement", json.dumps({"path": str(wrong)})).json()
-    assert not got["ok"] and "rights_confirmed" in got["errors"][0]
+    got = cli("tool", "run", "check_film_version", json.dumps({"path": str(wrong)})).json()
+    assert not got["ok"] and "confidence.grain" in got["errors"][0]

@@ -1,5 +1,99 @@
 {
  "$defs": {
+  "About": {
+   "additionalProperties": false,
+   "description": "What the version looks like, in the AI's words, for choosing among versions.",
+   "properties": {
+    "summary": {
+     "description": "What sets this version apart: colour, contrast, grain, mood",
+     "maxLength": 300,
+     "minLength": 1,
+     "title": "Summary",
+     "type": "string"
+    },
+    "scenes": {
+     "default": "",
+     "description": "What the photos show. No places, no people's names",
+     "maxLength": 400,
+     "title": "Scenes",
+     "type": "string"
+    },
+    "lights": {
+     "items": {
+      "enum": [
+       "sun",
+       "shade",
+       "overcast",
+       "low-sun",
+       "dusk",
+       "night",
+       "indoor",
+       "flash",
+       "unknown"
+      ],
+      "type": "string"
+     },
+     "maxItems": 9,
+     "minItems": 1,
+     "title": "Lights",
+     "type": "array"
+    },
+    "cast": {
+     "default": "unknown",
+     "enum": [
+      "neutral",
+      "warm",
+      "cool",
+      "green",
+      "magenta",
+      "mixed",
+      "unknown"
+     ],
+     "title": "Cast",
+     "type": "string"
+    },
+    "contrast": {
+     "default": "unknown",
+     "enum": [
+      "soft",
+      "medium",
+      "strong",
+      "unknown"
+     ],
+     "title": "Contrast",
+     "type": "string"
+    },
+    "colour": {
+     "default": "unknown",
+     "enum": [
+      "muted",
+      "natural",
+      "vivid",
+      "black-and-white",
+      "unknown"
+     ],
+     "title": "Colour",
+     "type": "string"
+    },
+    "grain": {
+     "default": "unknown",
+     "enum": [
+      "fine",
+      "medium",
+      "strong",
+      "unknown"
+     ],
+     "title": "Grain",
+     "type": "string"
+    }
+   },
+   "required": [
+    "summary",
+    "lights"
+   ],
+   "title": "About",
+   "type": "object"
+  },
   "Band": {
    "additionalProperties": false,
    "description": "Grain in one frequency band.",
@@ -57,25 +151,56 @@
    "title": "Band",
    "type": "object"
   },
+  "Confidence": {
+   "additionalProperties": false,
+   "description": "How surely a photo from this roll looks like these numbers say. It is about this roll in\nthis scan, not about every roll of the film.",
+   "properties": {
+    "value": {
+     "maximum": 1,
+     "minimum": 0,
+     "title": "Value",
+     "type": "number"
+    },
+    "why": {
+     "maxLength": 400,
+     "minLength": 1,
+     "title": "Why",
+     "type": "string"
+    }
+   },
+   "required": [
+    "value",
+    "why"
+   ],
+   "title": "Confidence",
+   "type": "object"
+  },
   "FilmInfo": {
    "additionalProperties": false,
    "description": "What was in the camera and how it was developed.",
    "properties": {
     "stock": {
-     "description": "Id from src/lumora/filmdata/stocks.json",
-     "maxLength": 64,
-     "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-     "title": "Stock",
-     "type": "string"
+     "anyOf": [
+      {
+       "maxLength": 64,
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Id from src/lumora/filmdata/stocks.json; null = the person does not know. Never guessed from the pictures",
+     "title": "Stock"
     },
     "identity": {
-     "description": "How the film's name is known. A folder name or a look is a guess",
+     "description": "How the film's name is known; owner = the person says so",
      "enum": [
       "edge-print",
       "box",
       "lab-note",
       "owner",
-      "guess"
+      "unknown"
      ],
      "title": "Identity",
      "type": "string"
@@ -618,14 +743,22 @@
      "title": "Attribution"
     },
     "data_licence": {
-     "const": "CC0-1.0",
-     "description": "Licence of the numbers in this file",
-     "title": "Data Licence",
-     "type": "string"
+     "anyOf": [
+      {
+       "const": "CC0-1.0",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Licence of the numbers; null = for the person's own use",
+     "title": "Data Licence"
     },
     "rights_confirmed": {
-     "const": true,
-     "description": "The person may measure these scans and publish the numbers",
+     "default": false,
+     "description": "The person may measure these scans and agreed to publish the numbers",
      "title": "Rights Confirmed",
      "type": "boolean"
     },
@@ -639,8 +772,6 @@
     "contributor",
     "roll",
     "tool",
-    "data_licence",
-    "rights_confirmed",
     "measured_on"
    ],
    "title": "Provenance",
@@ -695,15 +826,17 @@
   },
   "ScanInfo": {
    "additionalProperties": false,
-   "description": "How the film became numbers. Everything here belongs to the scan, not to the film.",
+   "description": "How the film became numbers. Most people cannot name the scanner; that is fine.",
    "properties": {
     "device": {
-     "description": "Maker and model, or 'unknown'",
+     "default": "unknown",
+     "description": "Maker and model, if known",
      "maxLength": 80,
      "title": "Device",
      "type": "string"
     },
     "kind": {
+     "default": "unknown",
      "enum": [
       "lab",
       "film-scanner",
@@ -726,11 +859,11 @@
       }
      ],
      "default": null,
-     "description": "Scan or inversion software (e.g. FlexColor, Negative Lab Pro). It makes the colour of a home scan. null = not known",
+     "description": "Scan or inversion software (e.g. FlexColor, Negative Lab Pro). null = not known",
      "title": "Software"
     },
     "route": {
-     "description": "density: linear scan, values = -log10(transmittance). positive: a finished picture, values = encoded RGB 0..1. The two are never merged",
+     "description": "density: linear scan, values = -log10(transmittance). positive: a finished picture, values = encoded RGB 0..1",
      "enum": [
       "density",
       "positive"
@@ -804,6 +937,7 @@
      "type": "boolean"
     },
     "sharpening": {
+     "default": "unknown",
      "enum": [
       "on",
       "off",
@@ -813,6 +947,7 @@
      "type": "string"
     },
     "noise_reduction": {
+     "default": "unknown",
      "enum": [
       "on",
       "off",
@@ -822,6 +957,7 @@
      "type": "string"
     },
     "auto_correction": {
+     "default": "unknown",
      "description": "Exposure or colour corrected per frame; ordinary for lab scans",
      "enum": [
       "on",
@@ -862,17 +998,12 @@
     }
    },
    "required": [
-    "device",
-    "kind",
     "route",
     "encoding",
     "bits",
     "file",
     "um_per_px",
-    "resized",
-    "sharpening",
-    "noise_reduction",
-    "auto_correction"
+    "resized"
    ],
    "title": "ScanInfo",
    "type": "object"
@@ -977,10 +1108,10 @@
   }
  },
  "additionalProperties": false,
- "description": "One roll through one way of scanning.",
+ "description": "One roll as one scan shows it. Usable by itself; never averaged with others.",
  "properties": {
   "format": {
-   "const": "lumora.film_measurement/1",
+   "const": "lumora.film_version/1",
    "title": "Format",
    "type": "string"
   },
@@ -1003,6 +1134,38 @@
   },
   "measurements": {
    "$ref": "#/$defs/Measurements"
+  },
+  "about": {
+   "$ref": "#/$defs/About"
+  },
+  "confidence": {
+   "additionalProperties": {
+    "$ref": "#/$defs/Confidence"
+   },
+   "propertyNames": {
+    "enum": [
+     "look",
+     "grain",
+     "halation"
+    ]
+   },
+   "title": "Confidence",
+   "type": "object"
+  },
+  "replaces": {
+   "anyOf": [
+    {
+     "maxLength": 130,
+     "pattern": "^[a-z0-9-]+/[a-z0-9-]+$",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "description": "Id of the version this one corrects. The old one keeps working in edits that use it, but is no longer offered",
+   "title": "Replaces"
   },
   "provenance": {
    "$ref": "#/$defs/Provenance"
@@ -1028,8 +1191,10 @@
   "scan",
   "sources",
   "measurements",
+  "about",
+  "confidence",
   "provenance"
  ],
- "title": "FilmMeasurement",
+ "title": "FilmVersion",
  "type": "object"
 }
