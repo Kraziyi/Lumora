@@ -191,9 +191,15 @@ def _unit_kernel(sigma: float) -> np.ndarray:
 
 
 def grain_params(name: str) -> dict:
-    if name not in GRAINS:
-        raise ValueError(f"unknown film grain {name!r}; available: {sorted(GRAINS)}")
-    return GRAINS[name]
+    """`name`: one of GRAINS, or a film or version of the library (`lumora.filmdata.library`)."""
+    if name in GRAINS:
+        return GRAINS[name]
+    from lumora.filmdata import library
+
+    try:
+        return library.grain(name)
+    except ValueError as e:
+        raise ValueError(f"unknown film grain {name!r}: {e}; built in: {sorted(GRAINS)}") from e
 
 
 def grain_density(h: int, w: int, seed: int, film: str = "gold-400", mono: bool = False
@@ -227,6 +233,16 @@ def grain_density(h: int, w: int, seed: int, film: str = "gold-400", mono: bool 
     return out
 
 
+def display_change(level: np.ndarray | float) -> np.ndarray:
+    """Change of a grey's display value (0..1) per change of density, by its display level."""
+    from lumora.core.image import linear_to_srgb, srgb_to_linear
+
+    x = np.linspace(0.02, 0.98, 97)
+    lin = np.asarray(srgb_to_linear(x), np.float64)
+    slope = np.gradient(np.asarray(linear_to_srgb(lin), np.float64), lin)
+    return np.interp(level, x, lin * np.log(10) * np.interp(x, SCAN_LEVEL, SCAN_GAIN) * slope)
+
+
 def add_grain(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     """Film grain on the finished tones: noise in the density of the negative, turned into
     light with the contrast a scan has at that brightness (strong in the lower mid tones,
@@ -234,14 +250,23 @@ def add_grain(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     if p.grain <= 0:
         return img
     from lumora.core.color import SRGB_TO_WORK, apply_matrix, luminance, work_to_srgb
-    from lumora.core.image import linear_to_srgb
+    from lumora.core.image import linear_to_srgb, srgb_to_linear
 
     mono = bool(p.stock) and np.ptp(np.asarray(stock_params(p.stock)["matrix"]), axis=0).max() == 0
-    level = linear_to_srgb(np.clip(luminance(img), 0, 1))
-    gain = np.interp(level, SCAN_LEVEL, SCAN_GAIN).astype(np.float32)
-    noise = grain_density(*img.shape[:2], seed, p.grain_film, mono)
-    change = np.float32(np.log(10) * p.grain) * gain[..., None] * noise
-    # the layers were measured in a scanner's colours: in the wide working space the same
-    # noise would come out far too colourful
-    scan = np.maximum(work_to_srgb(img), 0) * np.maximum(change, -1)
+    noise = np.float32(p.grain) * grain_density(*img.shape[:2], seed, p.grain_film, mono)
+    tone = grain_params(p.grain_film).get("tone")
+    if tone:  # a library version: as strong in the display values as its own scans show it
+        light = np.maximum(work_to_srgb(img), 0)
+        shown = linear_to_srgb(np.minimum(light, 1))
+        level = shown.mean(2, keepdims=True)
+        at, amount = zip(*tone, strict=True)
+        d = noise * (display_change(level) * np.interp(level, at, amount)).astype(np.float32)
+        scan = srgb_to_linear(np.clip(shown + d, 0, 1)) - np.minimum(light, 1)
+    else:
+        level = linear_to_srgb(np.clip(luminance(img), 0, 1))
+        gain = np.interp(level, SCAN_LEVEL, SCAN_GAIN).astype(np.float32)
+        change = np.float32(np.log(10)) * gain[..., None] * noise
+        # the layers were measured in a scanner's colours: in the wide working space the same
+        # noise would come out far too colourful
+        scan = np.maximum(work_to_srgb(img), 0) * np.maximum(change, -1)
     return (img + apply_matrix(scan, SRGB_TO_WORK)).astype(np.float32, copy=False)

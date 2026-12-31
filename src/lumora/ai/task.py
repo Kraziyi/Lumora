@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from lumora.core.names import unknown
+
 if TYPE_CHECKING:
     from lumora.ai.providers.base import ModelProvider
 
@@ -112,6 +114,8 @@ def register_task(task: AITask) -> AITask:
 
 def get_task(name: str) -> AITask:
     _load_builtin()
+    if name not in _TASKS:
+        raise unknown("AI task", name, _TASKS, "list_ai_tasks lists them")
     return _TASKS[name]
 
 
@@ -127,6 +131,7 @@ def _load_builtin() -> None:
     import lumora.ai.caption  # noqa: F401
     import lumora.ai.cull  # noqa: F401
     import lumora.ai.emission  # noqa: F401
+    import lumora.ai.film_areas  # noqa: F401
     import lumora.ai.focus  # noqa: F401
     import lumora.ai.frame_blend  # noqa: F401
     import lumora.ai.framing  # noqa: F401

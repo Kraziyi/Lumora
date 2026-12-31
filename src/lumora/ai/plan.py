@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from lumora.ai.task import TaskError, extract_json
 from lumora.core.image import srgb_to_linear
 from lumora.core.mix import mix_sections
+from lumora.core.names import did_you_mean
 from lumora.core.params import BlendMode, EditParams, LocalAdjustment
 from lumora.masks.render import named_in, smoothstep
 from lumora.masks.spec import LinearGradientMask, LuminanceRangeMask, MaskComponent, MaskSpec
@@ -48,7 +49,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "stars": None,
     "detail": None,
     "deblur": {"amount"},
-    "ground": {"clean", "debris"},
+    "ground": None,
     "effects": None,
     "film": {"stock", "strength", "grain", "grain_film", "halation",
              "softness"},
@@ -220,7 +221,8 @@ def sanitize(model: type[BaseModel], data: Any, path: str, warnings: list[str],
         where = f"{path}.{key}" if path else key
         field = model.model_fields.get(key)
         if field is None or (allowed is not None and key not in allowed):
-            warnings.append(f"{where}: not an editable field; ignored")
+            hint = did_you_mean(key, allowed or model.model_fields) if field is None else ""
+            warnings.append(f"{where}: not an editable field; ignored{hint}")
             continue
         sub = _sub_model(field.annotation)
         if sub is not None:
@@ -544,6 +546,18 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
         if stock not in STOCKS:
             warnings.append(f"adjustments.film.stock: unknown film look '{stock}'; ignored")
             del patch["film"]["stock"]
+    grain_film = patch.get("film", {}).get("grain_film")
+    if grain_film is not None:
+        from lumora.filmdata import library
+        from lumora.single.film import GRAINS, grain_params
+
+        try:
+            if grain_film not in GRAINS:  # the edit names the version, not "the default"
+                grain_params(grain_film)
+                patch["film"]["grain_film"] = library.resolve(grain_film)
+        except ValueError as e:
+            warnings.append(f"adjustments.film.grain_film: {e}; ignored")
+            del patch["film"]["grain_film"]
 
     base = current.model_dump()
     merged = _deep_merge(base, patch)

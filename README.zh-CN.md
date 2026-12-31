@@ -80,6 +80,7 @@ Claude Desktop 在配置里加 `{"mcpServers": {"lumora": {"command": "/完整�
 | `night_sets` | 一晚的每个文件是做什么用的：天空、地景（按对焦位置）、暗场、平场 | 已实现 |
 | `astro_stack`、`star_trails_plan`、`meteor_composite_plan` | 剔除哪些帧、天地分离和地平线、刚性或广角天空配准、星轨补间隔与渐隐、合成哪些流星 | 已实现 |
 | `framing` | 拉直角度（参考测得的地平线/竖线）、透视校正、裁切框和比例；你手动设过的值锁住不改 | 已实现 |
+| `film_areas` | 胶片扫描里哪些区域足够平滑，可以用来量颗粒 | 已实现 |
 | `qa_review` | 导出前最后检查：成片是否比相机直出更好，有没有光晕、色阶断层、噪点、发灰，并给出修正 | 已实现 |
 | `caption` | 标题、说明和关键词，你确认后才写进导出文件 | 已实现 |
 | `emission_nebulae` | 可选的 Hα 星云增强强度（0 = 不做）；只增强照片自己的红色信号，巡天图只指出位置 | 已实现 |
@@ -171,11 +172,13 @@ src/lumora/
   ai/         AI 任务、外部 AI 准备/提交、编辑计划、编辑会话、检查、可选 provider
   single/     渲染器、规则自动调色、梯度去除、降噪、胶片
   masks/      蒙版接口与模型
+  filmdata/   胶片素材库：每款胶片的各个版本、检查、挑选
   timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出
   agent/      工具注册表、MCP 服务
   engines/    外部 CLI 封装
   accel/      加速器选择（CPU / CUDA / MPS / DirectML）
 docs/         架构、AI 核心、工具说明、许可证清单
+film-data/    怎么量自己的胶片、加进素材库（CC0）
 tests/        合成输入、性质测试、金标图回归（tests/golden）
 benchmarks/   速度基准、真实 RAW 画质基准、流星检测基准（照片只留在本地）
 ```

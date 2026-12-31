@@ -50,6 +50,7 @@ from lumora.ai.plan import (
 )
 from lumora.ai.request import Turn, build_request, downscale, encode_jpeg
 from lumora.ai.task import TaskError, run_task
+from lumora.core.names import UnknownName, leaf_paths, unknown
 from lumora.core.params import (
     EditParams,
     EffectsParams,
@@ -62,6 +63,8 @@ SESSION_VERSION = "lumora.session/3"
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
+MASK_MOST_PCT = 80  # a cut-out thing that fills more of the photo is worth a doubt
+GONE_MAX = 6  # things ground cleaning took away named in a warning
 EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
@@ -445,7 +448,13 @@ class EditSession:
             raise KeyError("this photo has no edit yet")
         if node_id in self.state.nodes:
             return self.state.nodes[node_id]
-        raise KeyError(f"no state '{node_id}' in this edit; see `lumora ai log`")
+        known = list(self.state.nodes)
+        if not known:
+            raise UnknownName(f"no state '{node_id}': this photo has no edit yet")
+        raise UnknownName(f"no state '{node_id}' in this edit; its states are "
+                          f"{', '.join(known[-8:])}"
+                          + (f" and {len(known) - 8} older ones" if len(known) > 8 else "")
+                          + "; edit_log (lumora ai log) describes them")
 
     @property
     def root(self) -> Node | None:
@@ -496,6 +505,15 @@ class EditSession:
                 node.parent and self.node(node.parent).params.ground == g):
             node.warnings = [*node.warnings, "ground rebuilt: tracks and marks were replaced by "
                              "made-up ground; tell the photographer (contests may forbid it)"]
+            gone = self.ground_removed(node.params)
+            if gone:
+                names = ", ".join(f"({x:.2f}, {y:.2f})" for x, y in gone[:GONE_MAX])
+                more = f" and {len(gone) - GONE_MAX} more" if len(gone) > GONE_MAX else ""
+                node.warnings = [*node.warnings, f"ground cleaning took away what stood out at "
+                                 f"{names}{more}: look at each before and after "
+                                 "(prepare_review enlarges them). A stain may go; a thing (a "
+                                 "board, a pole, a branch) must stay: cut it out with "
+                                 "segment_object and subtract it in ground.mask"]
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
@@ -663,8 +681,15 @@ class EditSession:
         look = self.dir_for(self.image) / "previews" / f"mask_{name}.jpg"
         look.parent.mkdir(parents=True, exist_ok=True)
         look.write_bytes(thumbnail_jpeg(img * (0.12 + 0.88 * m[..., None]), 768))
-        return {"name": name, "coverage_pct": round(float(m.mean() * 100), 1),
-                "use": f"local target '{name}'", "images": [str(look)]}
+        out = {"name": name, "coverage_pct": round(float(m.mean() * 100), 1),
+               "use": f"local target '{name}'", "images": [str(look)]}
+        if points and out["coverage_pct"] > MASK_MOST_PCT:
+            # points on two people came back as everything around them
+            out["warnings"] = [f"the mask takes in {out['coverage_pct']:.0f} % of the photo: "
+                               "look whether it is the thing you pointed at or what lies "
+                               "around it. For several things, one point on each or one "
+                               "mask each often works better"]
+        return out
 
     def faces(self) -> list:
         """Faces found on the photo (empty without the face detector's weights)."""
@@ -917,6 +942,24 @@ class EditSession:
                 "mask": name, "length": round(m.length_px / max(img.shape[:2]), 6),
                 "deg": round(m.deg, 1)})
         node.params = node.params.model_copy(update={"deblur": new})
+
+    def ground_removed(self, params: EditParams) -> list[tuple[float, float]]:
+        """Centres of what ground cleaning takes away, 0..1 of the picture as shown."""
+        from lumora.masks.render import named_in, rasterize
+        from lumora.single.ground import removed
+        from lumora.single.lens import shown_points
+
+        g = params.ground
+        if not g.clean and not g.debris:
+            return []
+        img = np.asarray(self.frame().data, np.float32)
+        masks = self._masks_for(params) or {}
+        if any(k not in masks for k in named_in(g.mask)):
+            return []
+        boxes = removed(img, rasterize(g.mask, img, masks), g.clean, g.debris)
+        at = shown_points(np.array([(x + w / 2, y + h / 2) for x, y, w, h in boxes]),
+                          params.geometry, *img.shape[1::-1])
+        return [(float(x), float(y)) for x, y in at if 0 <= x <= 1 and 0 <= y <= 1]
 
     def _masks_for(self, params: EditParams) -> dict[str, np.ndarray] | None:
         from lumora.masks.render import named_in
@@ -1805,8 +1848,15 @@ class EditSession:
             try:
                 _set_path(d, path, value)
             except KeyError as e:
-                raise KeyError(f"unknown parameter '{path}'") from e
+                raise unknown("parameter", path, leaf_paths(d)) from e
         params = EditParams.model_validate(d)
+        if params.film.lut and params.film.lut != head.params.film.lut:
+            from lumora.single.lut import load_lut
+
+            try:  # a state that cannot render would fail every change made after it
+                load_lut(params.film.lut)
+            except Exception as e:
+                raise ValueError(f"film.lut {params.film.lut}: cannot be read ({e})") from e
         node = self._add(Node(id="", parent=head.id, kind="user", by=by, at=datetime.now(),
                               params=params, label=note or ", ".join(
                                   f"{k}={v}" for k, v in changes.items())))

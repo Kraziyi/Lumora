@@ -98,10 +98,10 @@ class SetGeometryInput(BaseModel):
     output_path: str | None = None
 
 
-@tool("set_geometry", "Inspect the image only for nonempty checks or final review. "
-      "The user's own straighten/perspective/crop: sets rotate_deg, perspective and/or crop (x, y, "
-      "w, h in 0..1 after rotation) as an edit step. Fields set here are locked for the AI "
-      "(framing keeps them) until listed in unlock.", SetGeometryInput, category="ai")
+@tool("set_geometry", "The user's own straighten/perspective/crop: sets rotate_deg, "
+      "perspective and/or crop (x, y, w, h in 0..1 after rotation) as an edit step. Fields set "
+      "here are locked for the AI (framing keeps them) until listed in unlock.",
+      SetGeometryInput, category="ai")
 def set_geometry_tool(inp: SetGeometryInput) -> dict[str, Any]:
     from pydantic import ValidationError as VErr
 

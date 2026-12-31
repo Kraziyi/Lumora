@@ -121,7 +121,7 @@ class SubmitCullInput(BaseModel):
     decided_by: str = "external-agent"
 
 
-@tool("review_grouping", "Submit the answer for prepare_grouping_review: sets each group's kind.",
+@tool("review_grouping", "Set group kinds: the answer to prepare_grouping_review.",
       SubmitCullInput, category="cull")
 def review_grouping(inp: SubmitCullInput) -> dict[str, Any]:
     from lumora.ai.cull import apply_grouping

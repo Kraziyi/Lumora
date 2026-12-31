@@ -68,8 +68,55 @@ def test_specific_words_still_beat_the_genre_word():
         "portrait/environmental"
 
 
-def test_lookup_without_match_suggests_nothing():
-    assert run_tool("guide", {"query": "xyzzy"}) == {"ids": [], "candidates": []}
+def test_lookup_without_match_says_where_to_look():
+    out = run_tool("guide", {"query": "xyzzy"})
+    assert out["ids"] == [] and out["candidates"] == [] and "tasks" not in out
+    assert "list_tools" in out["next"] and "Black and white" in out["next"]
+
+
+# what an outside AI asked in Dec 2026; 18 of 30 such questions found nothing
+@pytest.mark.parametrize("query,job", [
+    ("毛孔 皮肤", "skin"), ("去痘 去痣", "blemishes"), ("去掉路人 杂物", "remove_things"),
+    ("去水印 路灯", "remove_things"), ("焦点堆栈", "focus_stack"), ("黑白", "black_white"),
+    ("电影感 青橙", "colour_look"), ("加 logo 签名", "logo"), ("水平 裁剪", "crop_level"),
+    ("去紫边", "fringing"), ("降噪 高感光", "noise"), ("pores skin retouch", "skin"),
+    ("remove tourists", "remove_things"), ("Black and White", "black_white"),
+    ("watermark logo", "logo"), ("雾里有色斑", "even_backdrop"),
+    ("把雪地上的脚印去掉", "clean_ground"),
+])
+def test_a_job_is_found_by_name(query, job):
+    out = run_tool("guide", {"query": query})
+    assert job in [t["id"] for t in out["tasks"]][:2]
+
+
+def test_words_inside_other_words_are_no_job():
+    assert "tasks" not in run_tool("guide", {"query": "molecule"})  # no mole
+    assert "tasks" not in run_tool("guide", {"query": "Provence"})
+
+
+def test_spaces_between_chinese_words_do_not_matter():
+    assert run_tool("guide", {"query": "逆光 人像"})["ids"][0] == "portrait/backlit"
+
+
+def test_jobs_name_tools_and_fields_that_exist():
+    from lumora import playbooks
+    from lumora.agent.tools import REGISTRY
+    from lumora.ai.plan import ALLOWED_GLOBAL
+    from lumora.core.params import EditParams
+
+    jobs = playbooks.tasks()
+    assert len({t["id"] for t in jobs}) == len(jobs)
+    plan_only = {"local", "heal"}  # keys of the plan itself
+    for t in jobs:
+        assert set(t) == {"id", "title", "zh", "aliases", "tools", "fields", "how"}
+        assert set(t["tools"]) <= set(REGISTRY), t["id"]
+        for path in t["fields"]:
+            section, _, name = path.partition(".")
+            assert section in plan_only or section in ALLOWED_GLOBAL, path
+            node = EditParams.model_fields[section].annotation
+            if name:
+                assert name in node.model_fields, path
+                assert (ALLOWED_GLOBAL[section] or {name}) >= {name}, path
 
 
 def test_milky_way_and_meteors_compose_without_duplicates():

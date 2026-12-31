@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lumora.agent.registry import REGISTRY, tool
 from lumora.agent.tools_common import NoInput
 
 
 class TaskSpecInput(BaseModel):
-    task: str
+    task: str = Field(description="The `task` of a prepare_* result; its spec_id works too")
 
 
 @tool("get_task_spec", "Instructions and answer schema of an AI task, with their spec_id. "
@@ -20,10 +20,10 @@ class TaskSpecInput(BaseModel):
 def get_task_spec(inp: TaskSpecInput) -> dict[str, Any]:
     from lumora.ai import external
 
-    return external.task_spec(inp.task)
+    return external.task_spec(inp.task.partition("@")[0])
 
 
-@tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput,
+@tool("list_ai_tasks", "AI decisions: every one Lumora can delegate to a model.", NoInput,
       category="meta")
 def list_ai_tasks(inp: NoInput) -> list[str]:
     from lumora.ai.task import list_tasks
@@ -57,7 +57,8 @@ class GuideInput(BaseModel):
 
 @tool("guide", "How to process a kind of shot with Lumora, from the person's stated intent. "
       "No arguments: index of guide fragments (id, title). `query` (the person's words, any "
-      "language): suggested fragment ids. `ids`: the merged steps in order (which tools, must "
+      "language): suggested fragment ids, `tasks` for jobs (acne, crop). "
+      "`ids`: the merged steps in order (which tools, must "
       "/ should / optional), grading hints and pitfalls. Advice only: you decide.",
       GuideInput, category="meta")
 def guide_tool(inp: GuideInput) -> dict[str, Any]:

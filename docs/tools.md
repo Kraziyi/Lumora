@@ -18,7 +18,8 @@ Listing every tool with its full input schema cost ~37k tokens before the agent 
 `list_tools`, `guide`, about 3.6k tokens). The description of `list_tools` indexes
 every other tool in one line each, grouped by category. The agent calls `list_tools` with
 `names` (or `category`) for full schemas, or calls any tool by name directly; arguments are
-validated either way and a misspelt name gets the closest match. `list_tools` with no
+validated either way. A wrong tool, argument, parameter, state, task or guide id gets the
+closest right name and, where there is one, the tool that lists them (`lumora/core/names.py`). `list_tools` with no
 arguments returns the short index. Set `LUMORA_MCP_TOOLS=all` for clients that need every
 tool listed up front. The core set lives in `lumora/agent/disclosure.py`; a new tool needs
 nothing extra, its index line is the first sentence of its description (`prepare_x -> y` for a
@@ -33,6 +34,10 @@ The person always says what they want ("portrait close-up, natural skin", "流�
 2. `guide {query: "<the person's words>"}`: ranked fragment ids from English and Chinese
    aliases, plus a suggested selection (the best match and matched fragments that go
    with it, e.g. `look/film` with `landscape/snow`). Optional; the AI may pick ids itself.
+   Jobs named in the words ("去痘", "black and white", "crop") come back as `tasks`: the tools
+   to call, the plan fields to set and one line of advice, from
+   `src/lumora/playbooks/tasks.toml`. An entry without a tool for the job says so. When nothing
+   matches, `next` lists the known jobs and points to `list_tools`.
 3. `guide {ids: [...]}`: the fragments and everything they include (`base/every-photo`,
    `base/night`, …) merged into one ordered step list (`must` / `should` / `optional`, the
    tools of each step), grading hints, pitfalls; steps whose tools do not exist yet are only
@@ -164,7 +169,10 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | meta | `list_ai_tasks` | decisions that can be handed to an AI | — |
 | meta | `get_task_spec` | instructions, answer schema and `spec_id` of an AI task (read once per conversation, refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the original full schema, as does `lumora ai prepare --full`. Request folders retain both compact `schema.json` and `schema.full.json` | — |
 | meta | `list_film_stocks` | film simulations: id → what it looks like (`rvp`, `rdp` slide film, negatives, black and white) | — |
-| meta | `list_film_grains` | films whose grain can be added (`film.grain_film`), each measured on a real scan or estimated, with the source | — |
+| meta | `list_film_grains` | films whose grain can be added (`film.grain_film`): built-in ones, measured or estimated, with the source, and the versions of the film library with light, look and confidence; `film` narrows to one film, a version's id shows all about it | — |
+| meta | `check_film_version` | check a version of a film before it is sent in ([film-data](../film-data/README.md)): valid, publishable, grade per reading with reasons, the most confidence it may claim, where the file belongs, same scans already in the library | — |
+| meta | `prepare_film_grain` | start measuring film grain: the smoothest areas in the scans of one roll, numbered, with their contrast raised; `usable: false` when compression, clipping or scene detail leaves no grain | which areas are really smooth / `film_areas`, fallback: slow variation fits grain |
+| meta | `submit_film_grain` | measure grain in the chosen areas (power in 9 bands of cycles/mm, correlation of the colours, by lightness) and write it with a description as a version into the person's own film library, named scene-light-scanner, usable at once as `film.grain_film`; publishable only with consent | same |
 | meta | `ai_config` | built-in model chain in order, whether previews may leave the machine, which config files apply; calls no model | — |
 | cull | `cull_scan` | group a folder (burst, near duplicate, bracket, focus stack, panorama, astro stack, timelapse, single) from time, exposure, how the view moves and whether focus travels; measure every photo (sharpness where it matters, motion blur, exposure, eyes open and smile per face, stars and clouds at night). Incremental; `use_ratings` takes existing XMP ratings as the person's locked choices | what an unsure group is / `grouping_review`, fallback: the rule's own guess |
 | cull | `prepare_grouping_review`, `review_grouping` | one small sheet per unsure group (or the `groups` you name); the answer sets each group's kind and survives a rescan | same |
@@ -180,7 +188,7 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | single | `render_image` | render edit parameters onto an image and write a new file | — |
 | single | `auto_tone` | exposure, highlights and shadows from the histogram | is itself the rule fallback |
 | single | `compute_masks` | semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0 near, 1 far), one 16-bit PNG each, marked as model or rule; without downloaded models, rules give sky, foreground and depth; a photo without sky has neither sky nor foreground. A starry sky with the Milky Way also gets `milky_way` (rule, `lumora.masks.milky_way`): 1 in its star clouds, little in dust lanes, about 0 in plain sky, so a local edit can lift the band and leave the lanes dark. Photos with faces also get portrait masks (face, skin, eyes, brows, under_eyes, smile_lines (nasolabial folds), nose, lips, teeth, cheekbones, jaw, forehead, and person / background / hair / clothes, `lumora.masks.person`: the detected person holding the face cut out by EfficientSAM when `detect_objects` and `segment_object` weights are cached, otherwise a face-seeded GrabCut split) built from YuNet's five landmarks and the face's own skin colour (the brows follow the dark band the photo shows, out to the tail; the face reaches over the temples) (`lumora.masks.portrait`; round the face, skin in hard sun that runs toward white counts too); `faces` lists the boxes and `face_detection` says whether detection ran and why there are no faces. On profiles the face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is downloaded with `models: true` and used whenever cached; without it there are no portrait masks | — |
-| single | `segment_object` | cut out whatever the AI points at (a lake, a ridge, one building) as a named mask of this photo, then usable as a local target. `points` are joined, `exclude` points left out, or a `box`; coordinates are those of the picture `prepare_edit` shows, also after straightening and cropping. Returns the photo with the rest darkened. EfficientSAM, 41 MB, downloaded with `models: true` | the AI points |
+| single | `segment_object` | cut out whatever the AI points at (a lake, a ridge, one building) as a named mask of this photo, then usable as a local target. `points` are joined, `exclude` points left out, or a `box`; coordinates are those of the picture `prepare_edit` shows, also after straightening and cropping. Returns the photo with the rest darkened, and a warning when the points took in more than 80 % of it (often what lies around the thing). EfficientSAM, 41 MB, downloaded with `models: true` | the AI points |
 | single | `detect_objects` | people, birds, animals, vehicles and everyday objects with label, score, box and the main subject; `birds` adds the eye, head and which way each bird looks. YOLOX-s, 36 MB, downloaded with `models: true` | — |
 | single | `detect_sensor_dust` | sensor dust: dark spots fixed in position across a batch (smooth areas such as sky only); with 5 or more frames also faint ones of 1-3 %; returns `EditParams.heal` entries (`by: detect`) to confirm and apply to the batch | — |
 | single | `measure_portrait_tone` | portrait tone numbers: skin zone p5/p50/p95, lighting ratio and key side, shine (clipped %, largest hotspot), skin unevenness vs. texture (scaled to the face), subject/background separation, skin colour (CIELAB hue, chroma, green/magenta lean), warnings; `null` without a face, with `reason`. The same block goes into AI requests as `stats.portrait` when the photo has portrait masks | — |
@@ -199,7 +207,7 @@ filled in without stars and reported (`filled_pct`). Stars in water stay those o
 | ai | `edit_redo` | move HEAD to the newest child | — |
 | ai | `edit_checkout` | move HEAD to any state; the next prompt continues from there | — |
 | ai | `edit_select` | pick one of the AI's variants; the others are recorded as feedback | person decides |
-| ai | `edit_tweak` | manual parameter change (`'+0.3'` is relative), new state, auto-locked | person decides |
+| ai | `edit_tweak` | manual parameter change (`'+0.3'` is relative), new state, auto-locked; a `film.lut` that cannot be read is rejected and nothing is saved | person decides |
 | ai | `edit_lock` | lock/unlock fields or groups; the AI is refused if it changes them | person decides |
 | ai | `edit_strength` | re-apply a state's plan at 0–1 strength as a sibling | person decides |
 | ai | `edit_rate` | rate or comment on a state; later turns see it as feedback | person decides |
@@ -540,8 +548,12 @@ name `bird_eye` sets it by hand.
 - `ground.debris` (0..1) also fills small dark bits. It takes small plants too, so use it only
   where there are none, or leave them out of the mask.
 - `ground.mask` is the bare ground: a mask name (default `foreground`) or a drawn mask. Dunes with
-  large ripples, plants and buildings are best left out. A plan may set the two strengths, not
-  the mask.
+  large ripples, plants and buildings are best left out. A plan may set it too: cut out boards,
+  poles and branches with `segment_object` and subtract them: `{components: [{shape: {type:
+  named, name: foreground}}, {op: subtract, shape: {type: named, name: board}}]}`.
+- A warning lists the places where something that stood out went, and `prepare_review` enlarges
+  the largest three (`close_why`: `removed`). It cannot tell a stain from a thing, and faint
+  tracks go unlisted: look at each place.
 - Photos over 2600 px are cleaned on a smaller copy and the change is carried over, so an export
   matches its preview.
 - Real ground is replaced by made-up ground. The state's `warnings` say `ground rebuilt`: tell the

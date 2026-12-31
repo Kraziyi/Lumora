@@ -30,6 +30,7 @@ implement `propose()` for the tasks they support.
 | `grading`, `edit` | scene, issues, global + local adjustments, prompt-driven style; staged plans, 2–4 variants or one clarifying question | `auto_tone` + light colour correction, locked fields removed |
 | `framing` | straighten angle, crop box and aspect | straighten when the measurement is confident and within 10°, no crop |
 | `hdr_merge`, `focus_stack`, `panorama_plan` | merge mode, reference, deghosting, frames to drop, projection, crop | EXIF-based defaults |
+| `film_areas` | which areas of a film scan are smooth enough to measure grain | slow variation fits grain |
 | `astro_stack`, `star_trails_plan` | frames to reject (with reasons), reference, sky/ground split, horizon, gap filling | star-quality and exposure thresholds |
 | `milky_way_plan`, `background_plan`, `emission_nebulae` | sky-only gradient and dome removal, star reduction, H-alpha strength, next grading prompt | thresholds on measured gradient, dome and SNR |
 | `meteor_review`, `meteor_composite_plan` | meteor vs plane / satellite / noise, shower membership, which meteors to composite | frame count, blinking, taper, radiant angle |

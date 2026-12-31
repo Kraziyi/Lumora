@@ -14,18 +14,27 @@ A step: id, need ("must" | "should" | "optional"), stage (sort key: 10 cleanup,
 90 export), tools, why, after (step ids that must come first), status ("planned" = the
 tools do not exist yet; never offered as a step, listed under `planned`).
 
+`tasks.toml` lists jobs the person may name instead ("去痘", "black and white"): the tools
+and plan fields for each and one line of advice, returned by `lookup` as `tasks`.
+
 Same id in a later source replaces the built-in fragment: the user's
 `<config dir>/lumora/playbooks/` and then the photo folder's `.lumora/playbooks/`.
 """
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from lumora.core.names import did_you_mean
+
 LIBRARY = Path(__file__).with_name("library")
+TASKS = Path(__file__).with_name("tasks.toml")
+TASKS_SHOWN = 4
 NEEDS = ("must", "should", "optional")
 FIELDS = {"id", "title", "zh", "aliases", "includes", "composes_with", "steps", "grading",
           "pitfalls", "notes"}
@@ -126,14 +135,49 @@ def _ancestors(frags: dict[str, Fragment], fid: str) -> set[str]:
     return out
 
 
+@lru_cache(maxsize=1)
+def tasks() -> tuple[dict[str, Any], ...]:
+    """Jobs by name: id, title, zh, aliases, tools, fields, how."""
+    return tuple(tomllib.loads(TASKS.read_text(encoding="utf-8"))["tasks"])
+
+
+def _says(query: str, term: str) -> bool:
+    """Is `term` in the person's words: a Latin one as whole words, a Chinese one anywhere."""
+    if not term.isascii():
+        return term in query
+    return re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", query) is not None
+
+
+def find_tasks(query: str) -> list[dict[str, Any]]:
+    """The jobs named in `query`, best match first."""
+    q = _joined(query)
+    found = []
+    for t in tasks():
+        hits = [a for a in t["aliases"] if _says(q, a.lower())]
+        if hits:
+            found.append((sum(len(a.encode()) for a in hits), t))
+    found.sort(key=lambda f: -f[0])
+    return [{"id": t["id"], "title": t["title"],
+             **{k: t[k] for k in ("tools", "fields") if t[k]}, "how": t["how"]}
+            for _, t in found[:TASKS_SHOWN]]
+
+
+def _joined(query: str) -> str:
+    """Lower case, without the spaces people put between Chinese words ("逆光 人像")."""
+    return re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", query.lower())
+
+
 def lookup(frags: dict[str, Fragment], query: str) -> dict[str, Any]:
     """Rank fragments by the aliases found in `query` (each occurrence counts its length, so
     longer and repeated terms count most) and suggest a selection: the best match plus
     matched fragments it composes with (named by either of the two). A fragment also gets
     the score of the matched fragments it includes, so "portrait close-up" ranks the close-up
     fragment above the general one it builds on, while "portrait" alone still finds the
-    general one."""
-    q = query.lower()
+    general one.
+
+    Jobs named in the query come as `tasks`. When nothing at all matches, `next` says where
+    to look instead of leaving the caller with an empty answer."""
+    q = _joined(query)
     own: dict[str, tuple[int, list[str]]] = {}
     for f in frags.values():
         if f.id.startswith("base/"):
@@ -150,8 +194,16 @@ def lookup(frags: dict[str, Fragment], query: str) -> dict[str, Any]:
         ids = [best.id] + [fid for _, fid, _ in ranked[1:]
                            if fid not in covered and (
                                fid in best.composes_with or best.id in frags[fid].composes_with)]
-    return {"ids": ids,
-            "candidates": [{"id": fid, "score": s, "matched": h} for s, fid, h in ranked[:5]]}
+    out: dict[str, Any] = {"ids": ids, "candidates": [
+        {"id": fid, "score": s, "matched": h} for s, fid, h in ranked[:5]]}
+    jobs = find_tasks(query)
+    if jobs:
+        out["tasks"] = jobs
+    elif not ids:
+        out["next"] = ("no fragment has these words; it does not mean Lumora cannot do it. "
+                       "Try other words, guide {} for every kind of shot, or list_tools for "
+                       "every tool. Known jobs: " + ", ".join(t["title"] for t in tasks()))
+    return out
 
 
 def _expand(frags: dict[str, Fragment], ids: list[str]) -> list[Fragment]:
@@ -161,7 +213,8 @@ def _expand(frags: dict[str, Fragment], ids: list[str]) -> list[Fragment]:
         if fid in seen:
             return
         if fid not in frags:
-            raise ValueError(f"unknown guide fragment {fid!r}")
+            raise ValueError(f"unknown guide fragment {fid!r}{did_you_mean(fid, frags)}; "
+                             "guide {} lists them")
         for inc in frags[fid].includes:
             visit(inc)
         seen.append(fid)
@@ -234,12 +287,14 @@ def grading_hints(composed: dict[str, Any], limit: int = GUIDANCE_CHARS) -> list
 
 START = """Lumora edits photos through tools; you decide, Lumora validates and renders.
 1. Know what the person wants: the kind of shot and the look. Ask once if it is unclear.
-2. `guide {}` lists how-to fragments. Pick the ids that fit, or `guide {query: <their words>}`.
+2. `guide {}` lists how-to fragments. Pick the ids that fit, or `guide {query: <their words>}`,
+   which also finds jobs (acne, crop, black and white).
 3. `guide {ids}` gives ordered steps (must / should / optional) with the tools for each,
    grading hints and pitfalls. Steps are advice; skip or add steps when the photo needs it.
 4. Call the tools. Tools not listed are callable by name; `list_tools {names}` gives their
    schemas. Pass the ids to `prepare_edit` as `guide` so grading turns see the hints.
-5. Read each result's warnings and metrics; look again only where something is flagged.
+5. Read each result's warnings and metrics, and look at the picture yourself: they miss much.
+   After masks, healing, cleaning or a rebuild look enlarged (`prepare_review`).
    Export with `edit_render`."""
 
 
