@@ -113,7 +113,7 @@ def test_focus_task_round_trips_through_a_request_folder(tmp_path):
 
     d = external.prepare(FOCUS_TASK, build_focus_request(focus_bracket(detail_scene())),
                          tmp_path)
-    assert external.describe(d)["task"] == "focus_stack"
+    assert external.describe(d)["task"] == "focus"
     _, _, out, _ = external.submit(d, {"reference": 2, "exclude": [], "align": False})
     assert out.reference == 2 and not out.align
 
@@ -143,7 +143,7 @@ def test_prepare_then_stack_focus_with_an_ai_plan(focus_files, tmp_path):
     from lumora.agent.tools import run_tool
 
     info = run_tool("prepare_focus", {"files": focus_files})
-    assert info["task"] == "focus_stack" and len(info["images"]) == 5
+    assert info["task"] == "focus" and len(info["images"]) == 5
     res = run_tool("stack_focus", {"request": info["request"], "decided_by": "claude-chat",
                                    "plan": {"reference": 0, "exclude": [1], "align": False},
                                    "output_path": str(tmp_path / "s.jpg")})

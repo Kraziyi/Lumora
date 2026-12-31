@@ -75,8 +75,8 @@ def apply_palette(img: np.ndarray, p: PaletteParams) -> np.ndarray:
     gain = np.ones_like(chroma)
     further = 40.0 * max(p.balance, 0.0)  # what counts as warm is reached as well
     sides = warm * (1.0 - leaf), 1.0 - warm
-    for target, share, reach in ((p.warm_hue, sides[0], [r + further for r in WARM_REACH]),
-                                 (p.cool_hue, sides[1], COOL_REACH)):
+    for target, share, reach in ((p.warm_hue_deg, sides[0], [r + further for r in WARM_REACH]),
+                                 (p.cool_hue_deg, sides[1], COOL_REACH)):
         d = (np.float32(oklab_hue(target)) - hue + 180.0) % 360.0 - 180.0
         near = p.amount * share * (1.0 - smoothstep(np.abs(d), *reach))
         turn += PULL * near * d
@@ -87,7 +87,7 @@ def apply_palette(img: np.ndarray, p: PaletteParams) -> np.ndarray:
     a, b = c * np.cos(h), c * np.sin(h)
     if p.shade:  # less sun and more sky light: through grey, not round the hues
         s = p.shade * p.amount * sides[0] * (1.0 - smoothstep(lab[..., 0], *SHADE))
-        cool = np.radians(oklab_hue(p.cool_hue))
+        cool = np.radians(oklab_hue(p.cool_hue_deg))
         a += s * (SHADE_COOL * c * np.float32(np.cos(cool)) - a)
         b += s * (SHADE_COOL * c * np.float32(np.sin(cool)) - b)
     out = from_oklab(np.stack([lab[..., 0], a, b], axis=-1))

@@ -72,7 +72,8 @@ Answer with one JSON object only:
 
 
 class HDRMergeTask(AITask[HDRRequest, HDRPlan]):
-    name = "hdr_merge"
+    name = "hdr"
+    old_names = ("hdr_merge",)
     output = HDRPlan
 
     def system(self) -> str:

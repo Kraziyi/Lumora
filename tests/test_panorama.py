@@ -1,5 +1,5 @@
 """Panorama: camera estimation, gain compensation, seams and blending in linear float, the
-valid crop, the panorama_plan decision and the tools."""
+valid crop, the panorama decision and the tools."""
 
 import json
 
@@ -208,7 +208,7 @@ def test_prepare_then_stitch_panorama_with_an_ai_plan(pano_files, tmp_path):
     from lumora.agent.tools import run_tool
 
     info = run_tool("prepare_panorama", {"files": pano_files})
-    assert info["task"] == "panorama_plan" and len(info["images"]) == 3
+    assert info["task"] == "panorama" and len(info["images"]) == 3
     bad = run_tool("stitch_panorama", {"request": info["request"], "plan": {"exclude": [0, 1, 2]},
                                        "output_path": str(tmp_path / "x.tif")})
     assert bad["rejected"]

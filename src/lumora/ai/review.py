@@ -131,7 +131,8 @@ _FACE_DAMAGE = {"detail_lost_pct", "edges_lost_pct", "modelling_lost_pct", "adde
 
 
 class ReviewTask(AITask[ReviewRequest, ReviewResult]):
-    name = "qa_review"
+    name = "review"
+    old_names = ("qa_review",)
     output = ReviewResult
 
     def system(self) -> str:
@@ -394,7 +395,7 @@ def _record(session, node_id: str, res: ReviewResult, by: str, prompt: str | Non
                            **report, "checks_before": before}
     if res.plan is not None:
         done = session.apply_plan_answer(Answer(plan=res.plan, message=res.message), node_id, by,
-                                         prompt, extra={"task": "qa_review", "review": report})
+                                         prompt, extra={"task": "review", "review": report})
         out.update({k: done[k] for k in ("nodes", "head", "warnings", "images", "compare",
                                          "metrics", "checks", "clamped") if k in done})
     session.note_review(node_id, {**report, "by": by})

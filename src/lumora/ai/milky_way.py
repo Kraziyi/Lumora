@@ -116,7 +116,8 @@ Answer with one JSON object only:
 
 
 class MilkyWayTask(AITask[MilkyWayRequest, MilkyWayPlan]):
-    name = "milky_way_plan"
+    name = "milky_way"
+    old_names = ("milky_way_plan",)
     output = MilkyWayPlan
 
     def system(self) -> str:

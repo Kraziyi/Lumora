@@ -113,7 +113,8 @@ Answer with one JSON object only:
 
 
 class TimelapsePlanTask(AITask[TimelapseRequest, TimelapsePlan]):
-    name = "timelapse_plan"
+    name = "timelapse"
+    old_names = ("timelapse_plan",)
     output = TimelapsePlan
 
     def system(self) -> str:

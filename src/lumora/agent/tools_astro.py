@@ -247,7 +247,7 @@ def align_sky_tool(inp: AlignSkyInput) -> dict[str, Any]:
       "plain lighten blend with the detected sky tinted. Decide, then call "
       "stack_star_trails with the request and plan.", PrepareFramesInput, category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
-                        "foreground source and horizon.", "star_trails_plan",
+                        "foreground source and horizon.", "star_trails",
                         "drop bright-sky frames; fill gaps when arcs do not join; level; "
                         "median foreground"))
 def prepare_star_trails_tool(inp: PrepareFramesInput) -> dict[str, Any]:
@@ -298,7 +298,7 @@ class StackStarTrailsInput(BaseModel):
       "is extended.", StackStarTrailsInput,
       category="astro",
       decision=Decision("Frames to drop, gap filling, levelling, fade (comet look), "
-                        "foreground source and horizon.", "star_trails_plan", "rule plan"))
+                        "foreground source and horizon.", "star_trails", "rule plan"))
 def stack_star_trails_tool(inp: StackStarTrailsInput) -> dict[str, Any]:
     from lumora.accel.device import compute_device
     from lumora.ai.frames import StreamFrames

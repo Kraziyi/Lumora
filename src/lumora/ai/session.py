@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from lumora.ai import external
 from lumora.ai.answer import EDIT, Answer
@@ -57,6 +57,7 @@ from lumora.core.params import (
     GeometryParams,
     RetouchParams,
     ToneParams,
+    current_path,
 )
 
 SESSION_VERSION = "lumora.session/3"
@@ -121,6 +122,12 @@ class SessionState(BaseModel):
     caption: dict[str, Any] | None = None  # confirmed by the user; written into exports
     caption_suggestion: dict[str, Any] | None = None  # from the `caption` task; never written
     old_raw_area: bool = False  # masks and spots were placed on the RAW crop of session/2
+
+    @field_validator("locks")
+    @classmethod
+    def _current_locks(cls, v: list[str]) -> list[str]:
+        """A lock saved under a former parameter name still holds."""
+        return [current_path(p) for p in v]
 
 
 def _parse_value(current: Any, value: Any) -> Any:
@@ -940,7 +947,7 @@ class EditSession:
         else:
             new = d.model_copy(update={
                 "mask": name, "length": round(m.length_px / max(img.shape[:2]), 6),
-                "deg": round(m.deg, 1)})
+                "angle_deg": round(m.deg, 1)})
         node.params = node.params.model_copy(update={"deblur": new})
 
     def ground_removed(self, params: EditParams) -> list[tuple[float, float]]:
@@ -1844,6 +1851,7 @@ class EditSession:
         self._ensure_root()
         head = self.node()
         d = head.params.model_dump(mode="json")
+        changes = {current_path(p): v for p, v in changes.items()}
         for path, value in changes.items():
             try:
                 _set_path(d, path, value)
@@ -1867,7 +1875,7 @@ class EditSession:
 
     @_mutation
     def lock(self, *paths: str) -> list[str]:
-        for p in paths:
+        for p in map(current_path, paths):
             if not is_locked(p, self.state.locks):
                 self.state.locks = [lk for lk in self.state.locks
                                     if not lk.startswith(p + ".")] + [p]
@@ -1875,6 +1883,7 @@ class EditSession:
 
     @_mutation
     def unlock(self, *paths: str) -> list[str]:
+        paths = tuple(map(current_path, paths))
         self.state.locks = [lk for lk in self.state.locks
                             if not any(lk == p or lk.startswith(p + ".") for p in paths)]
         return self.state.locks

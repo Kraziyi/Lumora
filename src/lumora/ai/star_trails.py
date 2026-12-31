@@ -99,7 +99,8 @@ Answer with one JSON object only:
 
 
 class StarTrailsTask(AITask[StarTrailsRequest, StarTrailsPlan]):
-    name = "star_trails_plan"
+    name = "star_trails"
+    old_names = ("star_trails_plan",)
     output = StarTrailsPlan
 
     def system(self) -> str:

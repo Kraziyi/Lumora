@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from lumora.agent.registry import tool
 from lumora.agent.tools_common import NoInput
+from lumora.core.names import Renamed
 from lumora.core.params import EditParams
 
 
@@ -81,8 +82,10 @@ def list_film_grains(inp: ListFilmGrainsInput) -> dict[str, Any]:
     return {**built_in, "library": versions(inp.film)}
 
 
-class DustInput(BaseModel):
-    input_paths: list[str] = Field(..., min_length=2, description="Photos from one camera "
+class DustInput(Renamed):
+    OLD_NAMES = {"input_paths": "files"}
+
+    files: list[str] = Field(..., min_length=2, description="Photos from one camera "
                                    "session (same sensor dust); 5 or more work best")
 
 
@@ -94,7 +97,7 @@ def detect_sensor_dust_tool(inp: DustInput) -> dict[str, Any]:
     from lumora.core.raw import load
     from lumora.single.heal import detect_sensor_dust
 
-    frames = [load(Path(p), half_size=True).data for p in inp.input_paths]
+    frames = [load(Path(p), half_size=True).data for p in inp.files]
     return {"heal": [s.model_dump() for s in detect_sensor_dust(frames)]}
 
 

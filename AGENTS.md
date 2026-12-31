@@ -44,6 +44,8 @@ language switch link at the top; keep both in sync whenever either changes.
   MCP clients can use them. Give each a `category` and, where it involves a judgement, a
   `Decision` naming the AI task and its rule fallback; list it in `docs/tools.md`. Tools take
   and return JSON only; multi-image results are written with `lumora.core.io.write_output`.
+- Names follow `docs/naming.md`: one idea, one name. A published name is never dropped; a
+  renamed tool, argument, parameter or task keeps its former name as an alias.
 - External GPL tools (Siril, darktable, enfuse, Hugin) are called as subprocesses through
   `lumora/engines`. Do not vendor or import their source.
 - Before adding a model or library, check its licence and update `docs/licenses.md`.

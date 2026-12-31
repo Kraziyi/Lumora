@@ -13,7 +13,8 @@ from lumora.single.render import render
 LOOKS = {
     "wheel": {"grading": {"shadows": {"hue_deg": 265, "saturation": 0.6},
                           "highlights": {"hue_deg": 35, "saturation": 0.6}}},
-    "palette": {"palette": {"amount": 1, "warm_hue": 340, "cool_hue": 190, "saturation": 0.3}},
+    "palette": {"palette": {"amount": 1, "warm_hue_deg": 340, "cool_hue_deg": 190,
+                            "saturation": 0.3}},
     "curve": {"curve": {"master": [(0, 0.08), (0.3, 0.2), (0.75, 0.85), (1, 0.97)],
                         "blue": [(0, 0.1), (1, 0.9)]}},
     "gradient_map": {"gradient_map": {"stops": [(0, (0.1, 0, 0.3)), (1, (1, 0.9, 0.6))],

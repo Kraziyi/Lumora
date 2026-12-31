@@ -107,7 +107,7 @@ def test_tools_round_trip(tmp_path):
     s = background_scene(ground=0.01)
     src = write_linear_tiff(s["image"], tmp_path / "stack.tif")
     prep = run_tool("prepare_background", {"input_path": str(src)})
-    assert prep["task"] == "background_plan" and len(prep["images"]) == 2
+    assert prep["task"] == "background" and len(prep["images"]) == 2
     plan = {"remove": True, "exclude": [BAND_POLY], "vignette_pct": None,
             "horizon": [[0, 0.8], [1, 0.8]]}
     res = run_tool("remove_background", {"request": prep["request"], "plan": plan,

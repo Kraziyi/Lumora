@@ -32,7 +32,7 @@ def test_catalog_is_json_and_filterable():
     single = catalog(category="single")
     assert single and all(c["category"] == "single" for c in single)
     entry = next(c for c in full if c["name"] == "prepare_edit")
-    assert entry["ai_decision"]["task"] == "grading"
+    assert entry["ai_decision"]["task"] == "edit"
     assert "properties" in entry["input_schema"]
 
 

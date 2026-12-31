@@ -89,7 +89,8 @@ def _check_polyline(pts, what: str, n: int) -> None:
 
 
 class BackgroundTask(AITask[BackgroundRequest, BackgroundPlan]):
-    name = "background_plan"
+    name = "background"
+    old_names = ("background_plan",)
     output = BackgroundPlan
 
     def system(self) -> str:

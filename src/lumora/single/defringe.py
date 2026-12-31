@@ -73,7 +73,8 @@ def defringe(img: np.ndarray, p: LensParams, masks: dict[str, np.ndarray] | None
     r = reach(full.full_h, full.full_w)
     chroma, hue, edge = _analyse(img, r)
     drop = np.zeros((h, w), np.float32)
-    for amount, band in ((p.defringe_purple, p.purple_hue), (p.defringe_green, p.green_hue)):
+    for amount, band in ((p.defringe_purple, p.purple_hue_deg),
+                         (p.defringe_green, p.green_hue_deg)):
         if amount:
             drop += amount * _fringe(chroma, hue, edge, band, r)
     drop = np.clip(drop / np.maximum(chroma, 1e-3), 0, 1)
@@ -96,7 +97,7 @@ def measure_fringing(img: np.ndarray, p: LensParams | None = None) -> dict:
     near = edge > 0.5
     n = int(near.sum())
     out: dict = {"edge_px": n}
-    for name, band in (("purple", p.purple_hue), ("green", p.green_hue)):
+    for name, band in (("purple", p.purple_hue_deg), ("green", p.green_hue_deg)):
         f = _fringe(chroma, hue, edge, band, r)
         seen = near & (f > _VISIBLE)
         cell = max(16, max(h, w) // 12)
