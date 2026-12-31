@@ -115,12 +115,19 @@ class CloseupInput(BaseModel):
     max_side: int = Field(768, ge=256, le=2048)
     mark: bool = Field(False, description="Circle every heal spot (yellow: blemishes "
                                           "found, cyan: the AI's, magenta: by hand)")
-    view: Literal["color", "light", "uneven", "heals"] = Field("color", description=(
+    view: Literal["color", "light", "uneven", "heals", "masks"] = Field("color", description=(
         "light = lightness only, to judge where the light falls; uneven = blotches and hard "
         "shadow edges exaggerated 4x, to see what to dodge and burn (even skin and "
         "everything but skin is flat grey); heals = every heal spot enlarged, before | "
         "after, numbered as in `spots`, tiles about 0.4 x max_side: look for discs, rims, "
-        "smears, hair cut through"))
+        "smears, hair cut through; masks = before any skin step: red = what the skin steps "
+        "change, blue = eyes, brows, lips, teeth and hair kept from them"))
+
+
+MASK_LEGEND = ("red: skin, changed by the skin steps; blue: features and hair kept from them; "
+               "grey: neither. Hair, a hand, glasses or clothes in red would be smoothed: "
+               "outline them in retouch.not_face, or cut the right area with segment_object "
+               "(name 'skin'). Skin left grey is not retouched")
 
 
 def heal_tile(max_side: int) -> int:
@@ -149,6 +156,8 @@ def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
         return {"rejected": True, "reason": str(e)}
     out: dict[str, Any] = {"node": inp.node or s.state.head, "faces": len(s.faces()),
                            "images": [str(p) for p in paths]}
+    if inp.view == "masks" and paths:
+        out["legend"] = MASK_LEGEND
     if not paths:
         out["notes"] = ["no face found (the face detector's model is downloaded by "
                         "compute_masks with models: true)"]
