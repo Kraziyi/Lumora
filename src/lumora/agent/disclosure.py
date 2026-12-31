@@ -24,9 +24,6 @@ CORE = frozenset({
 
 SUMMARY_WORDS = 9
 
-# Opens several descriptions: advice on using the result, not what the tool does.
-_LOOK = "Inspect the image only for nonempty checks or final review. "
-
 
 def list_all() -> bool:
     return os.environ.get("LUMORA_MCP_TOOLS", "").strip().lower() == "all"
@@ -44,7 +41,7 @@ def _index_summary(tool: Any, following: str | None) -> str:
     the tool registered after it, so naming that tool says more than its first words would."""
     if tool.name.startswith("prepare_") and following:
         return f"-> {following}"
-    return summary(tool.description.removeprefix(_LOOK))
+    return summary(tool.description)
 
 
 def index(exclude: frozenset[str] = CORE) -> list[dict[str, str]]:

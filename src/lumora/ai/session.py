@@ -62,6 +62,7 @@ SESSION_VERSION = "lumora.session/3"
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 CAMERA_SIDE = 512  # the camera's own rendering, kept for "not worse than the camera" checks
+MASK_MOST_PCT = 80  # a cut-out thing that fills more of the photo is worth a doubt
 EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
@@ -663,8 +664,15 @@ class EditSession:
         look = self.dir_for(self.image) / "previews" / f"mask_{name}.jpg"
         look.parent.mkdir(parents=True, exist_ok=True)
         look.write_bytes(thumbnail_jpeg(img * (0.12 + 0.88 * m[..., None]), 768))
-        return {"name": name, "coverage_pct": round(float(m.mean() * 100), 1),
-                "use": f"local target '{name}'", "images": [str(look)]}
+        out = {"name": name, "coverage_pct": round(float(m.mean() * 100), 1),
+               "use": f"local target '{name}'", "images": [str(look)]}
+        if points and out["coverage_pct"] > MASK_MOST_PCT:
+            # points on two people came back as everything around them
+            out["warnings"] = [f"the mask takes in {out['coverage_pct']:.0f} % of the photo: "
+                               "look whether it is the thing you pointed at or what lies "
+                               "around it. For several things, one point on each or one "
+                               "mask each often works better"]
+        return out
 
     def faces(self) -> list:
         """Faces found on the photo (empty without the face detector's weights)."""
@@ -1807,6 +1815,13 @@ class EditSession:
             except KeyError as e:
                 raise KeyError(f"unknown parameter '{path}'") from e
         params = EditParams.model_validate(d)
+        if params.film.lut and params.film.lut != head.params.film.lut:
+            from lumora.single.lut import load_lut
+
+            try:  # a state that cannot render would fail every change made after it
+                load_lut(params.film.lut)
+            except Exception as e:
+                raise ValueError(f"film.lut {params.film.lut}: cannot be read ({e})") from e
         node = self._add(Node(id="", parent=head.id, kind="user", by=by, at=datetime.now(),
                               params=params, label=note or ", ".join(
                                   f"{k}={v}" for k, v in changes.items())))
