@@ -50,7 +50,7 @@ ALLOWED_GLOBAL: dict[str, set[str] | None] = {
     "deblur": {"amount"},
     "ground": None,
     "effects": None,
-    "film": {"stock", "strength", "grain", "grain_film", "halation",
+    "film": {"stock", "strength", "grain", "grain_film", "look_film", "look_cast", "halation",
              "softness"},
 }
 ALLOWED_LOCAL = ("tone", "curve", "color", "hsl", "presence", "detail", "selective_color")
@@ -556,6 +556,16 @@ def _apply_one(current: EditParams, plan: EditPlan, available_masks: set[str] | 
         except ValueError as e:
             warnings.append(f"adjustments.film.grain_film: {e}; ignored")
             del patch["film"]["grain_film"]
+    look_film = patch.get("film", {}).get("look_film")
+    if look_film is not None:
+        from lumora.filmdata import library
+
+        try:
+            library.look(look_film)
+            patch["film"]["look_film"] = library.resolve(look_film)
+        except ValueError as e:
+            warnings.append(f"adjustments.film.look_film: {e}; ignored")
+            del patch["film"]["look_film"]
 
     base = current.model_dump()
     merged = _deep_merge(base, patch)

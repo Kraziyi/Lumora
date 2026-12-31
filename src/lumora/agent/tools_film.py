@@ -161,12 +161,13 @@ class NamedFilm(FilmInfo):
                               "not known. Never guessed from the pictures")
 
 
-class SubmitFilmGrainInput(BaseModel):
-    request: str = Field(..., description="Request folder from prepare_film_grain")
-    plan: dict[str, Any] | None = Field(None, description="Answer to the film_areas task: {keep, "
-                                        "reason, about, name, confidence}; left out: the rule "
-                                        "decides")
-    film: NamedFilm
+class SubmitVersionInput(BaseModel):
+    """What both kinds of measurement need to become a version."""
+
+    request: str = Field(..., description="Request folder from the prepare tool")
+    plan: dict[str, Any] | None = Field(None, description="Answer to the AI task of the request; "
+                                        "left out: the rule decides")
+    film: NamedFilm | None = Field(None, description="Needed unless add_to is given")
     capture: CaptureInfo = CaptureInfo()
     scan: ScanFacts = ScanFacts()
     contributor: Slug | None = Field(None, description="Public handle, only if the person wants "
@@ -174,6 +175,9 @@ class SubmitFilmGrainInput(BaseModel):
     rights_confirmed: bool = Field(False, description="The person said they may use these scans "
                                    "and agrees to publish the numbers under CC0-1.0. Ask, never "
                                    "assume. false: the version stays in their own library")
+    add_to: str | None = Field(None, description="Id of a version in the person's own library, "
+                               "not published, made from the same roll and kind of files: the "
+                               "new readings go into it. Film, scan and name stay as they are")
     replaces: str | None = Field(None, description="Id of the version this one corrects")
     ai_model: str | None = Field(None, max_length=80)
     source_url: str | None = Field(None, description="Only for a public data set")
@@ -183,27 +187,95 @@ class SubmitFilmGrainInput(BaseModel):
                                     "named <scene>-<light>[-<scanner>]")
 
 
-@tool("submit_film_grain", "Film grain. Measures a roll in the chosen areas and writes "
-      "it as a version of its film (lumora.film_version/1) into the person's own library, where "
-      "film.grain_film can use it at once. Numbers and a description only: no picture, file name "
-      "or place.", SubmitFilmGrainInput, category="meta",
-      decision=Decision("Which areas are really smooth.", "film_areas", "rule plan"))
-def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
-    import hashlib
-
-    import lumora
-    from lumora.ai.task import TaskError
-    from lumora.filmdata import check_version, grain
-    from lumora.filmdata.library import free_place, own_folder, same_scans
+def _target(inp: SubmitVersionInput) -> tuple[Path | None, str | None]:
+    """Where to write, and the film's id. Refuses before anything is measured."""
     from lumora.filmdata.names import film_id
-    from lumora.filmdata.schema import VERSION, FilmVersion
 
-    film = film_id(inp.film.id) if inp.film.id else None
+    if inp.add_to:
+        if inp.output_path or inp.replaces:
+            raise ValueError("add_to goes without output_path and replaces")
+        return None, None
+    if inp.film is None:
+        raise ValueError("film is needed: ask the person which film it is (id null = not known)")
     out = Path(inp.output_path) if inp.output_path else None
     if out and out.suffix.lower() != ".json":
         raise ValueError("output_path must end in .json")
     if out and out.exists():
         raise ValueError(f"{out.name} exists; choose another name")
+    return out, film_id(inp.film.id) if inp.film.id else None
+
+
+def _store(inp: SubmitVersionInput, plan: Any, by: str | None, part: str, reading: dict[str, Any],
+           scan: dict[str, Any], paths: list[str], about: About, target: tuple[Path | None, Any],
+           warnings: list[str]) -> dict[str, Any]:
+    """Make a version of a reading, or add it to one, and check it."""
+    import hashlib
+
+    import lumora
+    from lumora.filmdata import check_version
+    from lumora.filmdata.check import confidence_ceiling, derive_grades
+    from lumora.filmdata.library import add_part, free_place, own_folder, own_path, same_scans
+    from lumora.filmdata.schema import VERSION, FilmVersion
+
+    out, film = target
+    kind = scan["file"]
+    doc = {
+        "format": VERSION, "name": _name(plan.name, inp.scan),
+        "film": inp.film.model_dump() | {"id": film} if inp.film else None,
+        "capture": inp.capture.model_dump(),
+        "scan": {**inp.scan.model_dump(exclude={"lossy_before"}), "density_zero": None, **scan,
+                 "file": "other-lossy" if inp.scan.lossy_before and kind != "jpeg" else kind},
+        "sources": [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths],
+        "measurements": {part: reading},
+        "about": (plan.about or about).model_dump(),
+        "confidence": {part: {"value": 0, "why": (plan.reason or "no reason given")[:400]}},
+        "replaces": inp.replaces,
+        "provenance": {
+            "contributor": inp.contributor,
+            "tool": f"lumora {lumora.__version__} submit_film_{part}/1",
+            "ai_model": inp.ai_model if inp.plan is not None else None,
+            "source": "dataset" if inp.source_url else "own", "source_url": inp.source_url,
+            "attribution": inp.attribution,
+            "data_licence": "CC0-1.0" if inp.rights_confirmed else None,
+            "rights_confirmed": inp.rights_confirmed, "measured_on": date.today().isoformat()}}
+    try:
+        if inp.add_to:
+            out = own_path(inp.add_to)
+            doc = add_part(out, part, doc, describe=plan.about is not None)
+        version = FilmVersion.model_validate(doc)
+        top = confidence_ceiling(version, part, derive_grades(version)[part])
+        sure = top / 2 if plan.confidence is None else min(plan.confidence, top)
+        doc["confidence"][part]["value"] = round(sure, 2)
+        version = FilmVersion.model_validate(doc)
+    except ValidationError as e:
+        rows = e.errors(include_input=False, include_url=False)
+        return {"rejected": True, "reason": "; ".join(
+            f"{'.'.join(map(str, r['loc']))}: {r['msg']}" for r in rows[:5])}
+    if out is None:
+        if same := same_scans(version):
+            return {"rejected": True, "reason": f"these scans are already in {', '.join(same)}; "
+                                                "to add to that version name it in `add_to`, to "
+                                                "correct it name it in `replaces`"}
+        out = own_folder() / free_place(version)
+    text = version.model_dump_json(indent=1) + "\n"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    return {"output_path": str(out), "id": f"{out.parent.name}/{out.stem}",
+            "decided_by": by or inp.ai_model or "external-agent",
+            "warnings": warnings, **{k: v for k, v in check_version(text).items()
+                                     if k in ("ok", "film", "place", "grades", "publishable")}}
+
+
+@tool("submit_film_grain", "Film grain. Measures a roll in the chosen areas and writes "
+      "it as a version of its film (lumora.film_version/1) into the person's own library, where "
+      "film.grain_film can use it at once. Numbers and a description only: no picture, file name "
+      "or place.", SubmitVersionInput, category="meta",
+      decision=Decision("Which areas are really smooth.", "film_areas", "rule plan"))
+def submit_film_grain(inp: SubmitVersionInput) -> dict[str, Any]:
+    from lumora.ai.task import TaskError
+    from lumora.filmdata import grain
+
+    target = _target(inp)
     try:
         plan, by, ctx = _from_request(inp.request, inp.plan)
     except TaskError as e:
@@ -239,54 +311,98 @@ def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     if not levels:
         return {"rejected": True, "reason": "none of the areas gave a reading"}
     paths = [*ctx["files"], *(ctx["repeats"] or [])]
-    facts = inp.scan.model_dump(exclude={"lossy_before"})
-    kind = "jpeg" if "jpeg" in kinds else kinds[0]
-    doc = {
-        "format": VERSION, "name": _name(plan.name, inp.scan),
-        "film": inp.film.model_dump() | {"id": film},
-        "capture": inp.capture.model_dump(),
-        "scan": {**facts, "route": route, "bits": min(bits), "um_per_px": um,
-                 "encoding": "linear" if route == "density" else facts["encoding"],
-                 "density_zero": (facts["density_zero"] or "unknown")
-                 if route == "density" else None,
-                 "file": "other-lossy" if inp.scan.lossy_before and kind != "jpeg" else kind,
-                 "repeat_scans": 2 if ctx["repeats"] else 1},
-        "sources": [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths],
-        "measurements": {"grain": {"levels": levels}},
-        "about": None, "confidence": {"grain": {"value": 0, "why": "-"}},
-        "replaces": inp.replaces,
-        "provenance": {
-            "contributor": inp.contributor,
-            "tool": f"lumora {lumora.__version__} submit_film_grain/1",
-            "ai_model": inp.ai_model if inp.plan is not None else None,
-            "source": "dataset" if inp.source_url else "own", "source_url": inp.source_url,
-            "attribution": inp.attribution,
-            "data_licence": "CC0-1.0" if inp.rights_confirmed else None,
-            "rights_confirmed": inp.rights_confirmed, "measured_on": date.today().isoformat()}}
-    from lumora.filmdata.check import CEILING, derive_grades
+    density = route == "density"
+    scan_facts = {"route": route, "bits": min(bits), "um_per_px": um,
+                  "encoding": "linear" if density else inp.scan.encoding,
+                  "density_zero": (inp.scan.density_zero or "unknown") if density else None,
+                  "file": "jpeg" if "jpeg" in kinds else kinds[0],
+                  "repeat_scans": 2 if ctx["repeats"] else 1}
+    got = _store(inp, plan, by, "grain", {"levels": levels}, scan_facts, paths, _about(levels),
+                 target, warnings)
+    if "id" in got:
+        got["levels"] = [{"mean": lv["mean"], "frames": len({r["frame"] for r in lv["regions"]}),
+                          "frames_agree": lv["frames_agree"]} for lv in levels]
+    return got
 
+
+class PrepareFilmLookInput(BaseModel):
+    include_spec: bool = Field(False, description="Also return full instructions and schema")
+    files: list[str] = Field(..., min_length=1, max_length=36, description="Finished photos of "
+                             "one roll, as the lab or the scanner gave them; the whole roll is "
+                             "better than the best pictures, small JPEGs are fine")
+    um_per_px: float | None = Field(None, gt=0, le=200, description="Size of a pixel on the "
+                                    "film; default: the long side is one 35 mm frame (36 mm)")
+
+
+@tool("prepare_film_look", "Start measuring a film's colour: shows the photos of one roll, for "
+      "the AI to say what light they were taken in and to mark things whose colour in life is "
+      "known (concrete, cloud, blue sky). Then call submit_film_look.", PrepareFilmLookInput,
+      category="meta",
+      decision=Decision("What is grey in life, what is sky or leaves, and in which light.",
+                        "film_look", "names nothing; only lightness is read"))
+def prepare_film_look(inp: PrepareFilmLookInput) -> dict[str, Any]:
+    from lumora.ai import external
+    from lumora.ai.film_look import FILM_LOOK_TASK, SIDE, FilmLookRequest
+    from lumora.ai.frames import requests_root, thumbnail_jpeg
+    from lumora.filmdata.library import names_in_use
+    from lumora.filmdata.look import read_photo
+
+    if len({Path(f).resolve() for f in inp.files}) != len(inp.files):
+        raise ValueError("the same photo is given twice")
+    images = [thumbnail_jpeg(read_photo(f), SIDE) for f in inp.files]
+    req = FilmLookRequest(photos=len(images), names_in_use=names_in_use(), images=images)
+    d = external.prepare(FILM_LOOK_TASK, req, requests_root(inp.files), context={
+        "files": [str(Path(f).resolve()) for f in inp.files], "um_per_px": inp.um_per_px})
+    return external.describe(d, include_spec=inp.include_spec)
+
+
+@tool("submit_film_look", "Film colour. Measures tone and colour in the marked places and writes "
+      "them as a version of the film into the person's own library (or into a version made "
+      "from the same roll, `add_to`), where film.look_film can use it at once. Numbers and a "
+      "description only: no picture, file name or place.", SubmitVersionInput, category="meta",
+      decision=Decision("What the photos show.", "film_look", "rule plan"))
+def submit_film_look(inp: SubmitVersionInput) -> dict[str, Any]:
+    from lumora.ai.task import TaskError
+    from lumora.filmdata import grain
+    from lumora.filmdata.colour import look_numbers
+    from lumora.filmdata.look import photo_reading, read_photo, thing_reading
+    from lumora.filmdata.schema import Look
+
+    target = _target(inp)
     try:
-        doc["about"] = (plan.about or _about(levels)).model_dump()
-        top = CEILING[derive_grades(FilmVersion.model_validate(doc))["grain"]["grade"]]
-        sure = top / 2 if plan.confidence is None else min(plan.confidence, top)
-        doc["confidence"]["grain"] = {"value": round(sure, 2),
-                                      "why": (plan.reason or "no reason given")[:400]}
-        version = FilmVersion.model_validate(doc)
-    except ValidationError as e:
-        rows = e.errors(include_input=False, include_url=False)
-        return {"rejected": True, "reason": "; ".join(
-            f"{'.'.join(map(str, r['loc']))}: {r['msg']}" for r in rows[:5])}
-    if out is None:
-        if same := same_scans(version):
-            return {"rejected": True, "reason": f"these scans are already in {', '.join(same)}; "
-                                                "to correct that version, name it in `replaces`"}
-        out = own_folder() / free_place(version)
-    text = version.model_dump_json(indent=1) + "\n"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8")
-    return {"output_path": str(out), "id": f"{out.parent.name}/{out.stem}",
-            "decided_by": by or inp.ai_model or "external-agent",
-            "levels": [{"mean": lv["mean"], "frames": len({r["frame"] for r in lv["regions"]}),
-                        "frames_agree": lv["frames_agree"]} for lv in levels],
-            "warnings": warnings, **{k: v for k, v in check_version(text).items()
-                                     if k in ("ok", "film", "place", "grades", "publishable")}}
+        plan, by, ctx = _from_request(inp.request, inp.plan)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+    photos, warnings, scans = [], [], []
+    for seen in sorted(plan.photos, key=lambda p: p.photo):
+        path = ctx["files"][seen.photo]
+        scan = grain.read_scan(path)
+        scans.append((scan.bits, scan.file, max(scan.values.shape[:2])))
+        img, things = read_photo(path), []
+        for t in seen.things:
+            lab = thing_reading(img, list(t.box))
+            if isinstance(lab, str):
+                warnings.append(f"photo {seen.photo}, {t.kind}: {lab}; left out")
+            else:
+                things.append({"kind": t.kind, "lab": lab, "box": [round(v, 3) for v in t.box]})
+        photos.append({"frame": seen.photo, "medium": "film", "light": seen.light,
+                       **photo_reading(img), "things": things})
+    if all(p["chroma"] < 4 for p in photos):
+        warnings.append("the photos are black and white: only their tone says something")
+    kinds = [k for _, k, _ in scans]
+    scan_facts = {"route": "positive", "bits": min(b for b, _, _ in scans),
+                  "file": "jpeg" if "jpeg" in kinds else kinds[0], "repeat_scans": 1,
+                  "um_per_px": round(ctx["um_per_px"] or 36000 / max(s for _, _, s in scans), 4)}
+    about = About(summary="Described by a rule, nobody has looked at the photos")
+    got = _store(inp, plan, by, "look", {"photos": photos}, scan_facts, ctx["files"], about,
+                 target, warnings)
+    if "id" in got:
+        n = look_numbers(Look.model_validate({"photos": photos}))
+        got["reads"] = {"greys": n["greys"], "colours": [t["kind"] for t in n["things"]],
+                        "contrast": n["contrast"]}
+        if not n["greys"]:
+            warnings.append("no grey thing was read, so the cast rests on the darkest parts")
+        if not n["contrast"]:
+            warnings.append("contrast is not used: it takes 10 photos in two kinds of light to "
+                            "tell the film's from the scenes'")
+    return got

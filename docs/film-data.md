@@ -23,9 +23,8 @@ colour-chart accuracy.
 7 Use          version -> grain, colour, halation           filmdata/fit.py, single/film.py
 ```
 
-Works today, for **grain**: from scans to a version in the person's own library, found by the
-film's name, drawn on a photo. **Tone and colour** have a place in the file; measuring them is
-#303 and drawing them #307. Until then colour is graded by hand.
+Works today: **grain** and **tone and colour**, from scans to a version in the person's own
+library, found by the film's name, drawn on a photo. Halation is #304.
 
 ## Rules everything follows
 
@@ -175,7 +174,8 @@ explain a version but are not needed to use it. Exposure and development are in 
 
 1. The person names a film or a feeling. A name narrows to that film (`list_film_grains
    {film}`); a feeling is compared with the descriptions of all of them.
-2. The AI compares the versions in the catalogue and opens the best few: light like the photo's, look that fits the wish, confidence.
+2. The AI compares the versions in the catalogue and opens the best few: light like the
+   photo's, look that fits the wish, confidence.
 3. It tries two or three on the photo, looks at them whole and enlarged, and keeps the best.
 4. The edit stores the full id (`film.grain_film: "fujifilm-rdp/<version>"`), so it stays the
    same when the library grows. Grain and colour are chosen apart: colour of one version and
@@ -208,6 +208,25 @@ A reading in a finished picture is divided by the contrast scans have at that br
 and size of the dye clouds are fitted over the bands, weighted by what is visible. Each version
 keeps its own strength by brightness. Grain is the last step, at the photo's own scale: the
 frame's long side in mm gives um per pixel, so a preview and an export agree.
+
+## How tone and colour are drawn
+
+Nobody has the same scene in digital, so the film photos are compared with what is known:
+
+| Read from | Gives | Needs |
+| --- | --- | --- |
+| things grey in life, darkest parts | the cast, by lightness | a grey the AI is sure of |
+| darkest and lightest of all photos | how black and how white it gets | - |
+| blue sky, foliage against ordinary digital photos | how strong the colour is, where the hue leans | the thing in the photos |
+| lightness spread against ordinary digital photos | contrast in between | 10 photos in 2 kinds of light |
+
+One 3D table in CIELAB comes out of it (`filmdata/colour.py`). Fewer readings move a colour
+less. Every shift has a limit, a grey ramp stays smooth, and hues nobody saw take on the cast
+only. `film.look_cast` sets how much of the cast greys take on: it is the film, the scan and the
+light of that day together, and on snow or mist it looks fake.
+
+What it can not say: whether a cast is the film's or the scanner's; contrast from a few photos;
+colours that were not in the photos (skin, red, yellow have no comparison yet, #312).
 
 The four grains built into `single/film.py` (`GRAINS`) came before the library and stay as they
 are until their scans are measured with the tool (#307).

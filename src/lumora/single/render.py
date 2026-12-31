@@ -163,7 +163,7 @@ def render_global_color(img: np.ndarray, params: EditParams,
     out = apply_palette(out, params.palette)
     out = apply_gradient_map(out, params.gradient_map)
     out = apply_selective_color(out, params.selective_color)
-    if params.film.stock or params.film.lut:
+    if params.film.stock or params.film.lut or params.film.look_film:
         from lumora.single.film import apply_film
 
         out = apply_film(out, params.film.model_copy(update={"halation": 0.0}))
@@ -408,7 +408,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     if stars is not None:
         out = out + stars
 
-    if p.film.stock or p.film.lut:
+    if p.film.stock or p.film.lut or p.film.look_film:
         from lumora.single.film import apply_film
 
         film = backend.film(out, p.film) if backend else apply_film(out, p.film)

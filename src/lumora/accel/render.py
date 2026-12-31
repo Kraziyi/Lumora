@@ -394,6 +394,10 @@ class TorchRender:
 
             lut = load_lut(p.lut)
             x = self.lut(x, lut, p.lut_strength)
+        if p.look_film:
+            from lumora.filmdata.library import look
+
+            x = self.lut(x, look(p.look_film, p.look_cast), p.strength)
         if not p.stock:
             return x.cpu().numpy()
         s = stock_params(p.stock)

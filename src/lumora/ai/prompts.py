@@ -68,12 +68,15 @@ def parameter_guide() -> str:
         f"{k} = {v['about']} ({v['basis']})" for k, v in sorted(GRAINS.items())))
     from lumora.filmdata.library import versions
 
-    if own := [v for v in versions() if "grain" in v["confidence"]][:LIBRARY_SHOWN]:
-        lines.append("film.grain_film also takes versions of the film library, each one roll: "
+    if own := versions()[:LIBRARY_SHOWN]:
+        lines.append("film library, each version one roll as its scan shows it; film.grain_film "
+                     "takes those with grain, film.look_film those with look: "
                      + "; ".join(f"{v['id']} = {v['summary']} "
-                                 f"(light: {v['light'] or 'not described'}; "
-                                 f"confidence {v['confidence']['grain']:g})"
-                                 for v in own))
+                                 f"(light: {v['light'] or 'not described'}; confidence "
+                                 + ", ".join(f"{k} {c:g}" for k, c in v["confidence"].items())
+                                 + ")" for v in own))
+        lines.append("film.look_cast: near 1 where the light is like the roll's; 0-0.3 on snow, "
+                     "mist, white walls and skin, where a film's cast looks fake.")
     lines.append("film.grain and film.halation look the same in the preview as in the export "
                  "seen at that size: grain hardly shows in a small preview, so judge it in an "
                  "enlarged look (1 = the real strength of film.grain_film). "
