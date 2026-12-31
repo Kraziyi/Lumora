@@ -1,0 +1,23 @@
+{"stocks": [
+  {"id": "kodak-portra-160", "maker": "Kodak", "name": "Portra 160", "kind": "colour-negative", "process": "C-41", "iso": 160},
+  {"id": "kodak-portra-400", "maker": "Kodak", "name": "Portra 400", "kind": "colour-negative", "process": "C-41", "iso": 400},
+  {"id": "kodak-portra-800", "maker": "Kodak", "name": "Portra 800", "kind": "colour-negative", "process": "C-41", "iso": 800},
+  {"id": "kodak-ektar-100", "maker": "Kodak", "name": "Ektar 100", "kind": "colour-negative", "process": "C-41", "iso": 100},
+  {"id": "kodak-gold-200", "maker": "Kodak", "name": "Gold 200", "kind": "colour-negative", "process": "C-41", "iso": 200},
+  {"id": "kodak-ultramax-400", "maker": "Kodak", "name": "UltraMax 400", "kind": "colour-negative", "process": "C-41", "iso": 400},
+  {"id": "kodak-colorplus-200", "maker": "Kodak", "name": "ColorPlus 200", "kind": "colour-negative", "process": "C-41", "iso": 200},
+  {"id": "kodak-ektachrome-e100", "maker": "Kodak", "name": "Ektachrome E100", "kind": "slide", "process": "E-6", "iso": 100},
+  {"id": "kodak-vision3-250d", "maker": "Kodak", "name": "Vision3 250D", "kind": "colour-negative", "process": "ECN-2", "iso": 250},
+  {"id": "kodak-vision3-500t", "maker": "Kodak", "name": "Vision3 500T", "kind": "colour-negative", "process": "ECN-2", "iso": 500},
+  {"id": "kodak-tri-x-400", "maker": "Kodak", "name": "Tri-X 400", "kind": "bw-negative", "process": "BW", "iso": 400},
+  {"id": "fujifilm-provia-100f", "maker": "Fujifilm", "name": "Fujichrome Provia 100F (RDP III)", "kind": "slide", "process": "E-6", "iso": 100},
+  {"id": "fujifilm-velvia-50", "maker": "Fujifilm", "name": "Fujichrome Velvia 50 (RVP 50)", "kind": "slide", "process": "E-6", "iso": 50},
+  {"id": "fujifilm-velvia-100", "maker": "Fujifilm", "name": "Fujichrome Velvia 100 (RVP 100)", "kind": "slide", "process": "E-6", "iso": 100},
+  {"id": "fujifilm-pro-400h", "maker": "Fujifilm", "name": "Fujicolor Pro 400H", "kind": "colour-negative", "process": "C-41", "iso": 400},
+  {"id": "fujifilm-superia-xtra-400", "maker": "Fujifilm", "name": "Fujicolor Superia X-TRA 400", "kind": "colour-negative", "process": "C-41", "iso": 400},
+  {"id": "fujifilm-c200", "maker": "Fujifilm", "name": "Fujicolor C200", "kind": "colour-negative", "process": "C-41", "iso": 200},
+  {"id": "ilford-hp5-plus", "maker": "Ilford", "name": "HP5 Plus", "kind": "bw-negative", "process": "BW", "iso": 400},
+  {"id": "ilford-fp4-plus", "maker": "Ilford", "name": "FP4 Plus", "kind": "bw-negative", "process": "BW", "iso": 125},
+  {"id": "cinestill-800t", "maker": "CineStill", "name": "800Tungsten", "kind": "colour-negative", "process": "C-41", "iso": 800},
+  {"id": "example-slide-100", "maker": "none", "name": "Invented film for examples and tests", "kind": "slide", "process": "E-6", "iso": 100}
+]}

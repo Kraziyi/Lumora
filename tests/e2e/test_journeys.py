@@ -842,3 +842,19 @@ def test_j20_wide_angle_night(cli, tmp_path):
     assert reg["frames"] == reg["through_lens"] == 2
     assert reg["residual_px"]["corner"] < 1.0 < reg["rigid_px"]["corner"]
     assert read_image(out).data.shape == (480, 720, 3)
+
+
+def test_j22_a_film_measurement_is_checked_before_it_is_sent(cli, tmp_path):
+    """An AI checks its measurement file: a good one gets grades, a wrong one gets reasons."""
+    example = Path(__file__).parents[2] / "film-data" / "examples" / "old-scans.json"
+    args = json.dumps({"path": str(example)})
+    got = cli("tool", "run", "check_film_measurement", args).json()
+    assert got["ok"] and got["grades"]["grain"]["grade"] == "usable"
+
+    doc = json.loads(example.read_text(encoding="utf-8"))
+    doc["provenance"]["rights_confirmed"] = False
+    wrong = tmp_path / "wrong.json"
+    wrong.write_text(json.dumps(doc), encoding="utf-8")
+    args = json.dumps({"path": str(wrong)})
+    got = cli("tool", "run", "check_film_measurement", args).json()
+    assert not got["ok"] and "rights_confirmed" in got["errors"][0]

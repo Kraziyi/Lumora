@@ -197,11 +197,13 @@ src/lumora/
   ai/         AI tasks, prepare/submit for external AIs, edit plans, edit sessions, checks, optional providers
   single/     renderer, rule-based auto grade, gradient removal, denoise, film
   masks/      mask interfaces and models
+  filmdata/   film measurements: file format, checks, film ids
   timelapse/  deflicker, holy grail, keyframes, ffmpeg export
   agent/      tool registry, MCP server
   engines/    external CLI wrappers
   accel/      accelerator selection (CPU / CUDA / MPS / DirectML)
 docs/         architecture, AI core, tool reference, licence inventory
+film-data/    measured films: how to measure yours and send the numbers in (CC0)
 tests/        synthetic inputs, property tests, golden-image regression (tests/golden)
 benchmarks/   speed, real-RAW quality and meteor detection benchmarks (photos stay local)
 ```

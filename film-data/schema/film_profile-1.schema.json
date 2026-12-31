@@ -1,0 +1,894 @@
+{
+ "$defs": {
+  "Band": {
+   "additionalProperties": false,
+   "description": "Grain in one frequency band.",
+   "properties": {
+    "power": {
+     "description": "Noise power R, G, B: value^2 mm^2",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "exclusiveMinimum": 0,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "type": "number"
+      },
+      {
+       "exclusiveMinimum": 0,
+       "type": "number"
+      }
+     ],
+     "title": "Power",
+     "type": "array"
+    },
+    "corr": {
+     "description": "Correlation R-G, G-B, R-B",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 1,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 1,
+       "minimum": -1,
+       "type": "number"
+      }
+     ],
+     "title": "Corr",
+     "type": "array"
+    }
+   },
+   "required": [
+    "power",
+    "corr"
+   ],
+   "title": "Band",
+   "type": "object"
+  },
+  "Base": {
+   "additionalProperties": false,
+   "description": "Film without light and film with all light.",
+   "properties": {
+    "unexposed": {
+     "anyOf": [
+      {
+       "maxItems": 3,
+       "minItems": 3,
+       "prefixItems": [
+        {
+         "maximum": 6,
+         "minimum": -1,
+         "type": "number"
+        },
+        {
+         "maximum": 6,
+         "minimum": -1,
+         "type": "number"
+        },
+        {
+         "maximum": 6,
+         "minimum": -1,
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Edge or an unexposed frame",
+     "title": "Unexposed"
+    },
+    "fully_exposed": {
+     "anyOf": [
+      {
+       "maxItems": 3,
+       "minItems": 3,
+       "prefixItems": [
+        {
+         "maximum": 6,
+         "minimum": -1,
+         "type": "number"
+        },
+        {
+         "maximum": 6,
+         "minimum": -1,
+         "type": "number"
+        },
+        {
+         "maximum": 6,
+         "minimum": -1,
+         "type": "number"
+        }
+       ],
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Fogged leader",
+     "title": "Fully Exposed"
+    }
+   },
+   "title": "Base",
+   "type": "object"
+  },
+  "BaseMerged": {
+   "additionalProperties": false,
+   "properties": {
+    "status": {
+     "enum": [
+      "verified",
+      "supported",
+      "provisional",
+      "estimated",
+      "hint"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "grade": {
+     "enum": [
+      "reference",
+      "usable",
+      "hint",
+      "unusable"
+     ],
+     "title": "Grade",
+     "type": "string"
+    },
+    "contributors": {
+     "minimum": 0,
+     "title": "Contributors",
+     "type": "integer"
+    },
+    "rolls": {
+     "minimum": 0,
+     "title": "Rolls",
+     "type": "integer"
+    },
+    "spread": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Robust relative spread between rolls",
+     "title": "Spread"
+    },
+    "measurements": {
+     "description": "SHA-256 of the measurement files used",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Measurements",
+     "type": "array"
+    },
+    "held_out": {
+     "description": "Files that disagree and wait for a person",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Held Out",
+     "type": "array"
+    },
+    "data": {
+     "$ref": "#/$defs/Base"
+    }
+   },
+   "required": [
+    "status",
+    "grade",
+    "contributors",
+    "rolls",
+    "measurements",
+    "data"
+   ],
+   "title": "BaseMerged",
+   "type": "object"
+  },
+  "ChartMerged": {
+   "additionalProperties": false,
+   "properties": {
+    "status": {
+     "enum": [
+      "verified",
+      "supported",
+      "provisional",
+      "estimated",
+      "hint"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "grade": {
+     "enum": [
+      "reference",
+      "usable",
+      "hint",
+      "unusable"
+     ],
+     "title": "Grade",
+     "type": "string"
+    },
+    "contributors": {
+     "minimum": 0,
+     "title": "Contributors",
+     "type": "integer"
+    },
+    "rolls": {
+     "minimum": 0,
+     "title": "Rolls",
+     "type": "integer"
+    },
+    "spread": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Robust relative spread between rolls",
+     "title": "Spread"
+    },
+    "measurements": {
+     "description": "SHA-256 of the measurement files used",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Measurements",
+     "type": "array"
+    },
+    "held_out": {
+     "description": "Files that disagree and wait for a person",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Held Out",
+     "type": "array"
+    },
+    "data": {
+     "description": "Film response on the fixed grid of lights",
+     "items": {
+      "$ref": "#/$defs/PatchReading"
+     },
+     "title": "Data",
+     "type": "array"
+    }
+   },
+   "required": [
+    "status",
+    "grade",
+    "contributors",
+    "rolls",
+    "measurements",
+    "data"
+   ],
+   "title": "ChartMerged",
+   "type": "object"
+  },
+  "GrainMerged": {
+   "additionalProperties": false,
+   "properties": {
+    "status": {
+     "enum": [
+      "verified",
+      "supported",
+      "provisional",
+      "estimated",
+      "hint"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "grade": {
+     "enum": [
+      "reference",
+      "usable",
+      "hint",
+      "unusable"
+     ],
+     "title": "Grade",
+     "type": "string"
+    },
+    "contributors": {
+     "minimum": 0,
+     "title": "Contributors",
+     "type": "integer"
+    },
+    "rolls": {
+     "minimum": 0,
+     "title": "Rolls",
+     "type": "integer"
+    },
+    "spread": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Robust relative spread between rolls",
+     "title": "Spread"
+    },
+    "measurements": {
+     "description": "SHA-256 of the measurement files used",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Measurements",
+     "type": "array"
+    },
+    "held_out": {
+     "description": "Files that disagree and wait for a person",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Held Out",
+     "type": "array"
+    },
+    "data": {
+     "items": {
+      "$ref": "#/$defs/LevelReading"
+     },
+     "title": "Data",
+     "type": "array"
+    }
+   },
+   "required": [
+    "status",
+    "grade",
+    "contributors",
+    "rolls",
+    "measurements",
+    "data"
+   ],
+   "title": "GrainMerged",
+   "type": "object"
+  },
+  "HalationMerged": {
+   "additionalProperties": false,
+   "properties": {
+    "status": {
+     "enum": [
+      "verified",
+      "supported",
+      "provisional",
+      "estimated",
+      "hint"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "grade": {
+     "enum": [
+      "reference",
+      "usable",
+      "hint",
+      "unusable"
+     ],
+     "title": "Grade",
+     "type": "string"
+    },
+    "contributors": {
+     "minimum": 0,
+     "title": "Contributors",
+     "type": "integer"
+    },
+    "rolls": {
+     "minimum": 0,
+     "title": "Rolls",
+     "type": "integer"
+    },
+    "spread": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Robust relative spread between rolls",
+     "title": "Spread"
+    },
+    "measurements": {
+     "description": "SHA-256 of the measurement files used",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Measurements",
+     "type": "array"
+    },
+    "held_out": {
+     "description": "Files that disagree and wait for a person",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Held Out",
+     "type": "array"
+    },
+    "data": {
+     "$ref": "#/$defs/HalationReading"
+    }
+   },
+   "required": [
+    "status",
+    "grade",
+    "contributors",
+    "rolls",
+    "measurements",
+    "data"
+   ],
+   "title": "HalationMerged",
+   "type": "object"
+  },
+  "HalationReading": {
+   "additionalProperties": false,
+   "description": "Glow round a small bright source against dark, as a share of its red at 10 um.",
+   "properties": {
+    "glow": {
+     "description": "R, G, B at (10.0, 20.0, 40.0, 80.0, 160.0, 320.0) um from the edge",
+     "items": {
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+       {
+        "maximum": 6,
+        "minimum": -1,
+        "type": "number"
+       },
+       {
+        "maximum": 6,
+        "minimum": -1,
+        "type": "number"
+       },
+       {
+        "maximum": 6,
+        "minimum": -1,
+        "type": "number"
+       }
+      ],
+      "type": "array"
+     },
+     "maxItems": 6,
+     "minItems": 6,
+     "title": "Glow",
+     "type": "array"
+    }
+   },
+   "required": [
+    "glow"
+   ],
+   "title": "HalationReading",
+   "type": "object"
+  },
+  "LevelReading": {
+   "additionalProperties": false,
+   "description": "Grain where the film has one density.",
+   "properties": {
+    "mean": {
+     "description": "Mean of the area, in the route's unit",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      }
+     ],
+     "title": "Mean",
+     "type": "array"
+    },
+    "bands": {
+     "description": "One entry per band, edges (2.0, 4.0, 6.0, 9.0, 13.0, 19.0, 28.0, 40.0, 57.0, 80.0) cycles/mm; null above what the scan resolves",
+     "items": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/Band"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "maxItems": 9,
+     "minItems": 9,
+     "title": "Bands",
+     "type": "array"
+    }
+   },
+   "required": [
+    "mean",
+    "bands"
+   ],
+   "title": "LevelReading",
+   "type": "object"
+  },
+  "PatchReading": {
+   "additionalProperties": false,
+   "description": "One colour of known light, and what the film made of it.",
+   "properties": {
+    "id": {
+     "description": "Chart field (A1..D6) or a name for a paired area",
+     "maxLength": 80,
+     "title": "Id",
+     "type": "string"
+    },
+    "stops": {
+     "description": "Exposure of the frame against the normal one",
+     "maximum": 8,
+     "minimum": -8,
+     "title": "Stops",
+     "type": "number"
+    },
+    "reference": {
+     "description": "Light of the patch at normal exposure, linear Rec.2020 D65, 0.18 = mid grey",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      }
+     ],
+     "title": "Reference",
+     "type": "array"
+    },
+    "value": {
+     "description": "Mean of the patch in the scan, in the route's unit",
+     "maxItems": 3,
+     "minItems": 3,
+     "prefixItems": [
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      },
+      {
+       "maximum": 6,
+       "minimum": -1,
+       "type": "number"
+      }
+     ],
+     "title": "Value",
+     "type": "array"
+    }
+   },
+   "required": [
+    "id",
+    "stops",
+    "reference",
+    "value"
+   ],
+   "title": "PatchReading",
+   "type": "object"
+  },
+  "SharpnessMerged": {
+   "additionalProperties": false,
+   "properties": {
+    "status": {
+     "enum": [
+      "verified",
+      "supported",
+      "provisional",
+      "estimated",
+      "hint"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "grade": {
+     "enum": [
+      "reference",
+      "usable",
+      "hint",
+      "unusable"
+     ],
+     "title": "Grade",
+     "type": "string"
+    },
+    "contributors": {
+     "minimum": 0,
+     "title": "Contributors",
+     "type": "integer"
+    },
+    "rolls": {
+     "minimum": 0,
+     "title": "Rolls",
+     "type": "integer"
+    },
+    "spread": {
+     "anyOf": [
+      {
+       "minimum": 0,
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Robust relative spread between rolls",
+     "title": "Spread"
+    },
+    "measurements": {
+     "description": "SHA-256 of the measurement files used",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Measurements",
+     "type": "array"
+    },
+    "held_out": {
+     "description": "Files that disagree and wait for a person",
+     "items": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "title": "Held Out",
+     "type": "array"
+    },
+    "data": {
+     "$ref": "#/$defs/SharpnessReading"
+    }
+   },
+   "required": [
+    "status",
+    "grade",
+    "contributors",
+    "rolls",
+    "measurements",
+    "data"
+   ],
+   "title": "SharpnessMerged",
+   "type": "object"
+  },
+  "SharpnessReading": {
+   "additionalProperties": false,
+   "description": "Contrast left per frequency band: lens, film and scanner together.",
+   "properties": {
+    "mtf": {
+     "items": {
+      "anyOf": [
+       {
+        "maximum": 2,
+        "minimum": 0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "maxItems": 9,
+     "minItems": 9,
+     "title": "Mtf",
+     "type": "array"
+    }
+   },
+   "required": [
+    "mtf"
+   ],
+   "title": "SharpnessReading",
+   "type": "object"
+  },
+  "Variant": {
+   "additionalProperties": false,
+   "description": "One way this film can look. Values are only merged inside a variant.",
+   "properties": {
+    "id": {
+     "description": "E.g. density, positive-noritsu, positive-noritsu-push1",
+     "maxLength": 64,
+     "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+     "title": "Id",
+     "type": "string"
+    },
+    "route": {
+     "enum": [
+      "density",
+      "positive"
+     ],
+     "title": "Route",
+     "type": "string"
+    },
+    "scanner": {
+     "anyOf": [
+      {
+       "maxLength": 64,
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "positive: scanner family",
+     "title": "Scanner"
+    },
+    "process": {
+     "enum": [
+      "C-41",
+      "E-6",
+      "ECN-2",
+      "BW",
+      "cross"
+     ],
+     "title": "Process",
+     "type": "string"
+    },
+    "push_pull": {
+     "default": 0,
+     "title": "Push Pull",
+     "type": "number"
+    },
+    "chart": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ChartMerged"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "grain": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/GrainMerged"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "halation": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/HalationMerged"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "sharpness": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/SharpnessMerged"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "base": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/BaseMerged"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "id",
+    "route",
+    "process"
+   ],
+   "title": "Variant",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "What the renderer reads for one film. Built by a program, never edited by hand.",
+ "properties": {
+  "format": {
+   "const": "lumora.film_profile/1",
+   "title": "Format",
+   "type": "string"
+  },
+  "stock": {
+   "maxLength": 64,
+   "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+   "title": "Stock",
+   "type": "string"
+  },
+  "built_with": {
+   "maxLength": 80,
+   "title": "Built With",
+   "type": "string"
+  },
+  "variants": {
+   "items": {
+    "$ref": "#/$defs/Variant"
+   },
+   "minItems": 1,
+   "title": "Variants",
+   "type": "array"
+  }
+ },
+ "required": [
+  "format",
+  "stock",
+  "built_with",
+  "variants"
+ ],
+ "title": "FilmProfile",
+ "type": "object"
+}

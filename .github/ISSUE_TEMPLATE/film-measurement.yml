@@ -1,0 +1,40 @@
+name: Film measurement
+description: Send in the numbers measured from your film (no photos)
+title: "Film measurement: <film id>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Guide: [film-data/README.md](https://github.com/Kraziyi/Lumora/blob/main/film-data/README.md).
+        One issue per file. Do not attach photos or crops.
+  - type: input
+    id: stock
+    attributes:
+      label: Film id
+      description: From src/lumora/filmdata/stocks.json, or the film's full name if it is missing there
+      placeholder: kodak-portra-400
+    validations:
+      required: true
+  - type: textarea
+    id: measurement
+    attributes:
+      label: Measurement file
+      description: The whole JSON file, after `check_film_measurement` said it is valid
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Result of the check
+      description: Output of `lumora tool run check_film_measurement`
+      render: json
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Consent
+      options:
+        - label: I may use these scans, and I publish these numbers under CC0-1.0.
+          required: true
+        - label: The file holds no photos, file names, places or names I do not want public.
+          required: true

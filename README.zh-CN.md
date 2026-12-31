@@ -170,11 +170,13 @@ src/lumora/
   ai/         AI 任务、外部 AI 准备/提交、编辑计划、编辑会话、检查、可选 provider
   single/     渲染器、规则自动调色、梯度去除、降噪、胶片
   masks/      蒙版接口与模型
+  filmdata/   胶片测量数据：文件格式、检查、胶片编号
   timelapse/  去闪烁、圣杯、关键帧、ffmpeg 导出
   agent/      工具注册表、MCP 服务
   engines/    外部 CLI 封装
   accel/      加速器选择（CPU / CUDA / MPS / DirectML）
 docs/         架构、AI 核心、工具说明、许可证清单
+film-data/    实测胶片数据：怎么量自己的胶片、怎么把数字交上来（CC0）
 tests/        合成输入、性质测试、金标图回归（tests/golden）
 benchmarks/   速度基准、真实 RAW 画质基准、流星检测基准（照片只留在本地）
 ```
