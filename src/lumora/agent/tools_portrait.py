@@ -17,6 +17,11 @@ from lumora.agent.tools_common import ImageInput, NoInput
       "and warnings. Null when no face is found (needs the face detector, see "
       "compute_masks; `reason` says why). Measurement only.", ImageInput, category="single")
 def measure_portrait_tone_tool(inp: ImageInput) -> dict[str, Any]:
+    """Portrait tone numbers: skin zone p5/p50/p95, lighting ratio and key side, shine (clipped
+    %, largest hotspot), skin unevenness vs. texture (scaled to the face), subject/background
+    separation, skin colour (CIELAB hue, chroma, green/magenta lean), warnings; `null` without
+    a face, with `reason`. The same block goes into AI requests as `stats.portrait` when the
+    photo has portrait masks."""
     from lumora.core.raw import load
     from lumora.masks.semantic import compute_masks
     from lumora.single.portrait_tone import measure_portrait_tone
@@ -36,6 +41,10 @@ def measure_portrait_tone_tool(inp: ImageInput) -> dict[str, Any]:
       "photographer's request, then check the result against the targets.", NoInput,
       category="ai")
 def portrait_looks_tool(inp: NoInput) -> dict[str, Any]:
+    """Editorial portrait recipes (high-key beauty, low-key dramatic, matte editorial, clean
+    commercial, B&W editorial; cleanup natural / commercial / refined): partial plan
+    adjustments plus target ranges for `measure_portrait_tone`; starting points, never renderer
+    defaults."""
     from lumora.ai.portrait_looks import describe
 
     return {"recipes": describe()}
@@ -44,7 +53,7 @@ def portrait_looks_tool(inp: NoInput) -> dict[str, Any]:
 class BlemishInput(BaseModel):
     input_path: str
     sensitivity: float = Field(0.5, ge=0, le=1, description="Higher finds fainter spots")
-    keep_moles: bool = True
+    keep_moles: bool = Field(True, description="List moles apart instead of healing them")
     body: bool = Field(False, description="Also the skin away from the faces")
     freckles: float = Field(0.4, ge=0, le=1, description="How far freckles fade (0 keeps)")
     models: bool = Field(False, description="Download the face detector on first use")
@@ -62,6 +71,27 @@ class BlemishInput(BaseModel):
                         "edit", "nothing is removed unless a plan or the photographer "
                         "asks"))
 def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
+    """Blemishes (acne, red marks, small dark spots) on each face (and, with `body`, the other
+    skin), found at the face's scale (round, 2-12 % of the eye distance, darker or redder than
+    the skin around) on the edit's own frame and masks; moles listed apart and kept. Also finds
+    raised skin-coloured bumps (a highlight beside a shadow) and patches of dense acne. Blemish
+    heals rebuild the mark in place from the skin round it (its light fall-off and colour),
+    keeping the skin's own pores; nothing is pasted. A doubtful spot (rim not plain skin of the
+    colour round it, on a shadow's edge, near an inner eye corner) is left alone and listed
+    under `doubtful` with why, for the AI to look at and heal with plan `heal` points: each
+    mark once, re-centred and sized on the full-resolution image (`heal_radius` takes in a
+    bright head's glow and a closed red halo, but not a cheek's broad flush, and stays within
+    twice the detected size and 8 % of the eye distance; `contrast`), bumps of a dense patch
+    listed one by one, strongest contrast first. A heal across a hard edge of light rebuilds
+    each side from its own side of the ring and keeps the edge; an AI `heal` spot by an edge of
+    light on a small, round, dark dot is cut down to the dot's own size (what a closing of its
+    radius takes away; a glint with its glow, a strand or a faint stain keeps the AI's reach)
+    and copied from further along the edge where the edge runs on straight enough to match its
+    ring, else rebuilt in place, so no disc evens out the edge round a small mole; an AI `heal`
+    spot on the skin whose patch reaches the hair mask is dropped with a warning, and one by an
+    edge of light or hair that would darken its patch out to the rim (lit skin rebuilt at the
+    shade's level, hair pulled in) is left undone, with a warning. Returns the spots and the
+    heal entries `retouch.blemish_removal` at this sensitivity would add."""
     from lumora.ai.session import EditSession
 
     # the edit's own frame, masks and faces, so the list is what retouch.blemish_removal
@@ -94,6 +124,10 @@ class StrayHairInput(BaseModel):
                         ", extra heal strokes) or the photographer.", "edit",
                         "nothing is removed unless a plan or the photographer asks"))
 def detect_stray_hairs_tool(inp: StrayHairInput) -> dict[str, Any]:
+    """Stray hairs (flyaways): thin strands over a plain backdrop around each head and across
+    the skin, found with a fine-scale ridge filter (thinner than creases, standing out from a
+    median-filtered copy); hair masses, brows and lashes left alone. Returns strands and heal
+    strokes."""
     from lumora.core.raw import load
     from lumora.masks.semantic import compute_masks
     from lumora.single.stray_hair import detect_stray_hairs
@@ -140,6 +174,15 @@ def heal_tile(max_side: int) -> int:
       "the whole-frame preview lacks (geometry and vignette left out). Empty when no face "
       "was found.", CloseupInput, category="ai")
 def edit_face_closeups_tool(inp: CloseupInput) -> dict[str, Any]:
+    """Close-up of each face of a state (default HEAD) at up to `max_side` px, to check skin,
+    blemishes, eyes and teeth; `mark` circles every heal spot; `view: light` shows lightness
+    only, `view: uneven` exaggerates blotches and hard shadow edges; `view: heals` is one sheet
+    of every heal spot enlarged, before / after, numbered as in the returned `spots`, 24 to a
+    sheet (tiles about 0.4 x `max_side`, 320 px by default), to find discs, rims and smears and
+    put them in `retouch.heal_skip`; `view: masks` is the look before any skin step: red is the
+    skin mask those steps follow (after `retouch.not_face`), blue the eyes, brows, lips, teeth
+    and hair outside it, on the state without its retouching, made anew each time; hair or a
+    hand in red would be smoothed."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)

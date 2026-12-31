@@ -2,6 +2,7 @@
 a declared AI decision point, callable the same way from Python, the CLI and MCP."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -44,8 +45,6 @@ def test_run_tool_reports_unknown_and_invalid():
 
 
 def test_tools_doc_lists_every_tool():
-    from pathlib import Path
-
     doc = (Path(__file__).parents[1] / "docs" / "tools.md").read_text(encoding="utf-8")
     missing = [n for n in REGISTRY if f"`{n}`" not in doc]
     assert not missing, f"docs/tools.md is missing {missing}"
@@ -170,8 +169,6 @@ def test_mcp_lists_core_tools_with_index(monkeypatch):
 def test_every_tool_module_is_loaded():
     """`lumora.agent.tools` must import each tools_* module: a forgotten one would drop its
     tools without any error."""
-    from pathlib import Path
-
     from lumora import agent
     from lumora.agent import tools
 
@@ -179,3 +176,18 @@ def test_every_tool_module_is_loaded():
     assert files == {n for n in vars(tools) if n.startswith("tools_")}
     assert {t.fn.__module__.rsplit(".", 1)[1] for t in REGISTRY.values()} == \
         files - {"tools_common"}
+
+
+def test_the_table_of_tools_is_the_registry():
+    """python -m lumora.agent.tool_table writes it; edit the tool's code, not the table."""
+    from lumora.agent.tool_table import update
+
+    doc = (Path(__file__).parents[1] / "docs" / "tools.md").read_text(encoding="utf-8")
+    assert update(doc) == doc
+
+
+def test_every_argument_says_what_it_is():
+    bare = [f"{t.name}.{k}" for t in REGISTRY.values()
+            for k, p in t.input_schema().get("properties", {}).items()
+            if not p.get("description")]
+    assert bare == []

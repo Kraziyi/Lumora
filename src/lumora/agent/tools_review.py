@@ -28,6 +28,10 @@ class PrepareReviewInput(BaseModel):
       "good.", PrepareReviewInput,
       category="ai", decision=_DECISION)
 def prepare_review_tool(inp: PrepareReviewInput) -> dict[str, Any]:
+    """The close look after every turn and before export: the camera's picture beside the
+    result, enlarged before/after pairs of the places that changed worst (rims, blotches,
+    colour), metrics and checks; the sun or moon and up to two faces (healed spots circled)
+    always get an enlarged look."""
     from lumora.ai import external
     from lumora.ai.review import prepare_review
 
@@ -48,6 +52,9 @@ class SubmitReviewInput(BaseModel):
       "the state; a repair plan becomes a new state with its own metrics and checks.",
       SubmitReviewInput, category="ai")
 def submit_review_tool(inp: SubmitReviewInput) -> dict[str, Any]:
+    """Submit a review: the verdict (`good`, `fix`, `worse_than_start`) is kept with the state,
+    a repair plan becomes a new state through the usual guards and locks, with its own metrics.
+    """
     from lumora.ai.review import submit_review
     from lumora.ai.task import TaskError
 
@@ -68,6 +75,7 @@ class AutoReviewInput(BaseModel):
       "rule (measured damage only, no judgement of taste).", AutoReviewInput, category="ai",
       decision=_DECISION)
 def auto_review_tool(inp: AutoReviewInput) -> dict[str, Any]:
+    """Check and repair in one step by a built-in provider or the rule."""
     from lumora.ai.review import auto_review
     from lumora.ai.task import TaskError
 

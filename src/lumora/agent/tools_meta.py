@@ -18,6 +18,10 @@ class TaskSpecInput(BaseModel):
       "prepare_* tools return only the spec_id: read the spec once per task per "
       "conversation and again only when the id changes.", TaskSpecInput, category="meta")
 def get_task_spec(inp: TaskSpecInput) -> dict[str, Any]:
+    """Instructions, answer schema and `spec_id` of an AI task (read once per conversation,
+    refresh when the id changes). All `prepare_*` tools support `include_spec: true` for the
+    original full schema, as does `lumora ai prepare --full`. Request folders retain both
+    compact `schema.json` and `schema.full.json`."""
     from lumora.ai import external
 
     return external.task_spec(inp.task.partition("@")[0])
@@ -26,6 +30,7 @@ def get_task_spec(inp: TaskSpecInput) -> dict[str, Any]:
 @tool("list_ai_tasks", "List the decisions Lumora can delegate to AI models.", NoInput,
       category="meta")
 def list_ai_tasks(inp: NoInput) -> list[str]:
+    """Decisions that can be handed to an AI."""
     from lumora.ai.task import list_tasks
 
     return list_tasks()
@@ -42,6 +47,8 @@ class ListToolsInput(BaseModel):
       "one-line summary). Any tool can be called by name without looking it up first.",
       ListToolsInput, category="meta")
 def list_tools_tool(inp: ListToolsInput) -> list[dict[str, Any]]:
+    """Short index of every tool; full schema, category and decision point for `names` or a
+    `category`."""
     from lumora.agent.disclosure import describe, index
 
     if inp.names is None and inp.category is None:
@@ -62,6 +69,8 @@ class GuideInput(BaseModel):
       "/ should / optional), grading hints and pitfalls. Advice only: you decide.",
       GuideInput, category="meta")
 def guide_tool(inp: GuideInput) -> dict[str, Any]:
+    """How to process a kind of shot: fragment index, `query` (the person's words) → suggested
+    ids, `ids` → ordered steps with tools, grading hints, pitfalls (see below)"""
     from lumora import playbooks
 
     frags, problems = playbooks.load(inp.folder)

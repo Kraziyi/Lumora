@@ -22,7 +22,8 @@ class PrepareEditInput(Renamed):
     from_node: str | None = Field(None, description="Continue from this state, not HEAD")
     finish: Literal["natural", "crafted"] | None = Field(None, description=(
         "natural (default) or crafted: heavy finish, light rebuilt"))
-    kind: Literal["edit", "variants"] = "edit"
+    kind: Literal["edit", "variants"] = Field("edit", description=(
+        "variants = several looks to choose from"))
     n_variants: int = Field(3, ge=2, le=4)
     include_spec: bool = Field(False, description="Also return instructions + schema")
     guide: list[str] | None = Field(None, description="Guide fragment ids (guide tool); "
@@ -42,6 +43,10 @@ class PrepareEditInput(Renamed):
       decision=Decision("How to edit this photo (scene, issues, look, prompt).", "edit",
                         "rule-based grade"))
 def prepare_edit_tool(inp: PrepareEditInput) -> dict[str, Any]:
+    """Prepare an AI grading turn: instructions, edit path (manual changes, locks, feedback),
+    previews of the current state and the base, answer schema; `from_node` branches from an
+    older state, `kind: variants` asks for directions; `finish: natural / crafted` chooses how
+    far to go (see Two finishes)"""
     from lumora.ai import external
     from lumora.ai.edit import prepare_edit
     from lumora.ai.session import EditSession
@@ -77,6 +82,12 @@ class SubmitEditInput(BaseModel):
       "states; full-size previews are listed in preview_paths.", SubmitEditInput,
       category="ai")
 def submit_edit_tool(inp: SubmitEditInput) -> dict[str, Any]:
+    """Submit an answer: validate (including locks), one node per stage or variant, previews
+    and before/after. Saturation guard (#63): if the plan raised saturation and clipping per
+    channel > 0.1 % or gamut-edge pixels > 1 % got worse, raised saturation fields are scaled
+    back into range, reported in `clamped` with a warning; locked fields are untouched. HSL hue
+    shifts (global + local) total at most 20° per band (or the largest single source, up to
+    ±30°)"""
     from lumora.ai.edit import submit_edit
     from lumora.ai.task import TaskError
 
@@ -93,8 +104,9 @@ class AutoEditInput(BaseModel):
     provider: str | None = None
     output_path: str | None = None
     strength: float = 1.0
-    guide: list[str] | None = None  # guide fragment ids, remembered for later turns
-    finish: Literal["natural", "crafted"] | None = None  # as in prepare_edit
+    guide: list[str] | None = Field(None, description="Guide fragment ids to follow")
+    finish: Literal["natural", "crafted"] | None = Field(None, description=(
+        "natural keeps the photo's own character; crafted is a strong, elaborate finish"))
 
 
 @tool("auto_edit", "Edit by Lumora's built-in models (or its rule) without you deciding. "
@@ -103,6 +115,7 @@ class AutoEditInput(BaseModel):
       decision=Decision("How to edit this photo, by a built-in provider.", "edit",
                         "rule-based grade"))
 def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
+    """Grade with the built-in provider chain."""
     from lumora.ai.edit import edit_with_providers
     from lumora.ai.session import EditSession
 
@@ -116,6 +129,7 @@ def auto_edit_tool(inp: AutoEditInput) -> dict[str, Any]:
       "one (AI, rules or the photographer by hand), prompt, intent, changed fields.",
       ImageInput, category="ai")
 def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
+    """Each state from root to HEAD: who, prompt, intent, changed fields."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -126,6 +140,7 @@ def edit_history_tool(inp: ImageInput) -> list[dict[str, Any]]:
       old_names=("undo_edit",),
       category="ai")
 def edit_undo_tool(inp: ImageInput) -> dict[str, Any]:
+    """Move HEAD to the parent (nothing is deleted)"""
     from lumora.ai.edit import undo_edit
 
     return {"params": undo_edit(inp.input_path).model_dump()}
@@ -157,6 +172,18 @@ class TasteInput(BaseModel):
       "photos are only read). Takes a few seconds per photo.",
       TasteInput, category="ai")
 def taste_notes_tool(inp: TasteInput) -> dict[str, Any]:
+    """Read or add the folder's taste notes; ratings add to them automatically and every later
+    turn sees them. `learn_from` a folder of finished versions: pairs them with the originals
+    in `folder` by name, lays each over the camera's picture (crops and straightening included)
+    and measures light, deep tones, highlights, contrast, colour, warmth and tint (a cast is
+    what darkening, contrast and colour strength do not explain), the last two also for light
+    and dark areas apart; what at least 75 % of 5 or more occasions share (photos taken
+    together count once) guides natural edits in every folder. `scenes` names the kind of scene
+    of the originals (`{"IMG_1": "snow peak, blue hour"}`; the person or the AI looks and
+    decides, Lumora does not guess; one photo names the others taken with it): each kind is
+    then learned apart, and an edit follows the kind its `genre_hint` or plan `scene.genre`
+    names. Landscapes and portraits apart (`kind`); numbers, capture times and scene names
+    only, in the user configuration folder; `forget_learned` deletes them."""
     from lumora.ai import habits
     from lumora.ai.session import add_taste, read_taste
 
@@ -186,6 +213,7 @@ class PreviewInput(BaseModel):
 @tool("edit_preview", "Show an edit state: an image of HEAD or of the given one.",
       PreviewInput, category="ai")
 def edit_preview_tool(inp: PreviewInput) -> dict[str, Any]:
+    """Preview of a state (default HEAD)"""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -209,6 +237,13 @@ class RenderEditInput(ExportOptions):
       ".tif, or .jpg/.png, with colour profile, EXIF and the confirmed caption.", RenderEditInput,
       category="export")
 def edit_render_tool(inp: RenderEditInput) -> dict[str, Any]:
+    """Render a state (default HEAD) as a full-size 16-bit TIFF or JPG/PNG. Options of the
+    file, never of the edit: `color_space` (srgb, display-p3, adobe-rgb, rec2020; matching ICC
+    profile, gamut mapped), `max_side`, `upscale` 2/4 (Lanczos held within its neighbours,
+    marked in the file), `sharpen` for screen / glossy / matte, `hdr` (JPEG with an Ultra HDR /
+    ISO 21496-1 gain map; the normal picture is unchanged), `strip_gps`. The position is kept
+    unless the words of the photo name a nest, a den, an endangered species, ... or it lies in
+    a private area of the config; `notes` says so."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -229,7 +264,8 @@ class BatchEditInput(BaseModel):
     scenes: list[list[int]] | None = Field(None, description=(
         "Your own grouping, as indices into `files`, each once; default: photos taken together "
         "that show about the same picture"))
-    answers: list[SceneAnswer] | None = None
+    answers: list[SceneAnswer] | None = Field(None, description=(
+        "One answer per scene; leave out in the first call"))
 
 
 @tool("edit_batch", "Edit many photos, one plan per scene. The first call returns an `edit` "
@@ -240,6 +276,16 @@ class BatchEditInput(BaseModel):
       BatchEditInput, category="ai",
       decision=Decision("Grade each representative.", "edit", "External plans required"))
 def edit_batch_tool(inp: BatchEditInput) -> dict[str, Any]:
+    """One plan per scene for many photos. First call: `files` and an optional `prompt`; photos
+    taken within a minute of each other that show about the same picture are one scene (or name
+    the `scenes` yourself, as lists of indices), and each scene's middle photo gets an `edit`
+    request. Second call: the same `files` with `answers: [{request, answer}]`; nothing is
+    written when a photo changed in between. The rest of a scene takes the look and the local
+    edits that find their place by themselves (sky, foreground, brightness ranges, gradients);
+    photos that show the same picture also get their exposure and white balance fitted to it by
+    measurement (at most 2 EV and 0.25), other views keep their own light. Drawn, circled or
+    cut-out areas stay behind and are listed in `local_left_out`. Returns one numbered sheet,
+    checks per photo and `review`: the photos that need a look of their own."""
     from lumora.ai.scenes import edit_batch
 
     try:
@@ -266,6 +312,12 @@ class SyncInput(BaseModel):
       "masks stay per photo unless listed in only; fields locked on a target are kept. The "
       "photographer's choice, no AI judgement.", SyncInput, category="ai")
 def edit_sync_tool(inp: SyncInput) -> dict[str, Any]:
+    """Sync settings: copy one photo's current grade (by group) to others, each gets a `sync`
+    state; framing, lens and local masks are not synced by default; heal spots are added to the
+    target's own: sensor dust always, spots on the scene (wires, clutter) only with `only:
+    [heal]` and only to photos of the same view, moved to match; locked fields on the targets
+    are kept; `match_skin` then fine-tunes each target's white balance shifts so the skin
+    matches the source's colour (same person across a set)"""
     from lumora.ai.batch import sync
 
     try:
@@ -294,6 +346,10 @@ class LooksInput(Renamed):
       "edit_strength changes its dose later.",
       LooksInput, category="ai")
 def edit_looks_tool(inp: LooksInput) -> dict[str, Any]:
+    """Colour looks for landscapes and cities (`violet_gold`, `rose_blue`, `gold_teal`,
+    `coral_blue` or two hues of your own) in up to four strengths, one state each beside the
+    current edit (or `from_node`), on one labelled sheet; HEAD stays; several photos are fitted
+    to each other so that they read as one evening."""
     from lumora.ai.looks import try_looks
 
     try:
@@ -319,6 +375,11 @@ class ExportManyInput(ExportOptions, Renamed):
       "<name>.<format>, or as several versions with recipes; a file that fails is reported and "
       "the rest still export.", ExportManyInput, category="export")
 def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
+    """Export the current edit of many photos into a folder (`<name>.<format>`); one failure
+    does not stop the rest. Same options as `edit_render`; `recipes` writes several versions at
+    once (`<name>_<recipe>`): built-in `web`, `wide`, `print`, or `[export.recipes.*]` in
+    `config.toml`. The whole batch reuses one render context (`device` overrides
+    `LUMORA_DEVICE`, default auto)"""
     from lumora.ai.batch import export
 
     try:
@@ -334,6 +395,8 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
       "leave this machine, and which config files set that. Calls no model.", FolderInput,
       category="meta")
 def ai_config_tool(inp: FolderInput) -> dict[str, Any]:
+    """Built-in model chain in order, whether previews may leave the machine, which config
+    files apply; calls no model."""
     from lumora.ai.providers import describe_chain
     from lumora.core.config import ConfigError
 
@@ -346,6 +409,7 @@ def ai_config_tool(inp: FolderInput) -> dict[str, Any]:
 @tool("edit_log", "The whole edit tree of a photo: every state with parent, author, prompt, "
       "label, rating, HEAD and locked fields.", ImageInput, category="ai")
 def edit_log_tool(inp: ImageInput) -> dict[str, Any]:
+    """The whole tree: all states, HEAD, locks, pending question."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -364,6 +428,7 @@ def _node_result(s, n) -> dict[str, Any]:
 @tool("edit_checkout", "Move HEAD to another state (to look at it or continue from it).",
       NodeInput, category="ai")
 def edit_checkout_tool(inp: NodeInput) -> dict[str, Any]:
+    """Move HEAD to any state; the next prompt continues from there."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -373,6 +438,7 @@ def edit_checkout_tool(inp: NodeInput) -> dict[str, Any]:
 @tool("edit_select", "Pick one of the variants an AI offered; the others are recorded as not "
       "chosen and the AI sees that in later turns.", NodeInput, category="ai")
 def edit_select_tool(inp: NodeInput) -> dict[str, Any]:
+    """Pick one of the AI's variants; the others are recorded as feedback."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -381,6 +447,7 @@ def edit_select_tool(inp: NodeInput) -> dict[str, Any]:
 
 @tool("edit_redo", "Move HEAD to its newest child state.", ImageInput, category="ai")
 def edit_redo_tool(inp: ImageInput) -> dict[str, Any]:
+    """Move HEAD to the newest child."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -400,6 +467,8 @@ class TweakInput(BaseModel):
       "changed fields are locked so later AI turns keep them (unless lock is false).",
       TweakInput, category="ai")
 def edit_tweak_tool(inp: TweakInput) -> dict[str, Any]:
+    """Manual parameter change (`'+0.3'` is relative), new state, auto-locked; a `film.lut`
+    that cannot be read is rejected and nothing is saved."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -422,6 +491,7 @@ class LockInput(Renamed):
 @tool("edit_lock", "Lock (or unlock) fields: AI answers that change locked fields are "
       "rejected.", LockInput, category="ai")
 def edit_lock_tool(inp: LockInput) -> dict[str, Any]:
+    """Lock/unlock fields or groups; the AI is refused if it changes them."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -437,6 +507,7 @@ class StrengthInput(BaseModel):
 @tool("edit_strength", "Re-apply a state's plan at another strength. 0..1, as a "
       "new sibling state; no AI call.", StrengthInput, category="ai")
 def edit_strength_tool(inp: StrengthInput) -> dict[str, Any]:
+    """Re-apply a state's plan at 0–1 strength as a sibling."""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)
@@ -449,13 +520,14 @@ def edit_strength_tool(inp: StrengthInput) -> dict[str, Any]:
 class RateInput(BaseModel):
     input_path: str
     node: str | None = None
-    good: bool | None = None
+    good: bool | None = Field(None, description="true liked, false disliked, null only a comment")
     note: str = ""
 
 
 @tool("edit_rate", "Record the photographer's rating or comment on a state. Default HEAD; "
       "later AI turns see it as feedback.", RateInput, category="ai")
 def edit_rate_tool(inp: RateInput) -> dict[str, Any]:
+    """Rate or comment on a state; later turns see it as feedback."""
     from lumora.ai.session import EditSession
 
     return EditSession.open(inp.input_path).rate(inp.node, inp.good, inp.note).summary()
@@ -471,6 +543,7 @@ class CompareInput(BaseModel):
 @tool("edit_compare", "Side-by-side image of two states (default: HEAD against its parent).",
       CompareInput, category="ai")
 def edit_compare_tool(inp: CompareInput) -> dict[str, Any]:
+    """Side-by-side of two states (default HEAD vs parent)"""
     from lumora.ai.session import EditSession
 
     s = EditSession.open(inp.input_path)

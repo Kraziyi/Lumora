@@ -28,6 +28,9 @@ class PrepareFramingInput(BaseModel):
       decision=Decision("Rotation and crop (aspect, box); user-set fields stay locked.",
                         "framing", "level by a confident measurement within 10 deg; no crop"))
 def prepare_framing_tool(inp: PrepareFramingInput) -> dict[str, Any]:
+    """Prepare a framing decision: measured tilt and converging verticals, current geometry,
+    user-locked fields, the original with detected lines and a straightened version with
+    thirds; `upright: true` when the person wants vertical buildings."""
     from lumora.ai import external
     from lumora.ai.framing import prepare_framing
 
@@ -50,6 +53,8 @@ class SubmitFramingInput(BaseModel):
       "(locked fields, crop inside the frame, aspect matches), records it in the edit "
       "history and renders output_path if given.", SubmitFramingInput, category="ai")
 def submit_framing_tool(inp: SubmitFramingInput) -> dict[str, Any]:
+    """Submit a framing plan: check locks, crop inside the frame, aspect matches pixels;
+    recorded as a state (a branch if the edit moved on)"""
     from lumora.ai.framing import submit_framing
     from lumora.ai.task import TaskError
 
@@ -77,6 +82,8 @@ class AutoFramingInput(BaseModel):
       decision=Decision("Rotation and crop (aspect, box); user-set fields stay locked.",
                         "framing", "level by a confident measurement within 10 deg; no crop"))
 def auto_framing_tool(inp: AutoFramingInput) -> dict[str, Any]:
+    """Framing in one step from a given plan, a built-in provider or the rule; `upright` as
+    above."""
     from lumora.ai.framing import auto_framing
     from lumora.ai.task import TaskError
 
@@ -89,11 +96,13 @@ def auto_framing_tool(inp: AutoFramingInput) -> dict[str, Any]:
 
 class SetGeometryInput(BaseModel):
     input_path: str
-    rotate_deg: float | None = None
+    rotate_deg: float | None = Field(None, description=(
+        "Straighten, + turns the picture counter-clockwise"))
     perspective_v: float | None = Field(None, description="-1..1, + opens the top")
     perspective_h: float | None = Field(None, description="-1..1, + opens the left side")
-    crop: tuple[float, float, float, float] | None = None
-    clear_crop: bool = False
+    crop: tuple[float, float, float, float] | None = Field(None, description=(
+        "x, y, width, height in 0..1 of the straightened picture"))
+    clear_crop: bool = Field(False, description="Show the whole frame again")
     unlock: list[str] = []
     output_path: str | None = None
 
@@ -103,6 +112,9 @@ class SetGeometryInput(BaseModel):
       "here are locked for the AI (framing keeps them) until listed in unlock.",
       SetGeometryInput, category="ai")
 def set_geometry_tool(inp: SetGeometryInput) -> dict[str, Any]:
+    """The user straightens, corrects perspective or crops by hand; recorded as a manual state
+    and locked in the session (`geometry.rotate_deg`, `perspective_v`, `perspective_h`, `crop`)
+    until `unlock`."""
     from pydantic import ValidationError as VErr
 
     from lumora.ai.framing import set_geometry
@@ -120,6 +132,9 @@ def set_geometry_tool(inp: SetGeometryInput) -> dict[str, Any]:
       "height; and `upright`, what makes converging verticals of buildings parallel. "
       "Measurement only.", ImageInput, category="single")
 def measure_level_tool(inp: ImageInput) -> dict[str, Any]:
+    """Tilt from the horizon and verticals: straighten angle (`rotate_deg` convention), basis,
+    confidence, horizon height; `upright`: the rotation and `perspective_v` that make
+    converging verticals parallel, how many lines agree; measures only."""
     from lumora.core.raw import load
     from lumora.single.level import estimate_level, estimate_upright
 

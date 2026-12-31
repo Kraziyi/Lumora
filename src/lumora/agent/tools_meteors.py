@@ -36,8 +36,8 @@ class MeteorCandidateInput(BaseModel):
 
 
 class ReviewMeteorsInput(BaseModel):
-    candidates: list[MeteorCandidateInput]
-    shower: str | None = None
+    candidates: list[MeteorCandidateInput] = Field(description="From detect_meteors")
+    shower: str | None = Field(None, description="Name of the shower, e.g. Geminids")
     provider: str | None = None
 
 
@@ -47,6 +47,7 @@ class ReviewMeteorsInput(BaseModel):
       decision=Decision("Which detected streaks are meteors.", "meteor_review",
                         "length/straightness/frames rules"))
 def review_meteors_tool(inp: ReviewMeteorsInput) -> dict[str, Any]:
+    """Judge candidates with a built-in model (no request folder)"""
     from pathlib import Path
 
     from lumora.ai.meteor import MeteorReviewRequest, review_meteors
@@ -72,7 +73,8 @@ class DetectMeteorsInput(BaseModel):
     max_side: int | None = Field(
         None, description="Detect on frames downscaled to this size; default (null) is full "
                           "resolution, which finds faint, short meteors a downscale loses")
-    sensitivity: float = 5.0
+    sensitivity: float = Field(5.0, description=(
+        "Least brightness over the noise; lower finds fainter streaks and more false ones"))
     background_path: str | None = Field(
         None, description="Background image (e.g. the stack) to detect against; needed for "
                           "a single frame, optional otherwise")
@@ -104,6 +106,24 @@ class DetectMeteorsInput(BaseModel):
       decision=Decision("What each streak is: meteor, plane, satellite or noise.",
                         "meteor_review", "length/straightness/frames/blink rules"))
 def detect_meteors_tool(inp: DetectMeteorsInput) -> dict[str, Any]:
+    """Find streaks in a sequence (each frame minus the median of its neighbours, long straight
+    components); measure length / width / straightness / light curve / frames present; write a
+    `meteor_review` request (stretched crops on numbered sheets). Full resolution in tiles by
+    default, keeping only a few frames of luminance in memory; a second matched-filter pass
+    finds faint thin meteors a few sigma above noise. Any sequence length (2+ frames use
+    neighbours, a single frame needs `background_path`, e.g. a stack); the sky mask is relaxed
+    by `horizon_margin` (default 3 % of height) so meteors at the horizon reach review.
+    `detection` reports resolution, per-frame noise, candidates per pass and the `device`. The
+    `device` argument overrides `LUMORA_DEVICE`; auto selects CUDA for frame medians when
+    available and CPU otherwise. MPS can be requested explicitly. Optional radiant (#79):
+    `plate_solve: true` sends a downscaled, sky-only, metadata-free 16-bit FITS stack to the
+    user's own ASTAP or astrometry.net `solve-field` (subprocess), or pass `wcs_path`; the
+    shower catalogue (IMO major showers, `shower` or chosen by capture date, with daily drift)
+    places the radiant, and each candidate gets `radiant_offset_deg` and `direction_ok`.
+    Without a solve, the intersection of streak lines (≥ 3 agreeing) is used, with a note in
+    `radiant.warnings`. Each candidate also has `snr` and `taper` (ends dimmer than the middle:
+    satellites ~0, meteors ≥ 0.3). `frame_masks` (as in `stack_astro`): streaks centred in a
+    frame's mask are listed in `masked_out` and never composited."""
     from lumora.ai import external
     from lumora.ai.meteor import MAX_PER_REQUEST, METEOR_REVIEW, MeteorReviewRequest
     from lumora.ai.request import requests_root
@@ -265,8 +285,8 @@ def _filters_field():
 class PrepareCompositeInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
     review_request: str
-    review: dict[str, Any] | None = None
-    base_path: str
+    review: dict[str, Any] | None = Field(None, description="The answer for review_request")
+    base_path: str = Field(description="The picture the meteors go onto")
     prompt: str | None = None
     filters: CompositeFilters | None = _filters_field()
     lens: LensInput | None = Field(None, description=LENS_FIELD)
@@ -284,6 +304,10 @@ class PrepareCompositeInput(BaseModel):
                                                  "registration when the rigid one misses "
                                                  "the corners by 1 px"))
 def prepare_meteor_composite_tool(inp: PrepareCompositeInput) -> dict[str, Any]:
+    """Validate the AI's review (or apply the rule), draw all numbered candidates on the base
+    image, measure how far a rigid registration misses in the corners, prepare the composite
+    decision; each candidate has `snr`, `flux`, `radiant_offset_deg`, `direction_ok`. User
+    `filters` are stored in the request and shown to the model as locked."""
     from lumora.ai import external
     from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request
     from lumora.core.raw import load
@@ -317,8 +341,8 @@ class CompositeMeteorsInput(BaseModel):
     request: str | None = None
     plan: dict[str, Any] | None = None
     review_request: str | None = None
-    review: dict[str, Any] | None = None
-    base_path: str | None = None
+    review: dict[str, Any] | None = Field(None, description="The answer for review_request")
+    base_path: str | None = Field(None, description="The picture the meteors go onto")
     provider: str | None = None
     decided_by: str = "external-agent"
     meteor_gains: dict[str, float] | None = Field(
@@ -351,6 +375,20 @@ class CompositeMeteorsInput(BaseModel):
       decision=Decision("Which meteors to composite, blend mode, brightness and sky "
                         "registration.", "meteor_composite", "rule plan"))
 def composite_meteors_tool(inp: CompositeMeteorsInput) -> dict[str, Any]:
+    """Register selected meteors onto the base (usually the `stack_astro` result) by stars and
+    add only the meteor itself (the frame minus its neighbours' median, original pixels inside
+    the measured streak; nothing drawn), not that frame's sky or stars. Each frame is scaled to
+    the base exposure by sky brightness, keeping meteors' relative brightness; the plan sets
+    one global brightness; per-meteor `meteor_gains` are user-only and unaffected by it.
+    Returns per-meteor measured and output flux. Wide-angle frames can go through the lens
+    (`registration: wide`, as in `stack_astro`), scaled by the local change of area so each
+    meteor keeps its total light. Filters (#62): `filters: {shower_only, radiant_tolerance_deg
+    (default 10), min_length_px, min_snr, max_count (brightest N by flux), exclude_labels}`
+    filter the plan's selection; user values are locked (`locked_filters`); `include_ids` /
+    `exclude_ids` force keep / drop. Every dropped meteor has a reason in `dropped`
+    (`off_radiant`, `wrong_direction`, `too_short`, `too_faint`, `label`, `max_count`,
+    `user_excluded`); with an unknown radiant `shower_only` does nothing and says so. Nothing
+    is filtered by default."""
     from lumora.ai import external
     from lumora.ai.meteor_composite import COMPOSITE_TASK, build_composite_request, select_meteors
     from lumora.ai.task import TaskError

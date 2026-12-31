@@ -29,6 +29,23 @@ class MasksInput(BaseModel):
       "edit_face_closeups {view: 'masks'}.",
       MasksInput, category="single")
 def compute_masks_tool(inp: MasksInput) -> dict[str, Any]:
+    """Semantic masks (sky, water, vegetation, mountains, foreground, subject) and depth (0
+    near, 1 far), one 16-bit PNG each, marked as model or rule; without downloaded models,
+    rules give sky, foreground and depth; a photo without sky has neither sky nor foreground. A
+    starry sky with the Milky Way also gets `milky_way` (rule, `lumora.masks.milky_way`): 1 in
+    its star clouds, little in dust lanes, about 0 in plain sky, so a local edit can lift the
+    band and leave the lanes dark. Photos with faces also get portrait masks (face, skin, eyes,
+    brows, under_eyes, smile_lines (nasolabial folds), nose, lips, teeth, cheekbones, jaw,
+    forehead, and person / background / hair / clothes, `lumora.masks.person`: the detected
+    person holding the face cut out by EfficientSAM when `detect_objects` and `segment_object`
+    weights are cached, otherwise a face-seeded GrabCut split) built from YuNet's five
+    landmarks and the face's own skin colour (the brows follow the dark band the photo shows,
+    out to the tail; the face reaches over the temples) (`lumora.masks.portrait`; round the
+    face, skin in hard sun that runs toward white counts too); `faces` lists the boxes and
+    `face_detection` says whether detection ran and why there are no faces. On profiles the
+    face-shaped masks are kept on the head (skin colour plus features). YuNet (230 KB, MIT) is
+    downloaded with `models: true` and used whenever cached; without it there are no portrait
+    masks."""
     import cv2
     import numpy as np
 
@@ -61,6 +78,9 @@ class DetectInput(BaseModel):
       "label, score and box (x, y, w, h in 0..1), largest first, and which one is the main "
       "subject; for birds also the eye, head and gaze.", DetectInput, category="single")
 def detect_objects_tool(inp: DetectInput) -> dict[str, Any]:
+    """People, birds, animals, vehicles and everyday objects with label, score, box and the
+    main subject; `birds` adds the eye, head and which way each bird looks. YOLOX-s, 36 MB,
+    downloaded with `models: true`."""
     from lumora.ai.session import EditSession
     from lumora.masks.bird import detect_birds
     from lumora.masks.objects import detect_objects, main_subject
@@ -99,6 +119,12 @@ class SegmentInput(BaseModel):
       "the same name to replace a mask, also a built-in one such as sky.", SegmentInput,
       category="single")
 def segment_object_tool(inp: SegmentInput) -> dict[str, Any]:
+    """Cut out whatever the AI points at (a lake, a ridge, one building) as a named mask of
+    this photo, then usable as a local target. `points` are joined, `exclude` points left out,
+    or a `box`; coordinates are those of the picture `prepare_edit` shows, also after
+    straightening and cropping. Returns the photo with the rest darkened, and a warning when
+    the points took in more than 80 % of it (often what lies around the thing). EfficientSAM,
+    41 MB, downloaded with `models: true`."""
     from lumora.ai.session import EditSession
 
     try:
