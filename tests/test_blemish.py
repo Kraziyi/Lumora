@@ -1234,3 +1234,73 @@ def test_only_a_small_round_dark_dot_by_an_edge_is_healed_at_its_size():
     assert shape(-0.06 * np.exp(-d2 / (2 * 6.0 ** 2))) is None  # a faint stain
     size = shape(-0.5 * np.exp(-d2 / (2 * 2.5 ** 2)))
     assert size is not None and 4 <= size <= 9
+
+
+def test_heals_and_rebuild_areas_on_an_edge_of_light_are_named():
+    """2026 batch: round prints by an edge of light (9390 nose bridge, 9369 cheek, e0e73
+    temple) went unseen, and no measure tells them from good heals (190 heals measured).
+    The heals and rebuild areas that lie on an edge are named for a closer look; on flat
+    skin nothing is."""
+    from lumora.core.params import SkinRebuildArea
+    from lumora.single.heal import ai_heal_by_an_edge
+    from lumora.single.skin_rebuild import rebuild_by_an_edge
+
+    n = 300
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    c = n / 2
+    flat = _skin_patch(n)
+    edge = flat * (1 - 0.6 / (1 + np.exp(np.clip((xx - c) / 4.0, -50, 50))))[..., None]
+    d2 = (xx - c) ** 2 + (yy - c) ** 2
+    spot = HealSpot(points=[(0.5, 0.5)], radius=12 / n, by="ai")
+    mark = np.exp(-0.5 * np.exp(-d2 / (2 * 2.5 ** 2)))[..., None]
+    assert ai_heal_by_an_edge((edge * mark).astype(np.float32), spot) is not None
+    assert ai_heal_by_an_edge((flat * mark).astype(np.float32), spot) is None
+    area = SkinRebuildArea(x=0.5, y=0.5, radius=15 / n)
+    assert rebuild_by_an_edge(edge, [area]) == [True]
+    assert rebuild_by_an_edge(flat, [area]) == [False]
+
+
+def test_session_asks_for_a_close_look_at_heals_on_an_edge(portrait_session, monkeypatch):
+    """... and the session names them as places to look at, largest first: heals inside
+    a rebuild area go with it and heals that overlap go together (9369: 24 on the edge,
+    16 named, and three faint rims hid in "8 more" inside the first rebuild area), at
+    most EDGE_LOOK_MAX places, numbered as in the heals view."""
+    import lumora.single.heal as heal_mod
+    import lumora.single.skin_rebuild as rebuild_mod
+    from lumora.ai.session import EDGE_LOOK_MAX
+
+    s, truth = portrait_session
+    w = s.frame().data.shape[1]
+    monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: 4)
+    monkeypatch.setattr(rebuild_mod, "rebuild_by_an_edge", lambda img, areas: [False])
+    apart = [{"points": [[0.20 + 0.02 * i, 0.5]], "radius": 0.002, "by": "ai"}
+             for i in range(EDGE_LOOK_MAX + 1)]
+    pair = [{"points": [[0.5, 0.3]], "radius": 0.002, "by": "ai"},
+            {"points": [[0.5 + 3 / w, 0.3]], "radius": 0.002, "by": "ai"}]
+    inside = [{"points": [[0.6, 0.7]], "radius": 0.002, "by": "ai"}]
+    n = s.tweak({"heal": apart + pair + inside, "retouch.skin_rebuild": [
+        {"x": 0.6, "y": 0.7, "radius": 0.03}]})
+    look = [x for x in n.warnings if x.startswith("look closely")]
+    assert len(look) == 1, n.warnings
+    k = len(apart)
+    first = look[0].split(": ", 1)[1]
+    assert first.startswith(f"skin_rebuild (0.6000, 0.7000) with heals {k + 3}")
+    assert f"(heals {k + 1}, {k + 2})" in look[0]  # the pair is one place
+    assert "and 3 more" in look[0]  # 1 area + 1 pair + 17 apart = 19 places, 16 named
+
+
+def test_a_heal_where_rebuild_areas_overlap_is_named_once(portrait_session, monkeypatch):
+    """9369 (Mac): heal 22 sat where two rebuild areas overlap and was named under both; it
+    goes with the nearest area only."""
+    import lumora.single.heal as heal_mod
+    import lumora.single.skin_rebuild as rebuild_mod
+
+    s, _ = portrait_session
+    monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: 4)
+    monkeypatch.setattr(rebuild_mod, "rebuild_by_an_edge", lambda img, areas: [False] * len(areas))
+    n = s.tweak({"heal": [{"points": [[0.62, 0.7]], "radius": 0.002, "by": "ai"}],
+                 "retouch.skin_rebuild": [{"x": 0.6, "y": 0.7, "radius": 0.03},
+                                          {"x": 0.63, "y": 0.7, "radius": 0.02}]})
+    look = next(x for x in n.warnings if x.startswith("look closely"))
+    assert look.count("heals 1") == 1, look
+    assert "skin_rebuild (0.6300, 0.7000) with heals 1" in look
