@@ -89,6 +89,7 @@ lands in the same session tree and records who made it.
 | `ai/providers/` | optional built-in providers: Claude, OpenAI-compatible, rule, scripted |
 | `ai/config.py`, `ai/checks.py` | model chain and AI mode; metrics and check thresholds |
 | `agent/registry.py`, `agent/tools_*.py`, `agent/mcp_server.py` | tool registry, the tools by kind of work (`agent/tools.py` imports them all) and the MCP server |
+| `filmdata/` | the film library: versions of films from people's own scans, their check, choosing, and the way to grain numbers ([film-data.md](film-data.md)) |
 | `cli.py` | `lumora ai …`, `lumora tool …`, `lumora mcp`, `doctor`, `cull`, `edit`, … |
 
 ## Cross-platform
