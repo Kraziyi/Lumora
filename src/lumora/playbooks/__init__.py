@@ -30,6 +30,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from lumora.core.names import did_you_mean
+
 LIBRARY = Path(__file__).with_name("library")
 TASKS = Path(__file__).with_name("tasks.toml")
 TASKS_SHOWN = 4
@@ -211,7 +213,8 @@ def _expand(frags: dict[str, Fragment], ids: list[str]) -> list[Fragment]:
         if fid in seen:
             return
         if fid not in frags:
-            raise ValueError(f"unknown guide fragment {fid!r}")
+            raise ValueError(f"unknown guide fragment {fid!r}{did_you_mean(fid, frags)}; "
+                             "guide {} lists them")
         for inc in frags[fid].includes:
             visit(inc)
         seen.append(fid)

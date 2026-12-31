@@ -97,9 +97,18 @@ def prepare(task: AITask | str, req: Any, root: Path,
     return d
 
 
+def read_meta(request_dir: Path | str) -> dict[str, Any]:
+    """request.json of a request folder; says how to get a folder when there is none."""
+    p = Path(request_dir) / "request.json"
+    if not p.is_file():
+        raise FileNotFoundError(f"no request at {request_dir}: pass the `request` path that a "
+                                "prepare_ tool returned, or call that tool again")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
 def load(request_dir: Path) -> tuple[AITask, Any, dict[str, Any]]:
     d = Path(request_dir)
-    meta = json.loads((d / "request.json").read_text(encoding="utf-8"))
+    meta = read_meta(d)
     task = get_task(meta["task"])
     images = [(d / n).read_bytes() for n in meta.get("original_images", meta["images"])]
     return task, task.load(meta["request"], images), meta.get("context", {})
@@ -139,7 +148,7 @@ def describe(request_dir: Path, include_spec: bool = True) -> dict[str, Any]:
     With include_spec=False the instructions and schema are left out and only their spec_id
     is returned (#71): agents fetch the spec once with `get_task_spec` / `lumora ai spec`."""
     d = Path(request_dir)
-    meta = json.loads((d / "request.json").read_text(encoding="utf-8"))
+    meta = read_meta(d)
     instructions = (d / "instructions.md").read_text(encoding="utf-8")
     full = d / "schema.full.json"
     schema = json.loads((full if full.exists() else d / "schema.json").read_text(encoding="utf-8"))

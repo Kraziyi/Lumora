@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from lumora.ai import external
 from lumora.ai.plan import EditPlan
 from lumora.ai.session import EditSession
 from lumora.core.params import EditParams
@@ -74,7 +75,7 @@ def prepare_edit(image: Path | str, prompt: str | None = None,
 
 
 def _image_of(request_dir: Path | str) -> Path:
-    meta = json.loads((Path(request_dir) / "request.json").read_text(encoding="utf-8"))
+    meta = external.read_meta(request_dir)
     return Path(meta["context"]["image"])
 
 
