@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from lumora.filmdata.names import find_film, similar
 from lumora.filmdata.schema import (
     FilmVersion,
     Grade,
@@ -137,7 +138,7 @@ def _no_constant(name: str) -> None:
 
 
 def check_version(text: str) -> dict[str, Any]:
-    """{ok, errors, warnings, stock, grades, publishable} for the text of one version file.
+    """{ok, errors, warnings, stock, place, grades, publishable} for the text of one version file.
 
     The file comes from outside: it is only read as data, and its texts are not repeated in
     the result.
@@ -153,13 +154,20 @@ def check_version(text: str) -> dict[str, Any]:
             f"{'.'.join(map(str, r['loc']))[:120] or 'file'}: {r['msg']}" for r in rows[:20]]}
     except (ValueError, RecursionError) as e:
         return {"ok": False, "errors": [f"not valid JSON: {e}"[:200]]}
+    from lumora.filmdata.library import place
+
     known, stock = stocks(), m.film.stock
-    warnings = []
+    warnings, errors = [], []
     if stock is not None and stock not in known:
-        warnings.append("this film is not in stocks.json yet; add it in the same pull request")
+        if found := find_film(stock):
+            errors.append(f"film.stock: this film is in the list as {' or '.join(found)}")
+        else:
+            near = similar(stock)
+            warnings.append("this film is not in stocks.json yet; add it in the same pull request"
+                            + (f". Or is it {' or '.join(near)}?" if near else ""))
     elif stock and m.film.process not in (known[stock]["process"], "unknown", "cross"):
         warnings.append(f"this film is normally developed in {known[stock]['process']}")
-    grades, errors = derive_grades(m), []
+    grades = derive_grades(m)
     for part, grade in grades.items():
         grade["confidence"] = m.confidence[part].value
         grade["at_most"] = confidence_ceiling(m, part, grade)
@@ -167,5 +175,6 @@ def check_version(text: str) -> dict[str, Any]:
             errors.append(f"confidence.{part}: {grade['confidence']:g} is above "
                           f"{grade['at_most']:g}, the most for these readings")
     return {"ok": not errors, "errors": errors, "warnings": warnings, "stock": stock,
+            "place": place(m),
             "publishable": m.provenance.rights_confirmed and m.provenance.data_licence is not None,
             "grades": grades}

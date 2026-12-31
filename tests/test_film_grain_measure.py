@@ -145,7 +145,7 @@ def test_a_photo_with_its_grain_compressed_away_is_turned_down(tmp_path):
 
 def args(prep, tmp_path, **more):
     return {"request": prep["request"], "output_path": str(tmp_path / "out.json"),
-            "contributor": "someone", "roll": "roll-1", "rights_confirmed": True,
+            "rights_confirmed": True,
             "film": {"stock": "kodak-gold-200", "identity": "box", "format": "135",
                      "process": "C-41"},
             "scan": {"device": "unknown", "kind": "lab", "resized": False,
@@ -166,12 +166,19 @@ def test_without_consent_it_stays_in_the_persons_own_library(tmp_path, monkeypat
     monkeypatch.setenv("LUMORA_FILMS", str(tmp_path / "films"))
     f = write(tmp_path / "a.png", scene())
     prep = run_tool("prepare_film_grain", {"files": [f], "um_per_px": 10.0})
-    got = run_tool("submit_film_grain", args(prep, tmp_path, output_path=None,
+    film = args(prep, tmp_path)["film"] | {"stock": "柯达 Gold 200"}  # the tool finds the id
+    got = run_tool("submit_film_grain", args(prep, tmp_path, output_path=None, film=film,
                                              rights_confirmed=False))
+    assert got["place"] == "kodak-gold-200/undescribed-unknown-light.json"
     assert got["ok"] and not got["publishable"]
-    assert got["id"] == "kodak-gold-200/someone-roll-1"
+    assert got["id"] == "kodak-gold-200/undescribed-unknown-light"
     listed = run_tool("list_film_grains", {"film": "gold 200"})["library"]
     assert [(v["id"], v["own"], v["default"]) for v in listed] == [(got["id"], True, True)]
+    more = args(prep, tmp_path, output_path=None)
+    again = run_tool("submit_film_grain", more)
+    assert again["rejected"] and got["id"] in again["reason"]  # the same scans
+    fixed = run_tool("submit_film_grain", more | {"replaces": got["id"]})
+    assert fixed["id"] == got["id"] + "-2"
 
 
 def test_the_ai_describes_the_roll_and_may_not_claim_too_much(tmp_path):
@@ -181,11 +188,14 @@ def test_the_ai_describes_the_roll_and_may_not_claim_too_much(tmp_path):
     prep = run_tool("prepare_film_grain", {"files": files, "um_per_px": 10.0})
     task, req, _ = external.load(prep["request"])
     plan = {"keep": task.fallback(req).keep, "reason": "Clear sky in both frames.",
-            "about": {"summary": "Cool, clean, fine grain.", "lights": ["sun"], "cast": "cool",
-                      "grain": "fine"}, "confidence": 1.0}
-    got = run_tool("submit_film_grain", args(prep, tmp_path, plan=plan))
+            "about": {"summary": "Cool, clean, fine grain.", "light": "Sun", "cast": "cool",
+                      "grain": "fine"},
+            "name": {"scene": "seaside", "light": "sunny"}, "confidence": 1.0}
+    scanned = args(prep, tmp_path)["scan"] | {"device": "Noritsu HS-1800"}
+    got = run_tool("submit_film_grain", args(prep, tmp_path, plan=plan, scan=scanned))
     doc = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
     assert doc["about"]["summary"] == "Cool, clean, fine grain."
+    assert got["place"] == "kodak-gold-200/seaside-sunny-noritsu.json"
     top = got["grades"]["grain"]["at_most"]
     assert doc["confidence"]["grain"] == {"value": top, "why": "Clear sky in both frames."}
 

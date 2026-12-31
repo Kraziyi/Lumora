@@ -118,6 +118,43 @@ roll looks like these numbers say. The grade limits it.
 Tone and colour from fewer than 10 photos, or from one kind of light: at most 0.5. These limits
 are judgement, not measured; #309 corrects them.
 
+## Folders and names
+
+```
+filmdata/versions/
+  fujifilm-velvia-50/          one folder per film, its id in stocks.json
+    seaside-sunset-noritsu.json
+    cherry-blossom-sunny.json
+    cherry-blossom-sunny-2.json
+  unnamed/                     films nobody could name
+  defaults.json                default versions chosen by hand
+```
+
+A file is called `<scene>-<light>[-<scanner>][-<number>].json`, so that an AI finds a fitting
+reference from the names alone (owner decision, 2026-12-31):
+
+| Part | Rule |
+| --- | --- |
+| scene | the main scene, 1-3 words |
+| light | the main light, 1-2 words |
+| scanner | short name, 1-2 words, only if known |
+| number | from 2, only if the name is taken in this folder |
+
+- The AI picks its own words; there is no word list. Lowercase English letters, digits, hyphens;
+  40 characters at most with the number. Everything else about the roll goes into `about`.
+- No film (the folder says it), no person, no place, no name of the roll.
+- The parts are separate fields in the file (`name`). The tool builds the name from them, and
+  nothing ever has to take a file name apart. The check refuses a name that breaks the rule.
+- Before naming, the AI sees the names in use, as a hint: the same word for the same thing.
+- Choosing never depends on exact words: the AI reads names and `about`.
+- A name once given stays, because edits store it.
+
+Nobody invents a folder either. The film may be given as people say it ("RVP 50", "Velvia 50",
+"富士 RVP"): `stocks.json` holds the names in use, and the tool finds the id. A name that fits
+several films ("Velvia") is asked back; a near miss is never taken, because RVP 100F is not
+RVP 100. The check answers with the `place` a file belongs, and refuses a second id for a film
+that is in the list.
+
 ## Choosing and using a version
 
 1. The person names a film or a feeling. A name narrows to that film (`list_film_grains

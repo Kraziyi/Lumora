@@ -1,5 +1,10 @@
 {
  "format": "lumora.film_version/1",
+ "name": {
+  "scene": "street",
+  "light": "sunny",
+  "scanner": "noritsu"
+ },
  "film": {
   "stock": "example-negative-400",
   "identity": "box",
@@ -485,7 +490,7 @@
  "about": {
   "summary": "Warm mid tones, slightly lifted blacks, soft greens; even, medium grain.",
   "scenes": "Streets, trees and people in daylight, two rooms by lamp light",
-  "lights": ["sun", "shade", "overcast", "low-sun", "indoor"],
+  "light": "Sun, shade, cloudy, low sun, lamp light",
   "cast": "warm",
   "contrast": "medium",
   "colour": "natural",
@@ -503,8 +508,7 @@
  },
  "replaces": null,
  "provenance": {
-  "contributor": "example-person",
-  "roll": "example-roll-1",
+  "contributor": null,
   "tool": "invented numbers",
   "ai_model": null,
   "source": "own",

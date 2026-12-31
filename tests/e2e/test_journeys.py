@@ -862,8 +862,14 @@ def test_j22_film_scans_become_a_version_that_photos_can_use(cli, tmp_path, monk
     prep = cli("tool", "run", "prepare_film_grain",
                json.dumps({"files": files, "um_per_px": 10.0})).json()
     assert prep["usable"] and len(prep["images"]) == 2
-    args = {"request": prep["request"], "contributor": "someone",
-            "roll": "roll-1", "rights_confirmed": True,
+    from lumora.ai import external
+
+    task, req, _ = external.load(prep["request"])
+    keep = task.fallback(req).keep
+    args = {"request": prep["request"], "rights_confirmed": True,
+            "plan": {"keep": keep, "reason": "Even wall in both frames.", "confidence": 0.6,
+                     "name": {"scene": "forest-path", "light": "overcast"},
+                     "about": {"summary": "Fine grain."}},
             "film": {"stock": "kodak-gold-200", "identity": "box", "format": "135",
                      "process": "C-41"}}
     got = cli("tool", "run", "submit_film_grain", json.dumps(args)).json()
@@ -873,7 +879,7 @@ def test_j22_film_scans_become_a_version_that_photos_can_use(cli, tmp_path, monk
     assert "secret-name" not in out.read_text(encoding="utf-8")
 
     found = cli("tool", "run", "list_film_grains", json.dumps({"film": "gold 200"})).json()
-    assert [v["id"] for v in found["library"]] == ["kodak-gold-200/someone-roll-1"]
+    assert [v["id"] for v in found["library"]] == ["kodak-gold-200/forest-path-overcast"]
     plain, grainy = tmp_path / "plain.png", tmp_path / "grainy.png"
     cv2.imwrite(str(tmp_path / "photo.png"), np.full((400, 600, 3), 128, np.uint8))
     for path, amount in ((plain, 0), (grainy, 1)):

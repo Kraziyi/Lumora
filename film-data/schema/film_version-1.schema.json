@@ -18,25 +18,12 @@
      "title": "Scenes",
      "type": "string"
     },
-    "lights": {
-     "items": {
-      "enum": [
-       "sun",
-       "shade",
-       "overcast",
-       "low-sun",
-       "dusk",
-       "night",
-       "indoor",
-       "flash",
-       "unknown"
-      ],
-      "type": "string"
-     },
-     "maxItems": 9,
-     "minItems": 1,
-     "title": "Lights",
-     "type": "array"
+    "light": {
+     "default": "",
+     "description": "The light in the photos, the most common first",
+     "maxLength": 400,
+     "title": "Light",
+     "type": "string"
     },
     "cast": {
      "default": "unknown",
@@ -88,8 +75,7 @@
     }
    },
    "required": [
-    "summary",
-    "lights"
+    "summary"
    ],
    "title": "About",
    "type": "object"
@@ -672,18 +658,19 @@
    "additionalProperties": false,
    "properties": {
     "contributor": {
-     "description": "Public handle; the same for all your files",
-     "maxLength": 64,
-     "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-     "title": "Contributor",
-     "type": "string"
-    },
-    "roll": {
-     "description": "Your own name for the roll; scans of one roll share it",
-     "maxLength": 64,
-     "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-     "title": "Roll",
-     "type": "string"
+     "anyOf": [
+      {
+       "maxLength": 64,
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Public handle, for credit. Not needed",
+     "title": "Contributor"
     },
     "tool": {
      "description": "Program and version that did the measuring",
@@ -769,8 +756,6 @@
     }
    },
    "required": [
-    "contributor",
-    "roll",
     "tool",
     "measured_on"
    ],
@@ -1105,6 +1090,47 @@
    ],
    "title": "ThingReading",
    "type": "object"
+  },
+  "VersionName": {
+   "additionalProperties": false,
+   "description": "What the file is called: `<scene>-<light>[-<scanner>][-<number>]`. The words are free,\ntheir order and length are not. Lowercase English, words of one part joined by a hyphen. No\nfilm, person, place or name of the roll.",
+   "properties": {
+    "scene": {
+     "description": "Main scene in 1-3 words: seaside, cherry-blossom, old-town-street",
+     "maxLength": 30,
+     "pattern": "^[a-z0-9]+(-[a-z0-9]+){0,2}$",
+     "title": "Scene",
+     "type": "string"
+    },
+    "light": {
+     "description": "Main light in 1-2 words: sunset, sunny, soft-window",
+     "maxLength": 30,
+     "pattern": "^[a-z0-9]+(-[a-z0-9]+){0,1}$",
+     "title": "Light",
+     "type": "string"
+    },
+    "scanner": {
+     "anyOf": [
+      {
+       "description": "Short name of the scanner: noritsu, hasselblad. null = not known",
+       "maxLength": 30,
+       "pattern": "^[a-z0-9]+(-[a-z0-9]+){0,1}$",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Scanner"
+    }
+   },
+   "required": [
+    "scene",
+    "light"
+   ],
+   "title": "VersionName",
+   "type": "object"
   }
  },
  "additionalProperties": false,
@@ -1114,6 +1140,9 @@
    "const": "lumora.film_version/1",
    "title": "Format",
    "type": "string"
+  },
+  "name": {
+   "$ref": "#/$defs/VersionName"
   },
   "film": {
    "$ref": "#/$defs/FilmInfo"
@@ -1187,6 +1216,7 @@
  },
  "required": [
   "format",
+  "name",
   "film",
   "scan",
   "sources",

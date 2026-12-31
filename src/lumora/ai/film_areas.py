@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from lumora.ai.task import AITask, TaskError, register_task
 from lumora.filmdata.check import CLIPPED, FLAT
-from lumora.filmdata.schema import About
+from lumora.filmdata.schema import About, VersionName
 
 TEXTURE_GRAIN = 2.0  # slow over middle variation; grain alone stays below
 SIDE = 1000
@@ -37,6 +37,7 @@ class AreaInfo(BaseModel):
 class FilmAreasRequest(BaseModel):
     um_per_px: float
     areas: list[AreaInfo]
+    names_in_use: list[str] = Field([], description="Names in the film library, as a hint")
     images: list[bytes] = Field([], exclude=True, repr=False)
 
 
@@ -44,6 +45,7 @@ class FilmAreasPlan(BaseModel):
     keep: list[int] = Field(description="Ids of areas that are smooth; may be empty")
     reason: str = ""
     about: About | None = Field(None, description="What the roll looks like")
+    name: VersionName | None = Field(None, description="Scene and light, in words of your own")
     confidence: float | None = Field(None, ge=0, le=1, description="That the grain of these "
                                      "areas is this roll's grain")
 
@@ -62,14 +64,20 @@ Numbers per area: texture (1-1.5 is typical of grain, above 2 is suspicious),
 flat_blocks_pct (compression), clipped_pct.
 Then describe the roll for people and AIs who choose among several rolls of the same film:
 - about.summary: what sets it apart (colour, contrast, how strong and how coarse the grain is).
-  about.scenes: what the photos show, without places or names. Lights, cast, contrast, colour
+  about.scenes: what the photos show, without places or names. about.light: the light in them,
+  the most common first. Cast, contrast, colour
   and grain from the lists in the schema; "unknown" where the pictures do not show it.
+- name: what the file is called, for an AI that looks for a reference and reads only names.
+  name.scene: the main scene in 1-3 words, such as cherry-blossom; name.light: the main light in
+  1-2 words, such as sunset. Your own plain English words, lowercase, joined by hyphens, 37
+  characters in all. names_in_use shows names there are: use the same word for the same thing.
+  No film, place, person, or name of the roll; details belong in about.
 - Never say which film it is: that comes from the person or the film's edge, not from a look.
 - confidence: 0-1 that this is the roll's own grain, with the weak points in `reason`. Few
   areas, one lightness, signs of sharpening or smearing lower it.
 Answer with one JSON object only: {"keep": [int, ...], "reason": str, "about": {"summary": str,
-"scenes": str, "lights": [str], "cast": str, "contrast": str, "colour": str, "grain": str},
-"confidence": number}"""
+"scenes": str, "light": str, "cast": str, "contrast": str, "colour": str, "grain": str},
+"name": {"scene": str, "light": str}, "confidence": number}"""
 
 
 class FilmAreasTask(AITask[FilmAreasRequest, FilmAreasPlan]):
@@ -197,8 +205,10 @@ class Sheets:
 
 
 def build_film_areas_request(areas: list[Any], um_per_px: float,
-                             images: list[bytes]) -> FilmAreasRequest:
-    return FilmAreasRequest(um_per_px=um_per_px, images=images, areas=[
+                             images: list[bytes],
+                             names_in_use: list[str] | None = None) -> FilmAreasRequest:
+    return FilmAreasRequest(um_per_px=um_per_px, images=images,
+                            names_in_use=names_in_use or [], areas=[
         AreaInfo(id=i, frame=a.frame, mean=[round(v, 3) for v in a.mean],
                  texture=round(a.texture, 2), flat_blocks_pct=round(a.flat_blocks * 100, 1),
                  clipped_pct=round(a.clipped * 100, 1)) for i, a in enumerate(areas)])

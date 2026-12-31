@@ -66,12 +66,14 @@ class ListFilmGrainsInput(BaseModel):
       ListFilmGrainsInput, category="meta")
 def list_film_grains(inp: ListFilmGrainsInput) -> dict[str, Any]:
     from lumora.filmdata.library import versions
+    from lumora.filmdata.names import find_film, says
+    from lumora.filmdata.schema import stocks
     from lumora.single.film import GRAINS
 
-    words = (inp.film or "").lower().split()
+    asked = [inp.film or "", *(stocks()[k]["name"] for k in find_film(inp.film or ""))]
     built_in = {k: {n: v[n] for n in ("about", "basis", "source")}
                 for k, v in sorted(GRAINS.items())
-                if all(w in f"{k} {v['about']}".lower() for w in words)}
+                if any(says(q, f"{k} {v['about']}") for q in asked)}
     return {**built_in, "library": [v for v in versions(inp.film) if "grain" in v["has"]]}
 
 

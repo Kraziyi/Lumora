@@ -1,5 +1,10 @@
 {
  "format": "lumora.film_version/1",
+ "name": {
+  "scene": "winter-town",
+  "light": "overcast",
+  "scanner": null
+ },
  "film": {
   "stock": "example-negative-400",
   "identity": "owner",
@@ -127,7 +132,7 @@
  "about": {
   "summary": "Cooler and paler than most; grain not to be seen in files this small.",
   "scenes": "A town in winter",
-  "lights": ["sun", "overcast", "shade", "indoor"],
+  "light": "Cloudy, some sun",
   "cast": "cool",
   "contrast": "soft",
   "colour": "muted",
@@ -141,8 +146,7 @@
  },
  "replaces": null,
  "provenance": {
-  "contributor": "example-person",
-  "roll": "example-roll-2",
+  "contributor": null,
   "tool": "invented numbers",
   "ai_model": null,
   "source": "own",

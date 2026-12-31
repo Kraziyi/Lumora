@@ -33,11 +33,12 @@ negative into a picture, say so.
 
 1. **Establish the facts, ask the person what you cannot see.** Film name and how it is known,
    development, age, whether anyone changed the colours afterwards; scanner if known. Leave out
-   or write `unknown` when nobody knows. **Never guess the film from its look**: then `stock` is
-   `null` and `identity` is `unknown`.
+   or write `unknown` when nobody knows. Give the film's name as the person says it; the tool
+   finds the id, and asks when the name fits several films. **Never guess the film from its
+   look**: then `stock` is `null` and `identity` is `unknown`.
 2. **Ask whether it may be published.** For their own use nothing is needed. To send it in, the
-   person has the right to use these scans and agrees to publish the numbers under CC0-1.0,
-   with a public handle they choose: `rights_confirmed: true`. Never assume it.
+   person has the right to use these scans and agrees to publish the numbers under CC0-1.0:
+   `rights_confirmed: true`. Never assume it. A public handle is only for those who want credit.
 3. **Look at the scans at 100 %** before measuring. Blocky or smeared smooth areas mean there
    is no grain left to measure. Say so and stop; that is a good result.
 4. **Tone and colour** (when #303 is in): for each photo say what the light was, and mark
@@ -54,18 +55,21 @@ negative into a picture, say so.
    ```
 
    The first answers with pictures of numbered areas and a request folder. `facts.json` holds
-   `request`, `film`, `contributor`, `roll` and `plan`: `{"keep": [ids], "reason", "about", "confidence"}`.
+   `request`, `film` and `plan`: `{"keep": [ids], "reason", "about", "name",
+   "confidence"}`.
    `usable: false` means the scans hold no grain: a good answer, stop there.
 6. **Describe the roll** in `about`, for an AI that chooses among several: what sets it apart,
    the light, cast, contrast, colour, grain. Only what the pictures show. Give a `confidence`
-   with the weak points as `reason`.
+   with the weak points as `reason`. Then the file's `name`: `scene` in 1-3 words, `light` in
+   1-2, your own plain English words. The tool makes `seaside-sunset-noritsu.json` of it. No
+   film, place, person or name of the roll.
 7. **Try it** on two or three photos (`film.grain_film: "<film>/<version>"`), whole and
    enlarged. Does it look like the scans? If not, look at the areas again.
 8. **Check** before sending: `lumora tool run check_film_version '{"path": "..."}'`. Tell the
    person the grades and reasons. Fix wrong facts, never facts that are true but lower a grade.
 
 Never put in the file: photos or crops, file names, folder paths, places, people, camera
-serial numbers, a real name the person did not choose to publish.
+serial numbers, names of the roll, a real name the person did not choose to publish.
 
 ## The file
 
@@ -74,6 +78,7 @@ two versions.
 
 | Part | Holds |
 | --- | --- |
+| `name` | scene, light, scanner if known: what the file is called |
 | `film` | id, how the name is known, format, development, age |
 | `scan` | route, bit depth, um per pixel; scanner and settings if known |
 | `sources` | SHA-256 of each scan, to notice duplicates |
@@ -81,7 +86,7 @@ two versions.
 | `about` | what the roll looks like, for choosing |
 | `confidence` | per reading: 0 to 1, and why |
 | `replaces` | the version this one corrects, if any |
-| `provenance` | handle, roll, tool version, licence, consent |
+| `provenance` | tool version, licence, consent; a public handle if wanted |
 
 - `scan.um_per_px`: frame width in mm x 1000 / pixels across the *film frame*
   (35 mm film: 36000 / long side).
@@ -95,8 +100,10 @@ Two examples, both invented: [lab-tiff.json](examples/lab-tiff.json) (tone, colo
 ## Send it
 
 **Pull request:** add one file,
-`src/lumora/filmdata/versions/<film id>/<handle>-<roll>.json` (`unnamed/` for an unknown film),
-and nothing else. For a film missing from `stocks.json`, add its line too. In the text, say what
+`src/lumora/filmdata/versions/<film id>/<scene>-<light>[-<scanner>].json` (`unnamed/` for an
+unknown film),
+and nothing else. The check says the exact name (`place`); do not invent one. For a film missing
+from `stocks.json`, add its line too, with the other names people use for it. In the text, say what
 this version adds to those already there.
 
 To correct a version, send a new file with `replaces` and say what was wrong. Do not change

@@ -201,8 +201,7 @@ class Measurements(Strict):
 
 
 class Provenance(Strict):
-    contributor: Slug = Field(description="Public handle; the same for all your files")
-    roll: Slug = Field(description="Your own name for the roll; scans of one roll share it")
+    contributor: Slug | None = Field(None, description="Public handle, for credit. Not needed")
     tool: Short = Field(description="Program and version that did the measuring")
     ai_model: Short | None = Field(None, description="AI that chose the areas")
     source: Literal["own", "dataset"] = "own"
@@ -215,13 +214,44 @@ class Provenance(Strict):
     measured_on: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
 
 
+NAME_MAX = 40  # characters of a file's name with its number
+
+
+def _words(most: int, what: str) -> Any:
+    return Annotated[str, Field(pattern=rf"^[a-z0-9]+(-[a-z0-9]+){{0,{most - 1}}}$",
+                                max_length=30, description=what)]
+
+
+class VersionName(Strict):
+    """What the file is called: `<scene>-<light>[-<scanner>][-<number>]`. The words are free,
+    their order and length are not. Lowercase English, words of one part joined by a hyphen. No
+    film, person, place or name of the roll."""
+
+    scene: _words(3, "Main scene in 1-3 words: seaside, cherry-blossom, old-town-street")
+    light: _words(2, "Main light in 1-2 words: sunset, sunny, soft-window")
+    scanner: _words(2, "Short name of the scanner: noritsu, hasselblad. null = not known") | \
+        None = None
+
+    @model_validator(mode="after")
+    def _short(self) -> VersionName:
+        if len(self.text) > NAME_MAX - 3:
+            raise ValueError(f"{self.text} is too long: at most {NAME_MAX - 3} characters, so that "
+                             "a number still fits. Take fewer or shorter words; the rest goes into "
+                             "about")
+        return self
+
+    @property
+    def text(self) -> str:
+        return "-".join(p for p in (self.scene, self.light, self.scanner) if p)
+
+
 class About(Strict):
     """What the version looks like, in the AI's words, for choosing among versions."""
 
     summary: Annotated[str, Field(min_length=1, max_length=300)] = Field(
         description="What sets this version apart: colour, contrast, grain, mood")
     scenes: Text = Field("", description="What the photos show. No places, no people's names")
-    lights: list[Light] = Field(min_length=1, max_length=9)
+    light: Text = Field("", description="The light in the photos, the most common first")
     cast: Literal["neutral", "warm", "cool", "green", "magenta", "mixed", "unknown"] = "unknown"
     contrast: Literal["soft", "medium", "strong", "unknown"] = "unknown"
     colour: Literal["muted", "natural", "vivid", "black-and-white", "unknown"] = "unknown"
@@ -240,6 +270,7 @@ class FilmVersion(Strict):
     """One roll as one scan shows it. Usable by itself; never averaged with others."""
 
     format: Literal["lumora.film_version/1"]
+    name: VersionName
     film: FilmInfo
     scan: ScanInfo
     sources: list[Sha256] = Field(
@@ -293,7 +324,7 @@ Grade = Literal["reference", "usable", "hint", "unusable"]
 
 
 def stocks() -> dict[str, dict[str, Any]]:
-    """Film ids with maker, name, kind, process and nominal ISO."""
+    """Film ids with maker, name, other names in use, kind, process and nominal ISO."""
     path = Path(__file__).with_name("stocks.json")
     return {s["id"]: s for s in json.loads(path.read_text(encoding="utf-8"))["stocks"]}
 

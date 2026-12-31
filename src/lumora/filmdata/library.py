@@ -1,8 +1,9 @@
 """Finding and reading versions of films: those that come with Lumora and the person's own.
 
 A version is one file, `<film>/<version>.json`; its id is `<film>/<version>`, for a film nobody
-could name `unnamed/<version>`. A film id alone means that film's default version. The person's
-own versions live next to the user config (or in LUMORA_FILMS) and never leave the computer.
+could name `unnamed/<version>`. The file is called after its `name` (scene, light, scanner). A
+film id alone means that film's default version. The person's own versions live next to the
+user config (or in LUMORA_FILMS) and never leave the computer.
 """
 
 from __future__ import annotations
@@ -14,11 +15,44 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from lumora.filmdata.names import MAKERS_ZH, find_film, says
 from lumora.filmdata.schema import FilmVersion, stocks
 
 SHIPPED = Path(__file__).with_name("versions")
 UNNAMED = "unnamed"
 _ID = re.compile(r"[a-z0-9-]+/[a-z0-9-]+")
+
+
+def place(v: FilmVersion) -> str:
+    """Where a version belongs: `<film>/<scene>-<light>[-<scanner>].json`."""
+    return f"{v.film.stock or UNNAMED}/{v.name.text}.json"
+
+
+def fits(path: Path, v: FilmVersion) -> bool:
+    """Whether a file has the name its content gives it, with or without a number."""
+    want = re.escape(place(v).removesuffix(".json"))
+    return bool(re.fullmatch(want + r"(-[2-9]|-[1-9]\d+)?", f"{path.parent.name}/{path.stem}"))
+
+
+def names_in_use(most: int = 40) -> list[str]:
+    """Names in the library without numbers, for an AI that looks for the usual word."""
+    return sorted({v.name.text for _, v in _readable().values()})[:most]
+
+
+def free_place(v: FilmVersion) -> str:
+    """`place` with the first number that is not taken. A name once given stays."""
+    base, taken = place(v).removesuffix(".json"), _paths()
+    n = 1
+    while (key := base if n == 1 else f"{base}-{n}") in taken:
+        n += 1
+    return f"{key}.json"
+
+
+def same_scans(v: FilmVersion, but: Path | None = None) -> list[str]:
+    """Versions measured from any of the same scans, except the ones `v` corrects."""
+    return [k for k, (p, other) in _readable().items()
+            if set(v.sources) & set(other.sources) and k != v.replaces
+            and (but is None or p.resolve() != but.resolve())]
 
 
 def own_folder() -> Path:
@@ -73,18 +107,18 @@ def _best(v: FilmVersion) -> float:
 
 
 def versions(film: str | None = None) -> list[dict[str, Any]]:
-    """What there is to choose from, each film's default first. `film`: an id or part of a
-    name; replaced versions are left out."""
+    """What there is to choose from, each film's default first. `film`: an id, a name
+    in use or part of one; replaced versions are left out."""
     have = _readable()
     replaced = {v.replaces for _, v in have.values() if v.replaces}
     films: dict[str, list[str]] = {}
-    known = stocks()
-    for key, (_, v) in have.items():
+    known, exact = stocks(), find_film(film or "")
+    for key in have:
         folder = key.split("/")[0]
-        name = known.get(v.film.stock or "", {}).get("name", "")
-        words = re.findall(r"[a-z0-9]+", (film or "").lower())
-        text = f"{folder} {name} {known.get(folder, {}).get('maker', '')}".lower()
-        if key not in replaced and all(w in text for w in words):
+        s = known.get(folder, {})
+        text = " ".join([folder, s.get("name", ""), s.get("maker", ""),
+                         MAKERS_ZH.get(s.get("maker", ""), ""), *s.get("aliases", ())])
+        if key not in replaced and (folder in exact or says(film or "", text)):
             films.setdefault(folder, []).append(key)
     out = []
     for folder, keys in sorted(films.items()):
@@ -102,12 +136,15 @@ def versions(film: str | None = None) -> list[dict[str, Any]]:
 
 
 def resolve(name: str) -> str:
-    """The full id behind a film id or version id."""
+    """The full id behind a version id, a film id or a clear name of a film."""
     if "/" in name:
         if name in _paths():
             return name
-    elif found := [v["id"] for v in versions() if v["id"].split("/")[0] == name and v["default"]]:
-        return found[0]
+    else:
+        film = find_film(name) or [name]
+        found = [v["id"] for v in versions() if v["default"] and v["id"].split("/")[0] in film]
+        if len(found) == 1:
+            return found[0]
     raise ValueError(f"no film version {name!r} in the library; see list_film_grains")
 
 
