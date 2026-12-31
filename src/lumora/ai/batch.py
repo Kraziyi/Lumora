@@ -32,7 +32,8 @@ from lumora.ai.session import EditSession
 from lumora.core.export import ExportConfig, ExportOptions, load_export_config
 from lumora.core.params import EditParams, HealSpot
 
-SECTIONS = [k for k in EditParams.model_fields if k != "version"]
+# what a script made is made of one photo's own pixels and never copied to another
+SECTIONS = [k for k in EditParams.model_fields if k not in ("version", "scripted")]
 PER_PHOTO = ("base", "geometry", "lens", "local")
 DEFAULT_SECTIONS = [s for s in SECTIONS if s not in PER_PHOTO]
 

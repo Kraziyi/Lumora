@@ -50,7 +50,11 @@ lands in the same session tree and records who made it.
 ## Rules
 
 - The AI sees only a downscaled preview (≤1024 px, no metadata), statistics, parameters
-  and an EXIF summary. Never originals, GPS, file paths, lens or LUT-file control.
+  and an EXIF summary. Never originals, GPS, lens or LUT-file control.
+- What no tool can do for one photo, an AI may do with its own script (`prepare_script`,
+  `submit_script`): Lumora writes the repaired, ungraded photo at full size on this computer,
+  and takes back the difference inside a mask as `EditParams.scripted`. It runs no foreign
+  code and keeps the script's text as a record.
 - A request is bound to the edit state it was prepared from. If the state changed before
   the answer arrives, the answer becomes a branch, current locks apply and HEAD stays put.
   A request can be answered once.

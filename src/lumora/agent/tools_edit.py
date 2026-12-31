@@ -330,7 +330,7 @@ def edit_export_many_tool(inp: ExportManyInput) -> dict[str, Any]:
             "failed": [r for r in res if "error" in r]}
 
 
-@tool("ai_config", "Which built-in models Lumora would ask (in order), whether previews may "
+@tool("ai_config", "Built-in models and privacy: which would be asked, whether previews may "
       "leave this machine, and which config files set that. Calls no model.", FolderInput,
       category="meta")
 def ai_config_tool(inp: FolderInput) -> dict[str, Any]:

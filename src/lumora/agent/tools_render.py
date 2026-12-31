@@ -23,7 +23,7 @@ class RenderInput(BaseModel):
                                    "(default: only when the place is sensitive)")
 
 
-@tool("render_image", "Render edit parameters onto a RAW/TIFF/JPEG and write a new file "
+@tool("render_image", "Render edit parameters into a new file: from a RAW/TIFF/JPEG "
       "(.tif = 16-bit, .jpg/.png = 8-bit; sRGB profile and the source's EXIF, GPS unless "
       "strip_gps). Never overwrites the source.", RenderInput)
 def render_image(inp: RenderInput) -> dict[str, Any]:
@@ -88,8 +88,8 @@ class AutoToneInput(BaseModel):
     input_path: str
 
 
-@tool("auto_tone", "Suggest per-image exposure, highlights and shadows from the histogram "
-      "of a RAW/TIFF/JPEG (returns EditParams.tone; merge it into the group's params).",
+@tool("auto_tone", "Exposure, highlights, shadows from the histogram: suggested per image "
+      "for a RAW/TIFF/JPEG (returns EditParams.tone; merge it into the group's params).",
       AutoToneInput)
 def auto_tone_tool(inp: AutoToneInput) -> dict[str, Any]:
     from lumora.core.raw import load

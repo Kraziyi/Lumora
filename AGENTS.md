@@ -27,7 +27,7 @@ language switch link at the top; keep both in sync whenever either changes.
   `lumora/ai/providers/<provider>.py`. New models implement `GradingProvider` (or
   `VisionLanguageProvider.complete`) and register in the provider registry.
 - Model output is untrusted: it only reaches `EditParams` through `apply_plan` (whitelist,
-  clamping, mask resolution). Models never get file paths, lens or LUT-file control.
+  clamping, mask resolution). A plan never names files, a lens or a LUT file.
   Straighten/crop is proposed only through the `framing` task (owner decision 2026-12-12):
   geometry fields the user set by hand (`set_geometry`) are locked and never overwritten.
 - Only a downscaled preview, statistics, parameters and an EXIF summary may leave the machine,
@@ -40,6 +40,11 @@ language switch link at the top; keep both in sync whenever either changes.
   (`lumora.ai.frames.load_compact`) and converted to float32 strip by strip to compute.
 - Tonal/color changes go through `EditParams` + `lumora.single.render.render`. Never bake
   AI color decisions into pixels.
+- One exception (owner decision 2026-12-31): an AI may change pixels with a script of its own,
+  as a step *before* the grade (`prepare_script` / `submit_script`, `lumora.ai.scripted`).
+  Lumora hands the full-size picture to a script on the same computer, adopts only what
+  changed inside a mask, checks and stores it, and never runs the script. It is for repairs,
+  not for colour. No other position in the pipeline without a new owner decision.
 - New capabilities must be registered as tools in a `lumora/agent/tools_*.py` module so the agent and
   MCP clients can use them. Give each a `category` and, where it involves a judgement, a
   `Decision` naming the AI task and its rule fallback; list it in `docs/tools.md`. Tools take

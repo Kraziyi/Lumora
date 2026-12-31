@@ -25,6 +25,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -69,7 +70,8 @@ GONE_MAX = 6  # things ground cleaning took away named in a warning
 EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
 IMPROVE_PROMPT = ("Look at the current state critically and improve it (or keep it if it is "
                   "already good).")
-NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync"]
+NodeKind = Literal["root", "ai", "stage", "variant", "user", "strength", "merge", "sync",
+                   "script"]
 
 
 class Rating(BaseModel):
@@ -312,11 +314,21 @@ def _upgrade(state: SessionState) -> SessionState:
     return state
 
 
+def _find_scripted(state: SessionState, d: Path) -> SessionState:
+    """The stored changes of scripted steps lie beside the session, also after the photo's
+    folder was moved."""
+    for n in state.nodes.values():
+        for st in n.params.scripted:
+            if not Path(st.file).is_file():
+                st.file = str(d / "scripted" / st.id / re.split(r"[\\/]", st.file)[-1])
+    return state
+
+
 def _read_state(p: Path) -> SessionState:
     for attempt in range(20):  # Windows: the file may be mid-replace for a moment
         try:
             state = SessionState.model_validate_json(p.read_text(encoding="utf-8"))
-            return _upgrade(state)
+            return _find_scripted(_upgrade(state), p.parent)
         except PermissionError:
             if attempt == 19:
                 raise
@@ -521,12 +533,27 @@ class EditSession:
                                  "(prepare_review enlarges them). A stain may go; a thing (a "
                                  "board, a pole, a branch) must stay: cut it out with "
                                  "segment_object and subtract it in ground.mask"]
+        if node.params.scripted and node.parent:
+            self._report_stale_scripts(node)
         node.id = f"n{self.state.next_id}"
         self.state.next_id += 1
         if node.parent and not node.changed:
             node.changed = changed_paths(self.node(node.parent).params, node.params)
         self.state.nodes[node.id] = node
         return node
+
+    def _report_stale_scripts(self, node: Node) -> None:
+        """A script worked on the photo as the repairs had left it."""
+        from lumora.ai.scripted import repairs_mark
+
+        before = self.node(node.parent).params
+        stale = [st.id for st in node.params.scripted
+                 if st.made_on and repairs_mark(node.params, st.id) != st.made_on
+                 and repairs_mark(before, st.id) == st.made_on]
+        if stale:
+            node.warnings = [*node.warnings, f"the repairs before scripted step "
+                             f"{', '.join(stale)} changed: look at its place; if it no longer "
+                             "fits, make it anew (prepare_script with step)"]
 
     def _ensure_root(self) -> Node:
         if self.root is not None:
@@ -975,6 +1002,7 @@ class EditSession:
                 or params.protect.skin > 0 or params.protect.feathers > 0
                 or params.light.haze > 0
                 or any(r.mask is not None and named_in(r.mask) for r in params.light.rays)
+                or any(x.mask is not None and named_in(x.mask) for x in params.scripted)
                 or params.deblur.amount > 0 or params.lens.defringe_mask
                 or ((params.ground.clean > 0 or params.ground.debris > 0)
                     and named_in(params.ground.mask))):
@@ -1054,7 +1082,7 @@ class EditSession:
                     update={"components": parts})})
             local.append(la)
         return data, masks, params.model_copy(update={
-            "heal": [], "local": local, "geometry": GeometryParams(),
+            "heal": [], "scripted": [], "local": local, "geometry": GeometryParams(),
             "effects": EffectsParams(), "lens": without_optics(lens),
             "deblur": type(params.deblur)(), "ground": type(params.ground)(),
             "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": [],
@@ -1781,7 +1809,8 @@ class EditSession:
         is measured against."""
         root = self._ensure_root().params
         return self._display(root.model_copy(update={
-            "geometry": params.geometry, "lens": params.lens, "heal": params.heal}), max_side)
+            "geometry": params.geometry, "lens": params.lens, "heal": params.heal,
+            "scripted": params.scripted}), max_side)
 
     def apply_plan_answer(self, answer: Answer, node_id: str, by: str, prompt: str | None,
                           extra: dict[str, Any]) -> dict[str, Any]:

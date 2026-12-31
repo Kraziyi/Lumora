@@ -641,6 +641,19 @@ class HealSpot(BaseModel):
                             "again when those change")
 
 
+class ScriptedStep(BaseModel):
+    """Pixels made outside by an AI's own script (lumora.single.scripted), adopted with
+    submit_script. Applied after every other repair and before the grade."""
+
+    id: str
+    file: str = Field(..., description="The stored change; written by submit_script")
+    strength: float = Field(1.0, ge=0, le=1)
+    mask: str | MaskSpec | None = Field(None, description=(
+        "Show the change only here; null = everywhere it was adopted"))
+    note: str = ""
+    made_on: str = Field("", description="Which repairs the picture held that was handed out")
+
+
 def _mix_base(a: BaseParams, b: BaseParams, mixed: dict, t: float) -> dict:
     """Two camera looks fade into each other; a switch would show as a jump in a timelapse."""
     if a.profile != "camera" or b.profile != "camera":
@@ -691,6 +704,7 @@ class EditParams(BaseModel):
     local: list[LocalAdjustment] = []
     light: LightParams = LightParams()
     heal: list[HealSpot] = []
+    scripted: list[ScriptedStep] = []
     film: FilmParams = FilmParams()
     geometry: GeometryParams = GeometryParams()
     effects: EffectsParams = EffectsParams()
