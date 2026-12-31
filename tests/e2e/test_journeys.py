@@ -812,6 +812,20 @@ def test_j19_one_edit_for_a_scene(cli, tmp_path):
     assert len(result["photos"]) == 3 and Path(result["images"][0]).is_file()
 
 
+def test_j21_film_strips(cli, tmp_path):
+    """Six finished photos become two strips of film, toned as the film named on the edge."""
+    from lumora.core.io import write_preview
+    from tests.synthetic import detail_scene
+
+    files = [write_preview(detail_scene(seed=i), tmp_path / f"p{i}.jpg") for i in range(6)]
+    out = tmp_path / "out" / "strips.jpg"
+    res = cli("filmstrip", *files, "--stock", "rvp", "--stock", "rdp", "--grain", "0.2",
+              "--long-side", "1200", "--out", out).json()
+    assert [(s["edge_text"], len(s["files"])) for s in res["strips"]] == [("RVP 50", 3),
+                                                                          ("RDP III", 3)]
+    assert max(cv2.imread(str(out)).shape) == 1200
+
+
 def test_j20_wide_angle_night(cli, tmp_path):
     """Wide-angle frames of a turning sky: align_sky places every frame on one sky, and the
     stack registers them through the lens because the rigid warp misses the corners (#78)."""

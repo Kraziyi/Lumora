@@ -59,7 +59,11 @@ def parameter_guide() -> str:
     from lumora.single.film import STOCKS
 
     lines.append("hsl bands: " + ", ".join(HSL_BANDS))
-    lines.append("film.stock ids: " + ", ".join(sorted(STOCKS)))
+    lines.append("film.stock ids: " + "; ".join(f"{k} = {v['about']}"
+                                                for k, v in sorted(STOCKS.items())))
+    lines.append("film.grain and film.halation look the same in the preview as in the export "
+                 "seen at that size: grain hardly shows in a small preview, so judge it in an "
+                 "enlarged look (0.2 fine slide film, 0.5 fast film).")
     lines.append("curve points are [input, output] pairs in display (sRGB-encoded) space, "
                  "0..1, monotone; [] means identity.")
     lines.append("Layer controls of a local edit: blend luminosity = change lightness only "

@@ -48,12 +48,12 @@ def export_look_lut(inp: BakeLutInput) -> dict[str, Any]:
     return {"output_path": str(bake_look(inp.params, inp.output_path, inp.size))}
 
 
-@tool("list_film_stocks", "Film simulation ids for FilmParams.stock.", NoInput,
-      category="meta")
-def list_film_stocks(inp: NoInput) -> list[str]:
+@tool("list_film_stocks", "Film simulations for FilmParams.stock: id -> what it looks like.",
+      NoInput, category="meta")
+def list_film_stocks(inp: NoInput) -> dict[str, str]:
     from lumora.single.film import STOCKS
 
-    return sorted(STOCKS)
+    return {k: v["about"] for k, v in sorted(STOCKS.items())}
 
 
 class DustInput(BaseModel):
