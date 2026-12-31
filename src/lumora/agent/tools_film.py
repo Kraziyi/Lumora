@@ -19,16 +19,16 @@ class FilmMeasurementInput(BaseModel):
     path: str = Field(..., description="A lumora.film_measurement/1 JSON file")
 
 
-@tool("check_film_measurement", "Check a film measurement file before sending it in "
-      "(film-data/README.md): is it valid, and how far can each number be trusted, with the "
-      "reasons.", FilmMeasurementInput, category="meta")
+@tool("check_film_measurement", "Grade a film file. Checks a measurement before it is "
+      "sent in (film-data/README.md): is it valid, and how far can each number be trusted, "
+      "with the reasons.", FilmMeasurementInput, category="meta")
 def check_film_measurement(inp: FilmMeasurementInput) -> dict[str, Any]:
     from lumora.filmdata import check_measurement
 
     return check_measurement(Path(inp.path).read_text(encoding="utf-8"))
 
 
-class PrepareFilmAreasInput(BaseModel):
+class PrepareFilmGrainInput(BaseModel):
     include_spec: bool = Field(False, description="Also return full instructions and schema")
     files: list[str] = Field(..., min_length=1, max_length=36,
                              description="Scans of one roll, one per frame, same settings")
@@ -43,14 +43,14 @@ class PrepareFilmAreasInput(BaseModel):
                                      "(or of the clear film base)")
 
 
-@tool("prepare_film_areas", "Start measuring film grain: finds the smoothest areas in the "
+@tool("prepare_film_grain", "Start measuring film grain: finds the smoothest areas in the "
       "scans of one roll and shows them for the AI to judge which hold nothing but grain. "
-      "Then call measure_film_grain. `usable: false` means the scans hold no grain "
-      "(compressed or clipped): stop there.", PrepareFilmAreasInput, category="meta",
+      "Then call submit_film_grain. `usable: false` means the scans hold no grain "
+      "(compressed or clipped): stop there.", PrepareFilmGrainInput, category="meta",
       decision=Decision("Which areas are really smooth (sky, wall) and which are cloud, "
                         "water, skin or cloth.", "film_areas",
                         "areas whose slow variation fits grain; low confidence"))
-def prepare_film_areas(inp: PrepareFilmAreasInput) -> dict[str, Any]:
+def prepare_film_grain(inp: PrepareFilmGrainInput) -> dict[str, Any]:
     from dataclasses import asdict
 
     from lumora.ai import external
@@ -118,8 +118,8 @@ class ScanFacts(BaseModel):
     dust_removal: OnOff = "unknown"
 
 
-class MeasureFilmGrainInput(BaseModel):
-    request: str = Field(..., description="Request folder from prepare_film_areas")
+class SubmitFilmGrainInput(BaseModel):
+    request: str = Field(..., description="Request folder from prepare_film_grain")
     plan: dict[str, Any] | None = Field(None, description="{keep: [area ids], reason}; left "
                                         "out: the rule decides")
     film: FilmInfo
@@ -134,11 +134,11 @@ class MeasureFilmGrainInput(BaseModel):
     output_path: str = Field(..., description="The .json file to write; not overwritten")
 
 
-@tool("measure_film_grain", "Measure the grain of a roll in the chosen areas and write the "
-      "file to send in (lumora.film_measurement/1), with its check. Numbers only: no picture, "
-      "file name or place goes into it.", MeasureFilmGrainInput, category="meta",
+@tool("submit_film_grain", "Film grain. Measures a roll in the chosen areas and writes "
+      "the file to send in (lumora.film_measurement/1), with its check. Numbers only: no picture, "
+      "file name or place goes into it.", SubmitFilmGrainInput, category="meta",
       decision=Decision("Which areas are really smooth.", "film_areas", "rule plan"))
-def measure_film_grain(inp: MeasureFilmGrainInput) -> dict[str, Any]:
+def submit_film_grain(inp: SubmitFilmGrainInput) -> dict[str, Any]:
     import hashlib
 
     import lumora
@@ -203,7 +203,7 @@ def measure_film_grain(inp: MeasureFilmGrainInput) -> dict[str, Any]:
         "measurements": {"grain": {"levels": levels}},
         "provenance": {
             "contributor": inp.contributor, "roll": inp.roll,
-            "tool": f"lumora {lumora.__version__} measure_film_grain/1",
+            "tool": f"lumora {lumora.__version__} submit_film_grain/1",
             "ai_model": inp.ai_model if inp.plan is not None else None,
             "source": "dataset" if inp.source_url else "own", "source_url": inp.source_url,
             "attribution": inp.attribution, "data_licence": "CC0-1.0",

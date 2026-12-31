@@ -127,7 +127,7 @@ def test_the_smooth_area_is_proposed_first_and_the_rule_keeps_only_it(tmp_path):
     from lumora.ai import external
 
     f = write(tmp_path / "a.png", scene())
-    prep = run_tool("prepare_film_areas", {"files": [f], "um_per_px": 10.0})
+    prep = run_tool("prepare_film_grain", {"files": [f], "um_per_px": 10.0})
     task, req, ctx = external.load(prep["request"])
     first = ctx["areas"][0]
     assert first["y"] + first["size"] <= 300
@@ -139,7 +139,7 @@ def test_a_photo_with_its_grain_compressed_away_is_turned_down(tmp_path):
     img = 0.4 + film_grain(600, 800, 10.0, power=2e-3, cloud_um=80, corr=1)  # soft leaves
     img[:300] = 0.55 + np.linspace(0, .05, 800)[None, :, None]
     f = write(tmp_path / "small.jpg", img, 40)
-    got = run_tool("prepare_film_areas", {"files": [f], "um_per_px": 10.0})
+    got = run_tool("prepare_film_grain", {"files": [f], "um_per_px": 10.0})
     assert got["usable"] is False and "No area shows grain" in got["why"]
 
 
@@ -155,24 +155,24 @@ def args(prep, tmp_path, **more):
 
 def test_consent_is_needed_and_nothing_is_overwritten(tmp_path):
     f = write(tmp_path / "a.png", scene())
-    prep = run_tool("prepare_film_areas", {"files": [f], "um_per_px": 10.0})
-    got = run_tool("measure_film_grain", args(prep, tmp_path, rights_confirmed=False))
+    prep = run_tool("prepare_film_grain", {"files": [f], "um_per_px": 10.0})
+    got = run_tool("submit_film_grain", args(prep, tmp_path, rights_confirmed=False))
     assert got["rejected"] and not (tmp_path / "out.json").exists()
     (tmp_path / "out.json").write_text("mine")
     with pytest.raises(ValueError, match="exists"):
-        run_tool("measure_film_grain", args(prep, tmp_path))
+        run_tool("submit_film_grain", args(prep, tmp_path))
     assert (tmp_path / "out.json").read_text() == "mine"
 
 
 def test_two_frames_that_disagree_are_named(tmp_path):
     files = [write(tmp_path / "a.png", scene(0)),
              write(tmp_path / "b.png", 0.55 + 2.5 * (scene(1) - 0.55))]
-    prep = run_tool("prepare_film_areas", {"files": files, "um_per_px": 10.0})
+    prep = run_tool("prepare_film_grain", {"files": files, "um_per_px": 10.0})
     from lumora.ai import external
 
     ctx = external.load(prep["request"])[2]
     keep = [i for i, a in enumerate(ctx["areas"]) if a["y"] + a["size"] <= 300]
-    got = run_tool("measure_film_grain", args(prep, tmp_path, plan={"keep": keep}))
+    got = run_tool("submit_film_grain", args(prep, tmp_path, plan={"keep": keep}))
     assert any("frame 1" in w for w in got["warnings"])
     assert got["grades"]["grain"]["grade"] == "hint"
     text = (tmp_path / "out.json").read_text(encoding="utf-8")

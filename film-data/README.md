@@ -6,7 +6,7 @@ numbers per roll. **Your photos stay on your computer.**
 Design and reasons: [docs/film-data.md](../docs/film-data.md). Films we know:
 [stocks.json](../src/lumora/filmdata/stocks.json).
 
-> **Status:** grain can be measured now (`prepare_film_areas`, `measure_film_grain`). The tool
+> **Status:** grain can be measured now (`prepare_film_grain`, `submit_film_grain`). The tool
 > for tone and colour is being built (#303). Until then do not send tone and colour numbers
 > from a script of your own, they cannot be compared with others'.
 
@@ -48,8 +48,8 @@ digital photos from the same trips, not graded.
 5. **Measure with Lumora's tools only.** Do not correct, round off or fill in numbers. Grain:
 
    ```bash
-   lumora tool run prepare_film_areas '{"files": ["01.tif", "02.tif"]}'
-   lumora tool run measure_film_grain @facts.json
+   lumora tool run prepare_film_grain '{"files": ["01.tif", "02.tif"]}'
+   lumora tool run submit_film_grain @facts.json
    ```
 
    The first answers with pictures of numbered areas and a request folder. `facts.json` holds

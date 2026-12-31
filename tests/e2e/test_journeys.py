@@ -857,7 +857,7 @@ def test_j22_film_scans_become_a_file_to_send(cli, tmp_path):
         img[350:] = 0.3 + 0.2 * np.random.default_rng(i).random((350, 900, 3))  # leaves
         files.append(str(tmp_path / f"secret-name-{i}.png"))
         cv2.imwrite(files[-1], (np.clip(img, 0, 1) * 255).round().astype(np.uint8))
-    prep = cli("tool", "run", "prepare_film_areas",
+    prep = cli("tool", "run", "prepare_film_grain",
                json.dumps({"files": files, "um_per_px": 10.0})).json()
     assert prep["usable"] and len(prep["images"]) == 2
     out = tmp_path / "roll.json"
@@ -868,7 +868,7 @@ def test_j22_film_scans_become_a_file_to_send(cli, tmp_path):
             "scan": {"device": "unknown", "kind": "lab", "resized": False,
                      "sharpening": "unknown", "noise_reduction": "unknown",
                      "auto_correction": "unknown"}}
-    got = cli("tool", "run", "measure_film_grain", json.dumps(args)).json()
+    got = cli("tool", "run", "submit_film_grain", json.dumps(args)).json()
     assert got["ok"] and got["grades"]["grain"]["grade"] == "usable"
     assert got["levels"][0]["frames"] == 2 and got["levels"][0]["frames_agree"] < 1.3
     assert "secret-name" not in out.read_text(encoding="utf-8")
