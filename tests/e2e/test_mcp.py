@@ -60,6 +60,10 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
 
         # an unlisted tool is callable by name, and can be described on demand
         assert "warm-negative" in (await s.call_tool("list_film_stocks", {})).content[0].text
+        grains = _text(await s.call_tool("list_film_grains", {}))
+        assert grains["nph-400"]["basis"] == "measured" and grains["nph-400"]["source"]
+        film = _text(await s.call_tool("guide", {"query": "雪地做成胶片感"}))
+        assert {"look/film", "landscape/snow"} <= set(film["ids"])
         info = _text(await s.call_tool("list_tools", {"names": ["detect_meteors"]}))
         assert info[0]["input_schema"] == REGISTRY["detect_meteors"].input_model.model_json_schema()
         bad = await s.call_tool("detect_meteor", {})
@@ -82,9 +86,12 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         print("J2: prepared")
         assert any(c.type == "image" for c in prep.content)  # the agent sees the preview
         sub = _text(await s.call_tool("submit_edit", {
-            "request": req, "plan": plan_answer({"tone": {"contrast": 0.3}}),
+            "request": req, "plan": plan_answer({
+                "tone": {"contrast": 0.3},
+                "film": {"grain": 0.75, "grain_film": "nph-400", "softness": 0.6}}),
             "decided_by": "claude-code"}))
         assert sub["head"] == "n1"
+        assert "film" not in json.dumps(sub.get("warnings", []))
         print("J2: submitted")
         # portrait close-ups and blemishes say why they are empty on a photo without faces
         bl = _text(await s.call_tool("detect_blemishes", {"input_path": str(photo)}))
