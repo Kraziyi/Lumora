@@ -128,3 +128,16 @@ def test_the_tools_tell_the_ai_to_look_at_the_masks():
     from lumora.ai.prompts import portrait_guide
 
     assert "view: 'masks'" in portrait_guide()
+
+
+def test_a_kept_mark_shows_at_its_own_place_in_the_mask_view(shot):
+    s, truth = shot
+    lm = truth["landmarks"]
+    x, y = lm["nose"][0] - 0.065, lm["nose"][1] + 0.02
+    before, _ = _mask_view(s)
+    s.tweak({"retouch.keep_marks": [[x, y, 0.012]]}, lock=False)
+    after, _ = _mask_view(s)
+    x0, y0, x1, y1 = _box(s)
+    px = int((x - x0) / (x1 - x0) * after.shape[1]), int((y - y0) / (y1 - y0) * after.shape[0])
+    at = np.s_[px[1] - 2:px[1] + 3, px[0] - 2:px[0] + 3]
+    assert _red(before)[at].mean() > 25 and _red(after)[at].mean() < 0.5 * _red(before)[at].mean()
