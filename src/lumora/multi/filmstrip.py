@@ -32,8 +32,12 @@ FRAMES: dict[str, tuple[float, float, float]] = {  # width, height, advance alon
 END = 5.0  # film that runs on beyond the first and the last picture
 GAP, MARGIN = 4.0, 4.0
 SIGNATURE_H, SIGNATURE_ROOM = 4.0, {False: 5.2, True: 8.0}  # by upright: added below
-BASE = (15, 13, 11)  # unexposed slide film in a scan, sRGB 0..255; prints of negatives alike
-TABLE = (252, 252, 251)  # the light behind the film
+TABLE = (251, 252, 252)  # the light behind the film, sRGB 0..255
+# On a light table no part of the film is black: light from the holes and from beside the film
+# spills over it. Share of the light that lands beside it, and how far (sigma, mm), fitted to
+# the fall from the edge of a strip inwards in a photo of Velvia 50 on a light panel.
+SPILL = ((0.065, 0.8), (0.032, 2.2), (0.012, 5.0))
+SPILL_ON_PICTURE = 0.35  # the pictures are what one looks at: they keep their shadows
 PRINT_BLUR = 0.032  # mm
 
 
@@ -59,6 +63,7 @@ class EdgeFilm(BaseModel):
     code: tuple[int, int] | None = Field(None, description="DX number, for the bar code")
     emulsion: str = ""
     lines: tuple[Lines, ...] = ()
+    base: str = Field("", pattern="^(#[0-9a-f]{6})?$", description="Where it differs: Edge.base")
     look: str = Field("", description="Film of the film library whose measured colour fits; "
                                       "without it the film's own, if the library has it")
     stock: str = Field("", description="Look by eye (film_stock), where none is measured")
@@ -98,6 +103,8 @@ class Edge(Entry):
     """How a printer of film sets the edge; `films` share it."""
 
     colour: str = Field(pattern="^#[0-9a-f]{6}$", description="Of the print in a positive")
+    base: str = Field("#14130f", pattern="^#[0-9a-f]{6}$", description=(
+        "Unexposed film as the eye sees it on a light table, away from holes and edges"))
     anchor: float = Field(description="Holes from a frame's first hole to its number")
     lamp_mm: float = Field(0, description="Letters made of lamps this size; 0 = smooth")
     code_module_mm: float = 0.405
@@ -220,7 +227,9 @@ class _Film:
         self.hole0 = END + (width - 7 * PERF_PITCH - PERF_W) / 2 + self.phase
         # a stream of its own: the strip is the same at every size
         noise = np.random.default_rng(1).normal(0, 0.10, self.size).astype(np.float32)
-        self.img = _colour(BASE) * (1 + cv2.GaussianBlur(noise, (0, 0), 0.7)[..., None])
+        self.base = _colour(self.print.base or edge.base)
+        self.veil = np.ones(self.size, np.float32)  # how much spilled light shows
+        self.img = self.base * (1 + cv2.GaussianBlur(noise, (0, 0), 0.7)[..., None])
 
     def block(self, mask: np.ndarray, x: float, y: float, w: float, h: float) -> None:
         """A rectangle on `mask` with exact coverage at its sides."""
@@ -377,8 +386,10 @@ class _Film:
         t = t * t * (3 - 2 * t)
         x0, y0 = round(x * px), round(y * px)
         part = self.img[y0:y0 + h, x0:x0 + w]
-        pic = np.maximum(pic[:part.shape[0], :part.shape[1]], 0.6 * _colour(BASE))
-        part += (pic - part) * t[:part.shape[0], :part.shape[1]]
+        t = t[:part.shape[0], :part.shape[1]]
+        pic = np.maximum(pic[:part.shape[0], :part.shape[1]], 0.6 * self.base)
+        part += (pic - part) * t
+        self.veil[y0:y0 + h, x0:x0 + w] -= (1 - SPILL_ON_PICTURE) * t[..., 0]
 
     def holes(self, light: np.ndarray) -> None:
         """The light behind the film through its holes."""
@@ -402,10 +413,9 @@ class _Film:
                     d = d + size * px * np.cos(i * turn + at)
                 nick, side, up, long = self.rng.uniform(0, 1, 4)
                 if nick < 0.08:
-                    out = np.abs(gx0 * (1 if side < 0.5 else -1) - PERF_W / 2 * px) - 0.06 * px
-                    tall = np.abs(gy0 - (up - 0.5) * 1.2 * px) - (0.1 + 0.3 * long) * px
-                    d = np.minimum(d, np.maximum(out, tall) + 0.5)
-                a = np.clip(0.5 - d / max(1.0, 0.025 * px), 0, 1).astype(np.float32)
+                    along = (gy0 / px - (up - 0.5) * 1.2) / (0.05 + 0.1 * long)
+                    d = d - 0.05 * px * np.exp(-along ** 2) * (gx0 * (side - 0.5) > 0)
+                a = np.clip(0.5 - d / max(1.0, 0.045 * px), 0, 1).astype(np.float32)
                 p, q = max(0, -x0), min(n, self.size[1] - x0)
                 if q > p:
                     part = self.img[y0:y0 + m, x0 + p:x0 + q]
@@ -415,6 +425,23 @@ class _Film:
 def picture_size(px: float, frame: str) -> tuple[int, int]:
     """Width and height in pixels of a picture on the film (along, across)."""
     return round(FRAMES[frame][0] * px), round(FRAMES[frame][1] * px)
+
+
+def _spill(sheet: np.ndarray, veil: np.ndarray, px: float) -> None:
+    """Adds the light that spills over the film from all that is bright round it."""
+    small = max(1, int(px * SPILL[0][1] / 3))  # its blur is wide: a small copy will do
+    h, w = sheet.shape[:2]
+    tiny = cv2.resize(np.clip(sheet, 0, 1), (max(1, w // small), max(1, h // small)),
+                      interpolation=cv2.INTER_AREA)
+    light = sum(k * cv2.GaussianBlur(tiny, (0, 0), s * px * tiny.shape[1] / w,
+                                     borderType=cv2.BORDER_REPLICATE) for k, s in SPILL)
+    for y in range(0, h, 512):  # strip by strip: the sheet may be large
+        rows = np.arange(y, min(y + 512, h), dtype=np.float32)
+        at = np.meshgrid((np.arange(w, dtype=np.float32) + 0.5) * tiny.shape[1] / w - 0.5,
+                         (rows + 0.5) * tiny.shape[0] / h - 0.5)
+        part = sheet[y:y + 512]
+        more = cv2.remap(light, *at, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        part += more * veil[y:y + 512, :, None] * np.clip(1 - part, 0, 1)
 
 
 def draw_sheet(strips: Sequence[tuple[str, Edge, Sequence[np.ndarray]]], px: float,
@@ -434,21 +461,23 @@ def draw_sheet(strips: Sequence[tuple[str, Edge, Sequence[np.ndarray]]], px: flo
         for i, pic in enumerate(pictures):
             s.picture(i, np.rot90(pic) if upright else pic)
         s.holes(light)
-        done.append(np.rot90(s.img, -1) if upright else s.img)
+        done.append(tuple(np.rot90(a, -1) if upright else a for a in (s.img, s.veil)))
         number += -(-len(pictures) // per_slot)
     gap, margin = round(GAP * px), round(MARGIN * px)
     axis = 1 if upright else 0
-    across = sum(s.shape[axis] for s in done) + gap * (len(done) - 1) + 2 * margin
-    along = done[0].shape[1 - axis]
+    across = sum(s.shape[axis] for s, _ in done) + gap * (len(done) - 1) + 2 * margin
+    along = done[0][0].shape[1 - axis]
     below = round(SIGNATURE_ROOM[upright] * px) if signature is not None else 0
     size = (along + below, across) if upright else (across + below, along)
     sheet = np.empty((*size, 3), np.float32)
     sheet[:] = light
+    veil = np.zeros(size, np.float32)
     at = margin
-    for s in done:
+    for s, film_veil in done:
         where = np.s_[:along, at:at + s.shape[1]] if upright else np.s_[at:at + s.shape[0]]
-        sheet[where] = s
+        sheet[where], veil[where] = s, film_veil
         at += s.shape[axis] + gap
+    _spill(sheet, veil, px)
     if signature is not None:
         _sign(sheet, signature, px, upright)
     return sheet

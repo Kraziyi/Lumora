@@ -5,7 +5,9 @@ source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConver
 licence = "MIT, Copyright (c) 2025 lex"
 confidence = "medium"
 
-colour = "#d6a531"
+colour = "#f2cb3c"
+# Provia 100F and Velvia 50 on light panels, far from any opening (photos by Blue Moon Camera)
+base = "#0f1930"
 anchor = 0.65
 lamp_mm = 0.13  # read off a Provia 100F scan: the letters are steps of this size
 
@@ -23,12 +25,14 @@ other_name_on = "even"
 look = "fujifilm-rdp"
 
 [films.fujifilm-velvia-50]
+base = "#0b1214"
 name = "FUJI RVP50"
 grain = "fujifilm-rdp"
 anchor = 0.1
 stock = "rvp"
 
 [films.fujifilm-velvia-100]
+base = "#0b1214"
 name = "FUJI RVP100"
 grain = "fujifilm-rdp"
 anchor = 0.1

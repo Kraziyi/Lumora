@@ -6,6 +6,8 @@ licence = "MIT, Copyright (c) 2025 lex"
 confidence = "medium"
 
 colour = "#efd9a4"
+# E100 on a light panel (photo by dekuNukem, traffic-cone-film-scanning)
+base = "#131a2a"
 anchor = 1.35
 
 [films.kodak-ektachrome-e100]

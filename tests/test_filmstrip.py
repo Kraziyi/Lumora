@@ -53,7 +53,7 @@ def test_wide_photos_join_into_one_level_strip(photos, tmp_path):
         got = img[int(top + fs.FILM_H / 2 * px), int(x)].astype(int)
         assert np.abs(got - cv2.imread(f)[0, 0]).max() <= 2
     # dark film between the pictures, no wider than on real film
-    line = img[int(top + fs.FILM_H / 2 * px)].max(-1) < 30
+    line = img[int(top + fs.FILM_H / 2 * px)].max(-1) < 60  # no picture is below 120
     edges = np.flatnonzero(np.diff(line.astype(int)))
     gaps = np.diff(edges)[1::2] / px
     assert len(gaps) == 3 and (1 < gaps).all() and (gaps < 2.4).all()
@@ -63,6 +63,32 @@ def test_wide_photos_join_into_one_level_strip(photos, tmp_path):
     starts = np.flatnonzero(np.diff(holes.astype(int)) == 1) / px
     assert np.allclose(np.diff(starts), fs.PERF_PITCH, atol=2 / px)
     assert len(starts) >= 8 * 4
+
+
+def test_film_on_a_light_table_is_never_flat_black(photos, tmp_path):
+    """Light from the holes and the table spills over the film; it is darkest far from both."""
+    _, img = _strips(photos, tmp_path, strength=0)
+    px = img.shape[1] / fs.strip_length(4)
+    gap = (_middles(4, px)[0] + _middles(4, px)[1]) / 2
+    row = int((fs.MARGIN + fs.PERF_EDGE + fs.PERF_H / 2) * px)
+    line = img[row].astype(int).max(-1)
+    between = np.array([line[max(0, int(x - .3 * px)):int(x + .3 * px)].min()
+                        for x in np.arange(5, 150, fs.PERF_PITCH / 8) * px])
+    between = between[between < 200]  # leaves the holes out
+    deep = img[int((fs.MARGIN + fs.FILM_H / 2) * px), int(gap)].astype(int)
+    assert 10 <= deep.max() < np.median(between) < 90
+    assert line.max() > 245  # and the holes stay open, at their full size
+    width = np.diff(np.flatnonzero(np.diff((line > 150).astype(int))))
+    assert abs(np.median(width[width < 2.4 * px]) / px - fs.PERF_W) < 0.12
+
+
+def test_each_film_has_its_own_base(photos, tmp_path):
+    """Provia's unexposed film is navy on a light panel, Velvia 50's nearly neutral."""
+    px = 1800 / fs.strip_length(4)
+    at = np.s_[int((fs.MARGIN + fs.FILM_H / 2) * px), int(1 * px)]
+    provia, velvia = (_strips(photos, tmp_path, films=[f])[1][at].astype(int)
+                      for f in ("RDP III", "RVP 50"))
+    assert provia[0] - provia[2] > 20 and velvia[0] - velvia[2] < 16
 
 
 def test_upright_photos_join_into_a_strip_that_runs_down(tmp_path):
