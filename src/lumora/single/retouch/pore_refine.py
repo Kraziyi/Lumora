@@ -33,9 +33,15 @@ import cv2
 import numpy as np
 
 from lumora.core.color import luminance
-from lumora.single.dodge_burn import _range_blur, face_size_px, outline_of, sharp_guide
 from lumora.single.filters import coord_noise, current_region
-from lumora.single.skin_refine import _pblur, _region_strength, refine_skin
+from lumora.single.retouch.face import _range_blur, face_size_px, outline_of, sharp_guide
+from lumora.single.retouch.skin_refine import (
+    _pblur,
+    _region_strength,
+    refine_halo,
+    refine_skin,
+)
+from lumora.single.retouch.step import RetouchStep
 
 KEEP = 0.0008  # of the face size (at least 1 px): finer is the skin's fine grain, kept
 PORE = 0.008  # ... the pore band's upper end (a coarse pore, a glint of glare)
@@ -115,3 +121,11 @@ def apply_pore_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None, amou
     # the colour step leaves the light as set
     out *= (luminance(img) * np.exp2(ev) / np.maximum(luminance(out), 1e-9))[..., None]
     return out.astype(np.float32)
+
+
+STEP = RetouchStep(
+    strengths=("pore_refine", "skin_grain"), options=("pore_refine_regions",),
+    needs=("skin", "face"),
+    apply=lambda img, masks, r: apply_pore_refine(img, masks, r.pore_refine, r.skin_grain,
+                                                  r.pore_refine_regions),
+    halo=lambda r, masks, h, w: max(pore_halo(masks, w), refine_halo(masks, w)))

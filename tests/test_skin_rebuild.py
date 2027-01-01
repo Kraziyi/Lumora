@@ -174,7 +174,7 @@ def test_a_model_marks_areas_through_the_plan():
 def test_coverage_says_how_much_of_an_area_is_on_the_skin():
     """e0e73: the fitted brow band ran across the temple and cut the skin there out of
     the skin mask, so the rebuild left the bumps without a word."""
-    from lumora.single.skin_rebuild import ON_SKIN, rebuild_coverage
+    from lumora.single.retouch.skin_rebuild import ON_SKIN, rebuild_coverage
 
     img, _, truth, masks, (cx, cy, r), _ = _scene()
     lm = truth["landmarks"]
