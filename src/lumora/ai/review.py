@@ -352,7 +352,7 @@ def _close_look(before: np.ndarray, after: np.ndarray, at: tuple[float, float]) 
 def build_review_request(session, node_id: str | None = None, prompt: str | None = None
                          ) -> ReviewRequest:
     from lumora.ai.plan import flatten
-    from lumora.ai.session import _side_by_side
+    from lumora.ai.session import ground_removed, side_by_side
     from lumora.core.frames import downscale, encode_jpeg
 
     n = session.node(node_id)
@@ -362,7 +362,7 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
     left = cam if cam is not None else downscale(start, PAIR)
     got = session.measure(n.id)
     # first what is gone for good: no number of the edit shows it
-    places = [(at, "removed") for at in session.ground_removed(n.params)[:GONE_LOOKS]]
+    places = [(at, "removed") for at in ground_removed(session, n.params)[:GONE_LOOKS]]
     places += _places(start, after)
     big = [session.start_view(n.params, CLOSE_FROM), session.display(n.params, CLOSE_FROM)
            ] if places else []
@@ -379,7 +379,7 @@ def build_review_request(session, node_id: str | None = None, prompt: str | None
         healed=len(n.params.heal) if faces else 0, prompt=prompt,
         habits=habits_text(session.habits(n.id)),
         finish=session.finish(n.id), light_design=session.light_design(n.id),
-        thumbnails=[encode_jpeg(_side_by_side([left, downscale(after, PAIR)])),
+        thumbnails=[encode_jpeg(side_by_side([left, downscale(after, PAIR)])),
                     encode_jpeg(after)] + [_close_look(*big, at) for at, _ in places]
         + faces)
 

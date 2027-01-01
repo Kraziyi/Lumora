@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 import pytest
 
-from lumora.ai.session import EditSession, SessionState, _upgrade
+from lumora.ai.session import EditSession, SessionState
+from lumora.ai.session.session import _upgrade
 from lumora.core.color import luminance, rgb_to_lab, srgb_to_work, work_to_srgb
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.core.params import (
