@@ -1,0 +1,355 @@
+{
+ "format": "lumora.film_version/1",
+ "name": {
+  "scene": "ferry-harbor",
+  "light": "clear-afternoon",
+  "scanner": null
+ },
+ "film": {
+  "id": null,
+  "identity": "unknown",
+  "edge_text": null,
+  "format": "135",
+  "process": "unknown",
+  "exposure_index": null,
+  "push_pull": null,
+  "expired_years": null
+ },
+ "capture": {
+  "camera": null,
+  "lens": null,
+  "filter": null
+ },
+ "scan": {
+  "device": "unknown",
+  "kind": "lab",
+  "software": null,
+  "route": "positive",
+  "encoding": "unknown",
+  "density_zero": null,
+  "bits": 8,
+  "file": "jpeg",
+  "um_per_px": 18.6432,
+  "resized": false,
+  "sharpening": "unknown",
+  "noise_reduction": "unknown",
+  "auto_correction": "unknown",
+  "edited": "unknown",
+  "dust_removal": "unknown",
+  "repeat_scans": 1
+ },
+ "sources": [
+  "00c6040dde10d19762e0baff44f311048a712480124fc33cd02066f979c99875",
+  "971580ba518ba64b610fd873204e4ab9aa4323249e1ae8e2576fc80f679f2b2c",
+  "a7cfc5e0d786b4f7a7b3664393670d7bd0be6358bf0e0c147a036f5b2a110326",
+  "1befb934e038e4d147075230eb101f3e34efedf487c47de0a447d9699bdc34cb",
+  "ebb781d060e31e7fda44ca46849387e556933ccd0ef187a8e67c2a72ee228c39",
+  "7b0f3b984efa913de042fe29c0d00dd012332b687483f0be07685e9fa40c28a7"
+ ],
+ "measurements": {
+  "look": {
+   "photos": [
+    {
+     "frame": 0,
+     "medium": "film",
+     "light": "sun",
+     "tones": [
+      10.3,
+      10.8,
+      11.3,
+      11.9,
+      59.1,
+      78.8,
+      87.8,
+      89.4,
+      92.2
+     ],
+     "darkest": [
+      10.3,
+      -2.1,
+      0.1
+     ],
+     "lightest": [
+      90.6,
+      0.6,
+      -9.9
+     ],
+     "chroma": 12.4,
+     "things": []
+    },
+    {
+     "frame": 1,
+     "medium": "film",
+     "light": "low-sun",
+     "tones": [
+      2.2,
+      3.2,
+      13.6,
+      32.5,
+      49.9,
+      72.1,
+      77.9,
+      83.6,
+      86.1
+     ],
+     "darkest": [
+      2.6,
+      0.0,
+      0.8
+     ],
+     "lightest": [
+      85.1,
+      8.5,
+      3.1
+     ],
+     "chroma": 21.0,
+     "things": [
+      {
+       "kind": "concrete",
+       "lab": [
+        38.1,
+        -0.8,
+        0.3
+       ],
+       "box": [
+        0.86,
+        0.8,
+        0.97,
+        0.86
+       ]
+      }
+     ]
+    },
+    {
+     "frame": 2,
+     "medium": "film",
+     "light": "sun",
+     "tones": [
+      2.5,
+      8.6,
+      24.5,
+      34.3,
+      53.2,
+      59.4,
+      64.6,
+      84.0,
+      86.4
+     ],
+     "darkest": [
+      3.7,
+      -0.2,
+      -1.1
+     ],
+     "lightest": [
+      85.8,
+      6.2,
+      -3.1
+     ],
+     "chroma": 19.6,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [
+        59.3,
+        3.6,
+        -31.2
+       ],
+       "box": [
+        0.03,
+        0.05,
+        0.35,
+        0.3
+       ]
+      },
+      {
+       "kind": "water",
+       "lab": [
+        34.6,
+        -1.0,
+        -23.4
+       ],
+       "box": [
+        0.03,
+        0.68,
+        0.28,
+        0.95
+       ]
+      }
+     ]
+    },
+    {
+     "frame": 3,
+     "medium": "film",
+     "light": "overcast",
+     "tones": [
+      11.7,
+      26.3,
+      48.8,
+      67.4,
+      83.7,
+      92.7,
+      93.7,
+      93.7,
+      93.7
+     ],
+     "darkest": [
+      18.9,
+      2.6,
+      -6.7
+     ],
+     "lightest": [
+      93.7,
+      1.5,
+      0.0
+     ],
+     "chroma": 9.3,
+     "things": [
+      {
+       "kind": "cloud",
+       "lab": [
+        93.4,
+        1.5,
+        0.0
+       ],
+       "box": [
+        0.05,
+        0.05,
+        0.4,
+        0.25
+       ]
+      }
+     ]
+    },
+    {
+     "frame": 4,
+     "medium": "film",
+     "light": "indoor",
+     "tones": [
+      1.3,
+      1.7,
+      1.9,
+      2.2,
+      28.5,
+      56.3,
+      74.2,
+      78.4,
+      89.1
+     ],
+     "darkest": [
+      1.4,
+      0.0,
+      0.0
+     ],
+     "lightest": [
+      83.8,
+      4.5,
+      -2.6
+     ],
+     "chroma": 11.4,
+     "things": []
+    },
+    {
+     "frame": 5,
+     "medium": "film",
+     "light": "sun",
+     "tones": [
+      2.4,
+      3.0,
+      12.5,
+      36.0,
+      49.7,
+      55.9,
+      70.0,
+      81.1,
+      82.4
+     ],
+     "darkest": [
+      2.8,
+      0.0,
+      -1.6
+     ],
+     "lightest": [
+      81.8,
+      9.9,
+      -3.4
+     ],
+     "chroma": 22.0,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [
+        55.7,
+        4.5,
+        -31.6
+       ],
+       "box": [
+        0.05,
+        0.15,
+        0.35,
+        0.35
+       ]
+      },
+      {
+       "kind": "water",
+       "lab": [
+        35.5,
+        0.9,
+        -26.1
+       ],
+       "box": [
+        0.03,
+        0.62,
+        0.22,
+        0.82
+       ]
+      },
+      {
+       "kind": "white-paint",
+       "lab": [
+        80.5,
+        7.5,
+        -6.7
+       ],
+       "box": [
+        0.07,
+        0.94,
+        0.2,
+        0.965
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "grain": null,
+  "halation": null
+ },
+ "about": {
+  "summary": "Calm, slightly violet blue sky and deep navy water; light greys and whites lean to pink while dark greys stay neutral; deep blacks, whites that stop short of paper white.",
+  "scenes": "A harbour and skyline from a ferry, people on deck and by the window, a wall in evening sun",
+  "light": "Mostly clear sun, one photo each in low sun, under a pale sky and indoors",
+  "cast": "magenta",
+  "contrast": "strong",
+  "colour": "natural",
+  "grain": "unknown"
+ },
+ "confidence": {
+  "look": {
+   "value": 0.3,
+   "why": "Six recompressed photos of a film nobody could name, taken to be one roll by their running numbers. Only three greys: a pavement in the shade, a pale sky and a painted rail. Sky and water seen through windows were left out. One photo is clearly overexposed."
+  }
+ },
+ "replaces": null,
+ "provenance": {
+  "contributor": null,
+  "tool": "lumora 0.0.1 submit_film_look/1",
+  "ai_model": "claude-opus-5-6",
+  "source": "own",
+  "source_url": null,
+  "attribution": null,
+  "data_licence": "CC0-1.0",
+  "rights_confirmed": true,
+  "measured_on": "2027-01-01"
+ },
+ "notes": null
+}
