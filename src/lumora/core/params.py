@@ -574,6 +574,12 @@ class FilmParams(BaseModel):
         "lab scan"))
     grain_film: str = Field("gold-400", description=(
         "Whose grain: a film or a version (film/version) from list_film_grains"))
+    look_film: str | None = Field(None, description=(
+        "Whose tone and colour: a film or a version (film/version) of the film library that has "
+        "`look`. One roll as its scan shows it, not the film in general. `strength` applies"))
+    look_cast: float = Field(1.0, ge=0, le=1, description=(
+        "How much of look_film's cast greys take on. It comes from film, scan and light "
+        "together: 1 = greys as in those scans, 0 = greys stay as they are"))
     halation: float = Field(0.0, ge=0, le=1, description="Red glow round bright lights")
     softness: float = Field(0.0, ge=0, le=1, description=(
         "Takes the hard digital edge off, like film and its scanner do. 1 = a 35 mm lab scan. "

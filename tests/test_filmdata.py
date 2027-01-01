@@ -330,7 +330,7 @@ def test_the_edit_names_the_version_it_used(own):
 def test_the_model_reads_what_versions_look_like(own):
     from lumora.ai.prompts import parameter_guide
 
-    assert "film library" not in parameter_guide()
+    assert "film library, each" not in parameter_guide()
     key = own("roll")
-    line = next(x for x in parameter_guide().splitlines() if "film library" in x)
+    line = next(x for x in parameter_guide().splitlines() if "film library, each" in x)
     assert key in line and FULL["about"]["summary"] in line

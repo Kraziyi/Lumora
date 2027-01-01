@@ -855,7 +855,7 @@ def test_j22_film_scans_become_a_version_that_photos_can_use(cli, tmp_path, monk
     monkeypatch.setenv("LUMORA_FILMS", str(tmp_path / "films"))
     files = []
     for i in range(2):
-        img = 0.55 + film_grain(700, 900, 10.0, seed=i)
+        img = 0.55 + film_grain(700, 900, 10.0, seed=i) + (0.04, 0, 0.02)  # a wall
         img[350:] = 0.3 + 0.2 * np.random.default_rng(i).random((350, 900, 3))  # leaves
         files.append(str(tmp_path / f"secret-name-{i}.png"))
         cv2.imwrite(files[-1], (np.clip(img, 0, 1) * 255).round().astype(np.uint8))
@@ -866,7 +866,7 @@ def test_j22_film_scans_become_a_version_that_photos_can_use(cli, tmp_path, monk
 
     task, req, _ = external.load(prep["request"])
     keep = task.fallback(req).keep
-    args = {"request": prep["request"], "rights_confirmed": True,
+    args = {"request": prep["request"],
             "plan": {"keep": keep, "reason": "Even wall in both frames.", "confidence": 0.6,
                      "name": {"scene": "forest-path", "light": "overcast"},
                      "about": {"summary": "Fine grain."}},
@@ -887,6 +887,21 @@ def test_j22_film_scans_become_a_version_that_photos_can_use(cli, tmp_path, monk
             "input_path": str(tmp_path / "photo.png"), "output_path": str(path),
             "params": {"film": {"grain": amount, "grain_film": found["library"][0]["id"]}}}))
     assert cv2.imread(str(grainy)).std() > cv2.imread(str(plain)).std() + 0.5
+
+    prep = cli("tool", "run", "prepare_film_look",
+               json.dumps({"files": files, "um_per_px": 10.0})).json()
+    seen = [{"photo": i, "light": "overcast",
+             "things": [{"kind": "concrete", "box": [0.1, 0.1, 0.5, 0.4]}]} for i in range(2)]
+    look = cli("tool", "run", "submit_film_look", json.dumps({
+        "request": prep["request"], "add_to": got["id"],
+        "plan": {"photos": seen, "reason": "One wall.", "confidence": 0.3}})).json()
+    assert look["ok"] and look["id"] == got["id"] and look["reads"]["greys"] == 2
+    tinted = tmp_path / "tinted.png"
+    cli("tool", "run", "render_image", json.dumps({
+        "input_path": str(tmp_path / "photo.png"), "output_path": str(tinted),
+        "params": {"film": {"look_film": look["id"]}}}))
+    blue, green, red = cv2.imread(str(tinted)).mean((0, 1))
+    assert red > green + 3 and blue > green  # the wall's pink cast, on a grey photo
 
     doc = json.loads(out.read_text(encoding="utf-8"))
     doc["confidence"]["grain"]["value"] = 0.99
