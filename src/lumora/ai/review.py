@@ -411,7 +411,7 @@ def prepare_review(image, prompt: str | None = None, node: str | None = None) ->
     from lumora.ai.session import EditSession
 
     s = EditSession.open(image)
-    s._ensure_root()
+    s.ensure_root()
     n = s.node(node)
     return external.prepare(REVIEW_TASK, build_review_request(s, n.id, prompt),
                             s.dir_for(s.image) / "requests",
@@ -436,7 +436,7 @@ def auto_review(image, prompt: str | None = None, provider: str | None = None,
     from lumora.ai.task import run_task
 
     s = EditSession.open(image)
-    s._ensure_root()
+    s.ensure_root()
     n = s.node(node)
     req = build_review_request(s, n.id, prompt)
     if provider is None:

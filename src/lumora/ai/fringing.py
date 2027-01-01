@@ -179,7 +179,7 @@ def prepare_defringe(image, prompt: str | None = None) -> Path:
     from lumora.ai.session import EditSession
 
     s = EditSession.open(image)
-    head = s._ensure_root() and s.node()
+    head = s.ensure_root() and s.node()
     return external.prepare(FRINGING_TASK, _build(s, head, prompt),
                             s.dir_for(s.image) / "requests",
                             context={"image": str(s.image), "node": head.id})
@@ -208,7 +208,7 @@ def auto_defringe(image, prompt: str | None = None, provider: str | None = None,
     from lumora.ai.task import run_task
 
     s = EditSession.open(image)
-    head = s._ensure_root() and s.node()
+    head = s.ensure_root() and s.node()
     req = _build(s, head, prompt)
     if plan is not None:
         p, by = FRINGING_TASK.parse(req, json.dumps(plan)), decided_by

@@ -39,7 +39,7 @@ def _mask(layer) -> np.ndarray:
 def edited(tmp_path, params: dict):
     src = write_linear_tiff(landscape_scene()[0], tmp_path / "lake.tif")
     s = EditSession.open(src)
-    s._ensure_root()
+    s.ensure_root()
     s.add_node("user", params=EditParams.model_validate(params), by="user")
     s.save()
     return src, s
@@ -66,7 +66,7 @@ def test_the_stack_is_the_finished_picture(tmp_path, extra):
     from lumora.single.render import render
 
     p = s.current()
-    want = encode_display(render(load(src).data, p, masks=s._masks_for(p), device="cpu"),
+    want = encode_display(render(load(src).data, p, masks=s.masks_for(p), device="cpu"),
                           np.uint16) / 65535
     np.testing.assert_allclose(psd.numpy()[..., :3], want, atol=2 / 65535)  # flattened picture
     diff = np.abs(stack(r["output"]) - want)

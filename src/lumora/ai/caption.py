@@ -80,7 +80,7 @@ CAPTION_TASK = register_task(CaptionTask())
 # ---- edit session ---------------------------------------------------------------------------
 
 def _build(session, prompt: str | None) -> CaptionRequest:
-    session._ensure_root()
+    session.ensure_root()
     when = (session.frame().exif or {}).get("captured_at")
     return CaptionRequest(captured=str(when)[:16] if when else None,
                           current=session.state.caption, prompt=prompt,

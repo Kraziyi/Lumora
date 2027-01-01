@@ -37,3 +37,11 @@ def test_no_import_of_a_layer_above(part):
            for p in SRC.rglob("*.py") if _part(p) == part
            for line, to in _imports(p) if to in forbidden]
     assert bad == []
+
+
+def test_the_edit_session_stays_in_readable_files():
+    """One file used to hold all of it (2047 lines); an AI has to read a file to change it."""
+    sizes = {p.name: len(p.read_text(encoding="utf-8").splitlines())
+             for p in (SRC / "ai" / "session").glob("*.py")}
+    assert {"session.py", "history.py", "photo.py", "views.py", "turn.py"} <= set(sizes)
+    assert {k: v for k, v in sizes.items() if v > 600} == {}

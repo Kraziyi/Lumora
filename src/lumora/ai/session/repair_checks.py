@@ -14,7 +14,8 @@ import numpy as np
 from lumora.core.params import EditParams
 
 if TYPE_CHECKING:
-    from lumora.ai.session.session import EditSession, Node
+    from lumora.ai.session.history import Node
+    from lumora.ai.session.session import EditSession
 
 GONE_MAX = 6  # things ground cleaning took away named in a warning
 EDGE_LOOK_MAX = 16  # heals and rebuild areas on an edge of light named for a closer look
@@ -304,7 +305,7 @@ def ground_removed(s: EditSession, params: EditParams) -> list[tuple[float, floa
     if not g.clean and not g.debris:
         return []
     img = np.asarray(s.frame().data, np.float32)
-    masks = s._masks_for(params) or {}
+    masks = s.masks_for(params) or {}
     if any(k not in masks for k in named_in(g.mask)):
         return []
     boxes = removed(img, rasterize(g.mask, img, masks), g.clean, g.debris)

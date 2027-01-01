@@ -86,7 +86,7 @@ def find_scenes(paths: list[Path], given: list[list[int]] | None = None
 
 def signature(session: EditSession, params: EditParams) -> np.ndarray:
     """Median display luminance and the red/green and blue/green ratios of the mean."""
-    display = session._display(params, SIDE)
+    display = session.display(params, SIDE)
     r, g, b = np.maximum(display.mean(axis=(0, 1), dtype=np.float64), 1e-5)
     return np.array([np.median(luminance_srgb(display)), np.log(r / g), np.log(b / g)])
 
@@ -191,7 +191,7 @@ def _apply(paths: list[Path], answers: list) -> dict[str, Any]:
     photos, thumbs = [], []
     for i, path in enumerate(paths):
         session = EditSession.open(path)
-        display = session._display(session.current(), SIDE)
+        display = session.display(session.current(), SIDE)
         tone = tone_metrics(display)
         photos.append({"index": i, "p50": tone["p50"], "checks": run_checks(tone),
                        **({"local_left_out": left[str(path)]} if left.get(str(path)) else {})})
