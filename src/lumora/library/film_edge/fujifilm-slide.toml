@@ -5,7 +5,7 @@ source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConver
 licence = "MIT, Copyright (c) 2025 lex"
 confidence = "medium"
 
-colour = "#cf9f2e"
+colour = "#d6a531"
 anchor = 0.65
 lamp_mm = 0.13  # read off a Provia 100F scan: the letters are steps of this size
 

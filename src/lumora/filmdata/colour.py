@@ -18,7 +18,7 @@ Hues nobody saw get the curve and the cast and nothing else.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, get_args
@@ -181,6 +181,18 @@ def look_numbers(look: Look, film: str | None = None) -> dict[str, Any]:
     return {"tone": tone, "layers": layers, "cast": _cast(rows),
             "things": _things(look, lambda lab: _develop(lab, tone, layers)),
             "curve": curve["id"] if curve else None, "greys": int((rows[:, 3] == 1).sum())}
+
+
+def chart_numbers(film: str, hues: Sequence[tuple[float, float, float]]) -> dict[str, Any]:
+    """What a maker published about a film, as `look_table` draws it: the curve, and per Lab
+    hue how much more colour and which turn its chart colours have beyond the curve."""
+    curve = makers_curve(film)
+    if curve is None:
+        raise ValueError(f"no published curve for {film!r}")
+    return {"tone": _slide(curve, None), "layers": LAYERS, "cast": np.zeros((21, 2)),
+            "things": [{"kind": "chart", "hue": h, "chroma": c, "turn": t, "strong": 1.0,
+                        "pull": 0.0, "sure": 1.0} for h, c, t in hues],
+            "curve": curve["id"], "greys": 0}
 
 
 def transfer(lab: np.ndarray, n: dict[str, Any], cast: float = 1.0) -> np.ndarray:

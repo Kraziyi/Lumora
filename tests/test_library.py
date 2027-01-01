@@ -66,7 +66,7 @@ def test_an_own_entry_replaces_the_built_in_one(own):
 @pytest.mark.parametrize(("lib", "text", "why"), [
     (STOCKS, OWN + "toe = 3\n", "toe"),
     (STOCKS, OWN + "speed = 3\n", "speed"),
-    (STOCKS, OWN + "mid = 0.2\n", "needs gamma"),
+    (STOCKS, OWN + "curve = 'fujifilm-velvia-50'\n", "give matrix, or curve"),
     (STOCKS, OWN.replace('"my-slide"', '"other"'), "its id is 'other'"),
     (STOCKS, "id = ", "Invalid value"),
     (LOOKS, 'id = "my-slide"\nabout = "x"\n[palette]\nhue = 3\n', "hue"),

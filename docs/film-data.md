@@ -218,7 +218,7 @@ Nobody has the same scene in digital, so the film photos are compared with what 
 | things grey in life, darkest parts | the cast, by lightness | a grey the AI is sure of |
 | darkest and lightest of all photos | how black and how white it gets | - |
 | blue sky, foliage against ordinary digital photos | how strong the colour is, where the hue leans | the thing in the photos |
-| the maker's published curve (`filmdata/curves.json`) | contrast: how fast shadows fall and lights run out | a curve for this film; Provia 100F so far, which also stands for RDP of unknown generation |
+| the maker's published curve (`filmdata/curves.json`) | contrast: how fast shadows fall and lights run out | a curve for this film; so far Provia 100F, which also stands for RDP of unknown generation, and Velvia 50, which also stands for Velvia 100 |
 | lightness of the blue sky | how the curve is exposed | the thing in the photos |
 | lightness spread against ordinary digital photos | a correction of the contrast, or all of it without a curve | more photos count more; with a curve, two kinds of light |
 

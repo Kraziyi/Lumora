@@ -311,6 +311,14 @@ class _Film:
         ink = np.clip((1 - u[None] - v[:, None]) * ny / 2 + 0.5, 0, 1).astype(np.float32)
         self.stamp(mask, ink, x, y)
 
+    def mottle(self, mm: float, amount: float) -> np.ndarray:
+        """Unevenness in spots of about this size, `amount` up and down."""
+        h, w = self.size
+        n = (int(h / self.px / mm) + 3, int(w / self.px / mm) + 3)
+        spots = np.random.default_rng(2).uniform(-amount, amount, n).astype(np.float32)
+        y, x = ((np.arange(k, dtype=np.float32) + 0.5) / self.px / mm for k in (h, w))
+        return 1 + cv2.remap(spots, *np.meshgrid(x, y), cv2.INTER_LINEAR)
+
     def edge_print(self) -> None:
         h, w = self.size
         deep = round((PERF_EDGE + PERF_H + 0.5) * self.px)
@@ -335,10 +343,13 @@ class _Film:
         # an exposure that wanders a little along the roll
         knots = self.rng.uniform(0.9, 1.0, int(w / self.px / 25) + 3)
         even = np.interp(np.arange(w) / self.px / 25, np.arange(len(knots)), knots)
+        # lamps and emulsion are not quite even inside a letter either
+        speckle = self.mottle(0.16, 0.09)
         for on, ink in ((v, _colour(c)) for c, v in [*lines.items(), (self.edge.colour, mask)]):
             for rows in (slice(0, deep), slice(h - deep, h)):
                 a = cv2.GaussianBlur(on[rows], (0, 0), PRINT_BLUR * self.px)
-                a = a[..., None] * even[None, :, None].astype(np.float32)
+                a = a * (speckle[rows] * even * (1.0 if rows.start == 0 else 0.93))
+                a = a[..., None].astype(np.float32)
                 a = np.clip(a, 0, 1) ** np.array([1.2, 1.7, 2.3], np.float32)
                 self.img[rows] += (ink - self.img[rows]) * a
 
@@ -372,19 +383,29 @@ class _Film:
     def holes(self, light: np.ndarray) -> None:
         """The light behind the film through its holes."""
         px = self.px
-        n, m = int(np.ceil(PERF_W * px)) + 4, int(np.ceil(PERF_H * px)) + 4
+        pad = 2 + int(np.ceil(0.08 * px))
+        n, m = (int(np.ceil(v * px)) + 2 * pad for v in (PERF_W, PERF_H))
         for k in range(-1 - int(self.hole0 / PERF_PITCH), int(self.size[1] / px / PERF_PITCH) + 1):
             for y in (PERF_EDGE, FILM_H - PERF_EDGE - PERF_H):
                 x = self.hole0 + k * PERF_PITCH + self.rng.normal(0, 0.004)
-                x0, y0 = int(np.floor(x * px)) - 2, int(np.floor(y * px)) - 2
-                dx = np.abs(np.arange(n) + 0.5 + x0 - (x + PERF_W / 2) * px) \
-                    - (PERF_W / 2 - PERF_R) * px
-                dy = np.abs(np.arange(m) + 0.5 + y0 - (y + PERF_H / 2) * px) \
-                    - (PERF_H / 2 - PERF_R) * px
-                gx, gy = np.meshgrid(dx, dy)
+                x0, y0 = int(np.floor(x * px)) - pad, int(np.floor(y * px)) - pad
+                gx0, gy0 = np.meshgrid(np.arange(n) + 0.5 + x0 - (x + PERF_W / 2) * px,
+                                       np.arange(m) + 0.5 + y0 - (y + PERF_H / 2) * px)
+                gx = np.abs(gx0) - (PERF_W / 2 - PERF_R) * px
+                gy = np.abs(gy0) - (PERF_H / 2 - PERF_R) * px
                 d = np.hypot(np.maximum(gx, 0), np.maximum(gy, 0)) \
                     + np.minimum(np.maximum(gx, gy), 0) - PERF_R * px
-                a = np.clip(0.5 - d / max(1.0, 0.02 * px), 0, 1).astype(np.float32)
+                # the punch tears the film a little, and now and then leaves a nick
+                turn = np.arctan2(gy0, gx0)
+                for i in (2, 5, 9, 14):
+                    size, at = self.rng.normal(0, 0.0015), self.rng.uniform(0, 6.3)
+                    d = d + size * px * np.cos(i * turn + at)
+                nick, side, up, long = self.rng.uniform(0, 1, 4)
+                if nick < 0.08:
+                    out = np.abs(gx0 * (1 if side < 0.5 else -1) - PERF_W / 2 * px) - 0.06 * px
+                    tall = np.abs(gy0 - (up - 0.5) * 1.2 * px) - (0.1 + 0.3 * long) * px
+                    d = np.minimum(d, np.maximum(out, tall) + 0.5)
+                a = np.clip(0.5 - d / max(1.0, 0.025 * px), 0, 1).astype(np.float32)
                 p, q = max(0, -x0), min(n, self.size[1] - x0)
                 if q > p:
                     part = self.img[y0:y0 + m, x0 + p:x0 + q]

@@ -4,5 +4,10 @@
    "density": [3.35, 3.33, 3.28, 3.13, 2.86, 2.38, 1.87, 1.41, 1.0, 0.62, 0.34, 0.18, 0.11, 0.082, 0.08],
    "iso": 100,
    "source": "Fujifilm data sheet AF3-036E, section 18, read off the graph, mean of the three layers (about 0.05 density)",
-   "source_url": "https://asset.fujifilm.com/www/us/files/2020-03/dc6e1c21c643f82b7fb393cef94d524a/Provia100FAF3-036E.pdf"}
+   "source_url": "https://asset.fujifilm.com/www/us/files/2020-03/dc6e1c21c643f82b7fb393cef94d524a/Provia100FAF3-036E.pdf"},
+  {"id": "fujifilm-velvia-50", "films": ["fujifilm-velvia-50", "fujifilm-velvia-100"],
+   "log_h": [-2.8, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5],
+   "density": [3.8, 3.55, 2.75, 1.5, 0.78, 0.28, 0.15],
+   "iso": 50,
+   "source": "Fujifilm data sheet of Velvia 50, characteristic curves, read off the graph, mean of the three layers (about 0.1 density); stands for Velvia 100 too"}
 ]}
