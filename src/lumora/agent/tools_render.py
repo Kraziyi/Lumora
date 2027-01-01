@@ -67,13 +67,15 @@ class ListFilmGrainsInput(BaseModel):
 
 
 @tool("list_film_grains", "Film grains: FilmParams.grain_film id -> what the grain looks like and "
-      "where the numbers come from. `library`: versions of films, one per roll, with light, "
-      "look and confidence. Compare two or three of the named film on the photo, then pick.",
+      "where the numbers come from. `library`: versions of films, one per roll, with light and "
+      "look; `confidence` says what each has: grain (film.grain_film), look = tone and colour "
+      "(film.look_film). Compare two or three of the named film on the photo, then pick.",
       ListFilmGrainsInput, category="meta")
 def list_film_grains(inp: ListFilmGrainsInput) -> dict[str, Any]:
-    """Films whose grain can be added (`film.grain_film`): built-in ones, measured or estimated,
-    with the source, and the versions of the film library with light, look and confidence; `film`
-    narrows to one film, a version's id shows all about it."""
+    """Films whose grain (`film.grain_film`) or tone and colour (`film.look_film`) can be used:
+    built-in ones, measured or estimated, with the source, and the versions of the film library
+    with light, look and confidence; `film` narrows to one film, a version's id shows all about
+    it."""
     from lumora.filmdata.library import details, versions
     from lumora.filmdata.names import find_film, says
     from lumora.filmdata.schema import known_films
@@ -85,7 +87,7 @@ def list_film_grains(inp: ListFilmGrainsInput) -> dict[str, Any]:
     built_in = {k: {n: v[n] for n in ("about", "basis", "source")}
                 for k, v in sorted(GRAINS.items())
                 if any(says(q, f"{k} {v['about']}") for q in asked)}
-    return {**built_in, "library": [v for v in versions(inp.film) if "grain" in v["confidence"]]}
+    return {**built_in, "library": versions(inp.film)}
 
 
 class DustInput(Renamed):
