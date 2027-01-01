@@ -1,7 +1,7 @@
 """Film simulation: per-stock tone curve + colour + halation, and film grain.
 
-Stocks are original Lumora looks described by parameters (not copies of vendor LUTs); "rvp"
-and "rdp" follow the published character of two slide films, not measured samples.
+Stocks are original Lumora looks described by parameters (not copies of vendor LUTs); "rvp" is
+fitted to chart colours the maker published, not to a roll.
 Third-party Hald CLUTs can be loaded too; check each pack's licence before bundling.
 
 Grain and halation belong to the film, not to the pixels: their size is a share of the whole
@@ -36,13 +36,11 @@ class Stock(Entry):
         "Slide film: contrast per channel (above 1 = more), instead of toe and shoulder"))
     mid: float = Field(0.18, ge=0.05, le=0.5, description=(
         "Slide film: where middle grey 0.18 lands"))
-    colour: float = Field(0.0, ge=0, le=1, description=(
-        "Slide film: extra colourfulness, less on what is colourful already"))
 
     @model_validator(mode="after")
     def _one_curve(self) -> Stock:
-        if self.gamma is None and {"mid", "colour"} & self.model_fields_set:
-            raise ValueError("mid and colour need gamma")
+        if self.gamma is None and "mid" in self.model_fields_set:
+            raise ValueError("mid needs gamma")
         if self.gamma is not None:
             if {"toe", "shoulder"} & self.model_fields_set:
                 raise ValueError("give gamma, or toe and shoulder, not both")
@@ -115,12 +113,10 @@ def halation_px(h: int, w: int) -> float:
     return HALATION * photo_side(h, w)
 
 
-def slide(x, s: Stock, y, hi, lo, gamma):
+def slide(x, s: Stock, y, gamma):
     """Slide film on linear RGB `x` (a NumPy array or a tensor, like all arguments).
-    y, hi, lo: luminance, largest and smallest channel of each pixel. Greys stay grey at
-    middle grey and white; between, `gamma` per channel leaves the film's own tint."""
-    more = 1 + s.colour * (1 - ((hi - lo) / (hi + 1e-6)).clip(0, 1))
-    x = (y + (x - y) * more).clip(0)
+    y: luminance. Greys stay grey at middle grey and white; between, `gamma` per channel
+    leaves the film's own tint."""
     a = 0.18 ** gamma
     c = a * (1 - s.mid) / (s.mid - a)
 
@@ -159,8 +155,7 @@ def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
     look = apply_matrix(img, np.asarray(s.matrix, dtype=np.float32))
     if s.gamma:
         look = np.maximum(look, 0)
-        look = slide(look, s, luminance(look)[..., None], look.max(axis=2, keepdims=True),
-                     look.min(axis=2, keepdims=True), np.asarray(s.gamma, np.float32))
+        look = slide(look, s, luminance(look)[..., None], np.asarray(s.gamma, np.float32))
     else:
         look = _curve(look, s.toe, s.shoulder)
     if p.halation > 0:

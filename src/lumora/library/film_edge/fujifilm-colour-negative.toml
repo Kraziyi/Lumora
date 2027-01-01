@@ -1,0 +1,172 @@
+id = "fujifilm-colour-negative"
+about = "Fujicolor made in Japan: coloured lines along the holes, bar code"
+zh = "富士彩色负片片边"
+source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConverter, edgeMarkingStyles.js) on scans of Superia 200, X-TRA 400, C200 and Pro 400H rolls"
+licence = "MIT, Copyright (c) 2025 lex"
+confidence = "medium"
+
+colour = "#f0d75a"
+anchor = 1.35
+code_module_mm = 0.455
+code_row_mm = 1.08
+
+[films.fujifilm-superia-200]
+name = "S-200"
+code = [39, 1]
+
+[[films.fujifilm-superia-200.lines]]
+offset_mm = 0
+width_mm = 0.14
+colour = "#e8829f"
+period = 8
+on = [-1, 7]
+
+[[films.fujifilm-superia-200.lines]]
+offset_mm = -0.68
+width_mm = 0.14
+colour = "#5fd27e"
+period = 8
+on = [-0.6, 3.4]
+
+[[films.fujifilm-superia-200.lines]]
+offset_mm = 0.64
+width_mm = 0.14
+colour = "#5fd27e"
+period = 8
+on = [-0.6, 3.4]
+
+[films.fujifilm-superia-xtra-400]
+name = "S-400"
+code = [39, 4]
+
+[[films.fujifilm-superia-xtra-400.lines]]
+offset_mm = -0.6
+width_mm = 0.2
+colour = "#6cb82e"
+period = 8
+on = [-1, 7]
+
+[[films.fujifilm-superia-xtra-400.lines]]
+offset_mm = 0.27
+width_mm = 0.75
+colour = "#f0412f"
+period = 8
+on = [-0.97, 3.03]
+
+[films.fujifilm-c200]
+name = "200"
+code = [39, 1]  # stand-in: the number of this film could not be read on a roll
+
+[[films.fujifilm-c200.lines]]
+offset_mm = 0
+width_mm = 0.3
+colour = "#ec2c3c"
+period = 8
+on = [-1, 7]
+
+[[films.fujifilm-c200.lines]]
+offset_mm = -0.69
+width_mm = 0.25
+colour = "#5fae1e"
+period = 8
+on = [-3.4, 0.6]
+
+[[films.fujifilm-c200.lines]]
+offset_mm = 0.71
+width_mm = 0.25
+colour = "#5fae1e"
+period = 8
+on = [-3.4, 0.6]
+
+[films.fujifilm-pro-400h]
+name = "PRO400H"
+grain = "nph-400"
+code = [39, 1]  # stand-in: the number of this film could not be read on a roll
+
+[[films.fujifilm-pro-400h.lines]]
+offset_mm = -0.1
+width_mm = 0.9
+colour = "#dc5a55"
+period = 4
+on = [0.45, 2.45]
+
+[[marks]]
+kind = "number"
+edge = "top"
+at = 0
+band = [0.3, 1.78]
+letters = "grid"
+stroke = 0.24
+tracking = 0.1
+digit_width = 0.83
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = 1.75
+band = [0.85, 1.78]
+letters = "grid"
+stroke = 0.16
+tracking = 0.16
+word_space = 0.8
+at_film = { fujifilm-c200 = 2.01, fujifilm-pro-400h = 1.61 }
+
+[[marks]]
+kind = "half_number"
+edge = "top"
+at = 4.06
+band = [0.52, 1.72]
+letters = "grid"
+stroke = 0.217
+tracking = 0.12
+digit_width = 0.95
+
+[[marks]]
+kind = "label"
+edge = "top"
+at = 5.9
+band = [0.85, 1.78]
+letters = "grid"
+stroke = 0.16
+words = "FUJI"
+tracking = 0.16
+
+[[marks]]
+kind = "number"
+edge = "bottom"
+at = 0
+band = [0.18, 1.68]
+letters = "grid"
+stroke = 0.24
+tracking = 0.1
+digit_width = 0.8
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 0.59
+
+[[marks]]
+kind = "arrow"
+edge = "bottom"
+at = 3.68
+band = [0.6, 1.06]
+length_mm = 1.1
+shaft_mm = 0.14
+head_mm = 0.45
+
+[[marks]]
+kind = "half_number"
+edge = "bottom"
+at = 3.92
+band = [0.26, 1.4]
+letters = "grid"
+stroke = 0.24
+tracking = 0.12
+digit_width = 0.95
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 4.7
+half = true

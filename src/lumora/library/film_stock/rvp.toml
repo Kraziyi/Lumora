@@ -1,16 +1,15 @@
 id = "rvp"
-about = "slide film in the manner of Fujichrome Velvia 50: strong contrast, deep shadows with a trace of magenta, very rich greens, reds and blues; landscapes in soft light. Hard on skin and on photos that are contrasty already (strength 0.5-0.7)"
+about = "slide film in the manner of Fujichrome Velvia: strong contrast, deep shadows, rich reds, greens and blues; landscapes in soft light. Hard on skin and on photos that are contrasty already (strength 0.5-0.7)"
 zh = "富士 Velvia 风格反转片"
-source = "follows the published character of the film, not measured on it"
-confidence = "low"
+source = "fitted to six chart colours on Velvia 100 (a*b*, Fujifilm Research & Development 49, 2004, fig. 2) and the curve of the Velvia 50 data sheet; no roll measured"
+confidence = "medium"
 
 # linear RGB; grey stays grey when every row has the same sum
 matrix = [
-  [1.03, -0.03, 0.0],
-  [-0.05, 1.05, 0.0],
-  [0.02, -0.05, 1.03],
+  [1.016, 0.013, -0.029],
+  [0.0, 1.035, -0.035],
+  [-0.041, 0.088, 0.953],
 ]
-# slide film: contrast per channel, where middle grey lands, extra colourfulness
-gamma = [1.42, 1.48, 1.42]
-mid = 0.165
-colour = 0.60
+# slide film: contrast per channel, where middle grey lands
+gamma = [1.50, 1.50, 1.507]
+mid = 0.164

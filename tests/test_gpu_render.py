@@ -126,8 +126,7 @@ def test_lut(tmp_path):
                                atol=1e-4, rtol=0)
 
 
-@pytest.mark.parametrize("stock", ["rvp", "rdp"])
-def test_slide_film(stock):
+def test_slide_film(stock="rvp"):
     img = synthetic_frame(192, 128)
     p = EditParams.model_validate({"film": {"stock": stock, "grain": 0.5, "halation": 0.5}})
     np.testing.assert_allclose(render(img, p, device=DEVICE), render(img, p, device="cpu"),

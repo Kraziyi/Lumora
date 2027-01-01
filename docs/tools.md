@@ -197,7 +197,7 @@ shade = 0.5
 | meta | `list_ai_tasks` | Decisions that can be handed to an AI. | — |
 | meta | `list_tools` | Short index of every tool; full schema, category and decision point for `names` or a `category`. | — |
 | meta | `guide` | How to process a kind of shot: fragment index, `query` (the person's words) → suggested ids, `ids` → ordered steps with tools, grading hints, pitfalls (see below) | — |
-| meta | `list_film_stocks` | Film simulations: id → what it looks like (`rvp`, `rdp` slide film, negatives, black and white) | — |
+| meta | `list_film_stocks` | Film simulations: id → what it looks like (`rvp` slide film, negatives, black and white) | — |
 | meta | `list_film_grains` | Films whose grain (`film.grain_film`) or tone and colour (`film.look_film`) can be used: built-in ones, measured or estimated, with the source, and the versions of the film library with light, look and confidence; `film` narrows to one film, a version's id shows all about it. | — |
 | cull | `cull_scan` | Group a folder (burst, near duplicate, bracket, focus stack, panorama, astro stack, timelapse, single) from time, exposure, how the view moves and whether focus travels; measure every photo (sharpness where it matters, motion blur, exposure, eyes open and smile per face, stars and clouds at night). Incremental; `use_ratings` takes existing XMP ratings as the person's locked choices. | What an unsure group is (focus stack, panorama, burst, ...) / `grouping_review`, fallback: time, exposure, overlap and moving focus |
 | cull | `prepare_grouping_review` | One small sheet per unsure group (or the `groups` you name); the answer sets each group's kind and survives a rescan. | What an unsure group is / `grouping_review`, fallback: time, exposure, overlap and moving focus |
@@ -294,7 +294,7 @@ shade = 0.5
 | export | `submit_caption` | Submit the suggestion for a prepare_caption request. It is kept, not written: show it to the user, then call set_caption. | — |
 | export | `set_caption` | The words the user gave or agreed to; every later export carries them (XMP), with the author, copyright and contact of `[export]` in `config.toml`. | — |
 | export | `soft_proof` | Colours of an edit a printer cannot reproduce (its ICC profile): share of the picture and a marked image; needs the `proof` extra. | — |
-| export | `make_film_strips` | Lay 1-72 finished photos out as strips of 35 mm film (`rows`, `fit` whole/crop, `background`, `signature_path`), toned as the film whose name is printed on the edge (`stocks`: one, or one per strip; `strength` 0 keeps the photos' own colour). The person picks the film. CLI: `lumora filmstrip` | — |
+| export | `make_film_strips` | Join 1-72 finished photos into strips of 35 mm film (`rows`): holes, frame gaps, numbers, bar code and edge print of the film named (`films`: one, or one per strip; 28 films), and its colour and grain where the film library has them; `colour` in the result says how far to trust it. Wide photos give level strips, upright ones strips that run down, or level ones with `half_frame`. The person picks the film; the AI picks and orders the photos and says where to crop (`centres`). CLI: `lumora filmstrip` | — |
 | export | `export_look_lut` | Bake the colour part into a .cube LUT. | — |
 
 <!-- /tools -->

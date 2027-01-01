@@ -1,0 +1,86 @@
+id = "ilford-black-and-white"
+about = "Ilford HP5 Plus and FP4 Plus: stepped wedge, bar code"
+zh = "伊尔福 HP5/FP4 片边"
+source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConverter, edgeMarkingStyles.js) on scans of HP5 Plus and FP4 Plus rolls of 2016-2026"
+licence = "MIT, Copyright (c) 2025 lex"
+confidence = "medium"
+
+colour = "#ffffff"
+anchor = 1.41
+code_module_mm = 0.415
+code_row_mm = 1.15
+
+[films.ilford-hp5-plus]
+name = "ILFORD HP5 PLUS"
+code = [109, 9]
+emulsion = "5051-11"
+stock = "mono-classic"
+
+[films.ilford-fp4-plus]
+name = "ILFORD FP4 PLUS"
+code = [109, 12]
+emulsion = "3803-11"
+stock = "mono-classic"
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = -1.27
+band = [0.38, 1.83]
+letters = "harman"
+stroke = 0.12
+letter_width = 0.84
+digit_width = 0.76
+tracking = 0.19
+word_space = 0.94
+
+[[marks]]
+kind = "emulsion"
+edge = "top"
+at = 3.55
+every = 3
+on_number = 2
+band = [0.66, 1.76]
+letters = "harman"
+stroke = 0.17
+tracking = 0.18
+suffix_scale = 0.72
+
+[[marks]]
+kind = "number"
+edge = "bottom"
+at = 0
+band = [0.12, 1.76]
+letters = "harman"
+stroke = 0.19
+tracking = 0.14
+digit_width = 0.82
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 0.84
+
+[[marks]]
+kind = "triangle"
+edge = "bottom"
+at = 3.83
+band = [0.72, 1.6]
+length_mm = 1.6
+heights = [1, 0.8, 0.56, 0.34, 0.1]
+
+[[marks]]
+kind = "half_number"
+edge = "bottom"
+at = 4.21
+band = [0.68, 1.68]
+letters = "harman"
+stroke = 0.2
+tracking = 0.14
+digit_width = 0.86
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 4.82
+half = true

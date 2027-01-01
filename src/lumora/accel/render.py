@@ -403,8 +403,7 @@ class TorchRender:
         s = STOCKS.find(p.stock)
         look = (x @ self.tensor(s.matrix).T).clamp_min(0)
         if s.gamma:
-            look = slide(look, s, _y(look)[..., None], look.amax(-1, keepdim=True),
-                         look.amin(-1, keepdim=True), self.tensor(s.gamma))
+            look = slide(look, s, _y(look)[..., None], self.tensor(s.gamma))
         else:
             if s.shoulder < 1:
                 look = look / (look + s.shoulder * (1 - look).clamp_min(0) + 1e-6)

@@ -1,45 +1,138 @@
-"""A set of photos laid out as strips of 35 mm film on a light table.
+"""Photos as they lie on strips of 35 mm film: one length of film per strip, the pictures one
+after the other, holes and edge print running through.
 
-Everything is placed in millimetres of real 135 film (35 mm wide, 24 mm high pictures,
-eight perforations per 38 mm) and drawn with OpenCV only, so the sheet is the same on every
-system. The edge print follows the film the photos are rendered with; its layout is modelled
-on slide film (name above, frame numbers and a bar code below), not a copy of a maker's.
+Everything is placed in millimetres of film (ISO 1007). What a film prints on its edge is data
+(`lumora/library/film_edge/`). The small irregularities (where the camera's gate sits, its soft
+edge and round corners, the film's play from frame to frame, print that varies a little) are
+the amounts NegativeConverter measured on scans of real strips (`naturalFilm.js`, MIT, Copyright
+(c) 2025 lex; docs/licenses.md); the same film and numbers always give the same strip.
 """
 
 from __future__ import annotations
 
+import zlib
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from typing import Literal
 
 import cv2
 import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lumora.core.color import srgb_to_work
 from lumora.core.image import srgb_to_linear
+from lumora.core.library import Entry, Library
+from lumora.multi import film_letters
 
-FILM_H, FRAME_H, FRAME_GAP = 35.0, 24.0, 2.0
-PERF_PITCH, PERF_W, PERF_H, PERF_EDGE, PERF_R = 4.75, 1.98, 2.80, 2.01, 0.5
-SAME_LENGTH = 0.8
-LEADER = 3.0  # film before the first and after the last picture, at least
-MARGIN, ROW_GAP = 9.0, 5.0
-SIGNATURE_H = 5.0
-LETTER_H = 1.05  # capital letters of the edge print
-FULL_FRAME = 1.5  # 36 x 24
-
-# film id -> (edge print, its sRGB colour)
-AMBER, PALE = (0.98, 0.72, 0.30), (0.86, 0.86, 0.84)
-EDGE_PRINT: dict[str, tuple[str, tuple[float, float, float]]] = {
-    "rvp": ("RVP 50", AMBER),
-    "rdp": ("RDP III", AMBER),
-    "mono-classic": ("MONO CLASSIC", PALE),
-}
-BASE = (0.055, 0.047, 0.050)  # unexposed slide film: almost black
-BACKGROUNDS = {"light": (0.955, 0.952, 0.94), "white": (1.0, 1.0, 1.0),
-               "dark": (0.16, 0.16, 0.165)}
+FILM_H = 34.98
+PERF_PITCH, PERF_W, PERF_H, PERF_EDGE, PERF_R = 4.75, 1.98, 2.80, 2.00, 0.5
+SLOT = 8 * PERF_PITCH  # the print repeats every eight holes, a full frame
+# A camera exposes a little more than 36 x 24 mm
+FRAMES: dict[str, tuple[float, float, float]] = {  # width, height, advance along the film
+    "full": (36.3, 24.2, SLOT), "half": (18.0, 24.0, SLOT / 2)}
+END = 5.0  # film that runs on beyond the first and the last picture
+GAP, MARGIN = 4.0, 4.0
+SIGNATURE_H, SIGNATURE_ROOM = 4.0, {False: 5.2, True: 8.0}  # by upright: added below
+BASE = (15, 13, 11)  # unexposed slide film in a scan, sRGB 0..255; prints of negatives alike
+TABLE = (252, 252, 251)  # the light behind the film
+PRINT_BLUR = 0.032  # mm
 
 
-def edge_print(stock: str) -> tuple[str, tuple[float, float, float]]:
-    return EDGE_PRINT.get(stock, (stock.replace("-", " ").upper(), AMBER))
+class Lines(BaseModel):
+    """A coloured line along both rows of holes, on for part of every `period` holes."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    offset_mm: float = Field(description="From the middle of the holes towards the picture")
+    width_mm: float
+    colour: str
+    period: float
+    on: tuple[float, float]
+
+
+class EdgeFilm(BaseModel):
+    """What one film prints, and where its colour and grain come from."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    name: str = Field(description="As printed on the edge")
+    other_name: str = Field("", description="Printed instead on every other frame")
+    other_name_on: Literal["odd", "even"] = "odd"
+    anchor: float | None = None
+    code: tuple[int, int] | None = Field(None, description="DX number, for the bar code")
+    emulsion: str = ""
+    lines: tuple[Lines, ...] = ()
+    look: str = Field("", description="Film of the film library whose measured colour fits; "
+                                      "without it the film's own, if the library has it")
+    stock: str = Field("", description="Look by eye (film_stock), where none is measured")
+    grain: str = Field("", description="As FilmParams.grain_film")
+
+
+class Mark(BaseModel):
+    """One thing on the edge beside every frame (or every so many)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["number", "half_number", "name", "label", "emulsion", "bar_code", "arrow",
+                  "outline_arrow", "triangle"]
+    edge: Literal["top", "bottom"]
+    at: float = Field(description="Holes from the frame number along the film")
+    at_film: dict[str, float] = {}
+    band: tuple[float, float] = Field((0, 0), description="mm in from the film's edge")
+    letters: Literal["grotesk", "grid", "grid_chrome", "harman"] = "grid"
+    stroke: float = 0.2
+    digit_width: float | None = Field(None, description="Width of a 0, in capitals")
+    letter_width: float = 1.0
+    tracking: float = 0.2
+    word_space: float = 0.6
+    brand_gap: float | None = Field(None, description="Space beside the maker's name")
+    suffix_scale: float = Field(1.0, description="Size from the hyphen on")
+    words: str = ""
+    part: tuple[int, ...] = Field((), description="Words [from, to) of the name")
+    every: int = 1
+    on_number: int = 0
+    half: bool = False
+    length_mm: float = 0
+    shaft_mm: float = 0
+    head_mm: float = 0
+    heights: tuple[float, ...] = ()
+
+
+class Edge(Entry):
+    """How a printer of film sets the edge; `films` share it."""
+
+    colour: str = Field(pattern="^#[0-9a-f]{6}$", description="Of the print in a positive")
+    anchor: float = Field(description="Holes from a frame's first hole to its number")
+    lamp_mm: float = Field(0, description="Letters made of lamps this size; 0 = smooth")
+    code_module_mm: float = 0.405
+    code_row_mm: float = 1.08
+    films: dict[str, EdgeFilm]
+    marks: tuple[Mark, ...]
+
+    @model_validator(mode="after")
+    def _printable(self) -> Edge:
+        for m in self.marks:
+            have = film_letters.SETS[m.letters]
+            for f in self.films.values():
+                for c in _spell(m.letters, {"name": f.name + f.other_name, "label": m.words,
+                                            "emulsion": f.emulsion}.get(m.kind, "")):
+                    if c != " " and c not in have:
+                        raise ValueError(f"no letter {c!r} in {m.letters}")
+            if m.kind == "bar_code" and not all(f.code for f in self.films.values()):
+                raise ValueError("a bar code needs the code of every film")
+        return self
+
+
+EDGES = Library("film_edge", Edge, "film edge")
+
+
+def find_edge(name: str) -> tuple[str, Edge]:
+    """The film a name means (`lumora.filmdata.names`) and the layout of its edge."""
+    from lumora.filmdata.names import find_film
+
+    have = {f: e for e in EDGES.values() for f in e.films}
+    found = [name] if name in have else find_film(name)
+    if len(found) > 1:
+        raise ValueError(f"{name!r} may be {' or '.join(found)}; say which one")
+    if not found or found[0] not in have:
+        raise ValueError(f"no edge print for {name!r}; there is one for {', '.join(sorted(have))}")
+    return found[0], have[found[0]]
 
 
 def split_rows(n: int, rows: int) -> list[list[int]]:
@@ -54,220 +147,303 @@ def split_rows(n: int, rows: int) -> list[list[int]]:
     return out
 
 
-def crop_to_frame(img: np.ndarray) -> np.ndarray:
-    """The middle of a photo in the shape of a 36 x 24 frame (24 x 36 when upright)."""
+def crop_to(img: np.ndarray, aspect: float, at: Sequence[float] = (0.5, 0.5)) -> np.ndarray:
+    """The largest cut of this shape (w / h) round a point (shares of width and height)."""
     h, w = img.shape[:2]
-    want = FULL_FRAME if w >= h else 1 / FULL_FRAME
-    cw, ch = min(w, round(h * want)), min(h, round(w / want))
-    y, x = (h - ch) // 2, (w - cw) // 2
+    cw, ch = min(w, max(1, round(h * aspect))), min(h, max(1, round(w / aspect)))
+    x = min(max(round(at[0] * w - cw / 2), 0), w - cw)
+    y = min(max(round(at[1] * h - ch / 2), 0), h - ch)
     return img[y:y + ch, x:x + cw]
 
 
-@dataclass
-class Layout:
-    """Where everything goes, in mm from the top left of the sheet."""
-
-    width: float
-    height: float
-    strips: list[tuple[float, float, float]]  # x, y, length of each strip
-    frames: dict[int, tuple[float, float, float]]  # photo -> x, y, width (height is FRAME_H)
-    rows: list[list[int]] = field(default_factory=list)
+def strip_length(count: int, frame: str = "full") -> float:
+    width, _, step = FRAMES[frame]
+    return (count - 1) * step + width + 2 * END
 
 
-def plan_layout(aspects: Sequence[float], rows: int, signature: bool = False) -> Layout:
-    """Pictures keep their shape: all are 24 mm high, `aspects` (w / h) sets the width.
-    Strips are cut between two perforations and centred; one that is nearly as long as the
-    longest gets the same length."""
-    order = split_rows(len(aspects), rows)
-    need = [sum(aspects[i] * FRAME_H for i in r) + FRAME_GAP * (len(r) - 1) for r in order]
-    cut = [float(np.ceil((n + 2 * LEADER) / PERF_PITCH - 1e-6) * PERF_PITCH) for n in need]
-    longest = max(cut)
-    strips, frames = [], {}
-    for k, r in enumerate(order):
-        y = MARGIN + k * (FILM_H + ROW_GAP)
-        length = longest if cut[k] >= SAME_LENGTH * longest else cut[k]
-        strips.append((MARGIN + (longest - length) / 2, y, length))
-        x = MARGIN + (longest - need[k]) / 2
-        for i in r:
-            frames[i] = (x, y + (FILM_H - FRAME_H) / 2, aspects[i] * FRAME_H)
-            x += aspects[i] * FRAME_H + FRAME_GAP
-    bottom = MARGIN + (SIGNATURE_H if signature else 0.0)
-    return Layout(longest + 2 * MARGIN, strips[-1][1] + FILM_H + bottom, strips, frames, order)
+def sheet_scale(counts: Sequence[int], long_side: int, frame: str, upright: bool,
+                signature: bool) -> float:
+    """Pixels per mm of film for a sheet with this long side."""
+    along = strip_length(max(counts), frame)
+    across = len(counts) * FILM_H + (len(counts) - 1) * GAP + 2 * MARGIN
+    size = [across, along] if upright else [along, across]
+    size[1] += SIGNATURE_ROOM[upright] if signature else 0
+    return long_side / max(size)
 
 
-def _colour(srgb: Sequence[float]) -> np.ndarray:
-    return srgb_to_work(srgb_to_linear(np.asarray(srgb, np.float32)[None, None])
+def _colour(srgb: Sequence[float] | str) -> np.ndarray:
+    if isinstance(srgb, str):
+        srgb = [int(srgb[i:i + 2], 16) for i in (1, 3, 5)]
+    return srgb_to_work(srgb_to_linear(np.asarray(srgb, np.float32)[None, None] / 255)
                         ).astype(np.float32)[0, 0]
 
 
-class _Sheet:
-    def __init__(self, lay: Layout, px: float, background: Sequence[float]):
-        self.px = px
-        size = (max(1, round(lay.height * px)), max(1, round(lay.width * px)), 3)
-        self.img = np.empty(size, np.float32)
-        self.img[:] = _colour(background)
+def _spell(letters: str, text: str) -> str:
+    return text.replace("III", "Ⅲ") if letters != "grotesk" else text
 
-    def _paint(self, alpha: np.ndarray, colour, y: int, x: int) -> None:
-        h, w = self.img.shape[:2]
-        y0, x0 = max(0, y), max(0, x)
-        y1, x1 = min(h, y + alpha.shape[0]), min(w, x + alpha.shape[1])
-        if y1 <= y0 or x1 <= x0:
-            return
-        cut = np.s_[y0 - y:y1 - y, x0 - x:x1 - x]
-        a = alpha[cut][..., None]
-        c = colour[cut] if np.ndim(colour) == 3 else colour
-        part = self.img[y0:y1, x0:x1]
-        part += (c - part) * a
 
-    def rounded(self, x: float, y: float, w: float, h: float, r: float, soft: float = 0.5
-                ) -> tuple[np.ndarray, int, int]:
-        """Coverage of a rounded rectangle (mm) and the pixel it starts at. soft: half the
-        width of its edge, px."""
-        px, pad = self.px, int(np.ceil(soft)) + 1
-        x0, y0 = int(np.floor(x * px)) - pad, int(np.floor(y * px)) - pad
-        nx, ny = int(np.ceil(w * px)) + 2 * pad + 1, int(np.ceil(h * px)) + 2 * pad + 1
-        dx = np.abs(np.arange(nx) + 0.5 + x0 - (x + w / 2) * px) - (w / 2 - r) * px
-        dy = np.abs(np.arange(ny) + 0.5 + y0 - (y + h / 2) * px) - (h / 2 - r) * px
-        gx, gy = np.meshgrid(dx.astype(np.float32), dy.astype(np.float32))
-        d = np.hypot(np.maximum(gx, 0), np.maximum(gy, 0)) + np.minimum(
-            np.maximum(gx, gy), 0) - r * px
-        return np.clip(0.5 - d / (2 * soft), 0, 1), y0, x0
+def code_blocks(product: int, generation: int, number: int, half: bool
+                ) -> list[tuple[int, int]]:
+    """The DX bar code of one frame (ISO 1007): (column, row) of its dark blocks. Row 0 is the
+    clock towards the picture, row 1 the data at the film's edge."""
+    number = min(max(number, 0), 63)
+    data = [*(product >> b & 1 for b in range(6, -1, -1)), 0,
+            *(generation >> b & 1 for b in range(3, -1, -1)),
+            *(number >> b & 1 for b in range(5, -1, -1)), int(half), 0]
+    data.append(sum(data) % 2)
+    clock = [*range(5), *range(6, 31, 2), 29]
+    return [*((c, 0) for c in clock), *((c, 1) for c in (0, 2, 4)),
+            *((6 + i, 1) for i, b in enumerate(data) if b), (28, 1), (30, 1)]
 
-    def rect(self, x, y, w, h, r, colour, strength: float = 1.0, soft: float = 0.5) -> None:
-        a, y0, x0 = self.rounded(x, y, w, h, r, soft)
-        self._paint(a * np.float32(strength), colour, y0, x0)
 
-    def text(self, words: str, x: float, middle: float, colour, height: float = LETTER_H
-             ) -> float:
-        """Edge print starting at x with its capitals centred on `middle`; returns the end.
-        '>' at the start is drawn as the small arrow beside frame numbers."""
-        if words.startswith(">"):
-            tri = height * 0.8
-            up = 4
-            n = max(2, int(np.ceil(tri * self.px * up)))
-            m = np.zeros((n, n), np.uint8)
-            cv2.fillPoly(m, [np.array([[0, 0], [n - 1, n // 2], [0, n - 1]])], 255)
-            k = max(1, round(tri * self.px))
-            a = cv2.resize(m, (k, k), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
-            self._paint(a, colour, round((middle - tri / 2) * self.px), round(x * self.px))
-            x, words = x + tri * 1.35, words[1:]
-        # measured on the ink: what getTextSize reports differs between OpenCV versions
-        font, up = cv2.FONT_HERSHEY_SIMPLEX, 4
+def _wave(rng: np.random.Generator, n: int, px: float) -> np.ndarray:
+    """Unevenness along an edge, mm: a long wave and a short one."""
+    out = np.zeros(n, np.float32)
+    for amount, period in ((0.011, 5.0), (0.004, 0.35)):
+        knots = rng.uniform(-amount, amount, int(n / px / period) + 3)
+        out += np.interp(np.arange(n) / px / period, np.arange(len(knots)), knots)
+    return out
 
-        def draw(what: str, scale: float) -> tuple[np.ndarray, int]:
-            thick = max(1, round(1.4 * scale))
-            (tw, th), below = cv2.getTextSize(what, font, scale, thick)
-            pad = 2 * thick + int(20 * scale) + up
-            m = np.zeros((th + below + 2 * pad, tw + 2 * pad), np.uint8)
-            cv2.putText(m, what, (pad, pad + th), font, scale, 255, thick, cv2.LINE_AA)
-            return m, pad
 
-        def rows_of(m: np.ndarray) -> tuple[int, int]:
-            at = np.flatnonzero(m.max(axis=1) > 127)
-            return int(at[0]), int(at[-1]) + 1
+class _Film:
+    """One strip lying on its long side, film's start left. Lengths in mm."""
 
-        if not words.strip():
-            return x
-        top, end = rows_of(draw("H", 4.0)[0])
-        scale = 4.0 * height * self.px * up / (end - top)
-        top, end = rows_of(draw("H", scale)[0])
-        m, pad = draw(words, scale)
-        # whole pixels of the sheet: shift the ink inside the enlarged mask
-        y, left = middle * self.px * up - (top + end) / 2, x * self.px * up - pad
-        y0, x0 = int(np.floor(y / up)), int(np.floor(left / up))
-        dy, dx = round(y - y0 * up), round(left - x0 * up)
-        big = np.zeros(((m.shape[0] + dy + up - 1) // up * up,
-                        (m.shape[1] + dx + up - 1) // up * up), np.uint8)
-        big[dy:dy + m.shape[0], dx:dx + m.shape[1]] = m
-        a = cv2.resize(big, (big.shape[1] // up, big.shape[0] // up),
-                       interpolation=cv2.INTER_AREA)
-        self._paint(a.astype(np.float32) / 255, colour, y0, x0)
-        return x + (m.shape[1] - 2 * pad) / up / self.px
+    def __init__(self, film: str, edge: Edge, count: int, first: int, px: float, frame: str):
+        self.edge, self.film, self.print = edge, film, edge.films[film]
+        self.px, self.frame, self.first = px, frame, first
+        self.size = (round(FILM_H * px), round(strip_length(count, frame) * px))
+        self.rng = rng = np.random.default_rng(zlib.crc32(f"{film}/{first}".encode()))
+        # this camera and this roll: the gate against the holes, the print against the holes
+        self.phase, self.lift = rng.uniform(-0.3, 0.3), rng.uniform(-0.15, 0.15)
+        self.print_x, self.print_y = rng.uniform(-0.25, 0.25), rng.uniform(-0.04, 0.04)
+        width = FRAMES["full"][0] if frame == "full" else 2 * FRAMES["half"][2]
+        self.hole0 = END + (width - 7 * PERF_PITCH - PERF_W) / 2 + self.phase
+        # a stream of its own: the strip is the same at every size
+        noise = np.random.default_rng(1).normal(0, 0.10, self.size).astype(np.float32)
+        self.img = _colour(BASE) * (1 + cv2.GaussianBlur(noise, (0, 0), 0.7)[..., None])
 
-    def bars(self, number: int, x: float, y: float, colour) -> None:
-        """A two-track bar code: a clock above, the frame number (binary) below."""
-        step, high = 0.34, 0.5
-        bits = [1, 0, 1, 0] + [(number * 37 + 1025) >> b & 1 for b in range(10, -1, -1)] + [0, 1]
-        for i, b in enumerate(bits):
-            if i % 2 == 0 or i in (1, len(bits) - 2):
-                self.block(x + i * step, y, x + (i + 1) * step, y + high, colour)
-            if b:
-                self.block(x + i * step, y + high, x + (i + 1) * step, y + 2 * high, colour)
+    def block(self, mask: np.ndarray, x: float, y: float, w: float, h: float) -> None:
+        """A rectangle on `mask` with exact coverage at its sides."""
+        def cover(a, b, n):
+            at = np.arange(n)
+            return np.clip(np.minimum(at + 1, b * self.px) - np.maximum(at, a * self.px), 0, 1)
 
-    def block(self, x0: float, y0: float, x1: float, y1: float, colour) -> None:
-        """A rectangle on whole pixels, so neighbours join without a line between them."""
+        x0, x1 = (min(max(int(v * self.px) + d, 0), mask.shape[1])
+                  for v, d in ((x, -1), (x + w, 2)))
+        if x1 > x0:
+            a = np.outer(cover(y, y + h, mask.shape[0]),
+                         cover(x - x0 / self.px, x + w - x0 / self.px, x1 - x0))
+            mask[:, x0:x1] = np.minimum(mask[:, x0:x1] + a, 1)  # no seam between neighbours
+
+    def stamp(self, mask: np.ndarray, ink: np.ndarray, x: float, y: float) -> None:
+        x0, y0 = round(x * self.px), round(y * self.px)
+        a, b = max(x0, 0), min(x0 + ink.shape[1], mask.shape[1])
+        c, d = max(y0, 0), min(y0 + ink.shape[0], mask.shape[0])
+        if b > a and d > c:
+            part = mask[c:d, a:b]
+            np.maximum(part, ink[c - y0:d - y0, a - x0:b - x0], out=part)
+
+    def lamps(self, high: float) -> int:
+        """Steps over the height of a letter; odd, so that it has a middle."""
+        return max(7, round(high / self.edge.lamp_mm) // 2 * 2 + 1) if self.edge.lamp_mm else 0
+
+    def text(self, mask: np.ndarray, m: Mark, text: str, x: float, top: float) -> None:
+        cap = m.band[1] - m.band[0]
+        text = _spell(m.letters, text)
+        zero = film_letters.advance(m.letters, "0")
+        words = text.split(" ")
+        small = text.find("-") if m.suffix_scale != 1 else -1
+        for i, c in enumerate(text):
+            if c == " ":
+                # Kodak sets its name further from the rest than the other words
+                beside = m.brand_gap is not None and (
+                    (words[0] == "KODAK" and i == text.find(" "))
+                    or (words[-1] == "KODAK" and i == text.rfind(" ")))
+                x += ((m.brand_gap if beside else m.word_space) - m.tracking) * cap
+                continue
+            size = m.suffix_scale if 0 <= small <= i else 1.0
+            widen = (m.digit_width or zero) / zero if c.isdigit() else m.letter_width
+            dots = self.lamps(cap * size)
+            ink = film_letters.draw(m.letters, c, cap * size * self.px, m.stroke, widen, dots)
+            self.stamp(mask, ink, x, top + cap * (1 - size))
+            x += (film_letters.advance(m.letters, c) * widen + m.tracking) * cap * size
+
+    def mark(self, mask: np.ndarray, m: Mark, x: float, number: int) -> None:
+        near, far = m.band
+        top = (near if m.edge == "top" else FILM_H - far) + self.print_y
+        top, high = min(max(top, 0), FILM_H - (far - near)), far - near
+        if m.kind in ("number", "half_number"):
+            if number >= 0:
+                self.text(mask, m, f"{number}{'A' * (m.kind == 'half_number')}", x, top)
+        elif m.kind == "name":
+            odd = number % 2 == 1
+            other = self.print.other_name and odd == (self.print.other_name_on == "odd")
+            name = self.print.other_name if other else self.print.name
+            words = name.split(" ")
+            part = slice(m.part[0], m.part[1] if len(m.part) > 1 else None) if m.part \
+                else slice(None)
+            self.text(mask, m, " ".join(words[part]), x, top)
+        elif m.kind == "label":
+            self.text(mask, m, m.words, x, top)
+        elif m.kind == "emulsion":
+            self.text(mask, m, self.print.emulsion, x, top)
+        elif m.kind == "bar_code" and number >= 0:
+            step, row = self.edge.code_module_mm, self.edge.code_row_mm
+            for col, r in code_blocks(*self.print.code, number, m.half):
+                self.block(mask, x + col * step, FILM_H - (2 - r) * row, step * 1.02, row)
+        elif m.kind == "arrow":
+            self.block(mask, x, top + (high - m.shaft_mm) / 2, m.length_mm - 0.9 * m.head_mm,
+                       m.shaft_mm)
+            self.wedge(mask, x + m.length_mm - m.head_mm, top, m.head_mm, high)
+        elif m.kind == "triangle":
+            step = m.length_mm / max(1, len(m.heights))
+            for i, f in enumerate(m.heights):
+                self.block(mask, x + i * step, top + high * (1 - f) / 2, step, high * f)
+        elif m.kind == "outline_arrow":
+            dots = self.lamps(high)
+            self.stamp(mask, film_letters.draw(m.letters, film_letters.ARROW, high * self.px,
+                                               m.stroke, m.length_mm / high, dots), x, top)
+
+    def wedge(self, mask, x, y, w, h) -> None:
+        nx, ny = max(1, round(w * self.px)), max(1, round(h * self.px))
+        u = (np.arange(nx) + 0.5) / nx
+        v = np.abs((np.arange(ny) + 0.5) / ny * 2 - 1)
+        ink = np.clip((1 - u[None] - v[:, None]) * ny / 2 + 0.5, 0, 1).astype(np.float32)
+        self.stamp(mask, ink, x, y)
+
+    def edge_print(self) -> None:
+        h, w = self.size
+        deep = round((PERF_EDGE + PERF_H + 0.5) * self.px)
+        mask = np.zeros((h, w), np.float32)
+        lines: dict[str, np.ndarray] = {}
+        anchor = self.edge.anchor if self.print.anchor is None else self.print.anchor
+        for k in range(-2, int(w / self.px / SLOT) + 2):
+            x = self.hole0 + k * SLOT + anchor * PERF_PITCH + self.print_x
+            number = self.first + k
+            for m in self.edge.marks:
+                if number % m.every == m.on_number:
+                    at = m.at_film.get(self.film, m.at)
+                    self.mark(mask, m, x + at * PERF_PITCH, number)
+            for s in self.print.lines:
+                on = lines.setdefault(s.colour, np.zeros((h, w), np.float32))
+                middle = PERF_EDGE + PERF_H / 2 + s.offset_mm
+                for i in range(round(8 / s.period)):
+                    a, b = ((v + i * s.period) * PERF_PITCH + x for v in s.on)
+                    for y in (middle, FILM_H - middle):
+                        self.block(on, a, y - s.width_mm / 2, b - a, s.width_mm)
+        # printed by light: soft sides where only the upper layers are exposed, so redder, and
+        # an exposure that wanders a little along the roll
+        knots = self.rng.uniform(0.9, 1.0, int(w / self.px / 25) + 3)
+        even = np.interp(np.arange(w) / self.px / 25, np.arange(len(knots)), knots)
+        for on, ink in ((v, _colour(c)) for c, v in [*lines.items(), (self.edge.colour, mask)]):
+            for rows in (slice(0, deep), slice(h - deep, h)):
+                a = cv2.GaussianBlur(on[rows], (0, 0), PRINT_BLUR * self.px)
+                a = a[..., None] * even[None, :, None].astype(np.float32)
+                a = np.clip(a, 0, 1) ** np.array([1.2, 1.7, 2.3], np.float32)
+                self.img[rows] += (ink - self.img[rows]) * a
+
+    def picture(self, i: int, pic: np.ndarray) -> None:
+        """One finished picture, in the working space, as the gate of the camera lets it
+        through: soft sides that are not quite straight, round corners."""
         px = self.px
-        self.img[round(y0 * px):round(y1 * px), round(x0 * px):round(x1 * px)] = colour
+        width, high, step = FRAMES[self.frame]
+        x = END + (step - width if self.frame == "half" else 0) / 2 + i * step \
+            + self.rng.uniform(-0.2, 0.2) * (1 if self.frame == "full" else 0.5)
+        y = (FILM_H - high) / 2 + self.lift + self.rng.uniform(-0.015, 0.015)
+        h, w = pic.shape[:2]
+        u, v = (np.arange(w) + 0.5) / px, (np.arange(h) + 0.5) / px
+        left, right = (_wave(self.rng, h, px)[:, None] + 0.04 for _ in "lr")
+        top, bottom = (_wave(self.rng, w, px)[None] + 0.04 for _ in "tb")
+        a, b = u[None] - left, w / px - u[None] - right
+        c, e = v[:, None] - top, h / px - v[:, None] - bottom
+        d = np.minimum(np.minimum(a, b), np.minimum(c, e))
+        r0 = self.rng.uniform(0.06, 0.26)
+        for p, q in ((a, c), (b, c), (b, e), (a, e)):
+            r = r0 + self.rng.uniform(-0.05, 0.05)
+            near = (p < r) & (q < r)
+            d = np.where(near, np.minimum(d, r - np.hypot(r - p, r - q)), d)
+        t = np.clip((d / 0.022 + 1) / 2, 0, 1).astype(np.float32)[..., None]
+        t = t * t * (3 - 2 * t)
+        x0, y0 = round(x * px), round(y * px)
+        part = self.img[y0:y0 + h, x0:x0 + w]
+        pic = np.maximum(pic[:part.shape[0], :part.shape[1]], 0.6 * _colour(BASE))
+        part += (pic - part) * t[:part.shape[0], :part.shape[1]]
 
-    def shadow(self, lay: Layout) -> None:
-        """The strips lie a little above the table."""
-        h, w = self.img.shape[:2]
-        k = max(1, int(self.px / 6))
-        m = np.zeros((h // k + 1, w // k + 1), np.float32)
-        s = self.px / k
-        for x, y, length in lay.strips:
-            m[round((y + 0.5) * s):round((y + FILM_H + 0.5) * s),
-              round((x + 0.2) * s):round((x + length + 0.3) * s)] = 1
-        m = cv2.GaussianBlur(m, (0, 0), 0.7 * s)
-        m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
-        self.img *= 1 - 0.38 * m[..., None]
+    def holes(self, light: np.ndarray) -> None:
+        """The light behind the film through its holes."""
+        px = self.px
+        n, m = int(np.ceil(PERF_W * px)) + 4, int(np.ceil(PERF_H * px)) + 4
+        for k in range(-1 - int(self.hole0 / PERF_PITCH), int(self.size[1] / px / PERF_PITCH) + 1):
+            for y in (PERF_EDGE, FILM_H - PERF_EDGE - PERF_H):
+                x = self.hole0 + k * PERF_PITCH + self.rng.normal(0, 0.004)
+                x0, y0 = int(np.floor(x * px)) - 2, int(np.floor(y * px)) - 2
+                dx = np.abs(np.arange(n) + 0.5 + x0 - (x + PERF_W / 2) * px) \
+                    - (PERF_W / 2 - PERF_R) * px
+                dy = np.abs(np.arange(m) + 0.5 + y0 - (y + PERF_H / 2) * px) \
+                    - (PERF_H / 2 - PERF_R) * px
+                gx, gy = np.meshgrid(dx, dy)
+                d = np.hypot(np.maximum(gx, 0), np.maximum(gy, 0)) \
+                    + np.minimum(np.maximum(gx, gy), 0) - PERF_R * px
+                a = np.clip(0.5 - d / max(1.0, 0.02 * px), 0, 1).astype(np.float32)
+                p, q = max(0, -x0), min(n, self.size[1] - x0)
+                if q > p:
+                    part = self.img[y0:y0 + m, x0 + p:x0 + q]
+                    part += (light - part) * a[:, p:q, None]
 
 
-def draw_strips(pictures: Sequence[np.ndarray], lay: Layout, px: float,
-                prints: Sequence[tuple[str, Sequence[float]]], first_number: int = 1,
-                background: Sequence[float] = BACKGROUNDS["light"],
-                signature: np.ndarray | None = None, signature_at: str = "right"
-                ) -> np.ndarray:
-    """The sheet, linear working space. pictures: finished photos in that space, any size.
-    px: pixels per mm. prints: (text, sRGB colour) of each strip's edge. signature: RGBA
-    0..1, sRGB, set in the margin under the last strip."""
-    sheet = _Sheet(lay, px, background)
-    table = _colour(background)
-    sheet.shadow(lay)
-    for k, ((start, top, length), row) in enumerate(zip(lay.strips, lay.rows, strict=True)):
-        sheet.rect(start, top, length, FILM_H, 0.25, _colour(BASE))
-        for i in range(round(length / PERF_PITCH)):
-            x = start + (i + 0.5) * PERF_PITCH - PERF_W / 2
-            for y in (top + PERF_EDGE, top + FILM_H - PERF_EDGE - PERF_H):
-                sheet.rect(x, y, PERF_W, PERF_H, PERF_R, table)
-        words, ink = prints[k][0], _colour(prints[k][1]) * np.float32(0.9)
-        above, below = top + PERF_EDGE / 2, top + FILM_H - PERF_EDGE / 2
-        for i in row:
-            x, y, w = lay.frames[i]
-            a, y0, x0 = sheet.rounded(x, y, w, FRAME_H, 0.3, soft=max(0.5, 0.03 * px))
-            left, up = round(x * px), round(y * px)
-            size = (max(1, round((x + w) * px) - left), max(1, round((y + FRAME_H) * px) - up))
-            pic = np.asarray(pictures[i], np.float32)
-            if pic.shape[1::-1] != size:
-                small = size[0] < pic.shape[1]
-                pic = cv2.resize(pic, size, interpolation=cv2.INTER_AREA if small
-                                 else cv2.INTER_CUBIC)
-            t, s = up - y0, left - x0
-            pic = cv2.copyMakeBorder(pic, max(t, 0), max(a.shape[0] - t - size[1], 0),
-                                     max(s, 0), max(a.shape[1] - s - size[0], 0),
-                                     cv2.BORDER_REPLICATE)[:a.shape[0], :a.shape[1]]
-            sheet._paint(a, np.maximum(pic, 0), y0, x0)
-            n = first_number + i
-            sheet.text(words, x + 0.08 * w, above, ink)
-            if w > 20:
-                sheet.text(words, x + 0.58 * w, above, ink)
-                sheet.bars(n, x + 0.28 * w, below - 0.5, ink)
-            sheet.text(f">{n}", x + 0.08 * w, below, ink)
-            sheet.text(f">{n}A", x + 0.62 * w, below, ink)
+def picture_size(px: float, frame: str) -> tuple[int, int]:
+    """Width and height in pixels of a picture on the film (along, across)."""
+    return round(FRAMES[frame][0] * px), round(FRAMES[frame][1] * px)
+
+
+def draw_sheet(strips: Sequence[tuple[str, Edge, Sequence[np.ndarray]]], px: float,
+               first_number: int = 1, frame: str = "full", upright: bool = False,
+               signature: np.ndarray | None = None) -> np.ndarray:
+    """All strips on a light table, linear working space. A strip: its film, the edge, its
+    pictures in that space (`picture_size`, turned when `upright`). Strips lie one below the
+    other; with `upright` they stand side by side, film's start at the top. Short strips go on
+    as unexposed film. signature: RGBA 0..1, sRGB, below."""
+    light = _colour(TABLE)
+    most = max(len(p) for _, _, p in strips)
+    per_slot = 1 if frame == "full" else 2
+    done, number = [], first_number
+    for film, edge, pictures in strips:
+        s = _Film(film, edge, most, number, px, frame)
+        s.edge_print()
+        for i, pic in enumerate(pictures):
+            s.picture(i, np.rot90(pic) if upright else pic)
+        s.holes(light)
+        done.append(np.rot90(s.img, -1) if upright else s.img)
+        number += -(-len(pictures) // per_slot)
+    gap, margin = round(GAP * px), round(MARGIN * px)
+    axis = 1 if upright else 0
+    across = sum(s.shape[axis] for s in done) + gap * (len(done) - 1) + 2 * margin
+    along = done[0].shape[1 - axis]
+    below = round(SIGNATURE_ROOM[upright] * px) if signature is not None else 0
+    size = (along + below, across) if upright else (across + below, along)
+    sheet = np.empty((*size, 3), np.float32)
+    sheet[:] = light
+    at = margin
+    for s in done:
+        where = np.s_[:along, at:at + s.shape[1]] if upright else np.s_[at:at + s.shape[0]]
+        sheet[where] = s
+        at += s.shape[axis] + gap
     if signature is not None:
-        h = round(SIGNATURE_H * px)
-        w = max(1, round(signature.shape[1] * h / signature.shape[0]))
-        # colours weighted by opacity, so a transparent edge brings no fringe
-        rgba = signature.astype(np.float32) * np.concatenate(
-            [np.repeat(signature[..., 3:], 3, 2), np.ones_like(signature[..., 3:])], 2)
-        rgba = cv2.resize(rgba, (w, h), interpolation=cv2.INTER_AREA)
-        alpha = np.clip(rgba[..., 3], 0, 1)
-        rgb = np.clip(rgba[..., :3] / np.maximum(alpha, 1e-4)[..., None], 0, 1)
-        colour = srgb_to_work(srgb_to_linear(rgb)).astype(np.float32)
-        end = lay.strips[-1][1] + FILM_H
-        y = round((end + (lay.height - end - SIGNATURE_H) / 2) * px)
-        wide = sheet.img.shape[1]
-        x = (wide - w) // 2 if signature_at == "center" else round(
-            (lay.width - MARGIN) * px) - w
-        sheet._paint(alpha, colour, y, x)
-    return sheet.img
+        _sign(sheet, signature, px, upright)
+    return sheet
+
+
+def _sign(sheet: np.ndarray, signature: np.ndarray, px: float, upright: bool) -> None:
+    h = round(SIGNATURE_H * px)
+    w = max(1, round(signature.shape[1] * h / signature.shape[0]))
+    # colours weighted by opacity, so a transparent edge brings no fringe
+    rgba = signature.astype(np.float32).copy()
+    rgba[..., :3] *= rgba[..., 3:]
+    rgba = cv2.resize(rgba, (w, h), interpolation=cv2.INTER_AREA)
+    alpha = np.clip(rgba[..., 3:], 0, 1)
+    rgb = np.clip(rgba[..., :3] / np.maximum(alpha, 1e-4), 0, 1)
+    room = SIGNATURE_ROOM[upright] + (0 if upright else MARGIN)
+    y = sheet.shape[0] - round((room * px + h) / 2)
+    x = sheet.shape[1] - w - round(MARGIN * px)
+    part = sheet[y:y + h, x:x + w]
+    part += (srgb_to_work(srgb_to_linear(rgb)).astype(np.float32) - part) * alpha
