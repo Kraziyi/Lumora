@@ -1,0 +1,17 @@
+id = "rvp"
+about = "slide film in the manner of Fujichrome Velvia: strong contrast, deep shadows, rich reds, greens and blues; landscapes in soft light. Hard on skin and on photos that are contrasty already (strength 0.5-0.7)"
+zh = "富士 Velvia 风格反转片"
+source = "fitted to six chart colours on Velvia 100 (a*b*, Fujifilm Research & Development 49, 2004, fig. 2) and the curve of the Velvia 50 data sheet; no roll measured"
+confidence = "medium"
+
+curve = "fujifilm-velvia-50"
+# Lab hue, colourfulness, turn: what brings six chart colours from the curve to the a*, b* they
+# have on Velvia 100 in that figure
+hues = [
+  [92, 0.89, -3.8],   # yellow
+  [31, 1.24, 4.3],    # red
+  [344, 0.96, -1.3],  # magenta
+  [296, 1.16, 1.4],   # blue
+  [227, 1.05, 15.4],  # cyan
+  [142, 0.96, 1.7],   # green
+]

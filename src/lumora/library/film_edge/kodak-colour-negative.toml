@@ -1,0 +1,110 @@
+id = "kodak-colour-negative"
+about = "Kodak colour negative: name after the number, bar code on the other edge"
+zh = "柯达彩色负片片边"
+source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConverter, edgeMarkingStyles.js) on scans of Ultra Max 400, Ektar 100, Portra, Gold 200, ColorPlus 200 and Pro Image 100 rolls"
+licence = "MIT, Copyright (c) 2025 lex"
+confidence = "medium"
+
+colour = "#ecd18b"
+anchor = 1.5
+code_module_mm = 0.405
+code_row_mm = 1.08
+
+[films.kodak-portra-160]
+name = "KODAK PORTRA 160"
+code = [95, 7]  # stand-in: the number of this film could not be read on a roll
+
+[films.kodak-portra-400]
+name = "KODAK PORTRA 400"
+code = [95, 7]  # stand-in: the number of this film could not be read on a roll
+
+[films.kodak-portra-800]
+name = "KODAK PORTRA 800-3"
+code = [95, 7]  # stand-in: the number of this film could not be read on a roll
+
+[films.kodak-gold-200]
+name = "KODAK GB 200-7"
+other_name = "GB 200-7 KODAK"
+other_name_on = "odd"
+code = [95, 7]  # stand-in: the number of this film could not be read on a roll
+
+[films.kodak-ultramax-400]
+name = "KODAK GC 400"
+grain = "gold-400"
+other_name = "GC 400 KODAK"
+other_name_on = "odd"
+code = [95, 7]
+
+[films.kodak-colorplus-200]
+name = "KODAK 200-8"
+other_name = "200-8 KODAK"
+other_name_on = "odd"
+code = [95, 7]  # stand-in: the number of this film could not be read on a roll
+
+[films.kodak-ektar-100]
+name = "KODAK EKTAR 100"
+grain = "ektar-100"
+code = [95, 11]
+
+[films.kodak-pro-image-100]
+name = "KODAK PRO 100"
+code = [95, 7]  # stand-in: the number of this film could not be read on a roll
+
+[[marks]]
+kind = "number"
+edge = "top"
+at = 0
+band = [0.42, 1.58]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.0
+
+[[marks]]
+kind = "number"
+edge = "bottom"
+at = -0.2
+band = [0.4, 1.74]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.03
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 0.65
+
+[[marks]]
+kind = "half_number"
+edge = "bottom"
+at = 3.9
+band = [0.88, 1.75]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.0
+
+[[marks]]
+kind = "arrow"
+edge = "bottom"
+at = 3.68
+band = [0.09, 0.56]
+length_mm = 3.6
+shaft_mm = 0.13
+head_mm = 0.67
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 4.6
+half = true
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = 1.78
+band = [0.42, 1.58]
+letters = "grotesk"
+stroke = 0.24
+tracking = 0.21
+word_space = 0.65
+brand_gap = 1.1
+digit_width = 0.72

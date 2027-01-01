@@ -1,6 +1,7 @@
 """Film simulation: per-stock tone curve + colour + halation, and film grain.
 
-Stocks are original Lumora looks described by parameters (not copies of vendor LUTs).
+Stocks are original Lumora looks described by parameters (not copies of vendor LUTs); "rvp" is
+fitted to chart colours the maker published, not to a roll.
 Third-party Hald CLUTs can be loaded too; check each pack's licence before bundling.
 
 Grain and halation belong to the film, not to the pixels: their size is a share of the whole
@@ -13,20 +14,46 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
+from typing import TYPE_CHECKING
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from lumora.core.library import Entry, Library
 from lumora.core.params import FilmParams
 
+if TYPE_CHECKING:
+    from lumora.single.lut import LUT3D
+
 
 class Stock(Entry):
-    """A film look: colour matrix on linear RGB, then a curve."""
+    """A film look: a colour matrix on linear RGB, then a soft curve (toe, shoulder); or, with
+    `curve`, slide film by its maker's published curve and colour chart."""
 
-    matrix: list[tuple[float, float, float]] = Field(min_length=3, max_length=3)
+    matrix: list[tuple[float, float, float]] | None = Field(None, min_length=3, max_length=3)
     toe: float = Field(0.0, ge=0, le=0.5)
     shoulder: float = Field(1.0, ge=0.1, le=1)
+    curve: str | None = Field(None, description=(
+        "Film whose published curve sets the contrast (lumora/filmdata/curves.json)"))
+    hues: list[tuple[float, float, float]] = Field([], description=(
+        "With `curve`: Lab hue in degrees, colourfulness there (1 = as the curve leaves it), "
+        "turn of the hue in degrees"))
+
+    @model_validator(mode="after")
+    def _one_way(self) -> Stock:
+        if (self.matrix is None) == (self.curve is None):
+            raise ValueError("give matrix, or curve")
+        if self.curve is None and self.hues:
+            raise ValueError("hues need curve")
+        if self.curve is not None:
+            from lumora.filmdata.colour import makers_curve
+
+            if {"toe", "shoulder"} & self.model_fields_set:
+                raise ValueError("toe and shoulder go with matrix")
+            if makers_curve(self.curve) is None:
+                raise ValueError(f"no published curve for {self.curve!r}")
+        return self
 
 
 STOCKS = Library("film_stock", Stock, "film stock")
@@ -93,6 +120,19 @@ def halation_px(h: int, w: int) -> float:
     return HALATION * photo_side(h, w)
 
 
+@lru_cache(maxsize=8)
+def _table(curve: str, hues: tuple[tuple[float, float, float], ...]) -> LUT3D:
+    from lumora.filmdata.colour import chart_numbers, look_table
+
+    table: LUT3D = look_table(chart_numbers(curve, hues))
+    return table
+
+
+def stock_table(s: Stock) -> LUT3D | None:
+    """The look as a 3D table, when the stock is given by a published curve."""
+    return _table(s.curve, tuple(s.hues)) if s.curve else None
+
+
 def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
     x = np.maximum(x, 0)
     y = x / (x + shoulder * (1 - x).clip(0) + 1e-6) if shoulder < 1 else x
@@ -116,8 +156,14 @@ def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
     s = STOCKS.find(p.stock)
     from lumora.core.color import apply_matrix
 
-    look = apply_matrix(img, np.asarray(s.matrix, dtype=np.float32))
-    look = _curve(look, s.toe, s.shoulder)
+    table = stock_table(s)
+    if table is not None:
+        from lumora.single.lut import apply_lut
+
+        look = apply_lut(img, table, 1.0)
+    else:
+        look = apply_matrix(img, np.asarray(s.matrix, dtype=np.float32))
+        look = _curve(look, s.toe, s.shoulder)
     if p.halation > 0:
         from lumora.single.filters import gaussian
 
@@ -207,7 +253,8 @@ def add_grain(img: np.ndarray, p: FilmParams, seed: int = 0) -> np.ndarray:
     from lumora.core.color import SRGB_TO_WORK, apply_matrix, luminance, work_to_srgb
     from lumora.core.image import linear_to_srgb, srgb_to_linear
 
-    mono = bool(p.stock) and np.ptp(np.asarray(STOCKS.find(p.stock).matrix), axis=0).max() == 0
+    matrix = STOCKS.find(p.stock).matrix if p.stock else None
+    mono = matrix is not None and np.ptp(np.asarray(matrix), axis=0).max() == 0
     noise = np.float32(p.grain) * grain_density(*img.shape[:2], seed, p.grain_film, mono)
     tone = grain_params(p.grain_film).get("tone")
     if tone:  # a library version: as strong in the display values as its own scans show it

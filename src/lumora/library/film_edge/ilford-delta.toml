@@ -1,0 +1,118 @@
+id = "ilford-delta"
+about = "Ilford Delta: the name spread over three frames"
+zh = "伊尔福 Delta 片边"
+source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConverter, edgeMarkingStyles.js) on scans of Delta 100 and 400 rolls of 2010-2019"
+licence = "MIT, Copyright (c) 2025 lex"
+confidence = "medium"
+
+colour = "#ffffff"
+anchor = 1.38
+code_module_mm = 0.424
+code_row_mm = 1.15
+
+[films.ilford-delta-100]
+name = "DELTA 100 PROFESSIONAL"
+code = [109, 15]
+emulsion = "4029-11"
+stock = "mono-classic"
+
+[films.ilford-delta-400]
+name = "DELTA 400 PROFESSIONAL"
+code = [109, 8]
+emulsion = "3446-11"
+stock = "mono-classic"
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = 0.84
+every = 3
+on_number = 0
+part = [0, 2]
+band = [0.26, 1.67]
+letters = "harman"
+stroke = 0.15
+letter_width = 0.82
+digit_width = 0.75
+tracking = 0.23
+word_space = 0.93
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = 4.42
+every = 3
+on_number = 0
+part = [2]
+band = [0.26, 1.67]
+letters = "harman"
+stroke = 0.15
+letter_width = 0.82
+digit_width = 0.75
+tracking = 0.23
+word_space = 0.93
+
+[[marks]]
+kind = "label"
+edge = "top"
+at = -1.2
+every = 3
+on_number = 2
+words = "ILFORD"
+band = [0.26, 1.67]
+letters = "harman"
+stroke = 0.15
+letter_width = 0.82
+tracking = 0.23
+
+[[marks]]
+kind = "emulsion"
+edge = "top"
+at = 3.6
+every = 3
+on_number = 2
+band = [0.6, 1.5]
+letters = "harman"
+stroke = 0.16
+digit_width = 0.81
+tracking = 0.2
+suffix_scale = 0.72
+
+[[marks]]
+kind = "number"
+edge = "bottom"
+at = 0
+band = [0.04, 1.75]
+letters = "harman"
+stroke = 0.25
+tracking = 0.16
+digit_width = 0.8
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 0.84
+
+[[marks]]
+kind = "triangle"
+edge = "bottom"
+at = 3.83
+band = [0.52, 1.48]
+length_mm = 1.6
+heights = [1, 0.8, 0.56, 0.34, 0.1]
+
+[[marks]]
+kind = "half_number"
+edge = "bottom"
+at = 4.21
+band = [0.5, 1.57]
+letters = "harman"
+stroke = 0.25
+tracking = 0.14
+digit_width = 0.95
+
+[[marks]]
+kind = "bar_code"
+edge = "bottom"
+at = 4.94
+half = true

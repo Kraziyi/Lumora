@@ -20,5 +20,14 @@
   {"id": "ilford-hp5-plus", "maker": "Ilford", "name": "HP5 Plus", "kind": "bw-negative", "process": "BW", "iso": 400, "aliases": ["HP5", "HP5 400", "HP5 Plus 400"]},
   {"id": "ilford-fp4-plus", "maker": "Ilford", "name": "FP4 Plus", "kind": "bw-negative", "process": "BW", "iso": 125, "aliases": ["FP4", "FP4 125", "FP4 Plus 125"]},
   {"id": "cinestill-800t", "maker": "CineStill", "name": "800Tungsten", "kind": "colour-negative", "process": "C-41", "iso": 800, "aliases": ["800T", "800 Tungsten"]},
+  {"id": "kodak-pro-image-100", "maker": "Kodak", "name": "Pro Image 100", "kind": "colour-negative", "process": "C-41", "iso": 100, "aliases": ["ProImage", "Pro 100"]},
+  {"id": "kodak-tmax-100", "maker": "Kodak", "name": "T-Max 100", "kind": "bw-negative", "process": "BW", "iso": 100, "aliases": ["TMX", "100TMX", "T-Max100"]},
+  {"id": "kodak-tmax-400", "maker": "Kodak", "name": "T-Max 400", "kind": "bw-negative", "process": "BW", "iso": 400, "aliases": ["TMY", "400TMY", "T-Max400"]},
+  {"id": "fujifilm-superia-200", "maker": "Fujifilm", "name": "Fujicolor Superia 200", "kind": "colour-negative", "process": "C-41", "iso": 200, "aliases": ["Superia200", "S-200"]},
+  {"id": "fujifilm-200", "maker": "Fujifilm", "name": "Fujifilm 200 (made in the USA)", "kind": "colour-negative", "process": "C-41", "iso": 200, "aliases": ["Fujicolor 200"]},
+  {"id": "fujifilm-400", "maker": "Fujifilm", "name": "Fujifilm 400 (made in the USA)", "kind": "colour-negative", "process": "C-41", "iso": 400, "aliases": ["Fujicolor 400"]},
+  {"id": "ilford-delta-100", "maker": "Ilford", "name": "Delta 100 Professional", "kind": "bw-negative", "process": "BW", "iso": 100, "aliases": ["Delta 100"]},
+  {"id": "ilford-delta-400", "maker": "Ilford", "name": "Delta 400 Professional", "kind": "bw-negative", "process": "BW", "iso": 400, "aliases": ["Delta 400"]},
+  {"id": "cinestill-400d", "maker": "CineStill", "name": "400Dynamic", "kind": "colour-negative", "process": "C-41", "iso": 400, "aliases": ["400D"]},
   {"id": "example-negative-400", "maker": "none", "name": "Invented film for examples and tests", "kind": "colour-negative", "process": "C-41", "iso": 400, "aliases": []}
 ]}

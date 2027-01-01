@@ -196,6 +196,29 @@ def edit(image: Path, params: Path, out: Path = Path("edit.tif"),
                            strip_gps=strip_gps))
 
 
+@app.command()
+def filmstrip(files: list[Path], out: Path = Path("filmstrip.jpg"),
+              film: Annotated[list[str], typer.Option(
+                  help="Film of all strips, or once per strip: RVP, \"Portra 400\"")] = ...,
+              rows: Annotated[int, typer.Option(min=1, help="Number of strips")] = 1,
+              half_frame: Annotated[bool, typer.Option(
+                  "--half-frame", help="Upright 3:4 pictures side by side")] = False,
+              strength: Annotated[float, typer.Option(
+                  min=0, max=1, help="Film colour; 0 keeps the photos' own")] = 1.0,
+              grain: Annotated[float, typer.Option(min=0, max=1)] = 0.75,
+              signature: Annotated[Path | None, typer.Option(
+                  help="PNG with transparency, set below the film")] = None,
+              long_side: int = 6000) -> None:
+    """Join finished photos into strips of 35 mm film, with the film's edge print and colour
+    (see `lumora tool schema make_film_strips`)."""
+    from lumora.agent.tools import run_tool
+
+    _echo_json(run_tool("make_film_strips", {
+        "files": [str(f) for f in files], "output_path": str(out), "films": film,
+        "rows": rows, "half_frame": half_frame, "strength": strength, "grain": grain,
+        "signature_path": str(signature) if signature else None, "long_side": long_side}))
+
+
 ai_app = typer.Typer(help="Let an AI edit photos: prepare a task, the AI decides, submit.",
                      no_args_is_help=True)
 app.add_typer(ai_app, name="ai")

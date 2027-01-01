@@ -8,10 +8,11 @@ from lumora.ai.looks import LOOKS
 from lumora.ai.portrait_looks import RECIPES
 from lumora.core.library import BUILTIN
 from lumora.core.params import EditParams
+from lumora.multi.filmstrip import EDGES
 from lumora.single.film import STOCKS
 from lumora.single.render import render
 
-ALL = [STOCKS, LOOKS, RECIPES]
+ALL = [STOCKS, LOOKS, RECIPES, EDGES]
 OWN = """id = "my-slide"
 about = "my own slide film"
 zh = "我的反转片"
@@ -65,6 +66,7 @@ def test_an_own_entry_replaces_the_built_in_one(own):
 @pytest.mark.parametrize(("lib", "text", "why"), [
     (STOCKS, OWN + "toe = 3\n", "toe"),
     (STOCKS, OWN + "speed = 3\n", "speed"),
+    (STOCKS, OWN + "curve = 'fujifilm-velvia-50'\n", "give matrix, or curve"),
     (STOCKS, OWN.replace('"my-slide"', '"other"'), "its id is 'other'"),
     (STOCKS, "id = ", "Invalid value"),
     (LOOKS, 'id = "my-slide"\nabout = "x"\n[palette]\nhue = 3\n', "hue"),

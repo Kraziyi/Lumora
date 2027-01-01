@@ -35,8 +35,8 @@ def measure_portrait_tone_tool(inp: ImageInput) -> dict[str, Any]:
     return out
 
 
-@tool("portrait_looks", "Editorial portrait tonal recipes (high-key beauty, low-key "
-      "dramatic, matte editorial, clean commercial, B&W editorial): each a partial plan "
+@tool("portrait_looks", "Editorial portrait tonal recipes: high-key beauty, low-key "
+      "dramatic, matte editorial, clean commercial, B&W editorial, each a partial plan "
       "(adjustments) and target ranges for measure_portrait_tone. Pick or blend from the "
       "photographer's request, then check the result against the targets.", NoInput,
       category="ai")

@@ -1,0 +1,67 @@
+id = "cinestill"
+about = "CineStill: yellow print, name on every frame, no bar code"
+zh = "CineStill 片边"
+source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConverter, edgeMarkingStyles.js) on scans of 800T and 400D rolls of 2023-2025"
+licence = "MIT, Copyright (c) 2025 lex"
+confidence = "medium"
+
+colour = "#f8e65a"
+anchor = 1.58
+
+[films.cinestill-800t]
+name = "CINESTILL 800T"
+emulsion = "8034-11"
+
+[films.cinestill-400d]
+name = "CINESTILL 400D"
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = -1.56
+band = [0.31, 1.71]
+letters = "harman"
+stroke = 0.16
+letter_width = 0.83
+digit_width = 0.83
+tracking = 0.3
+word_space = 1.0
+
+[[marks]]
+kind = "emulsion"
+edge = "top"
+at = 3.47
+band = [0.47, 1.47]
+letters = "harman"
+stroke = 0.16
+digit_width = 0.83
+tracking = 0.25
+suffix_scale = 0.72
+
+[[marks]]
+kind = "number"
+edge = "bottom"
+at = 0
+band = [0.09, 1.75]
+letters = "harman"
+stroke = 0.31
+tracking = 0.14
+digit_width = 0.92
+
+[[marks]]
+kind = "triangle"
+edge = "bottom"
+at = 3.76
+band = [0.56, 1.48]
+length_mm = 1.6
+heights = [1, 0.8, 0.56, 0.34, 0.1]
+
+[[marks]]
+kind = "half_number"
+edge = "bottom"
+at = 4.14
+band = [0.52, 1.52]
+letters = "harman"
+stroke = 0.2
+tracking = 0.12
+digit_width = 0.79

@@ -22,6 +22,8 @@ processes.
 | BlueNeg data set (Tien-Tsin Wong, huggingface.co/datasets/ttgroup/blueneg-release) | film grain of Kodak Gold 400, Gold 100 and Fujicolor NPH 400: nine numbers per film measured from its scans (`lumora.single.film.GRAINS`: strength, cloud size and relation of the layers) | own licence: academic and commercial use allowed with the credit "Copyrighted by Tien-Tsin Wong" | yes, with that credit; no image or crop is copied into this repo |
 | DigitalFilm data set (huggingface.co/datasets/Richards-Sheehy-sudo/DigitalFilm_dataset), its ordinary phone photos | fifteen numbers: median lightness spread, blue sky and foliage of 296 photos (`lumora.filmdata.colour`) | MIT, as its publisher states | yes; only medians, no image is copied into this repo |
 | Fujifilm data sheet AF3-036E (Provia 100F) | characteristic curve: 15 points read off the printed graph (`lumora/filmdata/curves.json`) | facts from a published data sheet, source given; no text or picture copied | yes |
+| Fujifilm Research & Development 49 (2004), fig. 2, and the Velvia 50 data sheet | the `rvp` film look: strength and turn of six hues fitted to chart colours, and the characteristic curve (7 points, `lumora/filmdata/curves.json`) | facts from published papers, source given; no text or picture copied | yes |
+| NegativeConverter (github.com/lexluthor0304/NegativeConverter, commit c29c803), its film edge data and drawn letters | what 28 films print on their edge and where (`lumora/library/film_edge/`), the shapes of the letters (`lumora.multi.film_letters`) and the size of a strip's small irregularities (`lumora.multi.filmstrip`), rewritten in Python | MIT, Copyright (c) 2025 lex; notice below the table | yes, with the notice |
 | lensfun library through lensfunpy (optional `lens`) | lens profiles by EXIF | lensfun LGPL-3, lensfunpy MIT | yes (dynamic linking) |
 | lensfun lens database (inside lensfunpy) | distortion, lateral colour, vignetting measurements | CC-BY-SA-3.0 | yes: credit the lensfun project; not copied into this repo, an edit stores only the few numbers of the lens used |
 | sep | source extraction | LGPL-3 + BSD | yes (dynamic linking) |
@@ -54,3 +56,22 @@ processes.
 | InsightFace pretrained models | faces | non-commercial | **no** |
 | Ultralytics YOLO | detection | AGPL-3.0 | **enterprise licence needed** |
 | StarNet v2 | star removal | closed binary | **author's permission needed** |
+
+## NegativeConverter's notice
+
+MIT License, Copyright (c) 2025 lex
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+and associated documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

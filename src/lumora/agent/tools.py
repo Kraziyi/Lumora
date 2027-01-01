@@ -24,6 +24,7 @@ from lumora.agent import (  # noqa: F401 - importing a module registers its tool
     tools_edit,
     tools_export,
     tools_film,
+    tools_filmstrip,
     tools_framing,
     tools_lens,
     tools_masks,

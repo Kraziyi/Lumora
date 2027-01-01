@@ -5,12 +5,44 @@ import numpy as np
 import pytest
 
 from lumora.core.params import EditParams, FilmParams
-from lumora.single.film import GRAINS, STOCKS, add_grain, grain_density, photo_scale
+from lumora.single.film import (
+    GRAINS,
+    STOCKS,
+    add_grain,
+    apply_film,
+    grain_density,
+    photo_scale,
+)
 from lumora.single.render import render
 
 
 def _grey(h, w, v=0.18):
     return np.full((h, w, 3), v, np.float32)
+
+
+def test_slide_film_keeps_greys_and_adds_contrast(stock="rvp"):
+    steps = np.array([0.02, 0.18, 0.6, 1.0], np.float32)
+    out = apply_film(np.repeat(steps[None, :, None], 3, 2), FilmParams(stock=stock))[0]
+    assert np.ptp(out[1]) < 1e-3 and np.ptp(out[3]) < 1e-3
+    assert out[3].mean() == pytest.approx(1, abs=1e-3)
+    assert out[1].mean() == pytest.approx(0.18, abs=0.02)
+    assert out[0].mean() < 0.02 and out[2].mean() > 0.6  # an S-curve
+    assert np.ptp(out[0]) < 0.004  # the film's tint in the shadows stays a trace
+
+
+def test_velvia_has_the_colours_its_maker_published():
+    """Chart colours (sRGB) and their a*, b* on Velvia 100: Fujifilm Research & Development 49
+    (2004), fig. 2. """
+    from lumora.core.color import srgb_to_work, work_to_srgb
+    from lumora.core.image import linear_to_srgb, srgb_to_linear
+
+    chart = {(56, 61, 150): (30, -59), (70, 148, 73): (-45, 33.5), (175, 54, 60): (63.5, 44),
+             (231, 199, 31): (2.7, 78.5), (187, 86, 149): (54, -16), (8, 133, 161): (-19, -37)}
+    px = srgb_to_work(srgb_to_linear(np.float32([list(chart)]) / 255)).astype(np.float32)
+    out = np.clip(work_to_srgb(apply_film(px, FilmParams(stock="rvp"))), 0, 1)
+    ab = cv2.cvtColor(linear_to_srgb(out).astype(np.float32), cv2.COLOR_RGB2LAB)[0, :, 1:]
+    want = np.array(list(chart.values()))
+    assert np.abs(ab - want).max() < 7
 
 
 def test_every_stock_says_what_it_is():

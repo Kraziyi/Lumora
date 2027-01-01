@@ -1,0 +1,62 @@
+id = "kodak-slide"
+about = "Kodak Ektachrome E100: cream print on a black edge"
+zh = "柯达反转片片边"
+source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConverter, edgeMarkingStyles.js) on scans of two E100 rolls, 2021 and 2023"
+licence = "MIT, Copyright (c) 2025 lex"
+confidence = "medium"
+
+colour = "#efd9a4"
+# E100 on a light panel (photo by dekuNukem, traffic-cone-film-scanning)
+base = "#131a2a"
+anchor = 1.35
+
+[films.kodak-ektachrome-e100]
+name = "KODAK E100"
+
+[[marks]]
+kind = "number"
+edge = "top"
+at = 0
+band = [0.42, 1.58]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.0
+
+[[marks]]
+kind = "number"
+edge = "bottom"
+at = -0.2
+band = [0.4, 1.74]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.03
+
+[[marks]]
+kind = "half_number"
+edge = "bottom"
+at = 3.9
+band = [0.88, 1.75]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.0
+
+[[marks]]
+kind = "arrow"
+edge = "bottom"
+at = 3.68
+band = [0.09, 0.56]
+length_mm = 3.6
+shaft_mm = 0.13
+head_mm = 0.67
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = 1.84
+band = [0.42, 1.58]
+letters = "grotesk"
+stroke = 0.24
+tracking = 0.21
+word_space = 0.65
+brand_gap = 1.1
+digit_width = 0.72

@@ -1,0 +1,69 @@
+id = "kodak-black-and-white"
+about = "Kodak black and white: as the colour films, without a bar code"
+zh = "柯达黑白片片边"
+source = "measured by NegativeConverter (github.com/lexluthor0304/NegativeConverter, edgeMarkingStyles.js) on scans of Tri-X and T-Max rolls of 2017-2021"
+licence = "MIT, Copyright (c) 2025 lex"
+confidence = "medium"
+
+colour = "#ffffff"
+anchor = 2.0
+
+[films.kodak-tri-x-400]
+name = "KODAK 400TX"
+stock = "mono-classic"
+
+[films.kodak-tmax-100]
+name = "KODAK 100TMX"
+stock = "mono-classic"
+
+[films.kodak-tmax-400]
+name = "KODAK 400-2TMY"
+stock = "mono-classic"
+
+[[marks]]
+kind = "number"
+edge = "top"
+at = 0
+band = [0.4, 1.47]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.0
+
+[[marks]]
+kind = "number"
+edge = "bottom"
+at = -0.2
+band = [0.4, 1.74]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.03
+
+[[marks]]
+kind = "half_number"
+edge = "bottom"
+at = 3.9
+band = [0.88, 1.75]
+letters = "grotesk"
+stroke = 0.24
+digit_width = 1.0
+
+[[marks]]
+kind = "arrow"
+edge = "bottom"
+at = 3.68
+band = [0.09, 0.56]
+length_mm = 3.6
+shaft_mm = 0.13
+head_mm = 0.67
+
+[[marks]]
+kind = "name"
+edge = "top"
+at = 1.76
+band = [0.4, 1.47]
+letters = "grotesk"
+stroke = 0.24
+tracking = 0.21
+word_space = 0.65
+brand_gap = 1.1
+digit_width = 0.72
