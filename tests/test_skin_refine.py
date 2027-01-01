@@ -210,8 +210,9 @@ def test_refined_cleanup_is_the_strongest_level():
 
     com, ref = RECIPES["cleanup_commercial"], RECIPES["cleanup_refined"]
     c, r = com.adjustments["retouch"], ref.adjustments["retouch"]
-    assert set(c) <= set(r) and r["skin_refine"] >= 0.7
-    assert r["skin_refine"] > c["skin_refine"]
+    assert set(c) <= set(r) and r["skin_refine"] > c["skin_refine"]
+    # the approved finals of 2026-12-29: 0.85 was waxy, pores and grain do the rest
+    assert r["skin_refine"] <= 0.5 and r["pore_refine"] > 0 and r["skin_grain"] > 0
     assert r["blemish_removal"] >= c["blemish_removal"]
     # where it works: rough lit cheeks and temples most, the nose (its edges shape the
     # face) and the area round the mouth little
@@ -220,6 +221,35 @@ def test_refined_cleanup_is_the_strongest_level():
     assert regions["under_eyes"] <= 0.5  # the lower lids shape the eyes (9390)
     assert RECIPES["cleanup_natural"].adjustments["retouch"].get("skin_refine", 0) == 0
     ref.params()
+
+
+def test_cleanup_strengths_stand_in_one_place():
+    """The guide said 0.45, the recipe 0.85: an AI got two answers. The numbers stand in the
+    library files only; the instructions quote those files and no text gives its own."""
+    import re
+    from pathlib import Path
+
+    import lumora
+    from lumora.ai.portrait_looks import RECIPES, cleanup_levels
+    from lumora.ai.prompts import portrait_guide
+    from lumora.core.params import RetouchParams
+
+    quoted, guide = cleanup_levels(), portrait_guide()
+    assert quoted in guide
+    for name in ("cleanup_natural", "cleanup_commercial", "cleanup_refined", "cleanup_coarse"):
+        assert name in quoted
+        assert f'"skin_refine": {RECIPES[name].adjustments["retouch"]["skin_refine"]}' in quoted
+    texts = {"guide": guide.replace(quoted, "")}
+    for f in (Path(lumora.__file__).parent / "playbooks").rglob("*.toml"):
+        texts[f.name] = f.read_text(encoding="utf-8")
+    for field in ("blemish_removal", "skin_refine", "pore_refine", "skin_grain"):
+        texts[field] = f"{field} " + RetouchParams.model_fields[field].description.split(
+            "0..1")[0]
+        for where, text in texts.items():
+            own = re.findall(rf"{field}\b[^.;,\n]{{0,24}}?\b[01]\.\d+", text)
+            assert not own, (where, own)
+    for field in ("skin_refine", "pore_refine", "skin_grain"):
+        assert not re.search(r"\d\.\d", texts[field]), field
 
 
 def test_smooth_skin_is_left_alone():

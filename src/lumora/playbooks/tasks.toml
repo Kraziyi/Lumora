@@ -17,9 +17,9 @@ id = "blemishes"
 title = "Blemishes, acne, moles"
 zh = "去痘、痘印、痣"
 aliases = ["blemish", "blemishes", "acne", "pimple", "pimples", "mole", "moles", "freckle", "freckles", "痘", "痘印", "痣", "斑点", "雀斑", "瑕疵"]
-tools = ["detect_blemishes", "edit_face_closeups"]
+tools = ["prepare_blemishes", "detect_blemishes", "edit_face_closeups"]
 fields = ["retouch.blemish_removal", "retouch.keep_moles", "retouch.mole_heal", "retouch.keep_marks", "retouch.freckles", "retouch.heal_skip", "heal"]
-how = "Look at the list of detect_blemishes before anything is healed; ask before a defining mole goes. After it, look at every heal with edit_face_closeups view 'heals'."
+how = "prepare_blemishes shows every spot before anything is healed; pick, and ask before a defining mole goes. After it, look at every heal with edit_face_closeups view 'heals'."
 
 [[tasks]]
 id = "eyes_teeth"

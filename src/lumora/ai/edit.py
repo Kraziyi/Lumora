@@ -109,17 +109,22 @@ def _result(s: EditSession, res: dict[str, Any], out: Path | str | None,
     `params` holds only the non-default values; the full parameters are in the session.
     """
     head = s.node()
+    # picking blemishes after a plan is a state of its own; the plan is the one before it
+    planned = s.node(head.parent) if head.extra.get("task") == "blemishes" else head
     res.update({
         "image": str(s.image), "step": len(s.path()) - 1, "decided_by": head.by,
-        "intent": head.plan.intent if head.plan else "",
-        "scene": head.plan.scene.model_dump() if head.plan else None,
+        "intent": planned.plan.intent if planned.plan else "",
+        "scene": planned.plan.scene.model_dump() if planned.plan else None,
         "params": json.loads(head.params.model_dump_json(exclude_defaults=True,
                                                           exclude={"version"})),
     })
     if "next" not in res:
         framed = head.params.geometry != type(head.params.geometry)()
         seen = any(n.extra.get("review") for n in s.path())
-        res["next"] = ([] if framed or seen else [
+        waiting = head.extra.get("blemishes_waiting")
+        res["next"] = ([f"prepare_blemishes: {waiting} spots are not healed yet; look at each "
+                        "and pick"] if waiting else []) + (
+            [] if framed or seen else [
             "prepare_framing: would a crop or straightening make it stronger?"]) + [
             "prepare_review: look closely at what this turn did, find what is wrong and "
             "improve it, again until nothing is left. Do it before showing or exporting."]

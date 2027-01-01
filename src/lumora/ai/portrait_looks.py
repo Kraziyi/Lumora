@@ -65,6 +65,16 @@ def check_recipe(metrics: dict[str, Any] | None, name: str) -> list[str]:
     return out
 
 
+def cleanup_levels() -> str:
+    """The levels of face cleanup with their strengths, for the instructions of an AI that
+    cannot call `portrait_looks`. The library files are the only place these numbers stand."""
+    import json
+
+    return "\n".join(f"- {k} ({r.about}): retouch "
+                     f"{json.dumps(r.adjustments['retouch'], separators=(', ', ': '))}"
+                     for k, r in RECIPES.items() if k.startswith("cleanup_"))
+
+
 def describe() -> list[dict[str, Any]]:
     return [{"name": k, "description": r.about, "adjustments": r.adjustments,
              "targets": {t: list(v) for t, v in r.targets.items()}}

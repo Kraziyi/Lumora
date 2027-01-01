@@ -1,0 +1,12 @@
+# The strengths of the phone portrait the photographer approved (9477, 2026-12-29): pores and
+# glare coarse over the whole face.
+id = "cleanup_coarse"
+about = "a large phone face whose skin is coarse all over (pores, oily glare): pores pressed hard, rough skin refined, grain given back; the nose keeps its highlight; nothing reshaped"
+zh = "粗糙皮肤精修"
+
+[adjustments.retouch]
+pore_refine = 0.9
+pore_refine_regions = { nose = 0.5, under_eyes = 0.25 }
+skin_refine = 1.0
+skin_refine_regions = { nose = 0.2 }
+skin_grain = 0.5

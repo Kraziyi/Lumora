@@ -29,6 +29,7 @@ implement `propose()` for the tasks they support.
 | --- | --- | --- |
 | `grading`, `edit` | scene, issues, global + local adjustments, prompt-driven style; staged plans, 2–4 variants or one clarifying question | `auto_tone` + light colour correction, locked fields removed |
 | `framing` | straighten angle, crop box and aspect | straighten when the measurement is confident and within 10°, no crop |
+| `blemishes` | which of the spots found on a face to heal (each shown enlarged, numbered) | heal what the detector is sure of; keep moles and doubtful spots |
 | `hdr`, `focus`, `panorama` | merge mode, reference, deghosting, frames to drop, projection, crop | EXIF-based defaults |
 | `film_grain` | which areas of a film scan are smooth enough to measure grain | slow variation fits grain |
 | `film_look` | what is in the photos of a film roll: light, greys, sky, leaves | names nothing |

@@ -102,6 +102,8 @@ def test_j2_mcp_round_trip(cli, photo, tmp_path):
         # portrait close-ups and blemishes say why they are empty on a photo without faces
         bl = _text(await s.call_tool("detect_blemishes", {"input_path": str(photo)}))
         assert bl["faces"] == 0 and bl["heal"] == [] and bl["notes"]
+        pick = _text(await s.call_tool("prepare_blemishes", {"input_path": str(photo)}))
+        assert pick["rejected"] and "no face" in pick["reason"]
         hs = _text(await s.call_tool("detect_stray_hairs", {"input_path": str(photo)}))
         assert hs["faces"] == 0 and hs["heal"] == [] and hs["notes"]
         cu = _text(await s.call_tool("edit_face_closeups", {"input_path": str(photo)}))
