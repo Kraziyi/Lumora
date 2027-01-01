@@ -201,7 +201,8 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
     import cv2
 
     from lumora.ai.checks import run_checks
-    from lumora.ai.session import CHECK_SIDE, EditSession
+    from lumora.ai.session import EditSession
+    from lumora.ai.session.session import CHECK_SIDE
 
     _check_input(images, looks, strengths, from_node)
     named = [_named(x) for x in looks]

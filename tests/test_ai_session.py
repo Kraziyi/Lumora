@@ -372,7 +372,7 @@ def test_lock_timeout_and_stale_lock(photo, monkeypatch):
     import os
     import time
 
-    from lumora.ai import session as sm
+    from lumora.ai.session import session as sm
 
     s = EditSession.open(photo)
     s.tweak({"tone.contrast": 0.1})

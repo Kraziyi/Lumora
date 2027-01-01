@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from lumora.ai.session import EditSession, Node, _side_by_side
+from lumora.ai.session import EditSession, Node, side_by_side
 from lumora.core.frames import downscale
 from lumora.core.params import EditParams, ScriptedStep
 from lumora.core.raw import load
@@ -245,4 +245,4 @@ def _looks(s: EditSession, before: Node, after: Node, info: dict[str, Any]) -> l
         pair = [np.clip(cv2.resize(a, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC), 0, 1)
                 for a in pair]
     p = s.dir_for(s.image) / "compare" / f"{before.id}_vs_{after.id}_script.jpg"
-    return [s._write(_side_by_side(pair), p), whole]
+    return [s._write(side_by_side(pair), p), whole]
