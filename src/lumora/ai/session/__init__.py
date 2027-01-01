@@ -21,24 +21,24 @@ See docs/ai-core.md.
 
 Where things are:
 
-- `session.py`: `EditSession`: opening, saving and locking, the states, the turns of an AI
+- `session.py`: `EditSession`: opening, saving, locking, the first state
+- `history.py`: the states (`Node`), HEAD, undo, strength, locks, ratings, a person's changes
+- `photo.py`: the untouched photo: pixels, masks, faces, birds, the camera's own picture
 - `views.py`: every picture of a state, and its export
+- `turn.py`: a turn of an AI: the request, its answer, the guards, the measurements
 - `repair_checks.py`: what is worked out and checked when a state joins the edit
+- `taste.py`: the folder's taste notes
 """
 
+from lumora.ai.session.history import SESSION_VERSION, Node, SessionState
 from lumora.ai.session.repair_checks import ground_removed
 from lumora.ai.session.session import (
-    SESSION_VERSION,
     EditSession,
-    Node,
     SessionBusy,
-    SessionState,
-    add_taste,
-    read_taste,
     record_tool_result,
     session_json,
-    taste_path,
 )
+from lumora.ai.session.taste import add_taste, read_taste, taste_path
 from lumora.ai.session.views import side_by_side
 
 __all__ = [

@@ -202,7 +202,7 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
 
     from lumora.ai.checks import run_checks
     from lumora.ai.session import EditSession
-    from lumora.ai.session.session import CHECK_SIDE
+    from lumora.ai.session.views import CHECK_SIDE
 
     _check_input(images, looks, strengths, from_node)
     named = [_named(x) for x in looks]
@@ -218,12 +218,12 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
         if any(lock.split(".")[0] == "palette" for lock in s.state.locks):
             item["skipped"] = "the palette is locked on this photo"
             continue
-        s._ensure_root()
+        s.ensure_root()
         open_.append((s, _below(s, from_node), item))
     if not open_:
         return {"photos": result, "images": []}
 
-    plain = [s._render_small(n.params.model_copy(update={"palette": PaletteParams()}), MATCH_SIDE)
+    plain = [s.render_small(n.params.model_copy(update={"palette": PaletteParams()}), MATCH_SIDE)
              for s, n, _ in open_] if match and len(open_) > 1 else None
     todo: list[list[tuple[str, float, PaletteParams]]] = [[] for _ in open_]
     for name, colours in named:
@@ -239,14 +239,14 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
             (f"{name} {x:g}", {"palette": p.model_dump()}, {"look": name, "strength": x})
             for name, x, p in own])
         start = s.start_view(below.params, CHECK_SIDE)
-        now = s._display(below.params, SHOT_SIDE)
+        now = s.display(below.params, SHOT_SIDE)
         shots = []
         for (name, x, p), n in zip(own, nodes, strict=True):
-            shot = s._display(n.params, SHOT_SIDE)
+            shot = s.display(n.params, SHOT_SIDE)
             shots.append((f"{name} {x:g}  ({n.id})", shot))
             v: dict[str, Any] = {"node": n.id, "look": name, "strength": x,
                                  "warm_hue_deg": p.warm_hue_deg, "cool_hue_deg": p.cool_hue_deg}
-            colour = s._colour(n.params, cv2.resize(shot, start.shape[1::-1],
+            colour = s.colour_check(n.params, cv2.resize(shot, start.shape[1::-1],
                                                    interpolation=cv2.INTER_AREA), start)
             if found := run_checks(colour):
                 v["checks"], v["pushed_by"] = found, colour["pushed_by"]
@@ -256,6 +256,6 @@ def try_looks(images: Sequence[Path | str], looks: Sequence[str | LookSpec] = ("
             rows.append([(title, now), *shots[i:i + len(strengths)]])
     first = open_[0][0]
     ids = "_".join(v["node"] for v in open_[0][2]["variants"])
-    sheet = first._write(labelled_grid(rows), first.dir_for(first.image) / "compare"
+    sheet = first.write_picture(labelled_grid(rows), first.dir_for(first.image) / "compare"
                          / f"looks_{ids}.jpg")
     return {"photos": result, "images": [str(sheet)]}

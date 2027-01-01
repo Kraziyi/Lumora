@@ -176,7 +176,7 @@ def test_an_export_names_the_light_that_was_added(photo, tmp_path, name):
 
 def test_enlarged_export_says_so_and_leaves_the_edit_alone(photo, tmp_path):
     s = EditSession.open(photo)
-    s._ensure_root()
+    s.ensure_root()
     before = (s.dir_for(photo) / "session.json").read_text(encoding="utf-8")
     h, w = s.frame().data.shape[:2]
     r = run_tool("edit_render", {"input_path": str(photo), "upscale": 2, "sharpen": "screen",

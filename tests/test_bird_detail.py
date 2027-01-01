@@ -149,7 +149,7 @@ def test_session_measures_the_movement_and_refuses_a_long_one(tmp_path, monkeypa
         write_output(_moved(img, length, 0), p)
         s = EditSession.open(p)
         monkeypatch.setattr(s, "masks", lambda: {"bird": m})
-        root = s._ensure_root()
+        root = s.ensure_root()
         params = root.params.model_copy(update={"deblur": DeblurParams(amount=0.7)})
         n = s.add_node("ai", params=params, by="test", parent=root.id, label="x")
         d = n.params.deblur

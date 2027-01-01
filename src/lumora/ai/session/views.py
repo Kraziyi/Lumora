@@ -15,6 +15,7 @@ from lumora.core.frames import downscale, encode_jpeg
 from lumora.core.params import EditParams, EffectsParams, GeometryParams, RetouchParams
 
 PREVIEW_SIDE = 1024
+CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
 KEPT_MASKS = ("eyes", "brows", "lips", "teeth", "hair")  # what the skin steps must not touch
 
 
@@ -71,34 +72,35 @@ def side_by_side(images: list[np.ndarray], gap: int = 8) -> np.ndarray:
 class Views:
     """Rendering for `EditSession`, which brings the photo, its masks and the states."""
 
-    def _display(self, params: EditParams, max_side: int) -> np.ndarray:
+    def display(self, params: EditParams, max_side: int) -> np.ndarray:
+        """sRGB display values of `params` on this photo."""
         from lumora.core.io import to_display
 
-        return to_display(self._render_small(params, max_side)).astype(np.float32)
+        return to_display(self.render_small(params, max_side)).astype(np.float32)
 
     def rendered(self, node_id: str | None = None, max_side: int = PREVIEW_SIDE) -> np.ndarray:
         """A state at a reduced size, in the linear working space."""
-        return self._render_small(self.node(node_id).params, max_side)
+        return self.render_small(self.node(node_id).params, max_side)
 
-    def _render_small(self, params: EditParams, max_side: int) -> np.ndarray:
+    def render_small(self, params: EditParams, max_side: int) -> np.ndarray:
         from lumora.single.render import render
 
         fr = self.frame()
         small = downscale(np.asarray(fr.data, np.float32), max_side)
-        return render(small, params, masks=self._masks_for(params), meta=fr.exif)
+        return render(small, params, masks=self.masks_for(params), meta=fr.exif)
 
-    def _write(self, display: np.ndarray, path: Path) -> Path:
+    def write_picture(self, display: np.ndarray, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(encode_jpeg(display, 90))
         return path
 
     def preview(self, node_id: str | None = None, max_side: int = PREVIEW_SIDE) -> Path:
         """sRGB JPEG preview of a state (cached; params are the truth, images are derived)."""
-        self._ensure_root()
+        self.ensure_root()
         n = self.node(node_id)
         p = self.dir_for(self.image) / "nodes" / n.id / f"preview_{max_side}.jpg"
         if not p.exists():
-            self._write(self._display(n.params, max_side), p)
+            self.write_picture(self.display(n.params, max_side), p)
         return p
 
     def _for_crops(self, params: EditParams) -> tuple[np.ndarray, dict[str, np.ndarray],
@@ -124,7 +126,7 @@ class Views:
         from lumora.single.render import repair_source
 
         lens = params.lens
-        masks = self._cut_masks(params, self._masks_for(params) or {})
+        masks = self.cut_masks(params, self.masks_for(params) or {})
         data = apply_lens(repair_source(np.asarray(self.frame().data, np.float32), params,
                                         masks), lens)
         h, w = data.shape[:2]
@@ -150,7 +152,7 @@ class Views:
             "retouch": params.retouch.model_copy(update={"skin_rebuild": [], "not_face": [],
                                                         "keep_marks": []})})
 
-    def _cut_masks(self, params: EditParams, masks: dict[str, np.ndarray]
+    def cut_masks(self, params: EditParams, masks: dict[str, np.ndarray]
                    ) -> dict[str, np.ndarray]:
         """`masks` as the retouch of `params` uses them, in the photo's own frame."""
         if not masks:
@@ -174,7 +176,7 @@ class Views:
         from lumora.single.film import photo_scale
         from lumora.single.render import render
 
-        self._ensure_root()
+        self.ensure_root()
         n = self.node(node_id)
         key = "_".join(f"{v:.4f}" for v in (x, y, w, h))
         p = self.dir_for(self.image) / "nodes" / n.id / f"crop2_{key}_{max_side}.jpg"
@@ -192,18 +194,18 @@ class Views:
                 "effects": n.params.effects.model_copy(update={"vignette": 0.0})})
             with photo_scale(max(hh, ww) * max(part.shape) / max(y1 - y0, x1 - x0)):
                 shown = to_display(render(part, params, masks=masks, meta=fr.exif))
-            self._write(shown.astype(np.float32), p)
+            self.write_picture(shown.astype(np.float32), p)
         return p
 
     def compare(self, a: str, b: str | None = None, max_side: int = PREVIEW_SIDE) -> Path:
         """Side-by-side image of state `a` (left) and `b` (right; default: a's parent)."""
-        self._ensure_root()
+        self.ensure_root()
         na = self.node(a)
         b = b or na.parent or na.id
         p = self.dir_for(self.image) / "compare" / f"{b}_vs_{na.id}_{max_side}.jpg"
         if not p.exists():
-            imgs = [self._display(self.node(x).params, max_side) for x in (b, na.id)]
-            self._write(side_by_side(imgs), p)
+            imgs = [self.display(self.node(x).params, max_side) for x in (b, na.id)]
+            self.write_picture(side_by_side(imgs), p)
         return p
 
     def closeups(self, node_id: str | None = None, max_side: int = 768,
@@ -225,13 +227,13 @@ class Views:
         from lumora.single.lens import warp_mask_for_lens
         from lumora.single.render import render
 
-        self._ensure_root()
+        self.ensure_root()
         n = self.node(node_id)
         faces = self.faces()
         if not faces:
             return []
         h, w = self.frame().data.shape[:2]
-        used = self._cut_masks(n.params, self.masks()) if view != "color" else {}
+        used = self.cut_masks(n.params, self.masks()) if view != "color" else {}
 
         def region(name: str, box: tuple[slice, slice], size) -> np.ndarray | None:
             if name not in used:
@@ -288,7 +290,7 @@ class Views:
                             cv2.circle(disp, a, r, c, 1, cv2.LINE_AA)
                         for a, b in zip(pts, pts[1:], strict=False):
                             cv2.line(disp, a, b, c, 1, cv2.LINE_AA)
-                self._write(disp, p)
+                self.write_picture(disp, p)
             out.append(p)
         return out
 
@@ -307,7 +309,7 @@ class Views:
         from lumora.single.film import photo_scale
         from lumora.single.render import render
 
-        self._ensure_root()
+        self.ensure_root()
         n = self.node(node_id)
         spots = list(n.params.heal)
         if not spots:
@@ -351,14 +353,14 @@ class Views:
             part = tiles[k * per_sheet:(k + 1) * per_sheet]
             rows = [np.concatenate((part[j:j + cols] + [blank] * cols)[:cols], 1)
                     for j in range(0, len(part), cols)]
-            self._write(np.concatenate(rows, 0), p)
+            self.write_picture(np.concatenate(rows, 0), p)
         return pages, listed
 
     def contact_sheet(self, node_ids: list[str], max_side: int = 512) -> Path:
         p = self.dir_for(self.image) / "compare" / ("sheet_" + "_".join(node_ids) + ".jpg")
         if not p.exists():
-            self._write(side_by_side(
-                [self._display(self.node(i).params, max_side) for i in node_ids]), p)
+            self.write_picture(side_by_side(
+                [self.display(self.node(i).params, max_side) for i in node_ids]), p)
         return p
 
     def render(self, out: Path | str, node_id: str | None = None,
@@ -376,7 +378,7 @@ class Views:
         from lumora.single.pipeline import export_file
 
         params = self.node(node_id).params if (node_id or self.state.head) else EditParams()
-        return export_file(self.image, params, out, opts, masks=self._masks_for(params),
+        return export_file(self.image, params, out, opts, masks=self.masks_for(params),
                            config=config, device=device, old_area=self.state.old_raw_area,
                            **self._words())
 
@@ -392,7 +394,7 @@ class Views:
                 raise ValueError(f"no mask {name!r}; there are: "
                                  + ", ".join(sorted(self.masks())))
             chosen[name] = self.masks()[name]
-        return export_layers(self.image, params, out, opts, masks=self._masks_for(params),
+        return export_layers(self.image, params, out, opts, masks=self.masks_for(params),
                              regions=chosen, device=device,
                              old_area=self.state.old_raw_area, **self._words())
 
@@ -403,6 +405,3 @@ class Views:
                 "private_words": [sug.get("title", ""), sug.get("caption", ""),
                                   *sug.get("keywords", [])]}
 
-    def display(self, params: EditParams, max_side: int) -> np.ndarray:
-        """sRGB display values of `params` on this photo."""
-        return self._display(params, max_side)

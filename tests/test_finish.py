@@ -89,7 +89,7 @@ def test_real_damage_is_reported_in_both(photo):
     blown = {"tone": {"exposure_ev": 2.5}}
     for finish in ("natural", "crafted"):
         s = EditSession.open(photo)
-        s._ensure_root()
+        s.ensure_root()
         res = s.submit(s.prepare(from_node=s.root.id, finish=finish),
                        {"intent": "x", "adjustments": blown, "light_design": DESIGN})
         checks = s.measure(res["nodes"][-1]["id"])["checks"]
@@ -140,11 +140,11 @@ def test_guide_finds_the_heavy_finish():
 
 def test_masks_named_only_by_the_light_are_found(photo):
     s = EditSession.open(photo)
-    s._ensure_root()
-    assert {"sky", "depth"} <= set(s._masks_for(EditParams(light=LightParams(haze=0.3))))
+    s.ensure_root()
+    assert {"sky", "depth"} <= set(s.masks_for(EditParams(light=LightParams(haze=0.3))))
     p = EditParams(light=LightParams(rays=[LightRays(x=0.5, y=0, strength=0.4, mask="sky")]))
-    assert "sky" in s._masks_for(p)
-    assert s._masks_for(EditParams(light=LightParams(glow=0.3))) is None
+    assert "sky" in s.masks_for(p)
+    assert s.masks_for(EditParams(light=LightParams(glow=0.3))) is None
 
 
 def test_later_turns_are_told_how_to_change_a_local_edit(photo):

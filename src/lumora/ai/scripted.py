@@ -67,7 +67,7 @@ def _source(s: EditSession, params: EditParams) -> np.ndarray:
     from lumora.single.render import repair_source
 
     data = np.asarray(load(s.image, old_area=s.state.old_raw_area).data, np.float32)
-    masks = s._cut_masks(params, s._masks_for(params) or {})
+    masks = s.cut_masks(params, s.masks_for(params) or {})
     return repair_source(data, params, masks)
 
 
@@ -78,7 +78,7 @@ def hand_out(image: Path | str, node_id: str | None = None, step_id: str | None 
     from lumora.core.io import write_tiff16
 
     s = EditSession.open(image)
-    s._ensure_root()
+    s.ensure_root()
     node = s.node(node_id)
     params = node.params
     if step_id is not None:
@@ -105,7 +105,8 @@ def hand_out(image: Path | str, node_id: str | None = None, step_id: str | None 
         "made_on": repairs_mark(params)}), encoding="utf-8")
     from lumora.core.io import to_display
 
-    look = s._write(to_display(downscale(data, LOOK_SIDE)).astype(np.float32), out / "look.jpg")
+    look = s.write_picture(to_display(downscale(data, LOOK_SIDE)).astype(np.float32),
+                           out / "look.jpg")
     return {"step": step_id, "node": node.id, "picture": str(picture), "width": w, "height": h,
             "how": CONTRACT, "save_beside": str(out / "result.tif"), "images": [str(look)]}
 
@@ -245,4 +246,4 @@ def _looks(s: EditSession, before: Node, after: Node, info: dict[str, Any]) -> l
         pair = [np.clip(cv2.resize(a, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC), 0, 1)
                 for a in pair]
     p = s.dir_for(s.image) / "compare" / f"{before.id}_vs_{after.id}_script.jpg"
-    return [s._write(side_by_side(pair), p), whole]
+    return [s.write_picture(side_by_side(pair), p), whole]

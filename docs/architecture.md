@@ -86,7 +86,7 @@ lands in the same session tree and records who made it.
 | --- | --- |
 | `ai/task.py` | `AITask`, `run_task`, task registry |
 | `ai/external.py`, `ai/request.py` | request folders: `prepare`, `load`, `submit`, `describe`; spec ids |
-| `ai/session/` | `EditSession`: nodes, HEAD, stages and variants, tweaks and locks, strength, ratings, concurrency lock (`session.py`); previews, compare, close-ups, export (`views.py`); what a new state works out and warns about (`repair_checks.py`) |
+| `ai/session/` | `EditSession`: storage and concurrency lock (`session.py`); nodes, HEAD, tweaks and locks, strength, ratings (`history.py`); the photo, its masks and faces (`photo.py`); previews, compare, close-ups, export (`views.py`); AI turns, stages and variants, guards, measurements (`turn.py`); what a new state works out and warns about (`repair_checks.py`) |
 | `ai/answer.py`, `ai/plan.py` | `edit` task, answer envelope, `EditPlan`, `apply_plan` |
 | `ai/edit.py` | thin wrappers: `prepare_edit`, `submit_edit`, `edit_with_providers`, `undo_edit`, `render_current` |
 | `ai/<task>.py` | one module per AI task (astro, hdr, focus, panorama, milky_way, meteor, timelapse, framing, …) |
