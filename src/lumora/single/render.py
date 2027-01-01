@@ -43,6 +43,8 @@ from lumora.accel.render_context import RenderContext, context
 from lumora.core.color import luminance
 from lumora.core.params import EditParams, LocalAdjustment
 from lumora.masks.render import grow_px, rasterize
+from lumora.single import retouch
+from lumora.single.backdrop import backdrop_halo, even_backdrop
 from lumora.single.base import CALM_FIELD, apply_base, resolve_profile
 from lumora.single.blend import (
     REGRAIN_HALO,
@@ -52,7 +54,6 @@ from lumora.single.blend import (
     blend,
     regrain,
 )
-from lumora.single.cleanup import backdrop_halo, even_backdrop, whiten_sclera
 from lumora.single.color import apply_color, apply_grading, apply_hsl, apply_white_balance
 from lumora.single.defringe import defringe, defringe_halo
 from lumora.single.detail import (
@@ -63,29 +64,18 @@ from lumora.single.detail import (
     sharpen,
     texture_radius,
 )
-from lumora.single.dodge_burn import apply_dodge_burn, micro_halo
-from lumora.single.editorial import apply_editorial, apply_mono, shine_halo
 from lumora.single.effects import apply_effects
 from lumora.single.feathers import protect_feathers
-from lumora.single.features import (
-    brighten_eyes,
-    soften_smile_lines,
-    soften_under_eyes,
-    whiten_teeth,
-)
 from lumora.single.filters import _REGION, AnalysisDone, Region, gaussian, region
 from lumora.single.lens import apply_lens, lens_rect, warp_mask_for_lens
 from lumora.single.light import apply_light, light_fields
+from lumora.single.mono import apply_mono
 from lumora.single.palette import apply_palette
-from lumora.single.pore_refine import apply_pore_refine, pore_halo
 from lumora.single.skin_colour import (
     apply_calibration,
     apply_selective_color,
-    even_halo,
-    even_skin_colour,
     protect_skin,
 )
-from lumora.single.skin_refine import apply_skin_refine, refine_halo
 from lumora.single.stars import separate_stars, star_halo, star_noise
 from lumora.single.tone import apply_curve, apply_tone, expose, exposed_white
 
@@ -180,7 +170,7 @@ def repair_source(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] |
 
         img = heal(img, p.heal)
     if p.retouch.skin_rebuild:
-        from lumora.single.skin_rebuild import rebuild_skin
+        from lumora.single.retouch.skin_rebuild import rebuild_skin
 
         img = rebuild_skin(img, p.retouch.skin_rebuild, masks)
     g = p.ground
@@ -276,16 +266,7 @@ def _late_halo(p: EditParams, h: int, w: int,
 
         px += 4 * halation_px(h, w) + 8
     px += _sharpen_px(p.detail)
-    if p.retouch.skin_color_evening > 0:
-        px += even_halo(diag)
-    if p.retouch.micro_dodge_burn > 0:
-        px += micro_halo(masks, w)
-    if p.retouch.skin_refine > 0:
-        px += refine_halo(masks, w)
-    if p.retouch.pore_refine > 0 or p.retouch.skin_grain > 0:
-        px += max(pore_halo(masks, w), refine_halo(masks, w))
-    if p.retouch.shine_reduction > 0:
-        px += shine_halo(masks, w)
+    px += retouch.halo(p.retouch, masks, h, w)
     px += backdrop_halo(p.backdrop, diag)
     if p.backdrop.amount > 0:
         px += grow_px(p.backdrop.mask, w)
@@ -300,9 +281,7 @@ def _calms(p: EditParams) -> bool:
 
 def _needs_analysis(p: EditParams) -> bool:
     return (bool(p.presence.dehaze) or any(a.presence.dehaze for a in p.local)
-            or p.retouch.skin_color_evening > 0 or p.retouch.micro_dodge_burn > 0
-            or p.retouch.skin_refine > 0
-            or p.retouch.under_eye > 0 or p.retouch.smile_lines > 0
+            or retouch.measures(p.retouch)
             or p.backdrop.amount > 0 or not p.light.is_identity() or _calms(p))
 
 
@@ -384,9 +363,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
     out = apply_gradient_map(out, p.gradient_map)
     out = apply_selective_color(out, p.selective_color)
     out = protect_skin(looks_from, out, masks, p.protect.skin)
-    out = even_skin_colour(out, masks, p.retouch.skin_color_evening)
-    out = soften_under_eyes(out, masks, p.retouch.under_eye)
-    out = soften_smile_lines(out, masks, p.retouch.smile_lines)
+    out = retouch.run(retouch.BEFORE_LOCAL, out, masks, p.retouch)
 
     base, reg = out, _REGION.get()
     analysing = reg is not None and reg.analysis
@@ -400,14 +377,7 @@ def _late(img: np.ndarray, p: EditParams, masks: dict[str, np.ndarray] | None,
         local = regrain(out, local, adj.regrain, salt=1000 + i)
         local = blend(out, local, adj.blend)
         out = out + (local - out) * m[..., None]
-    out = apply_skin_refine(out, masks, p.retouch.skin_refine, p.retouch.skin_refine_regions)
-    out = apply_pore_refine(out, masks, p.retouch.pore_refine, p.retouch.skin_grain,
-                            p.retouch.pore_refine_regions)
-    out = apply_dodge_burn(out, masks, p.retouch)
-    out = apply_editorial(out, masks, p.retouch)
-    out = whiten_sclera(out, masks, p.retouch.sclera_whitening)
-    out = whiten_teeth(out, masks, p.retouch.teeth_whitening)
-    out = brighten_eyes(out, masks, p.retouch.eye_brighten)
+    out = retouch.run(retouch.AFTER_LOCAL, out, masks, p.retouch)
     out = even_backdrop(out, p.backdrop, masks)
     out = apply_light(out, p.light, masks)
     if stars is not None:
@@ -509,18 +479,9 @@ def _analysis_fields(img: np.ndarray, p: EditParams, masks, meta, seed) -> dict[
     small = apply_lens(small, p.lens)
     wanted = {"dehaze:global"} if p.presence.dehaze else set()
     wanted |= {f"dehaze:local{i}" for i, a in enumerate(p.local) if a.presence.dehaze}
-    if p.retouch.skin_color_evening > 0 and masks and "skin" in masks:
-        wanted |= {"skin_even"}
-    if p.retouch.micro_dodge_burn > 0 and masks and {"skin", "face"} <= set(masks):
-        wanted |= {"micro_db"}
-    if p.retouch.skin_refine > 0 and masks and {"skin", "face"} <= set(masks):
-        wanted |= {"skin_refine"}
+    wanted |= retouch.fields(p.retouch, masks)
     if p.backdrop.amount > 0:
         wanted |= {"backdrop"}
-    if p.retouch.under_eye > 0 and masks and {"under_eyes", "skin", "face"} <= set(masks):
-        wanted |= {"under_eye"}
-    if p.retouch.smile_lines > 0 and masks and {"smile_lines", "skin", "face"} <= set(masks):
-        wanted |= {"smile_lines"}
     wanted |= light_fields(p.light)
     if _calms(p):
         wanted |= {CALM_FIELD}

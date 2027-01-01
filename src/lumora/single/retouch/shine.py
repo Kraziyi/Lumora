@@ -1,34 +1,35 @@
-"""Editorial portrait tone (issue #155): shine reduction, skin highlight roll-off and a
-black-and-white mixer.
+"""Oily shine and bright skin (issue #155).
 
-- shine: on the face (eyes, brows, lips and teeth left out), pixels near clipping are moved
-  toward the surrounding skin (its colour, a little brighter so they still read as lit);
-  the surrounding colour is a masked blur at 6 % of the face size.
-- roll-off: skin luminance above display 0.72 gets a soft shoulder; luminance only.
-- mono: grey = working-space luminance times 2**(per-hue weight x saturation).
+- shine_reduction: on the face (eyes, brows, lips and teeth left out), pixels near clipping
+  are moved toward the surrounding skin (its colour, a little brighter so they still read as
+  lit); the surrounding colour is a masked blur at 6 % of the face size.
+- skin_highlight_rolloff: skin luminance above display 0.72 gets a soft shoulder; luminance
+  only.
 """
 
 from __future__ import annotations
 
 import warnings
 
-import cv2
 import numpy as np
 
 from lumora.core.color import luminance
 from lumora.core.image import linear_to_srgb, srgb_to_linear
-from lumora.core.params import HSL_BANDS, MonoParams, RetouchParams
-from lumora.single.dodge_burn import face_size_px
-from lumora.single.filters import current_region, sample_resized, smoothstep
+from lumora.single.filters import (
+    current_region,
+    sample_resized,
+    smoothstep,
+)
+from lumora.single.retouch.face import (
+    _blur,
+    face_size_px,
+)
+from lumora.single.retouch.step import RetouchStep
 
 SHINE_LO, SHINE_HI = 0.80, 0.97  # display max channel
 SHINE_LIFT = 1.25  # healed hotspots stay this much brighter than the skin around
 SHINE_SIGMA = 0.06  # of the face size
 ROLL_T = 0.72
-
-
-def _blur(x: np.ndarray, sigma: float) -> np.ndarray:
-    return cv2.GaussianBlur(x, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
 
 
 def shine_halo(masks: dict[str, np.ndarray] | None, full_w: int) -> float:
@@ -85,24 +86,10 @@ def roll_off_skin(img: np.ndarray, masks: dict[str, np.ndarray] | None,
     return (img * (1 + skin * (gain - 1))[..., None]).astype(np.float32, copy=False)
 
 
-def apply_mono(img: np.ndarray, p: MonoParams) -> np.ndarray:
-    if not p.enabled:
-        return img
-    from lumora.single.color import _band_weights
-
-    y = luminance(img)
-    weights = {b: getattr(p, b) for b in HSL_BANDS if getattr(p, b)}
-    if weights:
-        peak = np.maximum(img.max(axis=2, keepdims=True), 1.0)
-        disp = linear_to_srgb(np.clip(img / peak, 0, 1)).astype(np.float32)
-        hsv = cv2.cvtColor(disp, cv2.COLOR_RGB2HSV)
-        bw = _band_weights(hsv[..., 0], set(weights))
-        ev = sum(bw[b] * np.float32(v) for b, v in weights.items()) * hsv[..., 1]
-        y = y * np.exp2(ev)
-    return np.repeat(y[..., None], 3, axis=2).astype(np.float32, copy=False)
-
-
-def apply_editorial(img: np.ndarray, masks: dict[str, np.ndarray] | None,
-                    p: RetouchParams) -> np.ndarray:
-    out = reduce_shine(img, masks, p.shine_reduction)
-    return roll_off_skin(out, masks, p.skin_highlight_rolloff)
+SHINE = RetouchStep(
+    strengths=("shine_reduction",), needs=("face",),
+    apply=lambda img, masks, r: reduce_shine(img, masks, r.shine_reduction),
+    halo=lambda r, masks, h, w: shine_halo(masks, w))
+ROLLOFF = RetouchStep(
+    strengths=("skin_highlight_rolloff",), needs=("skin",),
+    apply=lambda img, masks, r: roll_off_skin(img, masks, r.skin_highlight_rolloff))

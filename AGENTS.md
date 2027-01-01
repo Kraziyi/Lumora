@@ -55,6 +55,9 @@ language switch link at the top; keep both in sync whenever either changes.
 - Layers: `core`, `accel`, `masks`, `single`, `multi`, `timelapse`, `cull`, `engines` and
   `playbooks` measure and execute; they never import `lumora.ai`, `lumora.agent` or the CLI
   (`tests/test_layers_of_code.py`).
+- A portrait retouch step is one file in `lumora/single/retouch/`. It states the masks it needs,
+  its halo and its whole-photo measurement; the renderer runs the lists in that package and
+  names no step (`tests/test_retouch_steps.py`).
 - Names follow `docs/naming.md`: one idea, one name. A published name is never dropped; a
   renamed tool, argument, parameter or task keeps its former name as an alias.
 - Looks and other data that can grow lie in `lumora/library/<kind>/`, one TOML file per entry

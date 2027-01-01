@@ -31,7 +31,8 @@ import cv2
 import numpy as np
 
 from lumora.core.color import luminance
-from lumora.single.dodge_burn import (
+from lumora.single.filters import _REGION, AnalysisDone, current_region, sample_resized
+from lumora.single.retouch.face import (
     _nblur,
     _part_cuts,
     _range_blur,
@@ -40,7 +41,7 @@ from lumora.single.dodge_burn import (
     outline_of,
     sharp_guide,
 )
-from lumora.single.filters import _REGION, AnalysisDone, current_region, sample_resized
+from lumora.single.retouch.step import RetouchStep
 from lumora.single.stray_hair import _hessian_line
 
 SMALL = 0.006  # of the face size: finer than a bump (pores, sparkle, pits)
@@ -279,3 +280,11 @@ def apply_skin_refine(img: np.ndarray, masks: dict[str, np.ndarray] | None,
     # the colour step leaves the light as evened
     out *= (luminance(img) * np.exp2(ev) / np.maximum(luminance(out), 1e-9))[..., None]
     return out.astype(np.float32)
+
+
+STEP = RetouchStep(
+    strengths=("skin_refine",), options=("skin_refine_regions",), needs=("skin", "face"),
+    apply=lambda img, masks, r: apply_skin_refine(img, masks, r.skin_refine,
+                                                  r.skin_refine_regions),
+    halo=lambda r, masks, h, w: refine_halo(masks, w),
+    field="skin_refine")

@@ -11,9 +11,9 @@ import pytest
 from lumora.core.color import luminance
 from lumora.core.params import EditParams, RetouchParams
 from lumora.masks.portrait import Face, portrait_masks
-from lumora.single.pore_refine import KEEP, PORE
 from lumora.single.portrait_tone import portrait_kept
 from lumora.single.render import render
+from lumora.single.retouch.pore_refine import KEEP, PORE
 from tests.synthetic import portrait_scene
 
 N = 1024

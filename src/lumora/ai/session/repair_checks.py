@@ -176,7 +176,7 @@ def _report_edge_prints(s: EditSession, node: Node) -> None:
     cheek, e0e73 temple) that no measure tells from a good one, so the AI is to look at
     exactly these, enlarged with raised contrast."""
     from lumora.single.heal import ai_heal_by_an_edge
-    from lumora.single.skin_rebuild import rebuild_by_an_edge
+    from lumora.single.retouch.skin_rebuild import rebuild_by_an_edge
 
     img = s.frame().data
     h, w = img.shape[:2]
@@ -244,7 +244,7 @@ def _report_rebuild_off_skin(s: EditSession, node: Node) -> None:
     """Name the skin_rebuild areas that lie mostly off the skin mask: the rebuild
     leaves them nearly as they are (e0e73: the fitted brow band ran across the
     temple, so the bumps there stayed without a word)."""
-    from lumora.single.skin_rebuild import ON_SKIN, rebuild_coverage
+    from lumora.single.retouch.skin_rebuild import ON_SKIN, rebuild_coverage
 
     if not s.faces():
         return

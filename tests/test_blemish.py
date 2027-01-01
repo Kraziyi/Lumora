@@ -1243,7 +1243,7 @@ def test_heals_and_rebuild_areas_on_an_edge_of_light_are_named():
     skin nothing is."""
     from lumora.core.params import SkinRebuildArea
     from lumora.single.heal import ai_heal_by_an_edge
-    from lumora.single.skin_rebuild import rebuild_by_an_edge
+    from lumora.single.retouch.skin_rebuild import rebuild_by_an_edge
 
     n = 300
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
@@ -1266,7 +1266,7 @@ def test_session_asks_for_a_close_look_at_heals_on_an_edge(portrait_session, mon
     16 named, and three faint rims hid in "8 more" inside the first rebuild area), at
     most EDGE_LOOK_MAX places, numbered as in the heals view."""
     import lumora.single.heal as heal_mod
-    import lumora.single.skin_rebuild as rebuild_mod
+    import lumora.single.retouch.skin_rebuild as rebuild_mod
     from lumora.ai.session.repair_checks import EDGE_LOOK_MAX
 
     s, truth = portrait_session
@@ -1293,7 +1293,7 @@ def test_a_heal_where_rebuild_areas_overlap_is_named_once(portrait_session, monk
     """9369 (Mac): heal 22 sat where two rebuild areas overlap and was named under both; it
     goes with the nearest area only."""
     import lumora.single.heal as heal_mod
-    import lumora.single.skin_rebuild as rebuild_mod
+    import lumora.single.retouch.skin_rebuild as rebuild_mod
 
     s, _ = portrait_session
     monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: 4)
