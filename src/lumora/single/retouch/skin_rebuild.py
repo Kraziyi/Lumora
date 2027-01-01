@@ -35,8 +35,8 @@ import numpy as np
 
 from lumora.core.color import luminance
 from lumora.core.params import SkinRebuildArea
-from lumora.single.dodge_burn import _nblur, face_size_px
-from lumora.single.skin_refine import HAIR_ELONGATION, HAIR_SIGMA
+from lumora.single.retouch.face import _nblur, face_size_px
+from lumora.single.retouch.skin_refine import HAIR_ELONGATION, HAIR_SIGMA
 from lumora.single.stray_hair import _hessian_line
 
 WINDOW = 0.035  # of the face size: median window (a bump is 0.4-1.5 % across)

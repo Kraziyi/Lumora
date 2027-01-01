@@ -338,7 +338,7 @@ MAX_REBUILD_RADIUS = 0.06  # of the image width: a cluster of bumps, not a whole
 
 
 class SkinRebuildArea(BaseModel):
-    """A round area of skin whose light is rebuilt (lumora.single.skin_rebuild)."""
+    """A round area of skin whose light is rebuilt (lumora.single.retouch.skin_rebuild)."""
 
     x: float = Field(..., ge=0, le=1, description="Centre, 0..1 from the left")
     y: float = Field(..., ge=0, le=1, description="Centre, 0..1 from the top")

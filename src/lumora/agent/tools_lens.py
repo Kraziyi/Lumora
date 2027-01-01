@@ -30,7 +30,7 @@ def lens_profile_tool(inp: LensProfileInput) -> dict[str, Any]:
     from lumora.single import lens_profile
 
     s = EditSession.open(inp.input_path)
-    s._ensure_root()
+    s.ensure_root()
     cur = s.current()
     if inp.remove:
         profile, note = None, "lens profile removed"

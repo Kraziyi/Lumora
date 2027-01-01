@@ -173,14 +173,14 @@ def test_raw_files_start_with_their_profile_and_jpegs_do_not(photo, monkeypatch)
     from lumora.ai.session import EditSession
 
     s = EditSession.open(photo)
-    assert s._ensure_root().params.lens == LensParams()  # cameras correct their own JPEGs
+    assert s.ensure_root().params.lens == LensParams()  # cameras correct their own JPEGs
     other = photo.with_name("raw.jpg")
     other.write_bytes(photo.read_bytes())
     frame = EditSession.open(photo).frame()
     monkeypatch.setattr("lumora.core.raw.is_raw", lambda p: True)
     s = EditSession.open(other)
     monkeypatch.setattr(s, "frame", lambda: frame)
-    root = s._ensure_root()
+    root = s.ensure_root()
     assert root.params.lens.profile == PROFILE
     assert root.extra["lens_profile"] == {"decided_by": "profile", "note": "test: corrected"}
 

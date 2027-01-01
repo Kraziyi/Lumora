@@ -261,7 +261,7 @@ def test_faces_are_looked_at_with_healed_spots_marked(photo, monkeypatch):
     from lumora.ai.review import build_review_request
 
     s = EditSession.open(photo)
-    s._ensure_root()
+    s.ensure_root()
     plain = build_review_request(s)
     assert plain.face_looks == 0
     asked = []

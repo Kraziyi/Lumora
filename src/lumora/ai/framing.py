@@ -367,7 +367,7 @@ def prepare_framing(image, prompt: str | None = None, locked: list[str] | None =
     from lumora.ai.session import EditSession
 
     s = EditSession.open(image)
-    head = s._ensure_root() and s.node()
+    head = s.ensure_root() and s.node()
     lk = _locks(s, locked)
     req = _build(s, head, lk, prompt, upright)
     return external.prepare(FRAMING_TASK, req, s.dir_for(s.image) / "requests", context={
@@ -389,7 +389,7 @@ def submit_framing(request_dir, answer, decided_by: str = "external", out=None
     if task.name != "framing":
         raise TaskError(f"{request_dir} is a '{task.name}' request, not a framing request")
     s = EditSession.open(ctx["image"])
-    base = ctx.get("node") or s._ensure_root().id
+    base = ctx.get("node") or s.ensure_root().id
     branched = s.state.head != base
     node = _record(s, base, plan, decided_by, req.prompt, req.locked)
     return _result(s, node, out, branched)
@@ -404,7 +404,7 @@ def auto_framing(image, prompt: str | None = None, locked: list[str] | None = No
     from lumora.ai.task import run_task
 
     s = EditSession.open(image)
-    head = s._ensure_root() and s.node()
+    head = s.ensure_root() and s.node()
     lk = _locks(s, locked)
     req = _build(s, head, lk, prompt, upright)
     if plan is not None:
@@ -449,7 +449,7 @@ def set_geometry(image, rotate_deg: float | None = None,
         node = s.tweak(changes, note="geometry: " + ", ".join(
             k.split(".", 1)[1] for k in changes))
     else:
-        node = s._ensure_root() and s.node()
+        node = s.ensure_root() and s.node()
     if unlock:
         s.unlock(*(f"geometry.{f}" for f in unlock))
     res = _result(s, node, out)

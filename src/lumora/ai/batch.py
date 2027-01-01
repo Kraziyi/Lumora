@@ -131,7 +131,7 @@ def skin_ab(session: EditSession, params: EditParams) -> tuple[float, float] | N
     masks = session.masks()
     if "skin" not in masks or not session.faces():
         return None
-    disp = session._display(params, MATCH_SIDE)
+    disp = session.display(params, MATCH_SIDE)
     lin = srgb_to_work(srgb_to_linear(np.clip(disp, 0, 1)))
     h, w = lin.shape[:2]
     m = cv2.resize(np.asarray(masks["skin"], np.float32), (w, h),
@@ -214,7 +214,7 @@ def sync(source: Path | str, targets: list[Path | str], only: list[str] | None =
             continue
         t = EditSession.open(target)
         with t.transaction():
-            t._ensure_root()
+            t.ensure_root()
             before = t.current()
             d = before.model_dump(mode="json")
             for s in sections:

@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 import pytest
 
-from lumora.ai.session import EditSession, SessionState, _upgrade
+from lumora.ai.session import EditSession, SessionState
+from lumora.ai.session.session import _upgrade
 from lumora.core.color import luminance, rgb_to_lab, srgb_to_work, work_to_srgb
 from lumora.core.image import linear_to_srgb, srgb_to_linear
 from lumora.core.params import (
@@ -122,7 +123,7 @@ def _raw_session(tmp_path, monkeypatch, img, camera):
 def test_session_starts_a_raw_from_the_camera_look(tmp_path, monkeypatch):
     img = _landscape(-3)
     s = _raw_session(tmp_path, monkeypatch, img, _camera(img))
-    s._ensure_root()
+    s.ensure_root()
     p = s.root.params
     assert p.base.profile == "camera" and p.base.curve and p.tone == ToneParams()
     assert s.root.extra["base_look"]["decided_by"] == "camera"
@@ -130,7 +131,7 @@ def test_session_starts_a_raw_from_the_camera_look(tmp_path, monkeypatch):
 
 def test_session_without_a_camera_jpeg_exposes_half_way(tmp_path, monkeypatch):
     s = _raw_session(tmp_path, monkeypatch, _landscape(-3), None)
-    s._ensure_root()
+    s.ensure_root()
     t = s.root.params.tone
     assert 0.3 < t.exposure_ev <= 1.0 and t.highlights == 0 and t.shadows == 0
     assert "general" in s.root.label
@@ -181,7 +182,7 @@ def test_people_in_a_scene_do_not_set_its_exposure(tmp_path, monkeypatch, name):
         monkeypatch.setattr(EditSession, "camera_view", lambda self, side=512: _camera(img))
         monkeypatch.setattr(EditSession, "faces", lambda self: faces)
         s = EditSession.open(p)
-        s._ensure_root()
+        s.ensure_root()
         return s.root.params.tone.exposure_ev
 
     scene = start(0)
@@ -211,7 +212,7 @@ def test_pale_skin_does_not_darken_a_finished_picture(tmp_path, monkeypatch, nam
     monkeypatch.setattr(EditSession, "faces",
                         lambda self: [Face.from_landmarks(truth["landmarks"])])
     s = EditSession.open(p)
-    s._ensure_root()
+    s.ensure_root()
     if raw:
         assert s.root.extra["base_look"]["decided_by"] == ("camera" if camera else "general")
     ev = s.root.params.tone.exposure_ev

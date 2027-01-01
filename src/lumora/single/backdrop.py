@@ -1,11 +1,9 @@
-"""Cleanup outside the skin (issue #159): backdrop evening and sclera redness.
+"""Backdrop evening (issue #159).
 
-- backdrop: a quadratic surface per channel is fitted (weighted least squares) to the
-  backdrop mask on the whole image (the render's analysis pass, so tiles agree); inside the
-  mask the image's low-pass (Gaussian at `detail_radius` of the diagonal) is replaced by
-  that surface, so wrinkles, scuffs and uneven light go and the grain stays.
-- sclera: bright, not too colourful pixels inside the "eyes" mask move toward a neutral of
-  the same luminance; the iris (dark) is left alone, catchlights are already neutral.
+A quadratic surface per channel is fitted (weighted least squares) to the backdrop mask on
+the whole image (the render's analysis pass, so tiles agree); inside the mask the image's
+low-pass (Gaussian at `detail_radius` of the diagonal) is replaced by that surface, so
+wrinkles, scuffs and uneven light go and the grain stays.
 """
 
 from __future__ import annotations
@@ -14,7 +12,6 @@ import warnings
 
 import numpy as np
 
-from lumora.core.color import luminance, rgb_to_lab
 from lumora.core.params import BackdropParams
 from lumora.masks.render import rasterize
 from lumora.single.filters import (
@@ -24,11 +21,7 @@ from lumora.single.filters import (
     gaussian,
     image_scale,
     pixel_grid,
-    sample_resized,
-    smoothstep,
 )
-
-SCLERA_MAX = 0.85
 
 
 def _basis(h: int, w: int) -> np.ndarray:
@@ -69,20 +62,3 @@ def even_backdrop(img: np.ndarray, p: BackdropParams,
     fit = (basis @ coef.astype(np.float32)).astype(np.float32)
     low = gaussian(img, max(0.7, p.detail_radius * image_scale(img)))
     return (img + (p.amount * m)[..., None] * (fit - low)).astype(np.float32, copy=False)
-
-
-def whiten_sclera(img: np.ndarray, masks: dict[str, np.ndarray] | None,
-                  amount: float) -> np.ndarray:
-    if amount <= 0:
-        return img
-    if not masks or "eyes" not in masks:
-        warnings.warn("sclera_whitening skipped: no 'eyes' mask", stacklevel=3)
-        return img
-    h, w = img.shape[:2]
-    eyes = np.clip(sample_resized(np.asarray(masks["eyes"], np.float32), h, w), 0, 1)
-    lab = rgb_to_lab(img)
-    chroma = np.hypot(lab[..., 1], lab[..., 2])
-    wgt = eyes * smoothstep(lab[..., 0], 50.0, 65.0) * (1.0 - smoothstep(chroma, 30.0, 45.0))
-    y = luminance(img)[..., None]
-    k = (SCLERA_MAX * amount * wgt)[..., None]
-    return (img + k * (y - img)).astype(np.float32, copy=False)

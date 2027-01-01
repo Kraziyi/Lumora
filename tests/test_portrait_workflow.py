@@ -184,7 +184,7 @@ def test_session_root_is_exposed_for_the_face(tmp_path, monkeypatch):
     monkeypatch.setattr(portrait, "_detect_yunet", lambda bgr, path: [
         Face.from_landmarks(truth["landmarks"], source="model")])
     s = EditSession.open(src)
-    root = s._ensure_root()
+    root = s.ensure_root()
     ev = root.params.tone.exposure_ev
     zone = 5 + np.log2(np.median(luminance(img)[truth["skin"]]) * 2 ** ev / 0.18)
     assert 5.0 <= zone <= 6.5
@@ -202,7 +202,7 @@ def test_session_root_without_faces_is_unchanged(tmp_path, n):
     src = tmp_path / "x.tif"
     write_tiff16(img, src)
     s = EditSession.open(src)
-    assert s._ensure_root().params == merge_auto_tone(EditParams(), auto_tone(s.frame().data))
+    assert s.ensure_root().params == merge_auto_tone(EditParams(), auto_tone(s.frame().data))
 
 
 # ---- #136: skin colour --------------------------------------------------------------------

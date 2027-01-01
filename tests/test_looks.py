@@ -139,7 +139,7 @@ def test_a_dyed_variant_says_so(photo):
 
 def test_looks_can_start_from_another_state(photo):
     s = EditSession.open(photo)
-    root = s._ensure_root()
+    root = s.ensure_root()
     head = s.tweak({"tone.exposure_ev": .5}, lock=False)
     r = REGISTRY["edit_looks"]({"files": [str(photo)], "strengths": [.4], "from_node": root.id})
     s = EditSession.open(photo)

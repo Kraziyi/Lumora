@@ -263,7 +263,7 @@ def test_closeup_check_views(portrait_session):
     import cv2
 
     from lumora.agent.tools import run_tool
-    from lumora.ai.session import _check_view
+    from lumora.ai.session.views import check_view
 
     s, _ = portrait_session
     s.tweak({"tone.contrast": 0.1})
@@ -276,19 +276,19 @@ def test_closeup_check_views(portrait_session):
 
     rng = np.random.default_rng(0)
     skin = np.full((300, 300, 3), (0.8, 0.6, 0.5), np.float32)
-    even = _check_view(skin, "uneven", 250)
+    even = check_view(skin, "uneven", 250)
     assert np.allclose(even, 0.5, atol=0.01)
     yy, xx = np.mgrid[:300, :300]
     patch = np.exp(-((yy - 150) ** 2 + (xx - 150) ** 2) / (2 * 12 ** 2))[..., None]
-    blotch = _check_view((skin - 0.04 * patch).astype(np.float32), "uneven", 250)
-    light = _check_view((skin - 0.04 * patch).astype(np.float32), "light", 250)
+    blotch = check_view((skin - 0.04 * patch).astype(np.float32), "uneven", 250)
+    light = check_view((skin - 0.04 * patch).astype(np.float32), "light", 250)
     assert 0.5 - blotch[150, 150, 0] > 2 * (light[5, 5, 0] - light[150, 150, 0])
     hair = skin.copy()
     hair[:60] = 0.1  # dark hair must not make the forehead look bright
     mask = np.ones((300, 300), np.float32)
     mask[:60] = 0
-    assert np.allclose(_check_view(hair, "uneven", 250, mask), 0.5, atol=0.01)
-    pores = _check_view((skin + rng.normal(0, 0.02, (300, 300, 1))).astype(np.float32),
+    assert np.allclose(check_view(hair, "uneven", 250, mask), 0.5, atol=0.01)
+    pores = check_view((skin + rng.normal(0, 0.02, (300, 300, 1))).astype(np.float32),
                         "uneven", 250)
     assert pores.std() < 0.03
 
@@ -1243,7 +1243,7 @@ def test_heals_and_rebuild_areas_on_an_edge_of_light_are_named():
     skin nothing is."""
     from lumora.core.params import SkinRebuildArea
     from lumora.single.heal import ai_heal_by_an_edge
-    from lumora.single.skin_rebuild import rebuild_by_an_edge
+    from lumora.single.retouch.skin_rebuild import rebuild_by_an_edge
 
     n = 300
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
@@ -1266,8 +1266,8 @@ def test_session_asks_for_a_close_look_at_heals_on_an_edge(portrait_session, mon
     16 named, and three faint rims hid in "8 more" inside the first rebuild area), at
     most EDGE_LOOK_MAX places, numbered as in the heals view."""
     import lumora.single.heal as heal_mod
-    import lumora.single.skin_rebuild as rebuild_mod
-    from lumora.ai.session import EDGE_LOOK_MAX
+    import lumora.single.retouch.skin_rebuild as rebuild_mod
+    from lumora.ai.session.repair_checks import EDGE_LOOK_MAX
 
     s, truth = portrait_session
     w = s.frame().data.shape[1]
@@ -1293,7 +1293,7 @@ def test_a_heal_where_rebuild_areas_overlap_is_named_once(portrait_session, monk
     """9369 (Mac): heal 22 sat where two rebuild areas overlap and was named under both; it
     goes with the nearest area only."""
     import lumora.single.heal as heal_mod
-    import lumora.single.skin_rebuild as rebuild_mod
+    import lumora.single.retouch.skin_rebuild as rebuild_mod
 
     s, _ = portrait_session
     monkeypatch.setattr(heal_mod, "ai_heal_by_an_edge", lambda img, hs: 4)

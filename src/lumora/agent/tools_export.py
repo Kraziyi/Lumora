@@ -132,7 +132,7 @@ def soft_proof_tool(inp: SoftProofInput) -> dict[str, Any]:
     if out.resolve() == s.image:
         return {"rejected": True, "reason": "refusing to overwrite the source image"}
     try:
-        s._ensure_root()
+        s.ensure_root()
         img = s.rendered(inp.node, 1600)
         mask = out_of_gamut(img, inp.printer_icc)
     except (KeyError, ValueError, OSError, RuntimeError) as e:

@@ -144,7 +144,7 @@ def test_a_plan_may_clean_the_ground_and_the_session_says_so(tmp_path):
     d = (np.clip(to_display(img), 0, 1) * 255).round().astype(np.uint8)
     cv2.imwrite(str(path), d[..., ::-1])
     s = EditSession.open(path)
-    root = s._ensure_root()
+    root = s.ensure_root()
     n = s.add_node("user", params=root.params.model_copy(
         update={"ground": GroundParams(clean=0.8)}), by="user", label="x", parent=root.id)
     assert any("ground rebuilt" in w for w in n.warnings)
@@ -193,7 +193,7 @@ def test_the_session_names_what_went_and_the_review_enlarges_it(tmp_path):
     d = (np.clip(to_display(img), 0, 1) * 255).round().astype(np.uint8)
     cv2.imwrite(str(path), d[..., ::-1])
     s = EditSession.open(path)
-    root = s._ensure_root()
+    root = s.ensure_root()
     below = {"components": [{"shape": {"type": "linear", "x0": 0.5, "y0": 0.47, "x1": 0.5,
                                        "y1": 0.46}}]}
     crop = GeometryParams(crop=(0.1, 0.4, 0.5, 0.6))
