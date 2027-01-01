@@ -231,11 +231,17 @@ def test_submitted_plan_removes_blemishes_and_closeups_show_them(portrait_sessio
     req = prepare_edit(s.image)
     res = submit_edit(req, {"adjustments": {"retouch": {"blemish_removal": 0.5},
                                             "heal": [{"x": 0.05, "y": 0.05}]}})
-    by = [h["by"] for h in res["params"]["heal"]]
-    assert by.count("blemish") >= 8 and by.count("ai") == 1
+    # the spot the AI pointed at is healed; the found ones wait until it has looked at them
+    assert [h["by"] for h in res["params"]["heal"]] == ["ai"]
+    from lumora.ai import external
+    from lumora.ai.blemishes import prepare_blemishes, submit_blemishes
     from lumora.ai.session import EditSession
 
+    req = prepare_blemishes(s.image)
+    submit_blemishes(req, {"heal": [c.n for c in external.load(req)[1].candidates if c.sure]})
     s = EditSession.open(s.image)
+    by = [h.by for h in s.current().heal]
+    assert by.count("blemish") >= 8 and by.count("ai") == 1
     plain = s.closeups(max_side=320)
     marked = s.closeups(max_side=320, mark=True)
     assert len(plain) == len(marked) == 1 and plain[0] != marked[0]

@@ -248,7 +248,26 @@ def _cull_shortlist():
     return build_shortlist_request(type(cat)(cat.folder), 1)
 
 
+def _blemishes():
+    import tempfile
+    from pathlib import Path
+
+    from lumora.ai.blemishes import build_blemishes_request
+    from lumora.ai.session import EditSession
+    from lumora.core.io import write_tiff16
+    from lumora.masks.portrait import Face
+    from tests.synthetic import portrait_scene
+
+    img, truth = portrait_scene(480, 480, blemishes=6, pores=0.04, mole=True)
+    src = Path(tempfile.mkdtemp()) / "face.tif"
+    write_tiff16(img, src)
+    s = EditSession.open(src)
+    s._faces = [Face.from_landmarks(truth["landmarks"])]
+    return build_blemishes_request(s, prompt="keep the mole")
+
+
 EXAMPLES = {
+    "blemishes": _blemishes,
     "grading": _grading, "edit": _edit, "meteor_review": _meteor_review,
     "meteor_composite": _meteor_composite, "hdr": _hdr, "frame_blend": _frame_blend,
     "focus": _focus, "film_grain": _film_areas, "film_look": _film_look,

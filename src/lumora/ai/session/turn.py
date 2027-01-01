@@ -256,8 +256,11 @@ class Turns:
         self.ensure_root()
         node = self.node(from_node)
         req = self._request(node, prompt, kind, 3, None, 1024, finish)
-        r = run_task(EDIT, req, build_chain(providers, allow_remote, folder=self.image.parent,
-                                            task=EDIT.name))
+
+        def chain(task: str):
+            return build_chain(providers, allow_remote, folder=self.image.parent, task=task)
+
+        r = run_task(EDIT, req, chain(EDIT.name))
         attempts = [a.__dict__ for a in r.attempts]
         res = self._apply_answer(r.output, node.id, r.provider, prompt, strength,
                                  extra={"attempts": attempts}, skip_noop=r.provider == "rule",
@@ -265,7 +268,26 @@ class Turns:
         res["attempts"] = attempts
         res["warnings"] = [f"{a['provider']} failed ({a['error']}); used {r.provider}"
                            for a in attempts if not a["ok"]] + res.get("warnings", [])
+        if kind == "edit":
+            self._pick_blemishes(res, chain)
         return self._with_previews(res, previews)
+
+    def _pick_blemishes(self, res: dict[str, Any], chain) -> None:
+        """Ask the built-in providers which blemishes of their new state to heal, when it
+        left some waiting. The choice is a state of its own, and HEAD."""
+        if not res["nodes"] or not self.node(res["head"]).extra.get("blemishes_waiting"):
+            return
+        from lumora.ai.blemishes import pick_with
+        from lumora.ai.session.repair_checks import PICK_FIRST
+
+        node, attempts = pick_with(self, res["head"], chain("blemishes"))
+        res["warnings"] = [w for w in res["warnings"] if PICK_FIRST not in w] + [
+            f"blemishes: {a.provider} failed ({a.error})" for a in attempts if not a.ok
+        ] + node.warnings
+        res["nodes"].append(node.summary())
+        res["head"] = node.id
+        kind, new, _, base = res["_previews"]
+        res["_previews"] = (kind, [*new, node.id], [node.id], base)
 
     @_mutation
     def _apply_answer(self, ans: Answer, base_id: str, by: str, prompt: str | None,

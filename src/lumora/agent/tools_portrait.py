@@ -59,17 +59,15 @@ class BlemishInput(BaseModel):
     models: bool = Field(False, description="Download the face detector on first use")
 
 
-@tool("detect_blemishes", "Find blemishes (acne, red marks, small dark spots) on the skin of "
-      "each face, per face at its own scale; moles are listed apart and kept. Returns the "
+@tool("detect_blemishes", "Measure blemishes of each face: acne, red marks, small dark spots, at "
+      "the face's own scale; moles are listed apart and kept. Returns the "
       "spots and the heal entries that would remove them, and the doubtful spots left "
       "alone with why (look at them; heal those that are acne with plan heal points). "
-      "To remove them in an edit, set retouch.blemish_removal (the same detection, "
-      "re-run when it changes) or list spots in a plan's heal. Measurement only.",
+      "To remove them in an edit, pick with prepare_blemishes or list spots in a plan's "
+      "heal. Measurement only.",
       BlemishInput, category="single",
-      decision=Decision("Which spots to heal: the AI's plan (retouch.blemish_removal "
-                        "strength, keep_moles, extra heal spots) or the photographer.",
-                        "edit", "nothing is removed unless a plan or the photographer "
-                        "asks"))
+      decision=Decision("Which spots to heal: the AI's pick or the photographer.",
+                        "blemishes", "nothing is removed unless someone asks"))
 def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
     """Blemishes (acne, red marks, small dark spots) on each face (and, with `body`, the other
     skin), found at the face's scale (round, 2-12 % of the eye distance, darker or redder than
@@ -107,6 +105,58 @@ def detect_blemishes_tool(inp: BlemishInput) -> dict[str, Any]:
         out["notes"] = ["no face found (the face detector's model is downloaded with "
                         "models: true)"]
     return out
+
+
+class PrepareBlemishesInput(BaseModel):
+    input_path: str
+    prompt: str | None = None
+    sensitivity: float | None = Field(None, ge=0, le=1, description=(
+        "Higher finds fainter spots; default as retouch.blemish_removal, else 0.5"))
+    body: bool | None = Field(None, description="Also the skin away from the faces")
+    include_spec: bool = Field(False, description="Also return instructions + schema")
+
+
+@tool("prepare_blemishes", "Look at every spot on the faces before any is healed: numbered, "
+      "enlarged pictures of each, with kind, contrast and why the rules doubt it. Name the "
+      "ones to heal in submit_blemishes. A plan's retouch.blemish_removal heals nothing new "
+      "until this is answered.", PrepareBlemishesInput, category="ai",
+      decision=Decision("Which spots to heal and which belong to the person.", "blemishes",
+                        "heal what the detector is sure of; keep moles and doubtful spots"))
+def prepare_blemishes_tool(inp: PrepareBlemishesInput) -> dict[str, Any]:
+    """Show every spot found on the faces (acne, marks, bumps, freckles, moles), enlarged and
+    numbered on sheets, as the photo has it before healing; `sure: false` marks those the rules
+    would leave alone, with why. At most 216 at a time, the rest in the next round. A person's
+    own `retouch.blemish_removal` (edit_tweak) still heals all sure spots at once."""
+    from lumora.ai import external
+    from lumora.ai.blemishes import prepare_blemishes
+    from lumora.ai.task import TaskError
+
+    try:
+        return external.describe(prepare_blemishes(inp.input_path, inp.prompt, inp.sensitivity,
+                                                   inp.body), include_spec=inp.include_spec)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
+
+
+class SubmitBlemishesInput(BaseModel):
+    request: str
+    plan: dict[str, Any] = Field(description='{"heal": [numbers], "reason": str}')
+    decided_by: str = "external-agent"
+
+
+@tool("submit_blemishes", "Heal the spots picked from a prepare_blemishes request; the others "
+      "are remembered as left alone.", SubmitBlemishesInput, category="ai")
+def submit_blemishes_tool(inp: SubmitBlemishesInput) -> dict[str, Any]:
+    """Heal the picked spots as a state of the edit (a branch if the edit moved on). Spots not
+    picked stay, also when they are found again at another strength; a picked mole goes in
+    `retouch.mole_heal`, a picked doubtful spot becomes an AI heal point."""
+    from lumora.ai.blemishes import submit_blemishes
+    from lumora.ai.task import TaskError
+
+    try:
+        return submit_blemishes(inp.request, inp.plan, inp.decided_by)
+    except TaskError as e:
+        return {"rejected": True, "reason": str(e)}
 
 
 class StrayHairInput(BaseModel):

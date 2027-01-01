@@ -4,7 +4,7 @@ zh = "人像"
 aliases = ["portrait", "portraits", "people", "person", "人像", "人物", "肖像", "写真"]
 includes = ["base/every-photo"]
 composes_with = ["portrait/close-up", "portrait/half-body", "portrait/environmental", "portrait/group", "portrait/backlit"]
-grading = "Natural retouching only, no reshaping. First name the photo's style (golden-hour warmth, airy high-key, window light, moody) and keep it: the result must look at least as good as the camera JPEG. Order: skin brightness and hue first (bright, clean, neutral to slightly pink; not orange, grey or green), then person and background separately, then the whole frame. Remove spots with retouch.blemish_removal, not by smoothing. Men: keep contrast and texture."
+grading = "Natural retouching only, no reshaping. First name the photo's style (golden-hour warmth, airy high-key, window light, moody) and keep it: the result must look at least as good as the camera JPEG. Order: skin brightness and hue first (bright, clean, neutral to slightly pink; not orange, grey or green), then person and background separately, then the whole frame. Remove spots by healing (prepare_blemishes, pick), not by smoothing. Men: keep contrast and texture."
 pitfalls = [
   "one global grade for person and backdrop: a look that suits the background makes skin and clothes worse; grade `person` and `background` as separate local adjustments",
   "local light on the `face` mask of a profile can spill into the background: use the `skin` mask for dodge and burn",
@@ -34,7 +34,7 @@ id = "cleanup"
 need = "should"
 stage = 66
 tools = ["detect_blemishes", "detect_stray_hairs", "edit_face_closeups"]
-why = "heal blemishes (retouch.blemish_removal, moles kept) and check faces at full resolution; the whole-frame preview is too small to judge skin"
+why = "heal blemishes (prepare_blemishes, pick) and check faces at full resolution; the whole-frame preview is too small to judge skin"
 
 [[steps]]
 id = "look"
