@@ -12,7 +12,13 @@ from typing import Any
 import numpy as np
 
 from lumora.core.frames import downscale, encode_jpeg
-from lumora.core.params import EditParams, EffectsParams, GeometryParams, RetouchParams
+from lumora.core.params import (
+    EditParams,
+    EffectsParams,
+    GeometryParams,
+    HealSpot,
+    RetouchParams,
+)
 
 PREVIEW_SIDE = 1024
 CHECK_SIDE = 512  # "did the change land?" preview after a submitted turn (#72)
@@ -355,6 +361,54 @@ class Views:
                     for j in range(0, len(part), cols)]
             self.write_picture(np.concatenate(rows, 0), p)
         return pages, listed
+
+    def spot_sheets(self, node_id: str | None, spots: list[HealSpot], tile: int, columns: int,
+                    per_sheet: int) -> list[bytes]:
+        """JPEG sheets of `spots` before they are healed: each enlarged, numbered from 1 and
+        ringed, on the state without its heals and skin steps, so that every mark shows as the
+        photo has it."""
+        import cv2
+
+        from lumora.core.io import to_display
+        from lumora.single.film import photo_scale
+        from lumora.single.render import render
+
+        if not spots:
+            return []
+        p = self.node(node_id).params
+        data, masks, params = self._for_crops(p.model_copy(update={
+            "heal": [hs for hs in p.heal if hs.by not in ("blemish", "ai")],
+            "retouch": RetouchParams()}))
+        h, w = data.shape[:2]
+        tiles = []
+        for i, hs in enumerate(spots):
+            x, y, r = hs.points[0][0] * w, hs.points[0][1] * h, hs.radius * w
+            half = min(max(12.0, 5 * r), h / 2, w / 2)
+            x0 = int(np.clip(x - half, 0, w - 2 * half))
+            y0 = int(np.clip(y - half, 0, h - 2 * half))
+            box = np.s_[y0:y0 + int(2 * half), x0:x0 + int(2 * half)]
+            with photo_scale(max(h, w)):
+                d = to_display(render(data[box], params, masks={k: v[box] for k, v in
+                                                                masks.items()},
+                                      meta=self.frame().exif))
+            k = tile / d.shape[0]
+            d = cv2.resize(d.astype(np.float32), (tile, tile), interpolation=(
+                cv2.INTER_CUBIC if k > 1 else cv2.INTER_AREA))
+            t = np.ascontiguousarray((np.clip(d, 0, 1) * 255).astype(np.uint8))
+            at = (int(round((x - x0) * k)), int(round((y - y0) * k)))
+            cv2.circle(t, at, max(6, int(round(2.2 * r * k))), (255, 255, 0), 1, cv2.LINE_AA)
+            for colour, width in (((0, 0, 0), 3), ((255, 255, 0), 1)):
+                cv2.putText(t, str(i + 1), (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour,
+                            width, cv2.LINE_AA)
+            tiles.append(t.astype(np.float32) / 255)
+        out = []
+        for k in range(0, len(tiles), per_sheet):
+            part = tiles[k:k + per_sheet]
+            cols = min(columns, len(part))
+            rows = [np.concatenate((part[j:j + cols] + [np.zeros_like(tiles[0])] * cols)[:cols],
+                                   1) for j in range(0, len(part), cols)]
+            out.append(encode_jpeg(np.concatenate(rows, 0), 90))
+        return out
 
     def contact_sheet(self, node_ids: list[str], max_side: int = 512) -> Path:
         p = self.dir_for(self.image) / "compare" / ("sheet_" + "_".join(node_ids) + ".jpg")

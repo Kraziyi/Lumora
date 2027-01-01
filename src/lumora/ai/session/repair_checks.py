@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from lumora.core.params import EditParams
+from lumora.core.params import EditParams, HealSpot
 
 if TYPE_CHECKING:
     from lumora.ai.session.history import Node
@@ -73,12 +73,40 @@ def _report_stale_scripts(s: EditSession, node: Node) -> None:
                          "fits, make it anew (prepare_script with step)"]
 
 
+PICK_FIRST = "blemishes wait for your choice"
+
+
+def at_points(hs: HealSpot, points) -> bool:
+    """Whether one of `points` marks the same spot as `hs` (its centre, give or take)."""
+    x, y = hs.points[0]
+    return any(np.hypot(x - px, y - py) <= 0.6 * hs.radius for px, py in points)
+
+
+def left_alone(s: EditSession, node_id: str | None) -> list[tuple[float, float]] | None:
+    """The spots somebody looked at and did not heal (lumora.ai.blemishes), up to `node_id`;
+    None when nobody has picked since blemish removal was last off."""
+    for n in reversed(s.path(node_id) if node_id else []):
+        if n.params.retouch.blemish_removal <= 0:
+            return None
+        if "left" in n.extra:
+            return [tuple(q) for q in n.extra["left"]]
+    return None
+
+
+def _planned_by_ai(s: EditSession, node: Node) -> bool:
+    """Whether an AI, not the rule or a person, asked for what this state changes."""
+    if node.kind == "strength":  # a person fades an AI's plan: the same plan
+        node = s.state.nodes.get(node.extra.get("of", ""), node)
+    return node.kind in ("ai", "stage", "variant") and node.by != "rule"
+
+
 def _resolve_auto_heal(s: EditSession, node: Node) -> None:
     """Turn retouch.blemish_removal / stray_hair_removal into heal entries (by
     "blemish" / "hair") found on the source frame.
 
     Entries are inherited unchanged while the setting stays as the parent had it, and
-    detected again when it changes; at 0 they are removed.
+    detected again when it changes; at 0 they are removed. Blemishes an AI's plan would add
+    are not healed: they wait until somebody has looked at them (lumora.ai.blemishes).
     """
     parent = s.state.nodes.get(node.parent) if node.parent else None
     for by, field, label in (("blemish", "blemish_removal", "blemish"),
@@ -91,14 +119,21 @@ def _resolve_auto_heal(s: EditSession, node: Node) -> None:
                 node.params = p.model_copy(update={
                     "heal": [hs for hs in p.heal if hs.by != by]})
             continue
-        if parent is not None and have:
+        if by == "blemish" and node.extra.get("task") == "blemishes":
+            continue  # these were picked one by one
+        by_ai = by == "blemish" and _planned_by_ai(s, node)
+        before = [hs for hs in parent.params.heal if hs.by == by] if parent else []
+        waiting = parent.extra.get("blemishes_waiting", 0) if parent and by == "blemish" else 0
+        if parent is not None and (have or waiting):
             pr, cr = parent.params.retouch, p.retouch
             same = (getattr(pr, field) == want and pr.heal_skip == cr.heal_skip
                     and (by != "blemish"
                          or (pr.keep_moles, pr.blemish_body, pr.freckles, pr.mole_heal)
                          == (cr.keep_moles, cr.blemish_body, cr.freckles,
                              cr.mole_heal)))
-            if same and have == [hs for hs in parent.params.heal if hs.by == by]:
+            if same and have == before:
+                if waiting:
+                    _wait(node, waiting, say=by_ai)
                 continue
         if by == "blemish":
             found = s.blemishes(want, p.retouch.keep_moles,
@@ -107,15 +142,32 @@ def _resolve_auto_heal(s: EditSession, node: Node) -> None:
         else:
             found = s.stray_hairs(want).strokes
         found = _skip_spots(found, p.retouch.heal_skip, s.frame().data.shape)
+        left = left_alone(s, node.parent) if by == "blemish" else None
+        if left:
+            found = [hs for hs in found if not at_points(hs, left)]
+        if by_ai:
+            seen = [hs for hs in found if at_points(hs, [b.points[0] for b in before])]
+            waiting, found = len(found) - len(seen), seen
+            _wait(node, waiting)
         node.params = p.model_copy(update={
             "heal": [hs for hs in p.heal if hs.by != by] + list(found)})
         if not s.faces():
             node.warnings = [*node.warnings, f"retouch.{field}: no face was found "
                              "(face detection needs its model: compute_masks with "
                              "models: true downloads it), so nothing was healed"]
-        elif not found:
+        elif not found and not left and not waiting:
             node.warnings = [*node.warnings, f"retouch.{field}: no {label} found at "
                              "this strength"]
+
+
+def _wait(node: Node, n: int, say: bool = True) -> None:
+    """Mark that `n` blemishes found in this state are not healed until somebody picks."""
+    if n <= 0:
+        return
+    node.extra = {**node.extra, "blemishes_waiting": n}
+    if say:
+        node.warnings = [*node.warnings, f"{n} {PICK_FIRST}: nothing new was healed. "
+                         "prepare_blemishes shows each one; heal those that should go"]
 
 
 def _refuse_ai_heals_off_skin(s: EditSession, node: Node) -> None:
