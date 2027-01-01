@@ -31,6 +31,7 @@ implement `propose()` for the tasks they support.
 | `framing` | straighten angle, crop box and aspect | straighten when the measurement is confident and within 10°, no crop |
 | `hdr`, `focus`, `panorama` | merge mode, reference, deghosting, frames to drop, projection, crop | EXIF-based defaults |
 | `film_grain` | which areas of a film scan are smooth enough to measure grain | slow variation fits grain |
+| `film_look` | what is in the photos of a film roll: light, greys, sky, leaves | names nothing |
 | `astro_stack`, `star_trails` | frames to reject (with reasons), reference, sky/ground split, horizon, gap filling | star-quality and exposure thresholds |
 | `milky_way`, `background`, `emission_nebulae` | sky-only gradient and dome removal, star reduction, H-alpha strength, next grading prompt | thresholds on measured gradient, dome and SNR |
 | `meteor_review`, `meteor_composite` | meteor vs plane / satellite / noise, shower membership, which meteors to composite | frame count, blinking, taper, radiant angle |
@@ -82,7 +83,7 @@ The model writes only the fields it changes; everything else keeps its current v
 ```
 
 - Writable groups: `white_balance`, `tone`, `curve`, `presence`, `color`, `hsl`, `grading`,
-  `detail`, `effects`, `stars`, `film` (stock/strength/grain/grain_film/halation/softness only). Lens, geometry
+  `detail`, `effects`, `stars`, `film` (stock/strength/grain/grain_film/look_film/look_cast/halation/softness only). Lens, geometry
   (except through `framing`) and LUT file paths are never model-controlled.
 - `local[]` uses either a semantic `target` (sky, foreground, water, vegetation, subject, …,
   resolved from `compute_masks`; without a model the sky/ground split is a gradient at

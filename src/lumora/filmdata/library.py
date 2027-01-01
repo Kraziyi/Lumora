@@ -155,6 +155,58 @@ def resolve(name: str) -> str:
     raise ValueError(f"no film version {name!r} in the library; see list_film_grains")
 
 
+def own_path(name: str) -> Path:
+    """File of an own version that may still change: not shipped, not cleared for publishing."""
+    path = _paths().get(name)
+    if path is None or SHIPPED in path.parents:
+        raise ValueError(f"no version {name!r} in the person's own library")
+    if read(path).provenance.rights_confirmed:
+        raise ValueError(f"{name} may be published already; make a new version with `replaces`")
+    return path
+
+
+def add_part(path: Path, part: str, new: dict[str, Any], describe: bool) -> dict[str, Any]:
+    """The version in `path` with one more kind of reading. Readings that are there stay as
+    they are, so photos that use them do not change."""
+    old = read(path).model_dump(mode="json")
+    if old["measurements"].get(part):
+        raise ValueError(f"this version has {part} already; correct it with `replaces`")
+    a, b = old["scan"], new["scan"]
+    if a["route"] != b["route"] or a["file"] != b["file"] or \
+            abs(a["um_per_px"] / b["um_per_px"] - 1) > 0.02:
+        raise ValueError("these files are of another kind than those of the version (format or "
+                         "size); make a version of their own")
+    sources = list(dict.fromkeys([*old["sources"], *new["sources"]]))
+    where = [sources.index(s) for s in new["sources"]]
+    reading = new["measurements"][part]
+    for row in (*reading.get("photos", ()), *(r for lv in reading.get("levels", ())
+                                              for r in lv["regions"])):
+        row["frame"] = where[row["frame"]]
+    old["sources"] = sources
+    old["measurements"][part] = reading
+    old["confidence"][part] = new["confidence"][part]
+    if describe:
+        old["about"] = new["about"]
+    return old
+
+
+def look(name: str, cast: float = 1.0) -> Any:
+    """Tone and colour of a version as a 3D table."""
+    path = _paths()[resolve(name)]
+    return _look(str(path), path.stat().st_mtime_ns, round(cast, 3))
+
+
+@lru_cache(maxsize=16)
+def _look(path: str, stamp: int, cast: float) -> Any:
+    from lumora.filmdata.colour import look_numbers, look_table
+
+    v = _read(path, stamp)
+    if v.measurements.look is None:
+        raise ValueError("this film version has no tone and colour; take them from another "
+                         "version")
+    return look_table(look_numbers(v.measurements.look, v.film.id), cast)
+
+
 def grain(name: str) -> dict[str, Any]:
     """Grain of a version, as `lumora.single.film` draws it."""
     path = _paths()[resolve(name)]

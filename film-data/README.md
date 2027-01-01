@@ -7,9 +7,6 @@ If you like, send it in, and others can choose it too. **Your photos stay on you
 Design and reasons: [docs/film-data.md](../docs/film-data.md). Films we know:
 [films.json](../src/lumora/filmdata/films.json).
 
-> **Status:** grain works from start to end. The tool for tone and colour is being built
-> (#303). Until then do not write tone and colour numbers by hand or with your own script.
-
 ## What you need
 
 Film you have **already shot and had scanned**. No chart, no special roll, no new scan.
@@ -32,8 +29,8 @@ negative into a picture, say so.
 ## Instructions for the AI
 
 1. **Establish the facts, ask the person what you cannot see.** Film name and how it is known,
-   development, age, whether anyone changed the colours afterwards; scanner, lens and filter if known. Leave out
-   or write `unknown` when nobody knows. Give the film's name as the person says it; the tool
+   development, age, whether anyone changed the colours afterwards; scanner, lens and filter if
+   known. Leave out or write `unknown` when nobody knows. Give the film's name as the person says it; the tool
    finds the id, and asks when the name fits several films. **Never guess the film from its
    look**: then `id` is `null` and `identity` is `unknown`.
 2. **Ask whether it may be published.** For their own use nothing is needed. To send it in, the
@@ -41,7 +38,7 @@ negative into a picture, say so.
    `rights_confirmed: true`. Never assume it. A public handle is only for those who want credit.
 3. **Look at the scans at 100 %** before measuring. Blocky or smeared smooth areas mean there
    is no grain left to measure. Say so and stop; that is a good result.
-4. **Tone and colour** (when #303 is in): for each photo say what the light was, and mark
+4. **Tone and colour:** for each photo say what the light was, and mark
    things whose colour is known in life: concrete, asphalt, white paint, cloud; blue sky,
    foliage, skin. Only what you are sure of. Do not leave out photos because they look wrong.
    **Grain:** keep only areas that are smooth and evenly lit: clear sky, a wall, a defocused
@@ -54,7 +51,18 @@ negative into a picture, say so.
    lumora tool run submit_film_grain @facts.json
    ```
 
-   The first answers with pictures of numbered areas and a request folder. `facts.json` holds
+   Tone and colour of the same roll go into the same version, with its id in `add_to`:
+
+   ```bash
+   lumora tool run prepare_film_look '{"files": ["01.tif", "02.tif"]}'
+   lumora tool run submit_film_look '{"request": "...", "plan": {...}, "add_to": "<id>"}'
+   ```
+
+   The files must be of the same kind. A small JPEG set makes a version of its own (`film`
+   instead of `add_to`). `reads` in the answer says what the photos could tell.
+
+   `prepare_film_grain` answers with pictures of numbered areas and a request folder.
+   `facts.json` holds
    `request`, `film` and `plan`: `{"keep": [ids], "reason", "about", "name",
    "confidence"}`.
    `usable: false` means the scans hold no grain: a good answer, stop there.
@@ -63,7 +71,7 @@ negative into a picture, say so.
    with the weak points as `reason`. Then the file's `name`: `scene` in 1-3 words, `light` in
    1-2, your own plain English words. The tool makes `seaside-sunset-noritsu.json` of it. No
    film, place, person or name of the roll.
-7. **Try it** on two or three photos (`film.grain_film: "<film>/<version>"`), whole and
+7. **Try it** on two or three photos (`film.grain_film`, `film.look_film`), whole and
    enlarged. Does it look like the scans? If not, look at the areas again.
 8. **Check** before sending: `lumora tool run check_film_version '{"path": "..."}'`. Tell the
    person the grades and reasons. Fix wrong facts, never facts that are true but lower a grade.
