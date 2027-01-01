@@ -89,7 +89,8 @@ Journeys (keep this list in sync with `tests/e2e/`):
   after export; refused when the angle is already reached.
 - **J20** wide-angle night: `align_sky`, then a stack registered through the lens.
 - **J22** film scans: areas are proposed and chosen, grain is measured into a version in the
-  person's film library, found by the film's name and put on a photo; a wrong file gets reasons.
+  person's film library, found by the film's name and put on a photo;
+  colour is read from the same photos into it and tints a photo; a wrong file gets reasons.
 
 Keep journeys light: synthetic inputs of a few hundred pixels, one test per journey, extend
 an existing journey before adding a new one. A known bug is written as a failing journey

@@ -100,12 +100,17 @@ def _curve(x: np.ndarray, toe: float, shoulder: float) -> np.ndarray:
 
 
 def apply_film(img: np.ndarray, p: FilmParams) -> np.ndarray:
-    """Apply an optional external LUT, then an optional built-in stock with its halation.
-    Grain is a step of its own (`add_grain`): it goes on after sharpening."""
+    """Apply an optional external LUT, the look of a film version, then an optional built-in
+    stock with its halation. Grain is a step of its own (`add_grain`), after sharpening."""
     if p.lut:
         from lumora.single.lut import apply_lut, load_lut
 
         img = apply_lut(img, load_lut(p.lut), p.lut_strength)
+    if p.look_film:
+        from lumora.filmdata.library import look
+        from lumora.single.lut import apply_lut
+
+        img = apply_lut(img, look(p.look_film, p.look_cast), p.strength)
     if not p.stock:
         return img
     s = STOCKS.find(p.stock)
