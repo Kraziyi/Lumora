@@ -1,0 +1,775 @@
+{
+ "format": "lumora.film_version/1",
+ "name": {
+  "scene": "cherry-blossom",
+  "light": "sunny",
+  "scanner": null
+ },
+ "film": {
+  "id": "fujifilm-rdp",
+  "identity": "owner",
+  "edge_text": null,
+  "format": "135",
+  "process": "E-6",
+  "exposure_index": null,
+  "push_pull": null,
+  "expired_years": null
+ },
+ "capture": {
+  "camera": null,
+  "lens": null,
+  "filter": null
+ },
+ "scan": {
+  "device": "unknown",
+  "kind": "unknown",
+  "software": null,
+  "route": "positive",
+  "encoding": "unknown",
+  "density_zero": null,
+  "bits": 8,
+  "file": "png",
+  "um_per_px": 5.9524,
+  "resized": false,
+  "sharpening": "unknown",
+  "noise_reduction": "unknown",
+  "auto_correction": "unknown",
+  "edited": "unknown",
+  "dust_removal": "unknown",
+  "repeat_scans": 1
+ },
+ "sources": [
+  "8b71b6b7d0451adf6ad845e24800a85b59259014d8c52f9ae9a2395edc74f08b",
+  "8553ebf2cebe58e767cb2a19247134891601d64473bacc040be3855f216b0781",
+  "3f11e79c83e5c004e23a9bc23cd1581c51510d71a6e80060e9944e70fd17307b",
+  "f79406327371804e2b8e3e914df9dead74cedd6979e43d09c994fa163e2d080c"
+ ],
+ "measurements": {
+  "look": {
+   "photos": [
+    {
+     "frame": 0,
+     "medium": "film",
+     "light": "sun",
+     "tones": [
+      1.7,
+      2.1,
+      3.3,
+      12.8,
+      42.9,
+      65.0,
+      77.1,
+      88.3,
+      91.5
+     ],
+     "darkest": [
+      1.9,
+      2.3,
+      0.0
+     ],
+     "lightest": [
+      90.2,
+      5.1,
+      -2.2
+     ],
+     "chroma": 16.1,
+     "things": [
+      {
+       "kind": "asphalt",
+       "lab": [
+        47.7,
+        5.0,
+        -13.1
+       ],
+       "box": [
+        0.84,
+        0.955,
+        0.865,
+        0.98
+       ]
+      },
+      {
+       "kind": "grey-stone",
+       "lab": [
+        57.7,
+        4.8,
+        -4.9
+       ],
+       "box": [
+        0.175,
+        0.965,
+        0.19,
+        0.99
+       ]
+      },
+      {
+       "kind": "grass",
+       "lab": [
+        41.0,
+        -18.3,
+        10.7
+       ],
+       "box": [
+        0.31,
+        0.96,
+        0.365,
+        0.985
+       ]
+      },
+      {
+       "kind": "blue-sky",
+       "lab": [
+        63.4,
+        2.8,
+        -45.3
+       ],
+       "box": [
+        0.9,
+        0.1,
+        0.98,
+        0.3
+       ]
+      }
+     ]
+    },
+    {
+     "frame": 1,
+     "medium": "film",
+     "light": "sun",
+     "tones": [
+      7.9,
+      14.6,
+      33.1,
+      52.0,
+      59.1,
+      66.5,
+      78.6,
+      88.2,
+      90.9
+     ],
+     "darkest": [
+      10.8,
+      6.2,
+      -0.6
+     ],
+     "lightest": [
+      89.9,
+      5.1,
+      -2.0
+     ],
+     "chroma": 29.6,
+     "things": [
+      {
+       "kind": "grey-stone",
+       "lab": [
+        75.2,
+        11.4,
+        -5.2
+       ],
+       "box": [
+        0.335,
+        0.5,
+        0.345,
+        0.53
+       ]
+      },
+      {
+       "kind": "blue-sky",
+       "lab": [
+        59.9,
+        6.2,
+        -49.5
+       ],
+       "box": [
+        0.05,
+        0.05,
+        0.3,
+        0.2
+       ]
+      }
+     ]
+    },
+    {
+     "frame": 2,
+     "medium": "film",
+     "light": "sun",
+     "tones": [
+      1.7,
+      1.9,
+      3.9,
+      30.6,
+      57.0,
+      64.6,
+      79.9,
+      89.8,
+      92.4
+     ],
+     "darkest": [
+      1.8,
+      2.3,
+      0.3
+     ],
+     "lightest": [
+      91.4,
+      4.3,
+      -1.3
+     ],
+     "chroma": 23.8,
+     "things": [
+      {
+       "kind": "grey-stone",
+       "lab": [
+        74.6,
+        9.8,
+        -4.4
+       ],
+       "box": [
+        0.45,
+        0.41,
+        0.5,
+        0.425
+       ]
+      },
+      {
+       "kind": "grey-stone",
+       "lab": [
+        82.4,
+        10.6,
+        -4.5
+       ],
+       "box": [
+        0.52,
+        0.225,
+        0.55,
+        0.245
+       ]
+      },
+      {
+       "kind": "blue-sky",
+       "lab": [
+        57.8,
+        8.1,
+        -51.7
+       ],
+       "box": [
+        0.1,
+        0.03,
+        0.4,
+        0.15
+       ]
+      }
+     ]
+    },
+    {
+     "frame": 3,
+     "medium": "film",
+     "light": "sun",
+     "tones": [
+      14.1,
+      30.4,
+      47.8,
+      50.4,
+      55.8,
+      64.9,
+      85.2,
+      93.2,
+      94.0
+     ],
+     "darkest": [
+      19.3,
+      11.2,
+      1.2
+     ],
+     "lightest": [
+      93.8,
+      2.6,
+      -0.5
+     ],
+     "chroma": 38.4,
+     "things": [
+      {
+       "kind": "blue-sky",
+       "lab": [
+        49.9,
+        14.6,
+        -56.2
+       ],
+       "box": [
+        0.1,
+        0.05,
+        0.3,
+        0.3
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "grain": {
+   "levels": [
+    {
+     "mean": [
+      0.2917,
+      0.537,
+      0.8914
+     ],
+     "bands": [
+      {
+       "power": [
+        1.169e-07,
+        9.325e-08,
+        5.035e-08
+       ],
+       "corr": [
+        -0.025,
+        0.68,
+        -0.349
+       ]
+      },
+      {
+       "power": [
+        9.982e-08,
+        9.105e-08,
+        2.925e-08
+       ],
+       "corr": [
+        0.114,
+        0.798,
+        -0.242
+       ]
+      },
+      {
+       "power": [
+        7.073e-08,
+        7.152e-08,
+        2.549e-08
+       ],
+       "corr": [
+        0.289,
+        0.825,
+        0.003
+       ]
+      },
+      {
+       "power": [
+        5.117e-08,
+        4.287e-08,
+        1.593e-08
+       ],
+       "corr": [
+        0.482,
+        0.893,
+        0.301
+       ]
+      },
+      {
+       "power": [
+        2.76e-08,
+        2.621e-08,
+        1.365e-08
+       ],
+       "corr": [
+        0.779,
+        0.951,
+        0.714
+       ]
+      },
+      {
+       "power": [
+        1.49e-08,
+        1.534e-08,
+        1.256e-08
+       ],
+       "corr": [
+        0.89,
+        0.964,
+        0.872
+       ]
+      },
+      {
+       "power": [
+        9.853e-09,
+        1.017e-08,
+        9.665e-09
+       ],
+       "corr": [
+        0.88,
+        0.949,
+        0.864
+       ]
+      },
+      {
+       "power": [
+        6.213e-09,
+        6.379e-09,
+        5.714e-09
+       ],
+       "corr": [
+        0.89,
+        0.936,
+        0.88
+       ]
+      },
+      {
+       "power": [
+        2.775e-09,
+        2.57e-09,
+        2.07e-09
+       ],
+       "corr": [
+        0.82,
+        0.86,
+        0.812
+       ]
+      }
+     ],
+     "scanner_noise_removed": false,
+     "lag1": 0.483,
+     "flat_blocks": 0.0,
+     "clipped": 0.0,
+     "area_mm2": 12.0,
+     "frames_agree": 1.228,
+     "regions": [
+      {
+       "frame": 0,
+       "box": [
+        0.91799,
+        0.01596,
+        0.97354,
+        0.09973
+       ]
+      },
+      {
+       "frame": 3,
+       "box": [
+        0.19048,
+        0.65221,
+        0.24603,
+        0.73598
+       ]
+      },
+      {
+       "frame": 1,
+       "box": [
+        0.68783,
+        0.06183,
+        0.74339,
+        0.1456
+       ]
+      }
+     ]
+    },
+    {
+     "mean": [
+      0.3937,
+      0.6516,
+      0.9381
+     ],
+     "bands": [
+      {
+       "power": [
+        8.54e-08,
+        6.117e-08,
+        2.172e-08
+       ],
+       "corr": [
+        -0.047,
+        0.719,
+        -0.377
+       ]
+      },
+      {
+       "power": [
+        6.718e-08,
+        5.631e-08,
+        1.658e-08
+       ],
+       "corr": [
+        0.039,
+        0.812,
+        -0.212
+       ]
+      },
+      {
+       "power": [
+        5.448e-08,
+        5.251e-08,
+        1.659e-08
+       ],
+       "corr": [
+        0.182,
+        0.867,
+        -0.039
+       ]
+      },
+      {
+       "power": [
+        3.306e-08,
+        3.348e-08,
+        1.142e-08
+       ],
+       "corr": [
+        0.485,
+        0.924,
+        0.373
+       ]
+      },
+      {
+       "power": [
+        1.498e-08,
+        1.641e-08,
+        8.803e-09
+       ],
+       "corr": [
+        0.767,
+        0.974,
+        0.767
+       ]
+      },
+      {
+       "power": [
+        7.692e-09,
+        8.242e-09,
+        6.571e-09
+       ],
+       "corr": [
+        0.948,
+        0.984,
+        0.947
+       ]
+      },
+      {
+       "power": [
+        4.472e-09,
+        5.279e-09,
+        3.995e-09
+       ],
+       "corr": [
+        0.941,
+        0.979,
+        0.939
+       ]
+      },
+      {
+       "power": [
+        1.896e-09,
+        2.112e-09,
+        1.695e-09
+       ],
+       "corr": [
+        0.924,
+        0.956,
+        0.92
+       ]
+      },
+      {
+       "power": [
+        9.582e-10,
+        9.194e-10,
+        8.174e-10
+       ],
+       "corr": [
+        0.906,
+        0.924,
+        0.896
+       ]
+      }
+     ],
+     "scanner_noise_removed": false,
+     "lag1": 0.517,
+     "flat_blocks": 0.0,
+     "clipped": 0.0,
+     "area_mm2": 8.0,
+     "frames_agree": 1.186,
+     "regions": [
+      {
+       "frame": 1,
+       "box": [
+        0.03042,
+        0.43082,
+        0.08598,
+        0.51458
+       ]
+      },
+      {
+       "frame": 2,
+       "box": [
+        0.82972,
+        0.32804,
+        0.91349,
+        0.3836
+       ]
+      }
+     ]
+    },
+    {
+     "mean": [
+      0.4871,
+      0.7119,
+      0.9483
+     ],
+     "bands": [
+      {
+       "power": [
+        1.08e-07,
+        5.081e-08,
+        1.74e-08
+       ],
+       "corr": [
+        -0.023,
+        0.698,
+        -0.475
+       ]
+      },
+      {
+       "power": [
+        8.815e-08,
+        4.219e-08,
+        1.353e-08
+       ],
+       "corr": [
+        -0.0,
+        0.678,
+        -0.456
+       ]
+      },
+      {
+       "power": [
+        6.136e-08,
+        3.998e-08,
+        9.867e-09
+       ],
+       "corr": [
+        0.26,
+        0.784,
+        -0.142
+       ]
+      },
+      {
+       "power": [
+        3.427e-08,
+        2.443e-08,
+        7.119e-09
+       ],
+       "corr": [
+        0.403,
+        0.892,
+        0.176
+       ]
+      },
+      {
+       "power": [
+        1.603e-08,
+        1.142e-08,
+        4.588e-09
+       ],
+       "corr": [
+        0.796,
+        0.961,
+        0.759
+       ]
+      },
+      {
+       "power": [
+        7.829e-09,
+        6.171e-09,
+        3.824e-09
+       ],
+       "corr": [
+        0.958,
+        0.979,
+        0.946
+       ]
+      },
+      {
+       "power": [
+        3.946e-09,
+        3.486e-09,
+        2.039e-09
+       ],
+       "corr": [
+        0.95,
+        0.969,
+        0.936
+       ]
+      },
+      {
+       "power": [
+        1.488e-09,
+        1.289e-09,
+        8.19e-10
+       ],
+       "corr": [
+        0.925,
+        0.932,
+        0.905
+       ]
+      },
+      {
+       "power": [
+        7.84e-10,
+        6.086e-10,
+        4.252e-10
+       ],
+       "corr": [
+        0.903,
+        0.889,
+        0.871
+       ]
+      }
+     ],
+     "scanner_noise_removed": false,
+     "lag1": 0.544,
+     "flat_blocks": 0.0,
+     "clipped": 0.0,
+     "area_mm2": 4.0,
+     "frames_agree": null,
+     "regions": [
+      {
+       "frame": 0,
+       "box": [
+        0.89286,
+        0.4348,
+        0.94841,
+        0.51857
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "halation": null
+ },
+ "about": {
+  "summary": "Deep, strong blue sky; greys and whites lean to pink and lilac; shadows fall quickly to black. Fine, even grain, strongest in the darker blue.",
+  "scenes": "Cherry trees in full bloom, a stone building, people below",
+  "light": "Direct sun, clear sky",
+  "cast": "magenta",
+  "contrast": "strong",
+  "colour": "vivid",
+  "grain": "medium"
+ },
+ "confidence": {
+  "grain": {
+   "value": 0.65,
+   "why": "Clear blue sky at three lightnesses in four frames. Weak points: only blue sky, no grey or dark area; 8-bit lab files, sharpening not known."
+  },
+  "look": {
+   "value": 0.4,
+   "why": "Four photos of one sunny day. Contrast starts from the maker's curve of Provia 100F, because the generation of this RDP is not known; the roll itself gives the exposure, black, white, blue sky and greys. A boulder, a path and the pale stone of two buildings all lean to magenta and blue; the stone may be slightly cream in life. No skin, red, yellow or foliage in the sun was read."
+  }
+ },
+ "replaces": null,
+ "provenance": {
+  "contributor": null,
+  "tool": "lumora 0.0.1 submit_film_grain/1",
+  "ai_model": "claude-opus-5-6",
+  "source": "own",
+  "source_url": null,
+  "attribution": null,
+  "data_licence": "CC0-1.0",
+  "rights_confirmed": true,
+  "measured_on": "2026-12-31"
+ },
+ "notes": null
+}
